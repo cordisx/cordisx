@@ -283,7 +283,7 @@ export async function handleAuthenticatedAuthRoutes(input: {
     }
     if (request.method === 'GET') {
       const cfg = await loadWebAuthHomeConfig(auth.homeDir, auth.env)
-      const channelFeishu = await readChannelFeishuAppCredentials(auth.homeDir, auth.profileId)
+      const channelFeishu = await readChannelFeishuAppCredentials(auth.homeDir, auth.profileId, auth.env)
       const effectiveOrigin = cfg.webAccess?.publicOrigin ?? auth.getPublicOrigin() ?? auth.requestOrigin
       const callbackUrl = cfg.auth?.feishu?.redirectUri ?? `${effectiveOrigin}/api/auth/feishu/callback`
       managerWebJson(response, 200, {

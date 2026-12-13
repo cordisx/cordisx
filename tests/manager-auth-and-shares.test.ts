@@ -17,6 +17,7 @@ import {
 } from '../packages/cli/src/cli/manager-auth-principal.js'
 import { createManagerRendererGraphSession } from '../packages/cli/src/cli/manager-renderer-graph-session.js'
 import { ManagerShareStore } from '../packages/cli/src/cli/manager-share-store.js'
+import { readChannelFeishuAppCredentials } from '../packages/cli/src/cli/manager-feishu-oauth.js'
 import { startManagerWeb } from '../packages/cli/src/cli/manager-web.js'
 import type { ManagerOwner } from '../packages/cli/src/cli/manager-owner.js'
 import { executeShareCommand } from '../packages/cli/src/cli/share-command.js'
@@ -660,5 +661,42 @@ describe('Host Account System, Feishu OAuth, LAN Security & Anonymous Share Link
     })
     await new Promise(resolve => setTimeout(resolve, 15))
     expect(await store.redeemShareToken(exp.token)).toEqual({ status: 'expired' })
+  })
+
+  it('resolves Feishu Channel app credentials from HomeConfig channel runtime connections and host-secret env', async () => {
+    const config = parseHomeConfig({
+      ...createDefaultHomeConfig(),
+      plugins: [
+        {
+          id: 'channel',
+          entry: '/tmp/channel-0.1.7.tgz',
+          services: {
+            runtime: {
+              profiles: {
+                default: {
+                  revision: 1,
+                  lastGoodRevision: 1,
+                  config: {
+                    connections: [
+                      {
+                        ref: { adapterId: 'feishu', accountId: 'cli_channel_app_1' },
+                        secretRef: 'host-secret:env/FEISHU_APP_SECRET',
+                        enabled: true,
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
+    })
+    await updateHomeConfigAtomic(() => config, { env: { ...process.env, CORDISX_HOME: homeDir } })
+    const creds = await readChannelFeishuAppCredentials(homeDir, 'default', {
+      ...process.env,
+      CORDISX_FEISHU_APP_SECRET: 'chan-secret-xyz',
+    })
+    expect(creds).toEqual({ appId: 'cli_channel_app_1', appSecret: 'chan-secret-xyz' })
   })
 })

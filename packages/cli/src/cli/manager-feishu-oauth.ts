@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
+import { loadHomeConfig } from '../config/home-config.js'
 import type { HomeConfigFeishuAuth } from '../config/home-config-web-auth.js'
 
 export interface ResolvedFeishuOAuthCredentials {
@@ -26,6 +27,24 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined
 }
 
+function resolveHostSecretRef(
+  secretRef: string,
+  env: NodeJS.ProcessEnv,
+  configuredEnvVars?: readonly { readonly name: string; readonly value?: string }[],
+): string | undefined {
+  if (!secretRef.startsWith('host-secret:env/')) return undefined
+  const varName = secretRef.slice('host-secret:env/'.length).trim()
+  if (!varName) return undefined
+  const candidates = [varName, `CORDISX_${varName}`]
+  for (const name of candidates) {
+    const fromEnv = env[name]?.trim()
+    if (fromEnv) return fromEnv
+    const fromConfig = configuredEnvVars?.find(item => item.name === name)?.value?.trim()
+    if (fromConfig) return fromConfig
+  }
+  return undefined
+}
+
 /**
  * Inspect existing configured Feishu Channel app credentials under `<CORDISX_HOME>`
  * without ever exposing `appSecret` to browser responses.
@@ -33,8 +52,48 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 export async function readChannelFeishuAppCredentials(
   homeDir: string | undefined,
   profileId = 'default',
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ readonly appId: string; readonly appSecret: string } | undefined> {
   if (!homeDir) return undefined
+
+  // 1. Inspect HomeConfig `plugins[id="channel"].services.runtime.profiles.<profileId>.config.connections[]`
+  try {
+    const config = await loadHomeConfig({ env: { ...env, CORDISX_HOME: homeDir } })
+    const channelPlugin = config.plugins.find(plugin => plugin.id === 'channel')
+    const runtimeService = asRecord(asRecord(channelPlugin?.services)?.runtime)
+    const profiles = asRecord(runtimeService?.profiles)
+    const profileEntry = asRecord(profiles?.[profileId]) ?? asRecord(profiles?.default)
+    const runtimeCfg = asRecord(profileEntry?.config)
+    const connections = Array.isArray(runtimeCfg?.connections) ? runtimeCfg.connections : []
+    for (const rawConn of connections) {
+      const conn = asRecord(rawConn)
+      if (!conn || conn.enabled === false) continue
+      const ref = asRecord(conn.ref)
+      const adapterId = ref?.adapterId ?? conn.adapterId
+      if (adapterId !== 'feishu' && adapterId !== 'lark') continue
+      const appId = typeof ref?.accountId === 'string'
+        ? ref.accountId.trim()
+        : typeof conn.accountId === 'string'
+        ? conn.accountId.trim()
+        : ''
+      if (!appId) continue
+      const secretRef = typeof conn.secretRef === 'string' ? conn.secretRef.trim() : ''
+      const appSecret = secretRef
+        ? resolveHostSecretRef(
+          secretRef,
+          env,
+          config.environmentVariables as readonly { name: string; value?: string }[],
+        )
+        : undefined
+      if (appSecret) {
+        return { appId, appSecret }
+      }
+    }
+  } catch {
+    // Fall through to credential file candidates.
+  }
+
+  // 2. Fallback: inspect legacy/state channel-credentials.json files
   const candidates = [
     path.join(homeDir, 'state', 'profiles', profileId, 'channel-credentials.json'),
     path.join(homeDir, 'state', 'profiles', profileId, 'plugins', 'channel', 'credentials.json'),
@@ -95,7 +154,7 @@ export async function resolveFeishuOAuthCredentials(input: {
   if (!cfg?.enabled) return undefined
   const env = input.env ?? process.env
   if (cfg.useChannelFeishuApp) {
-    const channelCreds = await readChannelFeishuAppCredentials(input.homeDir, input.profileId)
+    const channelCreds = await readChannelFeishuAppCredentials(input.homeDir, input.profileId, env)
     if (channelCreds) {
       return { ...channelCreds, source: 'channel-feishu' }
     }
@@ -107,7 +166,7 @@ export async function resolveFeishuOAuthCredentials(input: {
     }
   }
   if (cfg.useChannelFeishuApp !== false && !cfg.appId) {
-    const channelCreds = await readChannelFeishuAppCredentials(input.homeDir, input.profileId)
+    const channelCreds = await readChannelFeishuAppCredentials(input.homeDir, input.profileId, env)
     if (channelCreds) {
       return { ...channelCreds, source: 'channel-feishu' }
     }

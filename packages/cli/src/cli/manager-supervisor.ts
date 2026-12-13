@@ -308,6 +308,7 @@ export async function startServiceManager(input: {
           rendererGateway: { pid: process.pid, processStartedAt: startedAt, instanceToken },
           onUnavailable: input.onUnavailable,
           recovery,
+          homeDir: input.homeDir,
           env: input.environment,
           ...(homeConfig?.webAccess ? { webAccess: homeConfig.webAccess } : {}),
           ...(input.development === undefined ? {} : { development: input.development }),
@@ -406,7 +407,7 @@ export async function startServiceManager(input: {
 
 /** The parent startup lock fences this entry; its short-lived key is private and single-use. */
 export async function serveManager(profile: string, deploymentFile?: string): Promise<void> {
-  const { paths, profileId } = await managerPaths(profile)
+  const { paths, profileId, homeDir } = await managerPaths(profile)
   const key = process.env.CORDISX_MANAGER_CHILD_KEY
   delete process.env.CORDISX_MANAGER_CHILD_KEY
   if (!key || !/^[a-f0-9]{64}$/u.test(key) || await readFile(paths.bootstrapToken, 'utf8') !== key) {
@@ -424,8 +425,11 @@ export async function serveManager(profile: string, deploymentFile?: string): Pr
   const instanceToken = randomBytes(32).toString('hex')
   // The proof is only used after the supervisor's ready state and control
   // socket are published; it never crosses the browser HTTP boundary.
+  const homeConfig = await loadHomeConfig({ env: { ...process.env, CORDISX_HOME: homeDir } }).catch(() => undefined)
   const web = await startManagerWeb(owner, {
     rendererGateway: { pid: process.pid, processStartedAt: startedAt, instanceToken },
+    homeDir,
+    ...(homeConfig?.webAccess ? { webAccess: homeConfig.webAccess } : {}),
     ...(deployment === undefined ? {} : { publicOrigin: deployment.publicOrigin }),
     ...(deployment?.publicConsoleOriginTemplates?.length
       ? { publicConsoleOriginTemplates: deployment.publicConsoleOriginTemplates }
