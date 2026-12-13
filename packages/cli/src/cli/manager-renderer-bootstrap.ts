@@ -34,6 +34,8 @@ export function createManagerRendererBootstrap(input: {
   readonly signal: AbortSignal
   readonly hostCode?: ManagerHostCodeReader
   readonly forbiddenSecrets: readonly string[]
+  readonly allowFilteredGraphs?: boolean
+  readonly allowOptionalPermissionKey?: boolean
 }) {
   if (!isManagerBrowserOrigin(input.managerOrigin)) throw new Error('MANAGER_BOOTSTRAP_UNAVAILABLE')
   let started = false
@@ -104,10 +106,11 @@ export function createManagerRendererBootstrap(input: {
         }
         const graphs = input.projection.projectInitial(prepared.privateGraphs)
           .map(graph => parseManagerRendererGraph(graph, input.managerOrigin))
+        const graphCountValid = input.allowFilteredGraphs === true
+          ? graphs.length <= prepared.privateGraphs.length
+          : graphs.length === prepared.privateGraphs.length
         if (
-          graphs.length !== prepared.privateGraphs.length || new Set(graphs.map(graph =>
-              graph.leaseId
-            )).size !== graphs.length
+          !graphCountValid || new Set(graphs.map(graph => graph.leaseId)).size !== graphs.length
           || new Set(graphs.map(graph => graph.pluginId)).size !== graphs.length
         ) throw new Error('MANAGER_BOOTSTRAP_UNAVAILABLE')
         const reader = prepared.sharedHostCode === 1 ? input.hostCode : undefined
@@ -117,7 +120,10 @@ export function createManagerRendererBootstrap(input: {
           ...(reader ? { knownDigest: offered?.digest ?? '' } : {}),
           managerOrigin: input.managerOrigin,
           graphs,
-          ...(permissionPublicKey === undefined ? {} : { permissionPublicKey }),
+          ...(input.allowFilteredGraphs === true ? { filteredGraphs: true } : {}),
+          ...(permissionPublicKey === undefined
+            ? (input.allowOptionalPermissionKey === true ? { optionalPermissionKey: true } : {})
+            : { permissionPublicKey }),
         })
         if (!Array.isArray(completed.initialGraphs) || completed.initialGraphs.length !== graphs.length) {
           throw new Error('MANAGER_BOOTSTRAP_UNAVAILABLE')

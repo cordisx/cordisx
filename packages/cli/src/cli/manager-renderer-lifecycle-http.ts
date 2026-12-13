@@ -4,9 +4,11 @@ import type { ManagerRendererGatewayProof } from './manager-renderer-gateway.js'
 import type { createManagerRendererGraphSession } from './manager-renderer-graph-session.js'
 import type { ManagerWebOpenResult } from './manager-web-renderer-open.js'
 import { ManagerLifecyclePolls } from './manager-lifecycle-polls.js'
+import { isGuestPrincipal, type ManagerPrincipal } from './manager-auth-principal.js'
 
 type LifecycleSession = {
   readonly id: string
+  readonly principal?: ManagerPrincipal
   readonly controller: AbortController
   readonly rendererCommands: boolean
   readonly rendererOpen?: Promise<ManagerWebOpenResult>
@@ -54,6 +56,41 @@ export async function handleManagerRendererLifecycleHttp(input: {
     return true
   }
   if (!['/api/renderer/admit', '/api/renderer/poll', '/api/renderer/acknowledge'].includes(path)) return false
+  if (session.principal && isGuestPrincipal(session.principal)) {
+    const action = path.slice('/api/renderer/'.length)
+    if (action === 'admit') {
+      input.reply({ admitted: true })
+      return true
+    }
+    if (action === 'acknowledge') {
+      input.reply({ acknowledged: true })
+      return true
+    }
+    const timeoutMs = Number.isSafeInteger(body.timeoutMs)
+      ? Math.min(Math.max(Number(body.timeoutMs), 100), 30_000)
+      : 5_000
+    await new Promise<void>(resolve => {
+      if (session.controller.signal.aborted) {
+        resolve()
+        return
+      }
+      const onAbort = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+      const timer = setTimeout(() => {
+        session.controller.signal.removeEventListener('abort', onAbort)
+        resolve()
+      }, timeoutMs)
+      session.controller.signal.addEventListener('abort', onAbort, { once: true })
+    })
+    if (!input.active()) {
+      input.revoked()
+      return true
+    }
+    input.reply({ command: null })
+    return true
+  }
   const gateway = input.gateway
   const open = session.rendererOpen
   if (!session.rendererCommands || open === undefined || gateway === undefined) {

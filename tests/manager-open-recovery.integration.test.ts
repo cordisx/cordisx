@@ -91,7 +91,14 @@ it('retries an explicit refusal in the original session and shares one renderer 
     const results = await Promise.all([open(), open(), open()])
     expect(results.map(result => result.status)).toEqual([200, 200, 200])
     const replies = await Promise.all(results.map(result => result.json()))
-    expect(replies).toEqual(Array(3).fill({ status: 'ok', channels: ['plugin-management'], profileId: 'work' }))
+    expect(replies).toEqual(
+      Array(3).fill({
+        status: 'ok',
+        channels: ['plugin-management'],
+        profileId: 'work',
+        principal: { mode: 'owner', canManageShares: true },
+      }),
+    )
     expect(openRequests()).toBe(2)
     expect(await (await open()).json()).toEqual(replies[0])
     expect(openRequests()).toBe(2)

@@ -43,6 +43,13 @@ import { type HomeConfigPublisherGrantIssuer, parsePublisherGrantIssuer } from '
 import { type ChatExecutionDefaults, parseChatExecutionDefaults } from '../chat-execution-settings.js'
 import { captureHomeProfileInputs, fenceChangedHomeProfileInputs } from './home-profile-input-fence.js'
 import { type HomeConfigPlugin, parseHomeConfigPlugin } from './home-config-plugin.js'
+import {
+  type HomeConfigAuth,
+  type HomeConfigAuthProviderConfig,
+  type HomeConfigWebAccess,
+  parseHomeConfigAuth,
+  parseHomeConfigWebAccess,
+} from './home-config-web-auth.js'
 import { captureOwnedHomeServiceWriteCheck } from './profile-plugin-config-fence.js'
 import { captureOwnedHomePermissionWriteCheck } from './owned-profile-permission-write.js'
 
@@ -59,6 +66,7 @@ export type {
 export type { HomeConfigPublisherGrantIssuer } from './home-config-issuers.js'
 export type { HomeConfigModelServiceProvider, HomeConfigProviderProtocol } from './home-config-model-service.js'
 export type { ManagedServiceHostOptions } from '../launcher/managed-service-environment-policy.js'
+export type { HomeConfigAuth, HomeConfigAuthProviderConfig, HomeConfigWebAccess } from './home-config-web-auth.js'
 
 export { redactedHomeConfig } from './home-config-profile-private.js'
 
@@ -143,6 +151,10 @@ export interface HomeConfig {
   readonly marketplaceSources: readonly HomeConfigMarketplaceSource[]
   /** Git skill source references installed for launched clients. */
   readonly skills?: readonly string[]
+  /** Deployer-configurable LAN/public Web Manager access listener and canonical origin. */
+  readonly webAccess?: HomeConfigWebAccess
+  /** Host Web authentication settings (such as Feishu OAuth). */
+  readonly auth?: HomeConfigAuth
   readonly apps: Readonly<Record<string, HomeConfigApp>>
 }
 
@@ -297,6 +309,8 @@ export function parseHomeConfig(value: unknown): HomeConfig {
     'publisherGrantIssuers',
     'marketplaceSources',
     'skills',
+    'webAccess',
+    'auth',
     'apps',
   ], 'config')
   if (config.version !== 1) throw new Error('config.version must be 1')
@@ -378,6 +392,12 @@ export function parseHomeConfig(value: unknown): HomeConfig {
     }
     modelPreferencesRevision = config.modelPreferencesRevision as number
   }
+  const webAccess = config.webAccess === undefined
+    ? undefined
+    : parseHomeConfigWebAccess(config.webAccess, 'config.webAccess')
+  const auth = config.auth === undefined
+    ? undefined
+    : parseHomeConfigAuth(config.auth, 'config.auth')
   return {
     version: 1,
     defaultApp,
@@ -391,6 +411,8 @@ export function parseHomeConfig(value: unknown): HomeConfig {
     publisherGrantIssuers,
     marketplaceSources,
     ...(skills === undefined ? {} : { skills }),
+    ...(webAccess === undefined ? {} : { webAccess }),
+    ...(auth === undefined ? {} : { auth }),
     apps,
   }
 }

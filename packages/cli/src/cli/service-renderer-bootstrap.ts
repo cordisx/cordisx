@@ -38,8 +38,10 @@ import { allowsManagementWrite } from './service-renderer-management-projection.
 import { serviceRendererManagementEntry } from './service-renderer-management-entry.js'
 import type { ManagerOriginFence } from './manager-origin-fence.js'
 import {
+  filterRendererSnapshot,
   retireFinalizedServiceRendererGraphs,
   serviceRendererPrivateGraph,
+  validateCompletePermissionKey,
   validateServiceRendererGraphs,
 } from './service-renderer-projection.js'
 import { readOwnerProfileInputs } from './service-renderer-profile-inputs.js'
@@ -655,22 +657,19 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
     rawGraphs: unknown,
     permissionPublicKey?: unknown,
     knownDigest?: string,
+    options?: { readonly filteredGraphs?: boolean; readonly optionalPermissionKey?: boolean },
   ): Promise<unknown> {
+    const entry = this.entries.get(context.rendererId)
+    if (!entry?.preparing || entry.channelTransition || entry.lifecycleTransition) {
+      throw new Error('renderer-bootstrap-unavailable')
+    }
     const rendererId = context.rendererId
-    const entry = this.entries.get(rendererId)
-    if (!entry || !entry.preparing || entry.channelTransition || entry.lifecycleTransition) {
-      throw new Error('renderer-bootstrap-unavailable')
-    }
-    if (
-      this.input.permissionProof === undefined
-        ? permissionPublicKey !== undefined
-        : !permissionPublicKey || typeof permissionPublicKey !== 'object' || Array.isArray(permissionPublicKey)
-          || context.admitted === true
-    ) throw new Error('renderer-bootstrap-unavailable')
-    const permissionKey = permissionPublicKey === undefined ? undefined : JSON.stringify(permissionPublicKey)
-    if (permissionKey !== undefined && (typeof permissionKey !== 'string' || permissionKey.length > 1024)) {
-      throw new Error('renderer-bootstrap-unavailable')
-    }
+    const permissionKey = validateCompletePermissionKey(
+      this.input.permissionProof !== undefined,
+      permissionPublicKey,
+      options?.optionalPermissionKey,
+      context.admitted,
+    )
     await entry.preparing
     if (entry.completing) {
       if (entry.permissionKey !== permissionKey || entry.knownRuntimeDigest !== knownDigest) {
@@ -690,14 +689,20 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         ) {
           throw new Error('renderer-bootstrap-stale')
         }
-        const { graphs, byPlugin } = validateServiceRendererGraphs(rawGraphs, managerOrigin, entry.leases)
+        const filtered = options?.filteredGraphs === true
+        const hasPermissionBridge = permissionKey !== undefined
+        const { graphs, byPlugin } = validateServiceRendererGraphs(rawGraphs, managerOrigin, entry.leases, filtered)
         const configuredGraph = entry.configuredChannel && byPlugin.get('channel')
-        if (entry.configuredChannel && !configuredGraph) throw new Error('renderer-bootstrap-graphs-invalid')
-        const configured = entry.configuredChannel
-          ? await entry.configuredChannel.project(context, configuredGraph!, managerOrigin, entry.policies)
+        if (entry.configuredChannel && !configuredGraph && !filtered) {
+          throw new Error('renderer-bootstrap-graphs-invalid')
+        }
+        const configured = entry.configuredChannel && configuredGraph
+          ? await entry.configuredChannel.project(context, configuredGraph, managerOrigin, entry.policies)
           : undefined
         const configuredPlugins = await projectConfiguredPlugins({
-          plugins: entry.configuredPlugins ?? [],
+          plugins: filtered
+            ? (entry.configuredPlugins ?? []).filter(i => byPlugin.has(i.pluginId))
+            : entry.configuredPlugins ?? [],
           graphs: byPlugin,
           context,
           origin: managerOrigin,
@@ -705,9 +710,9 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         })
         const development = entry.developmentPlugin
         const developmentGraph = development && byPlugin.get(development.pluginId)
-        if (development && !developmentGraph) throw new Error('renderer-bootstrap-graphs-invalid')
-        const developmentPlugin = development
-          ? await development.project(context, developmentGraph!, managerOrigin, entry.policies)
+        if (development && !developmentGraph && !filtered) throw new Error('renderer-bootstrap-graphs-invalid')
+        const developmentPlugin = development && developmentGraph
+          ? await development.project(context, developmentGraph, managerOrigin, entry.policies)
           : undefined
         const snapshot = entry.snapshot
         const unavailableInstalled = entry.unavailableInstalledPlugins ?? new Set<string>()
@@ -776,8 +781,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
             policies: entry.policies,
             aliases,
             unavailable: unavailableInstalled,
-            canReviewUnavailable: this.input.experimentalInstalledPermissionPolicy === true
-              && this.input.permissionProof !== undefined,
+            canReviewUnavailable: hasPermissionBridge && this.input.experimentalInstalledPermissionPolicy === true,
           })
           entry.unavailablePolicyPlugins = settings.unavailablePolicyPlugins
           projectedPolicies = settings.policies.filter(policy =>
@@ -789,7 +793,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         if (!this.current(rendererId, entry)) throw new Error('renderer-bootstrap-stale')
         const config: CordisXConfig = composeServiceRendererPlugins(
           entry.config,
-          projectedPlugins,
+          filtered ? projectedPlugins.filter(p => byPlugin.has(p.id)) : projectedPlugins,
           byPlugin,
           managerOrigin,
           [
@@ -813,17 +817,17 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         ) throw new Error('renderer-bootstrap-plugin-unsupported')
         const bundle = await buildStandaloneRendererParts(config, {
           managerPresentationMode: 'standalone',
-          ...(this.input.certifiedWebSigner
+          ...(this.input.certifiedWebSigner && hasPermissionBridge && !filtered
             && { standaloneCertifiedPublicKey: this.input.certifiedWebSigner.publicKey }),
           standaloneOwner: {
             rendererId,
             profileId: this.input.profileId,
             generation: this.input.generation,
             managerOrigin,
-            installedPermissionPolicy: this.input.experimentalInstalledPermissionPolicy === true,
-            configuredChannelPermissionPolicy: this.input.experimentalConfiguredPermissionPolicy === true
-              && this.input.permissionProof !== undefined,
-            ...(this.input.experimentalConfiguredPluginPermissionPolicy === true
+            installedPermissionPolicy: hasPermissionBridge && this.input.experimentalInstalledPermissionPolicy === true,
+            configuredChannelPermissionPolicy: hasPermissionBridge
+              && this.input.experimentalConfiguredPermissionPolicy === true,
+            ...(hasPermissionBridge && this.input.experimentalConfiguredPluginPermissionPolicy === true
               ? { configuredPluginPermissionPolicy: configuredPlugins.map(item => item.plugin.id) }
               : {}),
             isCurrent: async () => await this.unchanged(rendererId, entry),
@@ -833,7 +837,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
           generation: this.input.generation,
           permission: {
             profileId: this.input.profileId,
-            ...(this.input.permissionProof === undefined ? {} : { bridgeToken: STANDALONE_PERMISSION_BINDING_MARKER }),
+            ...(hasPermissionBridge ? { bridgeToken: STANDALONE_PERMISSION_BINDING_MARKER } : {}),
             policies: [
               ...projectedPolicies.filter(policy =>
                 configured === undefined || policy.key.identity.pluginId !== 'channel'
@@ -843,7 +847,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
               ...(configured?.policies ?? []),
             ],
           },
-          pluginActivation: projectedSnapshot?.active ?? snapshot.active,
+          pluginActivation: filterRendererSnapshot(projectedSnapshot ?? snapshot, byPlugin, filtered).active,
           initialRegistryEpoch: snapshot.registryEpoch,
           ...(this.documents === undefined ? {} : {
             standaloneOwnerDocumentBindings: entry.identity ? this.documents.initial(context, entry) : [],
@@ -878,14 +882,13 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         }
         const encoded = await this.encodeComposition(bundle, knownDigest)
         if (entry.managedContext) this.managedServiceUI?.assertBundleSafe(context, bundle)
-        // Check the largest permitted request ID and complete RPC envelope.
         const result = { status: 'ok', bundle: encoded, initialGraphs: graphs }
         const response = { requestId: 'x'.repeat(128), ok: true, value: { status: 'ok', value: result } }
         if (
           Buffer.byteLength(`${JSON.stringify(response)}\n`) > MANAGER_BUNDLE_RPC_LIMIT
           || !await this.unchanged(rendererId, entry)
         ) throw new Error('renderer-bootstrap-unavailable')
-        entry.configuredChannel?.bind(context)
+        if (configured !== undefined) entry.configuredChannel?.bind(context)
         this.input.participants.confirmBootstrap(
           rendererId,
           snapshot,
@@ -898,7 +901,8 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
           developmentOverride,
         )
         entry.bootstrapConfirmed = true
-        this.input.permissionProof?.register(context, permissionPublicKey)
+        if (filtered) entry.guestReadOnly = true
+        if (permissionPublicKey !== undefined) this.input.permissionProof?.register(context, permissionPublicKey)
         return result
       } catch (error) {
         if (this.input.webDevelopment) webDevelopmentBootstrapFailure('complete', error)
@@ -954,7 +958,6 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
   ): Promise<unknown> {
     return await this.lifecycleHandoff.project(mutation, identity, stage)
   }
-
   /** Not exposed as a generic browser binding. The sidecar supplies graph mappings. */
   channel(): ManagerRendererChannel {
     return createServiceRendererBootstrapChannel({
@@ -962,8 +965,8 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
       generation: this.input.generation,
       permissionProof: this.input.permissionProof !== undefined,
       prepare: async rendererId => await this.prepare(rendererId),
-      complete: async (context, origin, graphs, key, digest) =>
-        await this.complete(context, origin, graphs, key, digest),
+      complete: async (context, origin, graphs, key, digest, opts) =>
+        await this.complete(context, origin, graphs, key, digest, opts),
       status: async context =>
         await serviceRendererBootstrapStatus({
           entry: this.entries.get(context.rendererId),
@@ -975,15 +978,12 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         }),
     })
   }
-
   documentChannel(): ManagerRendererChannel | undefined {
     return this.documents?.channel()
   }
-
   documentAuthority(): ServiceRendererDocuments | undefined {
     return this.documents
   }
-
   close(): Promise<boolean> {
     if (this.closing) return this.closing
     this.closed = true

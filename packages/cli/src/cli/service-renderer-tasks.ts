@@ -91,8 +91,14 @@ export function createServiceRendererTasks(input: {
         )
       }
       const request = parseServiceTaskRequest(value.operation, value.input)
+      const guestReadOnly = input.bootstrap.permissionAccess.isGuestReadOnly?.(context) === true
+      if (guestReadOnly && request.kind !== 'list' && request.kind !== 'read') {
+        throw new Error('renderer-tasks-unavailable')
+      }
       const initial = context.admitted !== true
-      if (initial && request.kind !== 'list') throw new Error('renderer-tasks-unavailable')
+      if (initial && request.kind !== 'list' && !(guestReadOnly && request.kind === 'read')) {
+        throw new Error('renderer-tasks-unavailable')
+      }
       const requestId = value.requestId
       const authorizationRequestId = value.authorizationRequestId
       const visibilityKey = value.token
@@ -166,7 +172,7 @@ export function createServiceRendererTasks(input: {
             }
             let certifiedCurrent: (() => Promise<boolean>) | undefined
             let developmentCurrent: (() => Promise<boolean>) | undefined
-            if (policy?.policy !== 'allow-persistent' || development !== undefined) {
+            if (!guestReadOnly && (policy?.policy !== 'allow-persistent' || development !== undefined)) {
               if (policy !== undefined && !['ask', 'allow-persistent'].includes(policy.policy)) {
                 throw new Error('renderer-tasks-unavailable')
               }
@@ -278,8 +284,8 @@ export function createServiceRendererTasks(input: {
             }
             let beforeEvents: unknown
             if (
-              request.kind === 'read' && current() && input.platform.webContinuation && result
-              && typeof result === 'object' && 'ok' in result && result.ok === true
+              request.kind === 'read' && !initial && !guestReadOnly && current() && input.platform.webContinuation
+              && result && typeof result === 'object' && 'ok' in result && result.ok === true
             ) {
               await input.platform.webContinuation.reconnect(
                 request.input.session,

@@ -41,6 +41,12 @@ const resumeMilliseconds = 45_000
 const resumePendingLimit = 80
 const resumePollMilliseconds = 250
 import { createStandaloneSessionStorage } from './standalone-client-session-storage.js'
+import {
+  createCookieBackedResourceAuth,
+  type PrincipalWindow,
+  publishSessionPrincipal,
+  readEmbeddedSessionPrincipal,
+} from './standalone-session-principal.js'
 
 class ManagerSessionTransportError extends Error {}
 class ManagerReconnectRequiredError extends Error {}
@@ -65,7 +71,7 @@ type Composition = {
     registerCertifiedAdopter?: (sink: { replace(snapshot: CertifiedWebSnapshot): void; clear(): void }) => void,
   ): Promise<CordisXRuntimeHandle>
 }
-type Browser = Window & {
+type Browser = PrincipalWindow & {
   __cordisxRuntime?: CordisXRuntimeHandle
   __cordisxPluginGenerationResourcesV1?: ManagerRendererResourceRegistry
 }
@@ -123,7 +129,9 @@ function verifyInitialGraphs(
   initialGraphs: readonly ManagerRendererGraph[],
   runtime: Runtime & Pick<CordisXRuntimeHandle, 'configuredPluginGraphGenerations'>,
   scope: { readonly profileId: string; readonly generation: string },
+  isGuestReadOnly = false,
 ): void {
+  if (isGuestReadOnly) return
   const active = runtime.activePluginGeneration()
   const epoch = runtime.pluginRegistryEpoch()
   if (
@@ -505,23 +513,26 @@ export function startStandaloneManager(input: {
       if (!isManagerBrowserOrigin(url.origin) || !isManagerDocumentAddress(url.pathname + url.search)) {
         throw new Error('manager-origin-invalid')
       }
-      if (browser.isSecureContext === false && !workerContainer) {
-        // Do not consume a one-time entry or recovery grant in a browser that
-        // cannot install the worker required for authenticated resources.
+      const embeddedPrincipal = readEmbeddedSessionPrincipal(browser)
+      if (embeddedPrincipal !== undefined) publishSessionPrincipal(browser, embeddedPrincipal)
+      const isShareDocument = /^\/share\/[A-Za-z0-9_-]{16,32}$/u.test(url.pathname)
+      const entryToken = url.hash.slice(1)
+      const isEntry = tokenPattern.test(entryToken)
+      const previousResume = isShareDocument ? undefined : readResumeId()
+      const useCookieLanTransport = browser.isSecureContext === false && !workerContainer && !isEntry && !previousResume
+      if (browser.isSecureContext === false && !workerContainer && (isEntry || previousResume !== undefined)) {
         fail('insecure-context')
         return false
       }
-      const entryToken = url.hash.slice(1)
-      const isEntry = tokenPattern.test(entryToken)
       if (isEntry && url.pathname !== '/') throw new Error('manager-entry-invalid')
       if (!isEntry && url.hash) browser.history.replaceState(null, '', url.pathname + url.search)
-      const previousResume = readResumeId()
       resumeId = previousResume
       if (isEntry) forgetResumeId()
       const attempt = isEntry ? entryAttempt() : undefined
       const recoveryAttempt = !isEntry && previousResume ? resumeAttempt(previousResume) : undefined
       resumeRetrySafe = recoveryAttempt !== undefined
       let usedDirect = false
+      const exchangeCookieSession = async () => await post('/api/session', { cookie: true }, undefined, true)
       const direct = async () => {
         usedDirect = true
         const attempt = entryAttempt()
@@ -529,13 +540,16 @@ export function startStandaloneManager(input: {
         try {
           return await post('/api/session', payload, undefined, true)
         } catch (error) {
+          if (error instanceof ManagerEntryDeniedError && !isEntry) return await exchangeCookieSession()
           if (attempt === undefined || !(error instanceof ManagerEntryTransportError)) throw error
           await bounded(new Promise(resolve => setTimeout(resolve, 100)), lifetime.signal, 1_000)
           return await post('/api/session', payload, undefined, true)
         }
       }
       let exchanged: Record<string, unknown>
-      if (isEntry) {
+      if (isShareDocument) {
+        exchanged = await exchangeCookieSession()
+      } else if (isEntry) {
         try {
           exchanged = await exchangeEntry(entryToken, attempt)
         } catch (error) {
@@ -582,7 +596,7 @@ export function startStandaloneManager(input: {
       // The server retires the prior recovery cookie on the first authorized
       // request. Accept that Set-Cookie without sending cookies to other APIs.
       const opened = record(
-        await post('/api/renderer/open', {}, sessionToken, recoveryAttempt !== undefined),
+        await post('/api/renderer/open', {}, sessionToken, true),
         [
           'status',
           'rendererId',
@@ -591,8 +605,9 @@ export function startStandaloneManager(input: {
           'channels',
           'commands',
         ],
-        ['shellProjection'],
+        ['shellProjection', 'principal'],
       )
+      if (opened.principal !== undefined) publishSessionPrincipal(browser, opened.principal)
       if (
         opened.status !== 'ok' || opened.commands !== true
         || typeof opened.rendererId !== 'string' || !tokenPattern.test(opened.rendererId)
@@ -659,12 +674,14 @@ export function startStandaloneManager(input: {
         if (!current) fail()
         return current && !closed && lifecycle?.canResume() === true
       }, { isAdmitted: () => admissionConfirmed && !closed })
-      resourceAuth = (input.createResourceAuth ?? createManagerResourceAuthClient)({
-        window: browser,
-        sessionToken: token,
-        isSessionCurrent,
-      })
-      const signerPending = opened.channels.includes('permission-policy')
+      resourceAuth = useCookieLanTransport
+        ? createCookieBackedResourceAuth()
+        : (input.createResourceAuth ?? createManagerResourceAuthClient)({
+          window: browser,
+          sessionToken: token,
+          isSessionCurrent,
+        })
+      const signerPending = opened.channels.includes('permission-policy') && browser.crypto?.subtle !== undefined
         ? (() => {
           const creating = createStandalonePermissionSigner(scope, {
             crypto: browser.crypto,
@@ -727,7 +744,9 @@ export function startStandaloneManager(input: {
           'bundleUrl',
           'initialGraphs',
         ],
+        ['principal'],
       )
+      if (bootstrap.principal !== undefined) publishSessionPrincipal(browser, bootstrap.principal)
       if (bootstrap.status !== 'ok' || bootstrap.bundleUrl !== bundleUrl || !Array.isArray(bootstrap.initialGraphs)) {
         throw new Error('manager-bootstrap-unavailable')
       }
@@ -754,7 +773,7 @@ export function startStandaloneManager(input: {
       if (typeof composition?.startStandaloneManagerComposition !== 'function' || !await isSessionCurrent() || closed) {
         throw new Error('manager-owner-unavailable')
       }
-      if (composition.certifiedWebPublicKey) {
+      if (composition.certifiedWebPublicKey && browser.crypto?.subtle) {
         if (!opened.channels.includes('certified-trust')) throw new Error('manager-certification-unavailable')
         certifiedVerifier = await createCertifiedWebVerifier({
           crypto: browser.crypto,
@@ -812,7 +831,12 @@ export function startStandaloneManager(input: {
       ) {
         throw new Error('manager-runtime-unavailable')
       }
-      verifyInitialGraphs(initialGraphs, startedRuntime, scope)
+      verifyInitialGraphs(
+        initialGraphs,
+        startedRuntime,
+        scope,
+        browser.__cordisxSessionPrincipalV1?.mode === 'guest-readonly',
+      )
       const registry = browser.__cordisxPluginGenerationResourcesV1
       if (
         !registry || typeof registry.stage !== 'function' || typeof registry.publish !== 'function'
@@ -926,7 +950,7 @@ export function startStandaloneManager(input: {
         origin: url.origin,
         profileId: scope.profileId,
         postUpdates: async updates => {
-          if (closed || !sessionToken) return
+          if (closed || !sessionToken || browser.__cordisxSessionPrincipalV1?.mode === 'guest-readonly') return
           await post('/api/renderer/shell-cache', { updates }, sessionToken)
         },
       })

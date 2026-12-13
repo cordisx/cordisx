@@ -444,7 +444,7 @@ describe('React Manager Marketplace', () => {
       expect(groupTabs('Models')).toEqual(['model-services'])
       expect(groupTabs('Plugins')).toEqual(['plugins'])
       expect(groupTabs('Notifications')).toEqual(['notification-rules'])
-      expect(groupTabs('Manage')).toEqual(['extension-points', 'routes'])
+      expect(groupTabs('Manage')).toEqual(['accounts', 'extension-points', 'routes'])
       expect(settingsNav.querySelectorAll('[data-tab="marketplace"]')).toHaveLength(0)
       expect(settingsNav.querySelector('[data-tab="plugins"]')?.getAttribute('aria-current')).toBe('page')
       expect(settingsNav.querySelector('[aria-label="Official only"]')).toBeNull()

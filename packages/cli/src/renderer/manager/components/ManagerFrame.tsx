@@ -45,6 +45,7 @@ export function ManagerFrame({
       <section
         className={surface === 'pane' ? 'cxr-pane-shell' : 'cxr-dialog'}
         data-standalone-application={surface === 'modal' && standaloneApplication ? 'true' : undefined}
+        data-standalone-no-sidebar={surface === 'modal' && sidebar == null ? 'true' : undefined}
         data-standalone-nav-collapsed={surface === 'modal' && !standaloneApplication && standaloneNavigationCollapsed
           ? 'true'
           : undefined}
@@ -52,7 +53,7 @@ export function ManagerFrame({
         aria-modal={surface === 'modal' && !standaloneMode ? 'true' : undefined}
         aria-label={managerCopy(locale, 'manager.dialog')}
       >
-        {surface === 'modal' ? <aside className="cxr-sidebar">{sidebar}</aside> : null}
+        {surface === 'modal' && sidebar != null ? <aside className="cxr-sidebar">{sidebar}</aside> : null}
         <main
           ref={mainRef}
           className="cxr-main"

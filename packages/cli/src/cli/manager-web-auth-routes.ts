@@ -1,0 +1,447 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { type HomeConfig, loadHomeConfig, updateHomeConfigAtomic } from '../config/home-config.js'
+import {
+  type HomeConfigAuth,
+  type HomeConfigAuthProviderConfig,
+  type HomeConfigWebAccess,
+  parseHomeConfigAuthProviderConfig,
+  parseHomeConfigWebAccess,
+} from '../config/home-config-web-auth.js'
+import type { AccountRole, AccountStatus, ManagerAccountStore } from './manager-account-store.js'
+import { isAdminPrincipal, isGuestPrincipal, type ManagerPrincipal } from './manager-auth-principal.js'
+import type {
+  AuthProviderRegistry,
+  ManagerAuthProviderContext,
+  ManagerAuthProviderV1,
+} from './manager-auth-providers.js'
+import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-http.js'
+import { renderLoginPageHtml, sendHtmlPage } from './manager-web-login-page.js'
+
+export const AUTH_SESSION_COOKIE_NAME = 'cordisx_auth_session'
+
+export function parseCookies(cookieHeader: string | string[] | undefined): ReadonlyMap<string, string> {
+  const map = new Map<string, string>()
+  const raw = Array.isArray(cookieHeader) ? cookieHeader.join('; ') : cookieHeader
+  if (!raw) return map
+  for (const part of raw.split(';')) {
+    const eq = part.indexOf('=')
+    if (eq <= 0) continue
+    const key = part.slice(0, eq).trim()
+    const val = part.slice(eq + 1).trim()
+    if (key && !map.has(key)) map.set(key, val)
+  }
+  return map
+}
+
+export function isSecureRequest(request: IncomingMessage, publicOrigin?: string): boolean {
+  if (publicOrigin?.startsWith('https://')) return true
+  const proto = request.headers['x-forwarded-proto']
+  if (typeof proto === 'string' && proto.split(',')[0]?.trim().toLowerCase() === 'https') return true
+  return (request.socket as { encrypted?: boolean })?.encrypted === true
+}
+
+export function buildAuthSessionCookie(token: string, secure: boolean, maxAgeSeconds?: number): string {
+  const parts = [
+    `${AUTH_SESSION_COOKIE_NAME}=${token}`,
+    'HttpOnly',
+    'SameSite=Lax',
+    'Path=/',
+  ]
+  if (maxAgeSeconds !== undefined) parts.push(`Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`)
+  if (secure) parts.push('Secure')
+  return parts.join('; ')
+}
+
+export function buildClearAuthSessionCookie(secure: boolean): string {
+  return buildAuthSessionCookie('', secure, 0)
+}
+
+function redirect303(response: ServerResponse, location: string, cookies?: readonly string[]): void {
+  const headers: Record<string, string | string[]> = {
+    location,
+    'cache-control': 'no-store',
+    'referrer-policy': 'no-referrer',
+  }
+  if (cookies && cookies.length > 0) headers['set-cookie'] = [...cookies]
+  response.writeHead(303, headers)
+  response.end()
+}
+
+export interface ManagerWebAuthOptions {
+  readonly homeDir: string | undefined
+  readonly profileId: string
+  readonly accountStore: ManagerAccountStore | undefined
+  readonly authProviderRegistry: AuthProviderRegistry
+  readonly getPublicOrigin: () => string | undefined
+  readonly requestOrigin: string
+  readonly authProviderFetch?: (input: string, init?: RequestInit) => Promise<Response>
+  readonly authProviderApiBaseUrl?: string
+  readonly env?: NodeJS.ProcessEnv
+  readonly mintAccountSession: (principal: ManagerPrincipal) => Promise<{ readonly token: string }>
+  readonly evictAccountSessions: (accountId: string) => Promise<void>
+}
+
+async function loadWebAuthHomeConfig(homeDir: string | undefined, env?: NodeJS.ProcessEnv): Promise<{
+  readonly webAccess?: HomeConfigWebAccess
+  readonly auth?: HomeConfigAuth
+}> {
+  if (!homeDir) return {}
+  try {
+    const config = await loadHomeConfig({ env: { ...(env ?? process.env), CORDISX_HOME: homeDir } })
+    return {
+      ...(config.webAccess ? { webAccess: config.webAccess } : {}),
+      ...(config.auth ? { auth: config.auth } : {}),
+    }
+  } catch {
+    return {}
+  }
+}
+
+function buildProviderContext(input: {
+  readonly request: IncomingMessage
+  readonly auth: ManagerWebAuthOptions
+  readonly webAccess?: HomeConfigWebAccess
+  readonly providerConfig?: HomeConfigAuthProviderConfig
+}): ManagerAuthProviderContext {
+  const publicOrigin = input.auth.getPublicOrigin() ?? input.webAccess?.publicOrigin ?? input.auth.requestOrigin
+  return {
+    homeDir: input.auth.homeDir,
+    profileId: input.auth.profileId,
+    publicOrigin,
+    secure: isSecureRequest(input.request, publicOrigin),
+    env: input.auth.env ?? process.env,
+    providerConfig: input.providerConfig,
+    ...(input.auth.authProviderFetch ? { fetchImpl: input.auth.authProviderFetch } : {}),
+    ...(input.auth.authProviderApiBaseUrl ? { apiBaseUrl: input.auth.authProviderApiBaseUrl } : {}),
+  }
+}
+
+async function describeRegisteredProviders(input: {
+  readonly request: IncomingMessage
+  readonly auth: ManagerWebAuthOptions
+  readonly cfg: { readonly webAccess?: HomeConfigWebAccess; readonly auth?: HomeConfigAuth }
+  readonly includeConfig: boolean
+}) {
+  const providerConfigs = input.cfg.auth?.providers ?? {}
+  return await Promise.all(
+    input.auth.authProviderRegistry.list().map(async (provider: ManagerAuthProviderV1) => {
+      const providerConfig = providerConfigs[provider.id]
+      const ctx = buildProviderContext({
+        request: input.request,
+        auth: input.auth,
+        ...(input.cfg.webAccess ? { webAccess: input.cfg.webAccess } : {}),
+        ...(providerConfig ? { providerConfig } : {}),
+      })
+      const enabled = provider.isEnabled(providerConfig)
+      const desc = provider.describeConfig
+        ? await provider.describeConfig(providerConfig, ctx)
+        : { configured: enabled }
+      return {
+        id: provider.id,
+        label: provider.label,
+        ...(provider.labelEn ? { labelEn: provider.labelEn } : {}),
+        kind: provider.kind,
+        enabled,
+        configured: desc.configured,
+        ...(desc.callbackUrl ? { callbackUrl: desc.callbackUrl } : {}),
+        ...(desc.summary ? { summary: desc.summary } : {}),
+        ...(desc.summaryEn ? { summaryEn: desc.summaryEn } : {}),
+        ...(desc.fields ? { fields: desc.fields } : {}),
+        ...(input.includeConfig ? { config: providerConfig ?? { enabled: false } } : {}),
+      }
+    }),
+  )
+}
+
+/** Handle unauthenticated `/login`, `/api/auth/providers`, `/api/auth/providers/:id/{start,callback}` routes. */
+export async function handlePublicAuthRoutes(input: {
+  readonly request: IncomingMessage
+  readonly response: ServerResponse
+  readonly url: URL
+  readonly auth: ManagerWebAuthOptions
+}): Promise<boolean> {
+  const { request, response, url, auth } = input
+
+  if (request.method === 'GET' && url.pathname === '/api/auth/providers') {
+    const cfg = await loadWebAuthHomeConfig(auth.homeDir, auth.env)
+    const providers = await describeRegisteredProviders({ request, auth, cfg, includeConfig: false })
+    managerWebJson(response, 200, { providers })
+    return true
+  }
+
+  if (request.method === 'GET' && url.pathname === '/login') {
+    const cfg = await loadWebAuthHomeConfig(auth.homeDir, auth.env)
+    const described = await describeRegisteredProviders({ request, auth, cfg, includeConfig: false })
+    const enabledProviders = described
+      .filter(p => p.enabled && p.configured)
+      .map(p => ({ id: p.id, label: p.label, kind: p.kind }))
+    sendHtmlPage(
+      response,
+      200,
+      renderLoginPageHtml({
+        providers: enabledProviders,
+        ...(url.searchParams.get('status') ? { status: url.searchParams.get('status')! } : {}),
+        ...(url.searchParams.get('error') ? { error: url.searchParams.get('error')! } : {}),
+      }),
+    )
+    return true
+  }
+
+  const providerRouteMatch = /^\/api\/auth\/providers\/([a-z0-9][a-z0-9._-]{0,63})\/(start|callback)$/u.exec(
+    url.pathname,
+  )
+  if (request.method === 'GET' && providerRouteMatch) {
+    const providerId = providerRouteMatch[1]!
+    const action = providerRouteMatch[2]!
+    const provider = auth.authProviderRegistry.get(providerId)
+    if (!provider) {
+      redirect303(response, '/login?error=provider_not_found')
+      return true
+    }
+    const cfg = await loadWebAuthHomeConfig(auth.homeDir, auth.env)
+    const providerConfig = cfg.auth?.providers?.[providerId]
+    const ctx = buildProviderContext({
+      request,
+      auth,
+      ...(cfg.webAccess ? { webAccess: cfg.webAccess } : {}),
+      ...(providerConfig ? { providerConfig } : {}),
+    })
+
+    if (action === 'start') {
+      if (!provider.isEnabled(providerConfig)) {
+        redirect303(response, '/login?error=provider_not_configured')
+        return true
+      }
+      try {
+        const started = await provider.buildAuthorizeRedirect(request, ctx)
+        redirect303(response, started.redirectUrl, started.stateCookie ? [started.stateCookie] : undefined)
+      } catch {
+        redirect303(response, '/login?error=provider_not_configured')
+      }
+      return true
+    }
+
+    // action === 'callback'
+    if (!auth.accountStore) {
+      redirect303(response, '/login?error=provider_not_configured')
+      return true
+    }
+    const cb = await provider.handleCallback(request, url, ctx)
+    if (!cb.ok) {
+      redirect303(response, `/login?error=${encodeURIComponent(cb.errorCode)}`, cb.clearCookies)
+      return true
+    }
+    const rawAllowlist = Array.isArray(providerConfig?.autoApproveAdminSubjects)
+      ? providerConfig.autoApproveAdminSubjects.filter((v): v is string => typeof v === 'string')
+      : undefined
+    const bootstrapFirstAdmin = providerConfig?.bootstrapFirstAdmin === true
+    const allowSelfRegistration = providerConfig?.allowSelfRegistration !== false
+
+    const result = await auth.accountStore.upsertExternalLogin({
+      providerId: cb.identity.providerId,
+      subject: cb.identity.subject,
+      displayName: cb.identity.displayName,
+      ...(cb.identity.avatarUrl ? { avatarUrl: cb.identity.avatarUrl } : {}),
+      ...(cb.identity.meta ? { meta: cb.identity.meta } : {}),
+      ...(rawAllowlist ? { autoApproveAdminSubjects: rawAllowlist } : {}),
+      bootstrapFirstAdmin,
+      allowSelfRegistration,
+    })
+    if (result.rejected || result.account.status === 'disabled') {
+      redirect303(response, '/login?status=disabled', cb.clearCookies)
+      return true
+    }
+    if (result.account.status === 'pending') {
+      redirect303(response, '/login?status=pending', cb.clearCookies)
+      return true
+    }
+    const account = result.account
+    const principal: ManagerPrincipal = account.role === 'admin'
+      ? {
+        kind: 'owner',
+        accountId: account.accountId,
+        role: 'admin',
+        displayName: account.displayName,
+        ...(account.avatarUrl ? { avatarUrl: account.avatarUrl } : {}),
+      }
+      : {
+        kind: 'member',
+        accountId: account.accountId,
+        role: account.role,
+        displayName: account.displayName,
+        ...(account.avatarUrl ? { avatarUrl: account.avatarUrl } : {}),
+      }
+    const minted = await auth.mintAccountSession(principal)
+    const sessionCookie = buildAuthSessionCookie(minted.token, ctx.secure, 8 * 60 * 60)
+    redirect303(response, '/manager/', [...(cb.clearCookies ?? []), sessionCookie])
+    return true
+  }
+
+  return false
+}
+
+/** Handle authenticated `/api/auth/logout`, `/api/auth/settings`, and `/api/accounts*` routes. */
+export async function handleAuthenticatedAuthRoutes(input: {
+  readonly request: IncomingMessage
+  readonly response: ServerResponse
+  readonly url: URL
+  readonly principal: ManagerPrincipal
+  readonly auth: ManagerWebAuthOptions
+  readonly retireCurrentSession: () => Promise<void>
+}): Promise<boolean> {
+  const { request, response, url, principal, auth } = input
+
+  if (request.method === 'POST' && url.pathname === '/api/auth/logout') {
+    await input.retireCurrentSession()
+    const secure = isSecureRequest(request, auth.getPublicOrigin())
+    response.setHeader('set-cookie', buildClearAuthSessionCookie(secure))
+    managerWebJson(response, 200, { loggedOut: true })
+    return true
+  }
+
+  if (url.pathname === '/api/auth/settings') {
+    if (isGuestPrincipal(principal) || !isAdminPrincipal(principal)) {
+      managerWebJson(response, 403, { error: 'FORBIDDEN' })
+      return true
+    }
+    if (request.method === 'GET') {
+      const cfg = await loadWebAuthHomeConfig(auth.homeDir, auth.env)
+      const providers = await describeRegisteredProviders({ request, auth, cfg, includeConfig: true })
+      managerWebJson(response, 200, {
+        webAccess: cfg.webAccess ?? { enabled: false, bindHost: '0.0.0.0', port: 19646 },
+        providers,
+      })
+      return true
+    }
+    if (request.method === 'PUT' || request.method === 'POST') {
+      if (!auth.homeDir) {
+        managerWebJson(response, 503, { error: 'HOME_CONFIG_UNAVAILABLE' })
+        return true
+      }
+      const rawBody = managerWebObject(await managerWebBody(request))
+      if (!rawBody) {
+        managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
+        return true
+      }
+      let nextWebAccess: HomeConfigWebAccess | undefined
+      let nextProviders: Record<string, HomeConfigAuthProviderConfig> | undefined
+      try {
+        if (rawBody.webAccess !== undefined) nextWebAccess = parseHomeConfigWebAccess(rawBody.webAccess)
+        if (rawBody.providers !== undefined) {
+          const map = managerWebObject(rawBody.providers)
+          if (!map) throw new Error('providers must be an object map')
+          nextProviders = Object.create(null) as Record<string, HomeConfigAuthProviderConfig>
+          for (const [providerId, rawCfg] of Object.entries(map)) {
+            if (!/^[a-z0-9][a-z0-9._-]{0,63}$/u.test(providerId)) {
+              throw new Error(`Invalid provider id: ${providerId}`)
+            }
+            nextProviders[providerId] = parseHomeConfigAuthProviderConfig(rawCfg, `providers.${providerId}`)
+          }
+        }
+      } catch (error) {
+        managerWebJson(response, 400, {
+          error: 'INVALID_REQUEST',
+          message: error instanceof Error ? error.message : 'Invalid auth settings',
+        })
+        return true
+      }
+      const updated = await updateHomeConfigAtomic(
+        (current: HomeConfig) => ({
+          ...current,
+          ...(nextWebAccess !== undefined ? { webAccess: nextWebAccess } : {}),
+          ...(nextProviders !== undefined
+            ? { auth: { ...current.auth, providers: { ...current.auth?.providers, ...nextProviders } } }
+            : {}),
+        }),
+        { env: { ...(auth.env ?? process.env), CORDISX_HOME: auth.homeDir } },
+      )
+      const providers = await describeRegisteredProviders({
+        request,
+        auth,
+        cfg: {
+          ...(updated.webAccess ? { webAccess: updated.webAccess } : {}),
+          ...(updated.auth ? { auth: updated.auth } : {}),
+        },
+        includeConfig: true,
+      })
+      managerWebJson(response, 200, {
+        webAccess: updated.webAccess ?? { enabled: false },
+        providers,
+      })
+      return true
+    }
+    managerWebJson(response, 405, { error: 'METHOD_NOT_ALLOWED' })
+    return true
+  }
+
+  if (url.pathname === '/api/accounts' || url.pathname.startsWith('/api/accounts/')) {
+    if (isGuestPrincipal(principal) || !isAdminPrincipal(principal)) {
+      managerWebJson(response, 403, { error: 'FORBIDDEN' })
+      return true
+    }
+    if (!auth.accountStore) {
+      managerWebJson(response, 503, { error: 'ACCOUNT_STORE_UNAVAILABLE' })
+      return true
+    }
+    if (url.pathname === '/api/accounts') {
+      if (request.method !== 'GET') {
+        managerWebJson(response, 405, { error: 'METHOD_NOT_ALLOWED' })
+        return true
+      }
+      const accounts = await auth.accountStore.listAccounts()
+      managerWebJson(response, 200, { accounts })
+      return true
+    }
+    const accountId = decodeURIComponent(url.pathname.slice('/api/accounts/'.length))
+    if (!accountId || accountId.includes('/')) {
+      managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
+      return true
+    }
+    if (request.method === 'PATCH' || request.method === 'POST') {
+      const patch = managerWebObject(await managerWebBody(request))
+      if (!patch) {
+        managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
+        return true
+      }
+      const role = typeof patch.role === 'string' && ['admin', 'member', 'viewer'].includes(patch.role)
+        ? patch.role as AccountRole
+        : undefined
+      const status = typeof patch.status === 'string' && ['active', 'pending', 'disabled'].includes(patch.status)
+        ? patch.status as AccountStatus
+        : undefined
+      const displayName = typeof patch.displayName === 'string' ? patch.displayName : undefined
+      if (role === undefined && status === undefined && displayName === undefined) {
+        managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
+        return true
+      }
+      const updated = await auth.accountStore.updateAccount(accountId, {
+        ...(role !== undefined ? { role } : {}),
+        ...(status !== undefined ? { status } : {}),
+        ...(displayName !== undefined ? { displayName } : {}),
+      })
+      if (!updated) {
+        managerWebJson(response, 404, { error: 'NOT_FOUND' })
+        return true
+      }
+      if (status === 'disabled') {
+        await auth.evictAccountSessions(accountId)
+      }
+      managerWebJson(response, 200, { account: updated })
+      return true
+    }
+    if (request.method === 'DELETE') {
+      const deleted = await auth.accountStore.deleteAccount(accountId)
+      if (!deleted) {
+        managerWebJson(response, 404, { error: 'NOT_FOUND' })
+        return true
+      }
+      await auth.evictAccountSessions(accountId)
+      managerWebJson(response, 200, { deleted: true, accountId })
+      return true
+    }
+    managerWebJson(response, 405, { error: 'METHOD_NOT_ALLOWED' })
+    return true
+  }
+
+  return false
+}

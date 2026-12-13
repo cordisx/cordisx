@@ -172,6 +172,7 @@ it('connects the independent manager to a real service owner without Channel or 
     expect(renderer).toEqual({
       status: 'ok',
       profileId: 'default',
+      principal: { mode: 'owner', canManageShares: true },
       channels: [
         'plugin-management',
         'owner-document',

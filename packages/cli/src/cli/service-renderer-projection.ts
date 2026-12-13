@@ -45,13 +45,52 @@ export function serviceRendererPrivateGraph(lease: PluginGenerationGraphLease): 
   }
 }
 
+export function validateCompletePermissionKey(
+  permissionProofEnabled: boolean,
+  permissionPublicKey: unknown,
+  optionalPermissionKey?: boolean,
+  admitted?: boolean,
+): string | undefined {
+  const keyMissingAllowed = optionalPermissionKey === true && permissionPublicKey === undefined
+  if (
+    !permissionProofEnabled
+      ? permissionPublicKey !== undefined
+      : !keyMissingAllowed && (!permissionPublicKey || typeof permissionPublicKey !== 'object'
+        || Array.isArray(permissionPublicKey) || admitted === true)
+  ) throw new Error('renderer-bootstrap-unavailable')
+  const key = permissionPublicKey === undefined ? undefined : JSON.stringify(permissionPublicKey)
+  if (key !== undefined && (typeof key !== 'string' || key.length > 1024)) {
+    throw new Error('renderer-bootstrap-unavailable')
+  }
+  return key
+}
+
+export function filterPluginActivation(
+  activation: CordisXPluginActivationRecordV1,
+  byPlugin: ReadonlyMap<string, ManagerRendererGraph>,
+  filtered: boolean,
+): CordisXPluginActivationRecordV1 {
+  return filtered ? { ...activation, plugins: activation.plugins.filter(p => byPlugin.has(p.id)) } : activation
+}
+
+export function filterRendererSnapshot<T extends { readonly active: CordisXPluginActivationRecordV1 }>(
+  snapshot: T,
+  byPlugin: ReadonlyMap<string, ManagerRendererGraph>,
+  filtered: boolean,
+): T {
+  return filtered ? { ...snapshot, active: filterPluginActivation(snapshot.active, byPlugin, true) } : snapshot
+}
+
 /** Verify the authenticated sidecar's session-local aliases against the owner leases. */
 export function validateServiceRendererGraphs(
   rawGraphs: unknown,
   managerOrigin: string,
   leases: readonly PluginGenerationGraphLease[],
+  allowSubset = false,
 ): { graphs: ManagerRendererGraph[]; byPlugin: Map<string, ManagerRendererGraph> } {
-  if (!Array.isArray(rawGraphs) || rawGraphs.length !== leases.length) {
+  if (
+    !Array.isArray(rawGraphs) || (allowSubset ? rawGraphs.length > leases.length : rawGraphs.length !== leases.length)
+  ) {
     throw new Error('renderer-bootstrap-graphs-invalid')
   }
   const graphs = rawGraphs.map(value => parseManagerRendererGraph(value, managerOrigin))
@@ -61,7 +100,10 @@ export function validateServiceRendererGraphs(
   if (byLease.size !== graphs.length || byPlugin.size !== graphs.length || bases.size !== graphs.length) {
     throw new Error('renderer-bootstrap-graphs-invalid')
   }
-  for (const lease of leases) {
+  const leasesByPlugin = new Map(leases.map(lease => [lease.pluginId, lease]))
+  const targets = allowSubset ? graphs.map(graph => leasesByPlugin.get(graph.pluginId)) : leases
+  for (const lease of targets) {
+    if (!lease) throw new Error('renderer-bootstrap-graphs-invalid')
     // The authenticated sidecar assigns a distinct session-local alias;
     // the private owner lease identifier must never reach the browser.
     const graph = byPlugin.get(lease.pluginId)

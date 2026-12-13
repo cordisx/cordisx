@@ -50,6 +50,11 @@ function title(route: ManagerRoute, snapshot: ManagerSnapshot, unresolvedTitle?:
       ? '执行配置与审批'
       : 'Execution settings and approvals'
   }
+  if (route.kind === 'accounts') {
+    return productLocale(locale) === 'zh-CN'
+      ? '账号与分享'
+      : 'Accounts & Shares'
+  }
   if (route.kind === 'unavailable') return managerCopy(locale, 'manager.content.failed')
   if (route.kind === 'manager-content') {
     return snapshot.settingsNavigationItems?.find(item => item.id === route.id)?.pageTitle ?? unresolvedTitle

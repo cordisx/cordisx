@@ -63,6 +63,7 @@ export interface AttachManagerWebStreamOptions {
   readonly getSession: (token: string) => ManagerWebStreamSessionView | undefined
   readonly rendererGateway?: ManagerRendererGatewayProof
   readonly authorizeSubscription?: ManagerWebStreamAuthorizer
+  readonly authorizePrincipal?: ManagerWebStreamAuthorizer
   readonly maxSubscriptionsPerSocket?: number
   readonly maxSocketsPerSession?: number
   readonly heartbeatIntervalMs?: number
@@ -342,7 +343,12 @@ export function attachManagerWebStream(options: AttachManagerWebStreamOptions): 
         : { browserSessionId: session.id, kind: 'status', ...(auth ? { auth } : {}) }
 
       let authorized = false
-      if (options.authorizeSubscription) {
+      const principalAllowed = options.authorizePrincipal
+        ? await options.authorizePrincipal(authRequest).catch(() => false)
+        : true
+      if (!principalAllowed) {
+        authorized = false
+      } else if (options.authorizeSubscription) {
         authorized = await options.authorizeSubscription(authRequest).catch(() => false)
       } else if (
         options.rendererGateway !== undefined

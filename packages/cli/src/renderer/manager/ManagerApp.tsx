@@ -20,6 +20,7 @@ import { ManagerHeader } from './components/ManagerHeader.js'
 import { SessionReviewSurfaces } from './components/SessionReviewSurfaces.js'
 import { managerAddress } from './model/browser-route.js'
 import { useManagerRouter } from './hooks/useManagerRouter.js'
+import { useGuestReadOnlySession } from './hooks/useGuestReadOnlySession.js'
 import { useUnifiedNavigationState } from './hooks/useUnifiedNavigationState.js'
 import { useManagerSnapshot } from './model/store.js'
 import { MarketplaceInstallerProvider, useMarketplaceInstaller } from './model/use-marketplace-installer.js'
@@ -41,6 +42,7 @@ import { MarketplaceSourcesPage } from './pages/MarketplaceSourcesPage.js'
 import { NavigationDetailPage } from './pages/NavigationDetailPage.js'
 import { NotificationRulesPage } from './pages/NotificationRulesPage.js'
 import { ChatExecutionPage } from './pages/ChatExecutionPage.js'
+import { AccountsPage } from './pages/AccountsPage.js'
 import { PermissionDetailPage } from './pages/PermissionDetailPage.js'
 import { PluginDetailPage } from './pages/PluginDetailPage.js'
 import { PluginBundleDetailPage } from './pages/PluginBundleDetailPage.js'
@@ -218,7 +220,7 @@ function Content(
     readonly pluginManagement: ManagerPluginManagementBinding | undefined
     readonly pluginManagementSnapshot: import('../../management/contracts.js').PluginManagementSnapshot | undefined
     readonly pluginManagementError: string | undefined
-    readonly headerActionsSeat: HTMLElement | null
+    readonly headerActionsSeat?: HTMLElement | null | undefined
     readonly onModelServicesSecondaryPageChange: (page: ModelServicesSecondaryPage | undefined) => void
     readonly standaloneFilters?: {
       readonly value: StandaloneMarketplaceFilters
@@ -307,6 +309,14 @@ function Content(
     return (
       <ChatExecutionPage
         model={model}
+        locale={snapshot.localization.locale}
+        {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
+      />
+    )
+  }
+  if (current.kind === 'accounts') {
+    return (
+      <AccountsPage
         locale={snapshot.localization.locale}
         {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
       />
@@ -482,6 +492,7 @@ export function ManagerApp(
     standaloneMode ? triggerSeat.ownerDocument.defaultView ?? undefined : undefined,
     snapshot,
   )
+  const { guestReadOnly } = useGuestReadOnlySession(triggerSeat.ownerDocument.defaultView, snapshot, router)
   const workspaceMode = presentationMode === 'workspace' && playgroundStorage === undefined
     && activatePane !== undefined
   const [open, setOpen] = useState(() =>
@@ -896,25 +907,27 @@ export function ManagerApp(
         ? (
           <ManagerFrame
             standaloneMode={standaloneMode}
-            standaloneApplication={standaloneRailOnly(snapshot, router.route)}
-            standaloneNavigationCollapsed={unifiedNav.navCollapsed}
+            standaloneApplication={guestReadOnly || standaloneRailOnly(snapshot, router.route)}
+            standaloneNavigationCollapsed={guestReadOnly || unifiedNav.navCollapsed}
             workspaceMode={workspaceMode}
             open={open}
             surface={surface}
             locale={snapshot.localization.locale}
-            sidebar={
-              <StandaloneNavigation
-                surface={standaloneMode ? 'standalone' : 'modal'}
-                snapshot={snapshot}
-                router={router}
-                filters={unifiedNav.filters}
-                onFiltersChange={unifiedNav.setFilters}
-                navigationCollapsed={unifiedNav.navCollapsed}
-                {...(unifiedNav.collapseNav === undefined ? {} : { onCollapseNavigation: unifiedNav.collapseNav })}
-                {...(unifiedNav.expandNav === undefined ? {} : { onExpandNavigation: unifiedNav.expandNav })}
-              />
-            }
-            header={header}
+            sidebar={guestReadOnly
+              ? null
+              : (
+                <StandaloneNavigation
+                  surface={standaloneMode ? 'standalone' : 'modal'}
+                  snapshot={snapshot}
+                  router={router}
+                  filters={unifiedNav.filters}
+                  onFiltersChange={unifiedNav.setFilters}
+                  navigationCollapsed={unifiedNav.navCollapsed}
+                  {...(unifiedNav.collapseNav === undefined ? {} : { onCollapseNavigation: unifiedNav.collapseNav })}
+                  {...(unifiedNav.expandNav === undefined ? {} : { onExpandNavigation: unifiedNav.expandNav })}
+                />
+              )}
+            header={guestReadOnly ? null : header}
             mainRef={managerMain}
             onClose={closeManager}
           >
@@ -941,7 +954,7 @@ export function ManagerApp(
                     model={model}
                     snapshot={snapshot}
                     router={router}
-                    headerActionsSeat={headerActionsSeat}
+                    headerActionsSeat={guestReadOnly ? undefined : headerActionsSeat}
                   />
                   <Content
                     model={model}
@@ -952,7 +965,7 @@ export function ManagerApp(
                     pluginManagement={pluginManagement}
                     pluginManagementSnapshot={management.snapshot}
                     pluginManagementError={management.error}
-                    headerActionsSeat={headerActionsSeat}
+                    headerActionsSeat={guestReadOnly ? undefined : headerActionsSeat}
                     onModelServicesSecondaryPageChange={setModelServicesSecondaryPage}
                     standaloneFilters={{ value: unifiedNav.filters, onChange: unifiedNav.setFilters }}
                   />

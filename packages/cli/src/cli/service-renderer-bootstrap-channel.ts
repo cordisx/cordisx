@@ -13,6 +13,7 @@ export function createServiceRendererBootstrapChannel(input: {
     graphs: unknown,
     key?: unknown,
     knownDigest?: string,
+    options?: { readonly filteredGraphs?: boolean; readonly optionalPermissionKey?: boolean },
   ) => Promise<unknown>
 }): ManagerRendererChannel {
   return {
@@ -28,16 +29,28 @@ export function createServiceRendererBootstrapChannel(input: {
       if (item.action === 'status' && Object.keys(item).length === 1) {
         return { mode: 'read', dispatch: async () => await input.status(context) }
       }
+      const filteredGraphs = item.filteredGraphs === true
+      const optionalPermissionKey = item.optionalPermissionKey === true
+      const hasPermissionKey = Object.hasOwn(item, 'permissionPublicKey')
       if (
         item.action === 'complete'
         && (item.knownDigest === undefined || item.knownDigest === ''
           || typeof item.knownDigest === 'string' && /^[a-f0-9]{64}$/u.test(item.knownDigest))
-        && Object.keys(item).length === (input.permissionProof ? 4 : 3) + (item.knownDigest === undefined ? 0 : 1)
+        && (item.filteredGraphs === undefined || item.filteredGraphs === true)
+        && (item.optionalPermissionKey === undefined || item.optionalPermissionKey === true)
         && typeof item.managerOrigin === 'string' && Array.isArray(item.graphs)
         && Object.keys(item).every(key =>
-          ['action', 'managerOrigin', 'graphs', 'permissionPublicKey', 'knownDigest'].includes(key)
+          [
+            'action',
+            'managerOrigin',
+            'graphs',
+            'permissionPublicKey',
+            'knownDigest',
+            'filteredGraphs',
+            'optionalPermissionKey',
+          ].includes(key)
         )
-        && (!input.permissionProof || Object.hasOwn(item, 'permissionPublicKey'))
+        && (!input.permissionProof ? !hasPermissionKey : (hasPermissionKey || optionalPermissionKey))
       ) {
         return {
           mode: 'read',
@@ -48,6 +61,7 @@ export function createServiceRendererBootstrapChannel(input: {
               item.graphs,
               item.permissionPublicKey,
               item.knownDigest as string | undefined,
+              ...(filteredGraphs || optionalPermissionKey ? [{ filteredGraphs, optionalPermissionKey }] : []),
             ),
         }
       }

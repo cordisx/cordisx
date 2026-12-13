@@ -1,0 +1,277 @@
+import type { ManagerWebStreamAuthorizeRequest } from './manager-web-stream.js'
+
+/** Exact shared contract exposed read-only on `window.__cordisxSessionPrincipalV1`. */
+export interface CordisXSessionPrincipalV1 {
+  readonly mode: 'owner' | 'member' | 'guest-readonly'
+  readonly canManageShares: boolean
+  readonly shareId?: string
+  readonly scope?: {
+    readonly providerId: string
+    readonly remoteSessionId: string
+    readonly allowLiveStream: boolean
+  }
+  readonly account?: {
+    readonly accountId: string
+    readonly role: 'admin' | 'member' | 'viewer'
+    readonly displayName: string
+    readonly avatarUrl?: string
+  }
+}
+
+export interface ManagerGuestSessionScope {
+  readonly kind: 'session'
+  readonly providerId: string
+  readonly remoteSessionId: string
+  readonly allowLiveStream: boolean
+}
+
+export type ManagerPrincipal =
+  | {
+    readonly kind: 'owner'
+    readonly accountId: string
+    readonly role: 'admin'
+    readonly displayName?: string
+    readonly avatarUrl?: string
+  }
+  | {
+    readonly kind: 'member'
+    readonly accountId: string
+    readonly role: 'member' | 'viewer'
+    readonly displayName: string
+    readonly avatarUrl?: string
+  }
+  | {
+    readonly kind: 'guest'
+    readonly shareId: string
+    readonly role: 'viewer'
+    readonly scope: ManagerGuestSessionScope
+    readonly expiresAt?: number
+  }
+
+export const LOCAL_OWNER_PRINCIPAL: ManagerPrincipal = Object.freeze({
+  kind: 'owner',
+  accountId: 'local-owner',
+  role: 'admin',
+  displayName: 'Owner',
+})
+
+/** Allowed plugin IDs in guest-readonly sessions (strict fail-closed allowlist). */
+export const GUEST_ALLOWED_PLUGIN_IDS: ReadonlySet<string> = new Set(['conversations'])
+
+const GUEST_BLOCKED_API_EXACT = new Set([
+  '/api/channel-credentials',
+  '/api/managed-services',
+  '/api/model-services',
+  '/api/model-preferences',
+  '/api/plugin-configuration',
+  '/api/catalog',
+  '/api/permission-review',
+  '/api/management',
+  '/api/shares',
+  '/api/accounts',
+  '/api/auth/settings',
+  '/api/renderer/shell-cache',
+  '/api/renderer/attachments',
+])
+
+const GUEST_BLOCKED_API_PREFIXES = [
+  '/api/shares/',
+  '/api/accounts/',
+  '/api/auth/settings/',
+  '/api/renderer/attachments/',
+] as const
+
+const GUEST_ALLOWED_BINDING_CHANNELS = new Set([
+  'platform-tasks',
+  'plugin-management',
+  'certified-trust',
+])
+
+export function isGuestPrincipal(
+  principal: ManagerPrincipal,
+): principal is Extract<ManagerPrincipal, { kind: 'guest' }> {
+  return principal.kind === 'guest'
+}
+
+export function isAdminPrincipal(principal: ManagerPrincipal): boolean {
+  return principal.kind === 'owner' && principal.role === 'admin'
+}
+
+export function isPrincipalExpired(principal: ManagerPrincipal, now = Date.now()): boolean {
+  return principal.kind === 'guest' && principal.expiresAt !== undefined && now >= principal.expiresAt
+}
+
+export function toSessionPrincipalV1(principal: ManagerPrincipal): CordisXSessionPrincipalV1 {
+  if (principal.kind === 'guest') {
+    return Object.freeze({
+      mode: 'guest-readonly' as const,
+      canManageShares: false,
+      shareId: principal.shareId,
+      scope: Object.freeze({
+        providerId: principal.scope.providerId,
+        remoteSessionId: principal.scope.remoteSessionId,
+        allowLiveStream: principal.scope.allowLiveStream,
+      }),
+    })
+  }
+  if (principal.kind === 'member') {
+    return Object.freeze({
+      mode: 'member' as const,
+      canManageShares: false,
+      account: Object.freeze({
+        accountId: principal.accountId,
+        role: principal.role,
+        displayName: principal.displayName,
+        ...(principal.avatarUrl ? { avatarUrl: principal.avatarUrl } : {}),
+      }),
+    })
+  }
+  return Object.freeze({
+    mode: 'owner' as const,
+    canManageShares: true,
+    ...(principal.accountId !== 'local-owner'
+      ? {
+        account: Object.freeze({
+          accountId: principal.accountId,
+          role: 'admin' as const,
+          displayName: principal.displayName ?? 'Owner',
+          ...(principal.avatarUrl ? { avatarUrl: principal.avatarUrl } : {}),
+        }),
+      }
+      : {}),
+  })
+}
+
+/** True only for loopback socket addresses (`127.0.0.1`, `::1`, `::ffff:127.0.0.1`). */
+export function isLoopbackAddress(remoteAddress: string | undefined): boolean {
+  if (!remoteAddress) return false
+  return remoteAddress === '127.0.0.1'
+    || remoteAddress === '::1'
+    || remoteAddress === '::ffff:127.0.0.1'
+}
+
+export function isGuestBlockedApiPath(pathname: string): boolean {
+  if (GUEST_BLOCKED_API_EXACT.has(pathname)) return true
+  return GUEST_BLOCKED_API_PREFIXES.some(prefix => pathname.startsWith(prefix))
+}
+
+export function isGuestAllowedPluginId(pluginId: string): boolean {
+  return GUEST_ALLOWED_PLUGIN_IDS.has(pluginId)
+}
+
+function asObject(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
+}
+
+export type GuestBindingDecision =
+  | { readonly allowed: true; readonly filterTaskList?: boolean }
+  | { readonly allowed: false; readonly reason: string }
+
+/**
+ * Fail-closed check for `/api/renderer/binding` calls made by a `guest` principal.
+ * Allows ONLY scoped `platform-tasks` (`read` matching scope, `list` filtered to scope),
+ * read-only `plugin-management` snapshot reads, and `certified-trust` verification.
+ */
+export function evaluateGuestRendererBinding(
+  principal: ManagerPrincipal,
+  channel: string,
+  payload: string,
+): GuestBindingDecision {
+  if (!isGuestPrincipal(principal)) return { allowed: true }
+  if (isPrincipalExpired(principal)) return { allowed: false, reason: 'GUEST_SESSION_EXPIRED' }
+  if (!GUEST_ALLOWED_BINDING_CHANNELS.has(channel)) {
+    return { allowed: false, reason: 'GUEST_CHANNEL_FORBIDDEN' }
+  }
+  let parsed: Record<string, unknown> | undefined
+  try {
+    parsed = asObject(JSON.parse(payload))
+  } catch {
+    return { allowed: false, reason: 'GUEST_PAYLOAD_INVALID' }
+  }
+  if (!parsed) return { allowed: false, reason: 'GUEST_PAYLOAD_INVALID' }
+  if (channel === 'certified-trust') return { allowed: true }
+  if (channel === 'plugin-management') {
+    const operation = typeof parsed.operation === 'string'
+      ? parsed.operation
+      : asObject(parsed.operation)?.kind ?? asObject(parsed.request)?.kind
+    if (
+      operation === 'query' || operation === 'query-catalog' || operation === 'plugin-info'
+      || operation === 'snapshot' || operation === 'read'
+    ) {
+      return { allowed: true }
+    }
+    return { allowed: false, reason: 'GUEST_MANAGEMENT_FORBIDDEN' }
+  }
+  // channel === 'platform-tasks'
+  const op = parsed.operation
+  if (op === undefined || op === 'list') {
+    return { allowed: true, filterTaskList: true }
+  }
+  if (op === 'read') {
+    const input = asObject(parsed.input)
+    const session = asObject(input?.session)
+    if (
+      session
+      && session.providerId === principal.scope.providerId
+      && session.remoteSessionId === principal.scope.remoteSessionId
+    ) {
+      return { allowed: true }
+    }
+    return { allowed: false, reason: 'GUEST_SCOPE_MISMATCH' }
+  }
+  return { allowed: false, reason: 'GUEST_OPERATION_FORBIDDEN' }
+}
+
+/**
+ * Filter a `platform-tasks` `list` response envelope so a guest ONLY sees the single
+ * session matching `principal.scope`, with pagination cursors stripped.
+ */
+export function filterGuestTaskListResponse(principal: ManagerPrincipal, envelopeValue: unknown): unknown {
+  if (!isGuestPrincipal(principal)) return envelopeValue
+  const envelope = asObject(envelopeValue)
+  if (!envelope || envelope.ok !== true) return envelopeValue
+  const inner = asObject(envelope.value)
+  if (!inner || inner.ok !== true) return envelopeValue
+  const data = asObject(inner.value)
+  if (!data) return envelopeValue
+  const matchesScope = (entry: unknown): boolean => {
+    const item = asObject(entry)
+    if (!item) return false
+    const ref = asObject(item.session) ?? item
+    return ref.providerId === principal.scope.providerId
+      && (ref.remoteSessionId === principal.scope.remoteSessionId || ref.sessionId === principal.scope.remoteSessionId)
+  }
+  const filtered: Record<string, unknown> = { ...data }
+  if (Array.isArray(data.tasks)) {
+    filtered.tasks = data.tasks.filter(matchesScope)
+  }
+  if (Array.isArray(data.items)) {
+    filtered.items = data.items.filter(matchesScope)
+  }
+  delete filtered.nextCursor
+  return {
+    ...envelope,
+    value: {
+      ...inner,
+      value: filtered,
+    },
+  }
+}
+
+/**
+ * Fail-closed check for `/api/renderer/stream` subscriptions for a `guest` principal.
+ * Blocks `status` (global `sessions-changed` catalog) and cross-session targets.
+ */
+export function isGuestStreamSubscriptionAllowed(
+  principal: ManagerPrincipal,
+  request: ManagerWebStreamAuthorizeRequest,
+): boolean {
+  if (!isGuestPrincipal(principal)) return true
+  if (isPrincipalExpired(principal)) return false
+  if (!principal.scope.allowLiveStream) return false
+  if (request.kind !== 'session') return false
+  return request.target.providerId === principal.scope.providerId
+    && request.target.sessionId === principal.scope.remoteSessionId
+}

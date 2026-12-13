@@ -36,6 +36,7 @@ export function StandaloneSettingsNavigation({
       notificationsGroup: '通知',
       notificationRules: '通知规则',
       manageGroup: '管理',
+      accounts: '账号与分享',
     }
     : {
       title: 'Settings',
@@ -46,10 +47,12 @@ export function StandaloneSettingsNavigation({
       notificationsGroup: 'Notifications',
       notificationRules: 'Notification rules',
       manageGroup: 'Manage',
+      accounts: 'Accounts & Shares',
     }
 
   const notifications = route.kind === 'notification-rules'
-  const primary = notifications || route.kind === 'manager-content' ? undefined : primaryFor(route)
+  const accountsActive = route.kind === 'accounts'
+  const primary = notifications || accountsActive || route.kind === 'manager-content' ? undefined : primaryFor(route)
   const modelsActive = primary === 'model-services'
     || route.kind === 'chat-execution'
     || route.kind === 'model-connection-create'
@@ -171,6 +174,14 @@ export function StandaloneSettingsNavigation({
 
         <div className="cxr-nav-group" role="group" aria-label={copy.manageGroup}>
           <div className="cxr-nav-group-label">{copy.manageGroup}</div>
+          {item({
+            key: 'accounts',
+            label: copy.accounts,
+            icon: 'settings',
+            dataTab: 'accounts',
+            active: accountsActive ? 'current' : undefined,
+            onClick: () => onSelect({ kind: 'accounts' }),
+          })}
           {item({
             key: 'extension-points',
             label: managerCopy(locale, 'manager.nav.extension-points'),

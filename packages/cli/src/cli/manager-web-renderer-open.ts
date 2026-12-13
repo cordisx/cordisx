@@ -8,6 +8,13 @@ import { createManagerRendererGraphSession } from './manager-renderer-graph-sess
 import { createManagerRendererBootstrap } from './manager-renderer-bootstrap.js'
 import { managerWebJson as json, managerWebObject as object } from './manager-web-http.js'
 import {
+  GUEST_ALLOWED_PLUGIN_IDS,
+  isGuestPrincipal,
+  LOCAL_OWNER_PRINCIPAL,
+  type ManagerPrincipal,
+  toSessionPrincipalV1,
+} from './manager-auth-principal.js'
+import {
   buildManagerShellProjection,
   resolveShellRequestLocale,
   updateManagerShellProjectionCache,
@@ -38,6 +45,7 @@ export type ManagerWebOpenResult = ManagerRendererHandle | ManagerWebOpenFailure
 type OpenSession = {
   readonly id: string
   readonly controller: AbortController
+  readonly principal?: ManagerPrincipal
   rendererOpenAttempted?: boolean
   rendererOpen?: Promise<ManagerWebOpenResult>
   rendererCommands: boolean
@@ -110,8 +118,14 @@ export async function openManagerWebRenderer(
         }, { timeoutMs: 1_000 }).catch(() => undefined)
         return 'session-retired'
       }
+      const principal = session.principal ?? LOCAL_OWNER_PRINCIPAL
+      const guest = isGuestPrincipal(principal)
       session.rendererCommands = result.commands === true
-      session.rendererChannels = [...result.channels] as string[]
+      session.rendererChannels = guest
+        ? ([...result.channels] as string[]).filter(channel =>
+          channel === 'platform-tasks' || channel === 'plugin-management' || channel === 'certified-trust'
+        )
+        : [...result.channels] as string[]
       if (session.rendererCommands) {
         session.graphs = createManagerRendererGraphSession({
           managerOrigin,
@@ -120,6 +134,7 @@ export async function openManagerWebRenderer(
           rendererId: privateHandle.rendererId,
           isCurrent: activeSession,
           forbiddenSecrets: [token, gateway.instanceToken, privateHandle.grant],
+          ...(guest ? { allowedPluginIds: GUEST_ALLOWED_PLUGIN_IDS } : {}),
         })
         session.rendererBootstrap = createManagerRendererBootstrap({
           ...(hostCode ? { hostCode } : {}),
@@ -130,6 +145,12 @@ export async function openManagerWebRenderer(
           isCurrent: async () => activeSession() && await owner.isCurrent().catch(() => false) && activeSession(),
           signal: session.controller.signal,
           forbiddenSecrets: [token, gateway.instanceToken, privateHandle.grant],
+          ...(guest ? { allowFilteredGraphs: true } : {}),
+          ...(guest
+              || (managerOrigin.startsWith('http://')
+                && !/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::|$)/u.test(managerOrigin))
+            ? { allowOptionalPermissionKey: true }
+            : {}),
         })
       }
       return privateHandle
@@ -162,7 +183,9 @@ export async function handleManagerWebRendererOpenHttp(params: {
 }): Promise<boolean> {
   const { request, response, pathname, input, owner, gateway, session, managerOrigin, token, activeSession } = params
   if (pathname === '/api/renderer/open') {
-    const projectionPromise = Object.keys(input).length === 0 && gateway !== undefined
+    const principal = session.principal ?? LOCAL_OWNER_PRINCIPAL
+    const guest = isGuestPrincipal(principal)
+    const projectionPromise = !guest && Object.keys(input).length === 0 && gateway !== undefined
       ? buildManagerShellProjection({
         homeDir: params.homeDir,
         profileId: owner.profileId,
@@ -200,6 +223,7 @@ export async function handleManagerWebRendererOpenHttp(params: {
       status: 'ok',
       profileId: owner.profileId,
       channels: session.rendererChannels,
+      principal: toSessionPrincipalV1(principal),
       // Public opaque identity is distinct from the private owner grant.
       ...(session.rendererCommands
         ? { commands: true, rendererId: handle.rendererId, generation: handle.ownerGeneration }
@@ -209,6 +233,10 @@ export async function handleManagerWebRendererOpenHttp(params: {
     return true
   }
   if (pathname === '/api/renderer/shell-cache') {
+    if (isGuestPrincipal(session.principal ?? LOCAL_OWNER_PRINCIPAL)) {
+      json(response, 403, { error: 'FORBIDDEN' })
+      return true
+    }
     if (
       Object.keys(input).length !== 1 || !Array.isArray(input.updates)
       || Buffer.byteLength(JSON.stringify(input)) > 131_072

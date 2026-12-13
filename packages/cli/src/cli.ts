@@ -46,6 +46,16 @@ if (argv[0] === 'manager' || argv[0] === 'web') {
     if (!(error instanceof CodexCommandRejected)) console.error(JSON.stringify(codexCommandError(error)))
     process.exitCode = 1
   })
+} else if (argv[0] === 'share') {
+  void import('./cli/share-command.js').then(({ runShareCommand }) => runShareCommand(argv.slice(1))).catch(error => {
+    const message = error instanceof Error ? error.message : String(error)
+    if (argv.includes('--json')) {
+      console.log(JSON.stringify({ status: 'error', error: { code: 'share-command-failed', message } }))
+    } else {
+      console.error(`[cordisx] ${message}`)
+    }
+    process.exitCode = 1
+  })
 } else if (argv[0] === 'channel') {
   void import('./cli/channel-command.js').then(({ runChannelCommand }) => runChannelCommand(argv.slice(1))).catch(
     async error => {
