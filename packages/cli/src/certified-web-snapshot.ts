@@ -21,6 +21,8 @@ const id = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
 const digest = /^sha256:[a-f0-9]{64}$/u
 const alias = /^https:\/\/renderer\.cordisx\.invalid\/plugin\/[a-f0-9]{64}$/u
 
+export const MAX_CERTIFIED_WEB_SNAPSHOT_TTL_MS = 300_000
+
 /** Reconstruct the signed form; unknown or malformed data never reaches the broker. */
 export function normalizeCertifiedWebSnapshot(value: unknown): CertifiedWebSnapshot {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('certified-snapshot-invalid')
@@ -44,7 +46,7 @@ export function normalizeCertifiedWebSnapshot(value: unknown): CertifiedWebSnaps
     || !Number.isSafeInteger(input.sequence) || Number(input.sequence) < 1
     || !Number.isSafeInteger(input.issuedAt) || !Number.isSafeInteger(input.expiresAt)
     || Number(input.issuedAt) < 0 || Number(input.expiresAt) <= Number(input.issuedAt)
-    || Number(input.expiresAt) - Number(input.issuedAt) > 15_000
+    || Number(input.expiresAt) - Number(input.issuedAt) > MAX_CERTIFIED_WEB_SNAPSHOT_TTL_MS
     || !Array.isArray(input.artifacts) || input.artifacts.length > 256
   ) throw new Error('certified-snapshot-invalid')
   const artifacts = input.artifacts.map(value => {

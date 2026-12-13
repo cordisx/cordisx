@@ -138,7 +138,7 @@ export function createServiceRendererCertified(input: {
               ownerGeneration: context.ownerGeneration,
               sequence,
               issuedAt,
-              expiresAt: issuedAt + 15_000,
+              expiresAt: issuedAt + 120_000,
               artifacts,
             }),
           }

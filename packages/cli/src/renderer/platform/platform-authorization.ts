@@ -521,6 +521,13 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
       this.denied(identityKey, capability, requested)
       return failure('permission-scope-denied', `Requested parameters are outside the declared ${capability} scope`)
     }
+    if (mode === 'interactive' && !this.developmentPermission(registration, capability)) {
+      await this.ensureCertifiedWebFresh(registration)
+      if (!this.isRegistered(registration)) {
+        this.denied(identityKey, capability, requested)
+        return failure('permission-denied', `${capability} authorization was invalidated`)
+      }
+    }
     const activationBinding = this.binding(registration, `${this.generation}:${identity.id}`)
     const key = this.legacyAuthorizationKey(registration, declaration)
     const activationTicket = mode === 'interactive' && this.onceV2.consume(key, activationBinding)
@@ -696,6 +703,13 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
       this.consoleObserver?.permission(identity, capability, 'deny', `${capability} is outside the declared scope`)
       this.denied(identityKey, capability, requested)
       return failure('permission-scope-denied', `Requested parameters are outside the declared ${capability} scope`)
+    }
+    if (mode === 'interactive' && !this.developmentPermission(registration, capability)) {
+      await this.ensureCertifiedWebFresh(registration)
+      if (!this.isRegistered(registration)) {
+        this.denied(identityKey, capability, requested)
+        return failure('permission-denied', `${capability} authorization was invalidated`)
+      }
     }
     const requestId = typeof globalThis.crypto?.randomUUID === 'function'
       ? globalThis.crypto.randomUUID()

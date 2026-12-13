@@ -3,20 +3,37 @@ import {
   certifiedWebSnapshotBytes,
   normalizeCertifiedWebSnapshot,
 } from '../certified-web-snapshot.js'
+import { importPureP256PublicKey, verifyPureP256Sha256 } from './p256-sha256-verify.js'
 
 /** Construct before loading plugins; only signed owner snapshots may reach the sink. */
 export async function createCertifiedWebVerifier(input: {
-  readonly crypto: Crypto
+  readonly crypto?: Pick<Crypto, 'subtle'>
   readonly publicKey: JsonWebKey
   readonly scope: Readonly<{ rendererId: string; profileId: string; ownerGeneration: string }>
   readonly now?: () => number
   readonly sink: { replace(snapshot: CertifiedWebSnapshot): void; clear(): void }
 }) {
-  const subtle = input.crypto.subtle
-  const verify = subtle.verify.bind(subtle)
+  const subtle = input.crypto?.subtle
   const decode = atob.bind(globalThis)
   const parseDate = Date.parse.bind(Date)
-  const key = await subtle.importKey('jwk', input.publicKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify'])
+  const verifySignature = subtle
+    ? await (async () => {
+      const verify = subtle.verify.bind(subtle)
+      const key = await subtle.importKey(
+        'jwk',
+        input.publicKey,
+        { name: 'ECDSA', namedCurve: 'P-256' },
+        false,
+        ['verify'],
+      )
+      return async (signature: Uint8Array<ArrayBuffer>, payload: Uint8Array<ArrayBuffer>) =>
+        await verify({ name: 'ECDSA', hash: 'SHA-256' }, key, signature, payload)
+    })()
+    : (() => {
+      const pureKey = importPureP256PublicKey(input.publicKey)
+      return async (signature: Uint8Array<ArrayBuffer>, payload: Uint8Array<ArrayBuffer>) =>
+        verifyPureP256Sha256(pureKey, signature, payload)
+    })()
   const now = input.now ?? Date.now.bind(Date)
   let lastSequence = 0, closed = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -45,7 +62,7 @@ export async function createCertifiedWebVerifier(input: {
         const decoded = decode(envelope.signature.replaceAll('-', '+').replaceAll('_', '/') + '==')
         if (decoded.length !== 64) return false
         const signature = Uint8Array.from(decoded, char => char.charCodeAt(0))
-        if (!await verify({ name: 'ECDSA', hash: 'SHA-256' }, key, signature, certifiedWebSnapshotBytes(snapshot))) {
+        if (!await verifySignature(signature, certifiedWebSnapshotBytes(snapshot))) {
           return false
         }
         if (
