@@ -22,8 +22,28 @@ export abstract class PlatformCertifiedWebBroker extends PlatformAgentRuntimeBro
     return `${this.domAuditPrefix(identityKey, moduleGeneration)}${pointId}`
   }
   private certifiedWebSequence = 0
+  private certifiedWebRefresh?: () => Promise<boolean>
   protected abstract clearCertifiedDomLeases(registration: Registration): void
   protected abstract clearCertifiedHostDomLeases(registration: Registration): void
+
+  bindCertifiedWebRefresh(refresh: () => Promise<boolean>): void {
+    if (this.certifiedWebRefresh !== undefined) throw new Error('certified-web-refresh-already-bound')
+    this.certifiedWebRefresh = refresh
+  }
+
+  protected needsCertifiedWebRefresh(registration: Registration): boolean {
+    return !this.certifiedProjectionAvailable && this.certifiedWebRefresh !== undefined
+      && registration.artifact !== undefined && !this.certifiedWebAvailable
+      && this.activeWebCertification(registration) === undefined
+  }
+
+  /** Wait for initial or post-expiry Web certification refresh before falling back to a runtime prompt. */
+  protected async ensureCertifiedWebFresh(registration: Registration): Promise<void> {
+    if (!this.needsCertifiedWebRefresh(registration)) return
+    try {
+      await this.certifiedWebRefresh!()
+    } catch { /* Fail closed to ordinary policy evaluation when owner refresh is unavailable. */ }
+  }
 
   replaceCertifiedWebSnapshot(snapshot: CertifiedWebSnapshot): void {
     if (snapshot.sequence <= this.certifiedWebSequence) throw new Error('certified-web-snapshot-stale')

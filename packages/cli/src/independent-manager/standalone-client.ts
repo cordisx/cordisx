@@ -21,8 +21,7 @@ import {
   type StandalonePermissionSigner,
 } from './standalone-permission-signer.js'
 import { isManagerBrowserOrigin } from './manager-browser-origin.js'
-import { createCertifiedWebVerifier } from '../renderer/certified-web-verifier.js'
-import type { CertifiedWebSnapshot } from '../certified-web-snapshot.js'
+import { createStandaloneCertifiedSync, type StandaloneCertifiedAdopter } from './standalone-certified-sync.js'
 import { startStandaloneDevReload } from './standalone-dev-reload.js'
 import {
   attachStandaloneShellCacheSync,
@@ -68,7 +67,7 @@ type Composition = {
     onResultUnknown: (source?: 'permission-policy') => void,
     registerPolicyAdopter?: (adopt: StandaloneDomPolicyAdopter) => void,
     permissionSigner?: StandalonePermissionSigner,
-    registerCertifiedAdopter?: (sink: { replace(snapshot: CertifiedWebSnapshot): void; clear(): void }) => void,
+    registerCertifiedAdopter?: (sink: StandaloneCertifiedAdopter) => void,
   ): Promise<CordisXRuntimeHandle>
 }
 type Browser = PrincipalWindow & {
@@ -207,10 +206,7 @@ export function startStandaloneManager(input: {
   let runtime: Runtime | undefined
   let policyAdopter: StandaloneDomPolicyAdopter | undefined
   let permissionSigner: StandalonePermissionSigner | undefined
-  let certifiedAdopter: { replace(snapshot: CertifiedWebSnapshot): void; clear(): void } | undefined
-  let certifiedVerifier: Awaited<ReturnType<typeof createCertifiedWebVerifier>> | undefined
-  let certifiedTimer: ReturnType<typeof setInterval> | undefined
-  let certifiedPollRunning: Promise<boolean> | undefined
+  let certifiedSync: Awaited<ReturnType<typeof createStandaloneCertifiedSync>> | undefined
   let graphLoader: ManagerRendererStageLoader | undefined
   let lifecycle: ReturnType<typeof createManagerRendererLifecycleClient> | undefined
   let pump: ReturnType<typeof startManagerRendererLifecyclePump> | undefined
@@ -403,9 +399,8 @@ export function startStandaloneManager(input: {
     settleRendererAdmission(false)
     lifetime.abort()
     policyAdopter = undefined
-    if (certifiedTimer !== undefined) clearInterval(certifiedTimer)
-    certifiedVerifier?.close()
-    certifiedAdopter = undefined
+    certifiedSync?.close()
+    certifiedSync = undefined
     permissionSigner?.close()
     permissionSigner = undefined
     if (heartbeat !== undefined) clearInterval(heartbeat)
@@ -773,16 +768,17 @@ export function startStandaloneManager(input: {
       if (typeof composition?.startStandaloneManagerComposition !== 'function' || !await isSessionCurrent() || closed) {
         throw new Error('manager-owner-unavailable')
       }
-      if (composition.certifiedWebPublicKey && browser.crypto?.subtle) {
+      if (composition.certifiedWebPublicKey) {
         if (!opened.channels.includes('certified-trust')) throw new Error('manager-certification-unavailable')
-        certifiedVerifier = await createCertifiedWebVerifier({
-          crypto: browser.crypto,
-          publicKey: structuredClone(composition.certifiedWebPublicKey),
+        certifiedSync = await createStandaloneCertifiedSync({
+          window: browser,
+          publicKey: composition.certifiedWebPublicKey,
           scope: { rendererId: scope.rendererId, profileId: scope.profileId, ownerGeneration: scope.generation },
-          sink: {
-            replace: snapshot => certifiedAdopter?.replace(snapshot),
-            clear: () => certifiedAdopter?.clear(),
-          },
+          requestBinding: async requestId =>
+            await post('/api/renderer/binding', {
+              channel: 'certified-trust',
+              payload: JSON.stringify({ requestId }),
+            }, token),
         })
       }
       const starting = Promise.resolve().then(() =>
@@ -806,13 +802,9 @@ export function startStandaloneManager(input: {
             policyAdopter = adopt
           },
           permissionSigner,
-          certifiedVerifier === undefined ? undefined : (sink: {
-            replace(snapshot: CertifiedWebSnapshot): void
-            clear(): void
-          }) => {
-            if (closed || certifiedAdopter !== undefined) throw new Error('manager-certification-unavailable')
-            certifiedAdopter = sink
-          },
+          certifiedSync === undefined
+            ? undefined
+            : (sink: StandaloneCertifiedAdopter) => certifiedSync!.registerAdopter(sink),
         )
       )
       void starting.then(started => {
@@ -843,35 +835,11 @@ export function startStandaloneManager(input: {
         || typeof registry.retire !== 'function'
       ) throw new Error('manager-resource-unavailable')
       graphLoader = createManagerRendererGraphLoader({ origin: url.origin, registry, initialGraphs })
-      const refreshCertified = async (): Promise<boolean> => {
-        while (certifiedPollRunning) await certifiedPollRunning
-        if (closed || !certifiedVerifier || !certifiedAdopter) return false
-        const run = (async () => {
-          const requestId = `cert-${browser.crypto.randomUUID()}`
-          const result = await post('/api/renderer/binding', {
-            channel: 'certified-trust',
-            payload: JSON.stringify({ requestId }),
-          }, token)
-          const accepted = result.requestId === requestId && result.ok === true
-            && await certifiedVerifier!.accept(result.value)
-          if (!accepted) certifiedVerifier!.clear()
-          return accepted
-        })().catch(() => {
-          certifiedVerifier?.clear()
-          return false
-        })
-        certifiedPollRunning = run
-        try {
-          return await run
-        } finally {
-          if (certifiedPollRunning === run) certifiedPollRunning = undefined
-        }
-      }
       lifecycle = createManagerRendererLifecycleClient({
         runtime: startedRuntime,
         scope,
         loader: graphLoader,
-        onCertifiedCandidate: refreshCertified,
+        onCertifiedCandidate: async () => await (certifiedSync?.refresh() ?? Promise.resolve(false)),
         signal: lifetime.signal,
         onChannelConfiguration: (projection, revision) =>
           startedRuntime.adoptStandaloneChannelProjection?.(projection, revision) === true,
@@ -890,8 +858,7 @@ export function startStandaloneManager(input: {
           // while resource recovery has an unresolved result.
           if (!removeBindings?.canQuiesce() || !resourceAuth || heartbeatRunning) return false
           removeBindings()
-          if (certifiedTimer !== undefined) clearInterval(certifiedTimer)
-          certifiedVerifier?.clear()
+          certifiedSync?.quiesce()
           if (heartbeat !== undefined) clearInterval(heartbeat)
           heartbeat = undefined
           watchWorker = false
@@ -926,14 +893,8 @@ export function startStandaloneManager(input: {
         },
       })
       const admitted = await pump.admitted
-      if (admitted && !closed && certifiedVerifier) {
-        await refreshCertified()
-        if (!closed) {
-          const poll = () => {
-            if (!certifiedPollRunning) void refreshCertified()
-          }
-          certifiedTimer = setInterval(poll, 5_000)
-        }
+      if (admitted && !closed && certifiedSync) {
+        await certifiedSync.startAfterAdmission()
       }
       settleRendererAdmission(admitted && !closed)
       if (!admitted || closed) throw new Error('manager-admission-unavailable')

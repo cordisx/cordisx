@@ -817,7 +817,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         ) throw new Error('renderer-bootstrap-plugin-unsupported')
         const bundle = await buildStandaloneRendererParts(config, {
           managerPresentationMode: 'standalone',
-          ...(this.input.certifiedWebSigner && hasPermissionBridge && !filtered
+          ...(this.input.certifiedWebSigner && (hasPermissionBridge || options?.optionalPermissionKey) && !filtered
             && { standaloneCertifiedPublicKey: this.input.certifiedWebSigner.publicKey }),
           standaloneOwner: {
             rendererId,

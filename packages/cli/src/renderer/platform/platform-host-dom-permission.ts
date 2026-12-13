@@ -324,6 +324,17 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
         String(++this.hostDomOperationSequence),
       ].join('\u0000')).slice(0, 48)
     }`
+    if (!this.developmentPermission(registration, capability) && this.needsCertifiedWebRefresh(registration)) {
+      await this.ensureCertifiedWebFresh(registration)
+      if (!this.isRegistered(registration)) {
+        return Object.freeze({
+          authorized: false,
+          state: 'denied',
+          reason: 'permission.generation-invalidated',
+          policy: 'inherit',
+        })
+      }
+    }
     const plan = this.hostDomPlan(registration, capability, operationId)
     const item = plan.declarations[0]!
     if (item.authorizationMode === 'persistent-policy' && item.policy === 'deny-persistent') {

@@ -324,6 +324,7 @@ export interface CordisXRuntimeMetadata {
   readonly standaloneCertifiedAdopter?: (sink: {
     replace(snapshot: import('../certified-web-snapshot.js').CertifiedWebSnapshot): void
     clear(): void
+    bindRefresh?(refresh: () => Promise<boolean>): void
   }) => void
   /** Service-attached native clients must not fall back to browser-local policy storage. */
   readonly ownerPermissionSnapshot?: true
