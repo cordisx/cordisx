@@ -792,7 +792,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         if (!this.current(rendererId, entry)) throw new Error('renderer-bootstrap-stale')
         const config: CordisXConfig = composeServiceRendererPlugins(
           entry.config,
-          projectedPlugins,
+          filtered ? projectedPlugins.filter(p => byPlugin.has(p.id)) : projectedPlugins,
           byPlugin,
           managerOrigin,
           [
