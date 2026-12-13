@@ -49,7 +49,7 @@ import type {
   ProviderConnectionStatus,
   ProviderLifecycleSignal,
 } from './contracts.js'
-import { isLegacyExcludeTurnsRejection } from './codex-rpc-error-classification.js'
+import { isLegacyExcludeTurnsRejection, recoverZeroTurnResumeFailure } from './codex-rpc-error-classification.js'
 import { JsonLineRpcError } from './json-line-rpc.js'
 
 const AGENT_LOOP_SEMANTIC_INTENT_INSTRUCTIONS = [
@@ -560,6 +560,10 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       const response = await requestControl(withExcludeTurns ? { ...baseParams, excludeTurns: true } : baseParams)
         .catch(async error => {
           if (withExcludeTurns && isLegacyExcludeTurnsRejection(error)) return await requestControl(baseParams)
+          const recovered = input.action === 'continue' && !policy
+            ? await recoverZeroTurnResumeFailure(this.rpc, input.session.remoteSessionId, error)
+            : undefined
+          if (recovered) return recovered
           throw error
         })
       const thread = response.thread as AppServerThread

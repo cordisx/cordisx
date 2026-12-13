@@ -584,7 +584,10 @@ export async function executeServiceTaskRequest(input: {
       request.input,
       input.source === undefined ? undefined : { isCurrent: current, source: input.source },
     )
-    if (!result.ok || result.value.action !== request.input.action) return uncertain
+    if (!result.ok) {
+      return result.error.code === 'adapter-failure' ? uncertain : result
+    }
+    if (result.value.action !== request.input.action) return uncertain
     if (result.value.action === 'delete') {
       return result.value.deleted === true && result.value.session.providerId === request.input.session.providerId
           && result.value.session.remoteSessionId === request.input.session.remoteSessionId
