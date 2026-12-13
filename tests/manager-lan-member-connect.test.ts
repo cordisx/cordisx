@@ -438,6 +438,13 @@ describe('Plain-HTTP LAN Authenticated Member & Admin Connection', () => {
         expect(tab1.unavailable).not.toHaveBeenCalled()
         expect(tab1.statuses.every(s => s.status === 200)).toBe(true)
         expect(tab1.getCertifiedCount()).toBe(2)
+        // SHA-256 subtle.digest shim works on plain-HTTP LAN (e.g. plugin-conversations Notebook.open)!
+        const creationDigest = await tab1.win.crypto.subtle.digest(
+          'SHA-256',
+          new TextEncoder().encode('creation-v1'),
+        )
+        expect(new Uint8Array(creationDigest)).toHaveLength(32)
+        expect(typeof tab1.win.crypto.randomUUID()).toBe('string')
         expect(
           (tab1.win as unknown as { __cordisxSessionPrincipalV1?: { mode?: string } }).__cordisxSessionPrincipalV1
             ?.mode,

@@ -593,7 +593,8 @@ export function startStandaloneManager(input: {
       }
       if (isEntry || usedDirect) forgetEntryAttempt()
       // Overlap WebCrypto ECDSA keygen with /api/renderer/open and SW bind.
-      const preparedPermissionKey = browser.crypto?.subtle
+      const hasWebCryptoKeygen = typeof browser.crypto?.subtle?.generateKey === 'function'
+      const preparedPermissionKey = hasWebCryptoKeygen
         ? prepareStandalonePermissionKey(browser.crypto).catch(() => undefined)
         : undefined
       // The server retires the prior recovery cookie on the first authorized
@@ -684,7 +685,7 @@ export function startStandaloneManager(input: {
           sessionToken: token,
           isSessionCurrent,
         })
-      const signerPending = opened.channels.includes('permission-policy') && browser.crypto?.subtle !== undefined
+      const signerPending = opened.channels.includes('permission-policy') && hasWebCryptoKeygen
         ? (() => {
           const creating = createStandalonePermissionSigner(scope, {
             crypto: browser.crypto,
