@@ -521,7 +521,10 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
       this.denied(identityKey, capability, requested)
       return failure('permission-scope-denied', `Requested parameters are outside the declared ${capability} scope`)
     }
-    if (mode === 'interactive' && !this.developmentPermission(registration, capability)) {
+    if (
+      mode === 'interactive' && !this.developmentPermission(registration, capability)
+      && this.needsCertifiedWebRefresh(registration)
+    ) {
       await this.ensureCertifiedWebFresh(registration)
       if (!this.isRegistered(registration)) {
         this.denied(identityKey, capability, requested)
@@ -704,7 +707,10 @@ export abstract class PlatformAuthorizationBroker extends PlatformAuthorizationV
       this.denied(identityKey, capability, requested)
       return failure('permission-scope-denied', `Requested parameters are outside the declared ${capability} scope`)
     }
-    if (mode === 'interactive' && !this.developmentPermission(registration, capability)) {
+    if (
+      mode === 'interactive' && !this.developmentPermission(registration, capability)
+      && this.needsCertifiedWebRefresh(registration)
+    ) {
       await this.ensureCertifiedWebFresh(registration)
       if (!this.isRegistered(registration)) {
         this.denied(identityKey, capability, requested)

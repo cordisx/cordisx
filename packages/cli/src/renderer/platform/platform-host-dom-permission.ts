@@ -324,7 +324,7 @@ export abstract class PlatformHostDomPermissionBroker extends PlatformDomPermiss
         String(++this.hostDomOperationSequence),
       ].join('\u0000')).slice(0, 48)
     }`
-    if (!this.developmentPermission(registration, capability)) {
+    if (!this.developmentPermission(registration, capability) && this.needsCertifiedWebRefresh(registration)) {
       await this.ensureCertifiedWebFresh(registration)
       if (!this.isRegistered(registration)) {
         return Object.freeze({

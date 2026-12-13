@@ -31,14 +31,17 @@ export abstract class PlatformCertifiedWebBroker extends PlatformAgentRuntimeBro
     this.certifiedWebRefresh = refresh
   }
 
+  protected needsCertifiedWebRefresh(registration: Registration): boolean {
+    return !this.certifiedProjectionAvailable && this.certifiedWebRefresh !== undefined
+      && registration.artifact !== undefined && !this.certifiedWebAvailable
+      && this.activeWebCertification(registration) === undefined
+  }
+
   /** Wait for initial or post-expiry Web certification refresh before falling back to a runtime prompt. */
   protected async ensureCertifiedWebFresh(registration: Registration): Promise<void> {
-    if (
-      this.certifiedProjectionAvailable || !this.certifiedWebRefresh || !registration.artifact
-      || this.certifiedWebAvailable || this.activeWebCertification(registration) !== undefined
-    ) return
+    if (!this.needsCertifiedWebRefresh(registration)) return
     try {
-      await this.certifiedWebRefresh()
+      await this.certifiedWebRefresh!()
     } catch { /* Fail closed to ordinary policy evaluation when owner refresh is unavailable. */ }
   }
 
