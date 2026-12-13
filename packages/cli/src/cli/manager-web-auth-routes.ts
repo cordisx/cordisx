@@ -646,6 +646,87 @@ export async function handleAuthenticatedAuthRoutes(input: {
     return true
   }
 
+  const identitiesMatch = /^\/api\/accounts\/([^/]+)\/identities$/u.exec(url.pathname)
+  if (identitiesMatch) {
+    if (isGuestPrincipal(principal)) {
+      managerWebJson(response, 403, { error: 'FORBIDDEN' })
+      return true
+    }
+    const accountId = decodeURIComponent(identitiesMatch[1]!)
+    const isSelf = principal.accountId !== 'local-owner' && principal.accountId === accountId
+    if (!isSelf && !isAdminPrincipal(principal)) {
+      managerWebJson(response, 403, { error: 'FORBIDDEN' })
+      return true
+    }
+    if (!auth.accountStore) {
+      managerWebJson(response, 503, { error: 'ACCOUNT_STORE_UNAVAILABLE' })
+      return true
+    }
+    if (request.method !== 'POST' && request.method !== 'DELETE') {
+      managerWebJson(response, 405, { error: 'METHOD_NOT_ALLOWED' })
+      return true
+    }
+    const body = managerWebObject(await managerWebBody(request))
+    if (!body) {
+      managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
+      return true
+    }
+    const rawProvider = typeof body.provider === 'string'
+      ? body.provider
+      : typeof body.providerId === 'string'
+      ? body.providerId
+      : ''
+    const rawSubject = typeof body.subject === 'string' ? body.subject : ''
+    if (!rawProvider.trim() || !rawSubject.trim()) {
+      managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
+      return true
+    }
+    if (request.method === 'POST') {
+      const displayName = typeof body.displayName === 'string' ? body.displayName : undefined
+      const result = await auth.accountStore.linkIdentity(accountId, {
+        providerId: rawProvider,
+        subject: rawSubject,
+        ...(displayName !== undefined ? { displayName } : {}),
+      })
+      if (!result.ok) {
+        const status = result.error === 'conflict'
+          ? 409
+          : result.error === 'not-found'
+          ? 404
+          : 400
+        const errorCode = result.error === 'conflict'
+          ? 'IDENTITY_ALREADY_BOUND'
+          : result.error === 'not-found'
+          ? 'NOT_FOUND'
+          : 'INVALID_REQUEST'
+        managerWebJson(response, status, { error: errorCode })
+        return true
+      }
+      managerWebJson(response, 200, { account: result.account })
+      return true
+    }
+    const result = await auth.accountStore.unlinkIdentity(accountId, {
+      providerId: rawProvider,
+      subject: rawSubject,
+    })
+    if (!result.ok) {
+      const status = result.error === 'last-identity'
+        ? 409
+        : result.error === 'not-found' || result.error === 'identity-not-found'
+        ? 404
+        : 400
+      const errorCode = result.error === 'last-identity'
+        ? 'CANNOT_REMOVE_LAST_IDENTITY'
+        : result.error === 'not-found' || result.error === 'identity-not-found'
+        ? 'NOT_FOUND'
+        : 'INVALID_REQUEST'
+      managerWebJson(response, status, { error: errorCode })
+      return true
+    }
+    managerWebJson(response, 200, { account: result.account })
+    return true
+  }
+
   if (url.pathname === '/api/accounts' || url.pathname.startsWith('/api/accounts/')) {
     if (isGuestPrincipal(principal) || !isAdminPrincipal(principal)) {
       managerWebJson(response, 403, { error: 'FORBIDDEN' })

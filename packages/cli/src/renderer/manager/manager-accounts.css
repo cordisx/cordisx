@@ -456,6 +456,81 @@
   white-space: nowrap;
 }
 
+.cxacc-identity-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.cxacc-identity-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--cx-border);
+  border-radius: 999px;
+  padding: 2px 8px;
+  background: color-mix(in srgb, var(--cx-text) 4%, var(--cx-surface));
+  color: var(--cx-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.cxacc-identity-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  background: transparent;
+  color: var(--cx-muted);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.cxacc-identity-remove:hover,
+.cxacc-identity-remove:focus-visible {
+  background: color-mix(in srgb, var(--cx-danger) 14%, transparent);
+  color: var(--cx-danger);
+}
+
+.cxacc-identity-add-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.cxacc-identity-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.cxacc-identity-select {
+  min-width: 88px;
+}
+
+.cxacc-identity-input {
+  width: 180px;
+  height: 30px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.cxacc-identity-input--short {
+  width: 120px;
+  height: 30px;
+  font-size: 12px;
+}
+
 .cxacc-row-controls {
   display: flex;
   flex: none;

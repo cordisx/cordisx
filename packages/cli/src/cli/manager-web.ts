@@ -779,6 +779,9 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
             if (!response.writableFinished) void retireSession(token).catch(() => false)
           })
         }
+        const stampedPayload = input.channel === 'platform-tasks'
+          ? await authController.stampTaskBindingPayload(session.principal, token, input.payload)
+          : input.payload
         // The owner validates channels; the browser cannot choose its private session handle.
         const operation: PluginManagementRpcOperation = {
           kind: 'manager-renderer',
@@ -787,7 +790,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
           browserSessionId: session.id,
           handle,
           channel: input.channel,
-          payload: input.payload,
+          payload: stampedPayload,
         }
         const observationId = observationRequestId(input.channel, input.payload)
         let result: Record<string, unknown> | undefined
