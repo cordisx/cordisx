@@ -1,15 +1,18 @@
 import { useRef } from 'react'
+import { HostBrandIcon } from '../../host-ui/HostBrandIcon.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
 import type { ManagerIconToken } from '../../icons.js'
+import type { ManagerSettingsNavigationItemSnapshot } from '../../manager.js'
 import { managerCopy } from '../../ui-copy.js'
 import { type ManagerRoute, primaryFor } from '../model/routes.js'
 import { ManagerColumnHeader } from './ManagerHeader.js'
 import type { StandaloneMarketplaceFilters } from './StandaloneUtilityNavigation.js'
 
-/** Unified Settings navigation consolidating Model Services, Plugins & Store, Notifications, and Manage. */
+/** Unified Settings navigation consolidating Interface, Model Services, Plugins, Notifications, Manage, and Plugin Settings. */
 export function StandaloneSettingsNavigation({
   locale,
   route,
+  settingsItems = [],
   onSelect,
   onCollapse,
   collapseLabel,
@@ -17,6 +20,7 @@ export function StandaloneSettingsNavigation({
 }: {
   readonly locale: string
   readonly route: ManagerRoute
+  readonly settingsItems?: readonly ManagerSettingsNavigationItemSnapshot[]
   readonly filters?: StandaloneMarketplaceFilters
   readonly onFiltersChange?: (filters: StandaloneMarketplaceFilters) => void
   readonly onSelect: (route: ManagerRoute) => void
@@ -29,6 +33,8 @@ export function StandaloneSettingsNavigation({
   const copy = zh
     ? {
       title: '设置',
+      interfaceGroup: '界面',
+      appearance: '界面与导航',
       modelsGroup: '模型',
       modelServices: '模型服务',
       pluginsGroup: '插件',
@@ -37,9 +43,12 @@ export function StandaloneSettingsNavigation({
       notificationRules: '通知规则',
       manageGroup: '管理',
       accounts: '账号与分享',
+      pluginSettingsGroup: '插件设置',
     }
     : {
       title: 'Settings',
+      interfaceGroup: 'Interface',
+      appearance: 'Interface & Navigation',
       modelsGroup: 'Models',
       modelServices: 'Model services',
       pluginsGroup: 'Plugins',
@@ -48,11 +57,15 @@ export function StandaloneSettingsNavigation({
       notificationRules: 'Notification rules',
       manageGroup: 'Manage',
       accounts: 'Accounts & Shares',
+      pluginSettingsGroup: 'Plugin settings',
     }
 
+  const appearanceActive = route.kind === 'appearance'
   const notifications = route.kind === 'notification-rules'
   const accountsActive = route.kind === 'accounts'
-  const primary = notifications || accountsActive || route.kind === 'manager-content' ? undefined : primaryFor(route)
+  const primary = appearanceActive || notifications || accountsActive || route.kind === 'manager-content'
+    ? undefined
+    : primaryFor(route)
   const modelsActive = primary === 'model-services'
     || route.kind === 'chat-execution'
     || route.kind === 'model-connection-create'
@@ -64,7 +77,23 @@ export function StandaloneSettingsNavigation({
     || primary === 'plugin-bundles'
     || route.kind === 'plugin'
     || route.kind === 'plugin-bundle'
-    || route.kind === 'permission'
+    || (route.kind === 'permission'
+      && !settingsItems.some(
+        entry => entry.owner === route.pluginId && entry.permissionReview?.fingerprint === route.fingerprint,
+      ))
+
+  const pluginSettingsGroups: { readonly label: string; readonly items: ManagerSettingsNavigationItemSnapshot[] }[] = []
+  const groupIndexByLabel = new Map<string, number>()
+  for (const entry of settingsItems) {
+    const label = entry.settingsGroup?.trim() || copy.pluginSettingsGroup
+    const existingIndex = groupIndexByLabel.get(label)
+    if (existingIndex === undefined) {
+      groupIndexByLabel.set(label, pluginSettingsGroups.length)
+      pluginSettingsGroups.push({ label, items: [entry] })
+    } else {
+      pluginSettingsGroups[existingIndex]!.items.push(entry)
+    }
+  }
 
   const item = (options: {
     readonly key: string
@@ -135,6 +164,18 @@ export function StandaloneSettingsNavigation({
           )}
       />
       <div className="cxr-standalone-settings-scroll">
+        <div className="cxr-nav-group" role="group" aria-label={copy.interfaceGroup}>
+          <div className="cxr-nav-group-label">{copy.interfaceGroup}</div>
+          {item({
+            key: 'appearance',
+            label: copy.appearance,
+            icon: 'overview',
+            dataTab: 'appearance',
+            active: appearanceActive ? 'current' : undefined,
+            onClick: () => onSelect({ kind: 'appearance' }),
+          })}
+        </div>
+
         <div className="cxr-nav-group" role="group" aria-label={copy.modelsGroup}>
           <div className="cxr-nav-group-label">{copy.modelsGroup}</div>
           {item({
@@ -171,6 +212,53 @@ export function StandaloneSettingsNavigation({
             onClick: () => onSelect({ kind: 'notification-rules' }),
           })}
         </div>
+
+        {pluginSettingsGroups.map(group => (
+          <div
+            key={group.label}
+            className="cxr-nav-group"
+            role="group"
+            aria-label={group.label}
+            data-plugin-settings-group="true"
+          >
+            <div className="cxr-nav-group-label">{group.label}</div>
+            {group.items.map(entry => {
+              const active = (route.kind === 'manager-content' && route.id === entry.id)
+                || (route.kind === 'permission'
+                  && entry.owner === route.pluginId
+                  && entry.permissionReview?.fingerprint === route.fingerprint)
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className="cxr-nav-destination"
+                  disabled={entry.disabled}
+                  title={entry.disabledReason ?? entry.title}
+                  aria-description={entry.disabledReason}
+                  data-settings-navigation-item={entry.id}
+                  data-settings-plugin-item={entry.id}
+                  {...(active ? { 'aria-current': 'page' as const } : {})}
+                  onClick={() => {
+                    const review = entry.permissionReview
+                    onSelect(
+                      review
+                        ? {
+                          kind: 'permission',
+                          pluginId: entry.owner,
+                          capability: review.capability,
+                          fingerprint: review.fingerprint,
+                        }
+                        : { kind: 'manager-content', id: entry.id, reference: entry.route },
+                    )
+                  }}
+                >
+                  <HostBrandIcon icon={entry.icon} state={active ? 'active' : 'default'} />
+                  <span>{entry.title}</span>
+                </button>
+              )
+            })}
+          </div>
+        ))}
 
         <div className="cxr-nav-group" role="group" aria-label={copy.manageGroup}>
           <div className="cxr-nav-group-label">{copy.manageGroup}</div>

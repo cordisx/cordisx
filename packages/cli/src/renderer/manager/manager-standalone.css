@@ -589,3 +589,99 @@
   margin: 0;
   color: var(--cx-muted);
 }
+
+.cxr-application-overflow-popover {
+  z-index: 2600;
+  display: flex;
+  min-width: 196px;
+  max-width: min(260px, calc(100vw - 16px));
+  max-height: min(360px, calc(100vh - 24px));
+  flex-direction: column;
+  padding: 6px;
+  border: 1px solid var(--cx-border);
+  border-radius: 12px;
+  background: var(--cx-surface-raised);
+  color: var(--cx-text);
+  box-shadow: 0 12px 32px var(--cx-shadow);
+  font-family: inherit;
+}
+
+.cxr-application-overflow-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.cxr-application-overflow-item {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-height: 34px;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cx-text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cxr-application-overflow-item:is(:hover, [aria-current="page"]) {
+  background: var(--cx-hover);
+}
+
+.cxr-application-overflow-item[aria-current="page"] {
+  font-weight: 600;
+}
+
+.cxr-application-overflow-item:focus-visible {
+  outline: 2px solid var(--cx-focus);
+  outline-offset: -2px;
+}
+
+.cxr-application-overflow-item:disabled {
+  cursor: not-allowed;
+  opacity: var(--cx-disabled, 0.45);
+}
+
+.cxr-application-overflow-item .cordisx-host-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.cxr-application-overflow-label {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cxr-application-overflow-review {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cx-warning, var(--cx-text));
+}
+
+.cxr-application-overflow-divider {
+  height: 1px;
+  margin: 5px 4px;
+  background: var(--cx-border);
+}
+
+.cxr-application-overflow-customize {
+  color: var(--cx-muted);
+  font-size: 12.5px;
+}
+
+.cxr-application-overflow-customize:hover {
+  color: var(--cx-text);
+}

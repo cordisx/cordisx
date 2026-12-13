@@ -148,6 +148,10 @@ export function parseShellNavigationItem(
   const icon = parseShellBrandIcon(raw.icon)
   const route = parseShellRouteReference(raw.route)
   if (!icon || !route) return undefined
+  if (raw.placement !== undefined && raw.placement !== 'app-rail' && raw.placement !== 'settings') return undefined
+  const placement = raw.placement
+  const settingsGroup = raw.settingsGroup === undefined ? undefined : boundedText(raw.settingsGroup, 100)
+  if (raw.settingsGroup !== undefined && settingsGroup === undefined) return undefined
   let permissionReview: ManagerSettingsNavigationItemSnapshot['permissionReview']
   if (allowPermissionReview && raw.permissionReview !== undefined) {
     const review = asObject(raw.permissionReview)
@@ -167,6 +171,8 @@ export function parseShellNavigationItem(
     owner: raw.owner,
     group: raw.group,
     navigationGroup: raw.navigationGroup as ManagerSettingsNavigationItemSnapshot['navigationGroup'],
+    ...(placement === undefined ? {} : { placement }),
+    ...(settingsGroup === undefined ? {} : { settingsGroup }),
     order: raw.order,
     disabled: raw.disabled,
     ...(disabledReason === undefined ? {} : { disabledReason }),

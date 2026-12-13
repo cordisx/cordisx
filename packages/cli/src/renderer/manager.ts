@@ -212,6 +212,10 @@ export interface ManagerSettingsNavigationItemSnapshot {
   readonly group: 'before-settings' | 'after-settings'
   /** Host-resolved visual section; legacy/unassigned contributions use other. */
   readonly navigationGroup: 'resources' | 'development' | 'collaboration' | 'external-accounts' | 'other'
+  /** Where Host places this entry: 'app-rail' (default) or 'settings' (inside Settings sidebar). */
+  readonly placement?: 'app-rail' | 'settings'
+  /** Optional localized group label inside Settings navigation when placement is 'settings'. */
+  readonly settingsGroup?: string
   readonly order: number
   readonly disabled: boolean
   readonly disabledReason?: string

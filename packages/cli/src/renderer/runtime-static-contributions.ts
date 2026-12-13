@@ -177,11 +177,16 @@ export function mergeStaticManifestContributions(input: {
       liveNavIds.add(qualifiedId)
       const title = resolveLocalizedContributionText(nav.title, input.locale)
       const pageTitle = resolveLocalizedContributionText(nav.pageTitle ?? nav.title, input.locale)
+      const settingsGroup = nav.settingsGroup === undefined
+        ? undefined
+        : resolveLocalizedContributionText(nav.settingsGroup, input.locale)
       staticNavItems.push(Object.freeze({
         id: qualifiedId,
         owner,
         group: nav.group ?? 'after-settings',
         navigationGroup: nav.navigationGroup ?? 'other',
+        ...(nav.placement === undefined ? {} : { placement: nav.placement }),
+        ...(settingsGroup === undefined ? {} : { settingsGroup }),
         order: nav.order ?? 0,
         title,
         description: '',

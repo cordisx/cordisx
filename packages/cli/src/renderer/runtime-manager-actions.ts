@@ -384,11 +384,20 @@ export const createRuntimeManagerSnapshot = (runtimeScope: RuntimeClosureScope):
         if (registration.disabledReason !== undefined) {
           nextSettingsNavigationSites.set(disabledSite, registration.owner)
         }
+        const settingsGroupSite = `manager-settings-navigation:${registration.qualifiedId}:settings-group`
+        const settingsGroup = item.settingsGroup === undefined
+          ? undefined
+          : (nextSettingsNavigationSites.set(settingsGroupSite, registration.owner),
+            runtimeScope.i18nService?.resolveFor(registration.owner, item.settingsGroup, settingsGroupSite).text
+              ?? item.settingsGroup.fallback
+              ?? item.settingsGroup.key)
         return [Object.freeze({
           id: registration.qualifiedId,
           owner: registration.owner,
           group: registration.group as 'before-settings' | 'after-settings',
           navigationGroup: item.navigationGroup?.id ?? 'other',
+          ...(item.placement === undefined ? {} : { placement: item.placement }),
+          ...(settingsGroup === undefined ? {} : { settingsGroup }),
           order: registration.order,
           title,
           description,

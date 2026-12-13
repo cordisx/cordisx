@@ -44,6 +44,7 @@ export async function verifyManagerShell(context: Awaited<ReturnType<typeof veri
   expect(managerNavigation?.querySelector('.cxr-nav')?.getAttribute('aria-label')).toBe('设置')
   expect([...managerNavigation!.querySelectorAll<HTMLElement>('.cxr-nav [data-tab]')].map(item => item.dataset.tab))
     .toEqual([
+      'appearance',
       'model-services',
       'plugins',
       'notification-rules',

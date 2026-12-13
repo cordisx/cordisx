@@ -674,7 +674,11 @@ export function validateItem(surface: CordisXSurfaceName, item: unknown): unknow
     assertLocalId(tab.route.id, 'manager settings content tab route id')
   } else if (surface === 'manager.settings.navigation-items') {
     const navigation = snapshot as CordisXManagerSettingsNavigationItem
-    assertKeys(snapshot, ['route', 'navigationGroup'], 'manager settings navigation item')
+    assertKeys(
+      snapshot,
+      ['route', 'navigationGroup', 'placement', 'settingsGroup'],
+      'manager settings navigation item',
+    )
     if (navigation.route === null || typeof navigation.route !== 'object') {
       throw new Error('manager settings navigation item requires a route reference')
     }
@@ -693,6 +697,16 @@ export function validateItem(surface: CordisXSurfaceName, item: unknown): unknow
       ) {
         throw new Error(`manager settings navigationGroup ${String(navigation.navigationGroup.id)} is unknown`)
       }
+    }
+    if (
+      navigation.placement !== undefined
+      && navigation.placement !== 'app-rail'
+      && navigation.placement !== 'settings'
+    ) {
+      throw new Error(`manager settings navigation placement ${String(navigation.placement)} is unknown`)
+    }
+    if (navigation.settingsGroup !== undefined) {
+      assertLocalizedText(navigation.settingsGroup, 'manager settings navigation settingsGroup')
     }
   } else if (surface === 'environment.panel.sections') {
     const section = snapshot as CordisXEnvironmentSection

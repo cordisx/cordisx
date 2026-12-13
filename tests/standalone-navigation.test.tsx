@@ -137,6 +137,7 @@ it('consolidates bottom rail utilities into one Settings entry while preserving 
 
     const navTabs = [...settingsPanel.querySelectorAll<HTMLButtonElement>('.cxr-nav-destination')]
     expect(navTabs.map(b => b.getAttribute('data-tab')).filter(Boolean)).toEqual([
+      'appearance',
       'model-services',
       'plugins',
       'notification-rules',

@@ -43,6 +43,8 @@ import { NavigationDetailPage } from './pages/NavigationDetailPage.js'
 import { NotificationRulesPage } from './pages/NotificationRulesPage.js'
 import { ChatExecutionPage } from './pages/ChatExecutionPage.js'
 import { AccountsPage } from './pages/AccountsPage.js'
+import { AppearancePage } from './pages/AppearancePage.js'
+import { applyManagerThemePreference, useManagerUiPreferences } from './model/ui-preferences.js'
 import { PermissionDetailPage } from './pages/PermissionDetailPage.js'
 import { PluginDetailPage } from './pages/PluginDetailPage.js'
 import { PluginBundleDetailPage } from './pages/PluginBundleDetailPage.js'
@@ -322,6 +324,9 @@ function Content(
       />
     )
   }
+  if (current.kind === 'appearance') {
+    return <AppearancePage snapshot={snapshot} />
+  }
   if (current.kind === 'manager-content') {
     const item = snapshot.settingsNavigationItems?.find(candidate => candidate.id === current.id)
     if (item?.permissionReview !== undefined) {
@@ -493,6 +498,11 @@ export function ManagerApp(
     snapshot,
   )
   const { guestReadOnly } = useGuestReadOnlySession(triggerSeat.ownerDocument.defaultView, snapshot, router)
+  const { preferences: uiPreferences } = useManagerUiPreferences(triggerSeat.ownerDocument.defaultView)
+  useLayoutEffect(() => {
+    if (!standaloneMode) return
+    applyManagerThemePreference(triggerSeat.ownerDocument, uiPreferences.theme)
+  }, [standaloneMode, triggerSeat, uiPreferences.theme])
   const workspaceMode = presentationMode === 'workspace' && playgroundStorage === undefined
     && activatePane !== undefined
   const [open, setOpen] = useState(() =>
