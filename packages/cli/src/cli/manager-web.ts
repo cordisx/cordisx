@@ -1,7 +1,12 @@
 import { ManagerHostCodeReader } from './manager-shared-renderer-code.js'
 import { isManagerDocumentAddress } from '../independent-manager/manager-document-address.js'
 import { platformObservation } from '../platform-observation.js'
-import { handleManagerWebRendererOpenHttp, type ManagerWebOpenResult } from './manager-web-renderer-open.js'
+import {
+  handleManagerRendererGraphsHttp,
+  handleManagerWebRendererBootstrapHttp,
+  handleManagerWebRendererOpenHttp,
+  type ManagerWebOpenResult,
+} from './manager-web-renderer-open.js'
 import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { HomeConfigWebAccess } from '../config/home-config-web-auth.js'
@@ -41,7 +46,7 @@ import { handleManagerWebChannelAvatarHttp } from './manager-web-channel-avatars
 import { attachManagerWebStream, type ManagerWebStreamAuthorizer } from './manager-web-stream.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import { canonicalManagedConsoleBrowserOrigins } from '../launcher/managed-console-browser-gateway.js'
-import { canonicalManagerBrowserOrigin } from '../independent-manager/manager-browser-origin.js'
+import { canonicalManagerBrowserOrigin, isManagerBrowserOrigin } from '../independent-manager/manager-browser-origin.js'
 import { managerWebBody as body, managerWebJson as json, managerWebObject as object } from './manager-web-http.js'
 import {
   MANAGER_WEB_SHARED_STYLES as sharedStyles,
@@ -100,6 +105,8 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
   type BrowserSession = development.ManagerWebDevelopmentSession & {
     id: string
     principal: ManagerPrincipal
+    authGrantToken?: string
+    claimedByCookieExchange?: boolean
     deadline: number
     timer: NodeJS.Timeout
     controller: AbortController
@@ -278,7 +285,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
   }
   const getSessionByToken = (token: string) => {
     const s = sessions.get(token)
-    return s && s.deadline > Date.now() ? s : undefined
+    return s && s.deadline > Date.now() && !isPrincipalExpired(s.principal) ? s : undefined
   }
   const authController = createManagerWebAuthController({
     homeDir: shellHomeDir,
@@ -298,6 +305,25 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     }),
     mintSessionWithPrincipal,
     getSessionByToken,
+    hasActiveRendererSession: token => getSessionByToken(token) !== undefined,
+    claimInitialCookieSession: token => {
+      const existing = getSessionByToken(token)
+      if (!existing || existing.rendererOpenAttempted || existing.claimedByCookieExchange) return false
+      existing.claimedByCookieExchange = true
+      return true
+    },
+    bindSessionAuthGrant: (sessionToken, authGrantToken) => {
+      const targetSession = sessions.get(sessionToken)
+      if (targetSession) targetSession.authGrantToken = authGrantToken
+    },
+    getSessionAuthGrant: sessionToken => sessions.get(sessionToken)?.authGrantToken,
+    retireSessionsByAuthGrant: async authGrantToken => {
+      const matchingTokens: string[] = []
+      for (const [sToken, session] of sessions.entries()) {
+        if (sToken === authGrantToken || session.authGrantToken === authGrantToken) matchingTokens.push(sToken)
+      }
+      await Promise.allSettled(matchingTokens.map(sToken => retireSession(sToken, false)))
+    },
     retireSession: async token => await retireSession(token, false),
     retireSessionsWhere,
   })
@@ -320,8 +346,12 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     if (options.meshService && await handleMeshPeerHttpRoutes({ request, response, service: options.meshService })) {
       return
     }
+    const dynamicPublicOrigin = isPublicListener && publicListenerAuthority === undefined && request.headers.host
+        && isManagerBrowserOrigin(`http://${request.headers.host}`)
+      ? `http://${request.headers.host}`
+      : undefined
     const effectiveOrigin = isPublicListener
-      ? (publicListenerOrigin ?? `http://${request.headers.host ?? authority}`)
+      ? (dynamicPublicOrigin ?? publicListenerOrigin ?? `http://${request.headers.host ?? authority}`)
       : managerOrigin
     const effectiveAuthority = isPublicListener
       ? (publicListenerAuthority ?? request.headers.host ?? authority)
@@ -369,6 +399,21 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
       })
     ) return
     if (await devChannel.read(request, response, url, publicOrigin, sessions)) return
+    if (
+      (request.method === 'GET' || request.method === 'HEAD')
+      && (url.pathname === '/manager' || url.pathname === '/manager/')
+    ) {
+      if (isPublicListener && authController.redirectUnauthenticatedPublicDocument(request, response)) {
+        return
+      }
+      response.writeHead(303, {
+        location: `/${url.search}`,
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+      })
+      response.end()
+      return
+    }
     const document = isManagerDocumentAddress(url.pathname + url.search)
     const file = document ? files['/'] : url.pathname === '/' ? undefined : files[url.pathname]
     const shared = sharedStyles[url.pathname]
@@ -405,14 +450,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
             touchSession(token, browserSessionId(), false)
             return { token, ...(resume ? { resumeId: resume.id, cookie: resume.cookie } : {}) }
           }),
-        exchangeCookie: async () => {
-          const cookieToken = authController.extractSessionToken(request)
-          const existing = cookieToken ? sessions.get(cookieToken) : undefined
-          if (!existing || existing.deadline <= Date.now() || isPrincipalExpired(existing.principal)) {
-            return undefined
-          }
-          return { token: cookieToken }
-        },
+        exchangeCookie: async () => await authController.exchangeCookieSession(request),
         deleteCookie: id => resumes.deleteCookie(id),
       })
     }
@@ -449,8 +487,16 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
         return json(response, 400, { error: 'INVALID_REQUEST' })
       }
     }
-    const token = authController.extractSessionToken(request)
-    const previousSession = sessions.get(token)
+    const token = authController.extractSessionToken(request, url.pathname)
+    let previousSession = sessions.get(token)
+    if (previousSession === undefined && token && !url.pathname.startsWith('/api/renderer/')) {
+      const grant = authController.getValidAuthGrant(token)
+      if (grant) {
+        previousSession = touchSession(token, browserSessionId(), false, grant.principal)
+        previousSession.authGrantToken = token
+        previousSession.claimedByCookieExchange = true
+      }
+    }
     if (
       previousSession === undefined || previousSession.deadline <= Date.now()
       || isPrincipalExpired(previousSession.principal)
@@ -544,39 +590,19 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
           retireSession: async () => await retireSession(token),
         })
       ) return
-      if ((request.method === 'GET' || request.method === 'HEAD') && url.pathname.startsWith('/api/renderer/graphs/')) {
-        if (!session.graphs) return json(response, 404, { error: 'NOT_FOUND' })
-        if (!activeSession() || !await owner.isCurrent().catch(() => false)) {
-          await retireSession(token)
-          return json(response, 401, { error: 'UNAUTHORIZED' })
-        }
-        const transfer = new AbortController()
-        const abortOnClose = () => {
-          if (!response.writableEnded) transfer.abort()
-        }
-        response.once('close', abortOnClose)
-        const timer = setTimeout(() => transfer.abort(), 20_000)
-        timer.unref()
-        let result: Awaited<ReturnType<typeof session.graphs.resolve>>
-        try {
-          result = await session.graphs.resolve({
-            method: request.method,
-            target,
-            signal: AbortSignal.any([session.controller.signal, transfer.signal]),
-          })
-        } finally {
-          clearTimeout(timer)
-          response.off('close', abortOnClose)
-        }
-        if (transfer.signal.aborted) return response.destroy()
-        if (!activeSession() || !await owner.isCurrent().catch(() => false)) {
-          await retireSession(token)
-          return json(response, 401, { error: 'UNAUTHORIZED' })
-        }
-        response.writeHead(result.status, result.headers)
-        response.end(request.method === 'HEAD' ? undefined : result.body)
-        return
-      }
+      if (
+        await handleManagerRendererGraphsHttp({
+          request,
+          response,
+          pathname: url.pathname,
+          target,
+          owner,
+          session,
+          allSessions: sessions.values(),
+          activeSession,
+          retireSession: async () => await retireSession(token),
+        })
+      ) return
       if (request.method === 'GET' && url.pathname === '/api/model-preferences') {
         return scopedReply(await scopedRequest({ kind: 'codex', operation: 'model-preferences:read', input: {} }))
       }
@@ -649,63 +675,19 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
           revoked,
         })
       ) return
-      if (['/api/renderer/session', '/api/renderer/bootstrap', '/api/renderer/close'].includes(url.pathname)) {
-        if (url.pathname === '/api/renderer/close') {
-          if (Object.keys(input).length !== 0 && !(Object.keys(input).length === 1 && input.preserveResume === true)) {
-            return json(response, 400, { error: 'INVALID_REQUEST' })
-          }
-          return await retireSession(token, input.preserveResume === true)
-            ? json(response, 200, { closed: true })
-            : json(response, 503, { error: 'RENDERER_CLOSE_UNAVAILABLE' })
-        }
-        const needsPermissionKey = url.pathname === '/api/renderer/bootstrap'
-          && session.rendererChannels.includes('permission-policy') && !isPublicListener
-        const hasPermissionKey = Object.hasOwn(input, 'permissionPublicKey')
-        if (
-          needsPermissionKey || hasPermissionKey
-            ? Object.keys(input).length !== 1 || !object(input.permissionPublicKey)
-            : Object.keys(input).length !== 0
-        ) return json(response, 400, { error: 'INVALID_REQUEST' })
-        if (!session.rendererBootstrap || !session.rendererOpen) {
-          return json(response, 503, { error: 'RENDERER_UNAVAILABLE' })
-        }
-        const handle = await session.rendererOpen
-        if (typeof handle === 'string' || !activeSession()) return revoked()
-        if (url.pathname === '/api/renderer/session') {
-          if (!await session.rendererBootstrap.isSessionCurrent() || !activeSession()) {
-            await retireSession(token)
-            return json(response, 401, { error: 'UNAUTHORIZED' })
-          }
-          return json(response, 200, {
-            current: true,
-            rendererId: handle.rendererId,
-            generation: handle.ownerGeneration,
-          })
-        }
-        const permissionKey = needsPermissionKey ? JSON.stringify(input.permissionPublicKey) : undefined
-        if (session.rendererBundle && session.rendererPermissionKey !== permissionKey) {
-          return json(response, 400, { error: 'INVALID_REQUEST' })
-        }
-        if (!session.rendererBundle) {
-          if (permissionKey !== undefined) session.rendererPermissionKey = permissionKey
-          session.rendererBundle = session.rendererBootstrap.prepare(input.permissionPublicKey)
-        }
-        try {
-          const built = await session.rendererBundle
-          if (!activeSession() || !await session.rendererBootstrap.isSessionCurrent() || !activeSession()) {
-            throw new Error('renderer-session-unavailable')
-          }
-          return json(response, 200, {
-            status: 'ok',
-            bundleUrl: '/api/renderer/bundle.js',
-            initialGraphs: built.initialGraphs,
-            principal: toSessionPrincipalV1(session.principal),
-          })
-        } catch {
-          await retireSession(token)
-          return json(response, 503, { error: 'RENDERER_UNAVAILABLE' })
-        }
-      }
+      if (
+        await handleManagerWebRendererBootstrapHttp({
+          response,
+          pathname: url.pathname,
+          input,
+          session,
+          effectiveOrigin,
+          isPublicListener,
+          activeSession,
+          retireSession: async preserveResume => await retireSession(token, preserveResume),
+          revoked,
+        })
+      ) return
       if (
         url.pathname.startsWith('/api/renderer/') && await handleManagerRendererLifecycleHttp({
           path: url.pathname,
@@ -943,8 +925,16 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
         server: publicServer,
         owner,
         hub: options.realtimeHub,
-        getAuthority: () => publicListenerAuthority ?? new URL(publicListenerOrigin!).host,
-        getManagerOrigin: () => publicListenerOrigin!,
+        getAuthority: req =>
+          publicListenerAuthority
+            ?? (req?.headers.host && isManagerBrowserOrigin(`http://${req.headers.host}`)
+              ? req.headers.host
+              : new URL(publicListenerOrigin!).host),
+        getManagerOrigin: req =>
+          publicListenerAuthority === undefined && req?.headers.host
+            && isManagerBrowserOrigin(`http://${req.headers.host}`)
+            ? `http://${req.headers.host}`
+            : publicListenerOrigin!,
         getSession: token => sessions.get(token),
         ...(options.rendererGateway === undefined ? {} : { rendererGateway: options.rendererGateway }),
         ...(options.authorizeStreamSubscription === undefined
@@ -965,6 +955,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     revokeUrl,
     async close(input: { readonly preserveResume?: boolean } = {}) {
       devChannel.close()
+      authController.clearAuthGrants()
       publicConsoles?.close()
       await bootstraps.close()
       directAttempts.close()

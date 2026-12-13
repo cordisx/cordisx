@@ -52,6 +52,15 @@ type OpenSession = {
   rendererChannels: readonly string[]
   graphs?: ReturnType<typeof createManagerRendererGraphSession>
   rendererBootstrap?: ReturnType<typeof createManagerRendererBootstrap>
+  rendererBundle?: Promise<Awaited<ReturnType<ReturnType<typeof createManagerRendererBootstrap>['prepare']>>>
+  rendererPermissionKey?: string
+}
+
+export interface GraphBearerSession {
+  readonly authGrantToken?: string
+  readonly deadline: number
+  readonly controller: AbortController
+  readonly graphs?: ReturnType<typeof createManagerRendererGraphSession>
 }
 
 /** Coalesce concurrent opens. Only a definite owner rejection permits a fresh attempt with the same browser identity. */
@@ -255,4 +264,168 @@ export async function handleManagerWebRendererOpenHttp(params: {
     return true
   }
   return false
+}
+
+/** Serve `GET/HEAD /api/renderer/graphs/*` with sibling-tab cookie fallback on plain-HTTP LAN. */
+export async function handleManagerRendererGraphsHttp(params: {
+  readonly request: IncomingMessage
+  readonly response: ServerResponse
+  readonly pathname: string
+  readonly target: string
+  readonly owner: ManagerOwner
+  readonly session: GraphBearerSession
+  readonly allSessions: Iterable<GraphBearerSession>
+  readonly activeSession: () => boolean
+  readonly retireSession: () => Promise<boolean>
+}): Promise<boolean> {
+  const { request, response, pathname, target, owner, session, allSessions, activeSession, retireSession } = params
+  if ((request.method !== 'GET' && request.method !== 'HEAD') || !pathname.startsWith('/api/renderer/graphs/')) {
+    return false
+  }
+  const graphSessions = [
+    ...(session.graphs ? [session] : []),
+    ...(!request.headers.authorization && session.authGrantToken
+      ? [...allSessions].filter(s =>
+        s !== session && s.authGrantToken === session.authGrantToken && s.graphs !== undefined
+        && s.deadline > Date.now() && !s.controller.signal.aborted
+      )
+      : []),
+  ]
+  if (graphSessions.length === 0) {
+    json(response, 404, { error: 'NOT_FOUND' })
+    return true
+  }
+  if (!activeSession() || !await owner.isCurrent().catch(() => false)) {
+    await retireSession()
+    json(response, 401, { error: 'UNAUTHORIZED' })
+    return true
+  }
+  const transfer = new AbortController()
+  const abortOnClose = () => {
+    if (!response.writableEnded) transfer.abort()
+  }
+  response.once('close', abortOnClose)
+  const timer = setTimeout(() => transfer.abort(), 20_000)
+  timer.unref()
+  let result: Awaited<ReturnType<NonNullable<GraphBearerSession['graphs']>['resolve']>> | undefined
+  try {
+    for (const candidate of graphSessions) {
+      result = await candidate.graphs!.resolve({
+        method: request.method,
+        target,
+        signal: AbortSignal.any([candidate.controller.signal, transfer.signal]),
+      })
+      if (result.status !== 404) break
+    }
+  } finally {
+    clearTimeout(timer)
+    response.off('close', abortOnClose)
+  }
+  if (!result) {
+    json(response, 404, { error: 'NOT_FOUND' })
+    return true
+  }
+  if (transfer.signal.aborted) {
+    response.destroy()
+    return true
+  }
+  if (!activeSession() || !await owner.isCurrent().catch(() => false)) {
+    await retireSession()
+    json(response, 401, { error: 'UNAUTHORIZED' })
+    return true
+  }
+  response.writeHead(result.status, result.headers)
+  response.end(request.method === 'HEAD' ? undefined : result.body)
+  return true
+}
+
+/** Handle `/api/renderer/session`, `/api/renderer/bootstrap`, and `/api/renderer/close`. */
+export async function handleManagerWebRendererBootstrapHttp(params: {
+  readonly response: ServerResponse
+  readonly pathname: string
+  readonly input: Record<string, unknown>
+  readonly session: OpenSession
+  readonly effectiveOrigin: string
+  readonly isPublicListener: boolean
+  readonly activeSession: () => boolean
+  readonly retireSession: (preserveResume?: boolean) => Promise<boolean>
+  readonly revoked: () => void
+}): Promise<boolean> {
+  const { response, pathname, input, session, effectiveOrigin, isPublicListener, activeSession, retireSession } = params
+  if (!['/api/renderer/session', '/api/renderer/bootstrap', '/api/renderer/close'].includes(pathname)) {
+    return false
+  }
+  if (pathname === '/api/renderer/close') {
+    if (Object.keys(input).length !== 0 && !(Object.keys(input).length === 1 && input.preserveResume === true)) {
+      json(response, 400, { error: 'INVALID_REQUEST' })
+      return true
+    }
+    if (await retireSession(input.preserveResume === true)) {
+      json(response, 200, { closed: true })
+    } else {
+      json(response, 503, { error: 'RENDERER_CLOSE_UNAVAILABLE' })
+    }
+    return true
+  }
+  const isPlainHttpNonLoopback = effectiveOrigin.startsWith('http://')
+    && !/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::|$)/u.test(effectiveOrigin)
+  const needsPermissionKey = pathname === '/api/renderer/bootstrap'
+    && session.rendererChannels.includes('permission-policy') && !isPublicListener && !isPlainHttpNonLoopback
+  const hasPermissionKey = Object.hasOwn(input, 'permissionPublicKey')
+  if (
+    needsPermissionKey || hasPermissionKey
+      ? Object.keys(input).length !== 1 || !object(input.permissionPublicKey)
+      : Object.keys(input).length !== 0
+  ) {
+    json(response, 400, { error: 'INVALID_REQUEST' })
+    return true
+  }
+  if (!session.rendererBootstrap || !session.rendererOpen) {
+    json(response, 503, { error: 'RENDERER_UNAVAILABLE' })
+    return true
+  }
+  const handle = await session.rendererOpen
+  if (typeof handle === 'string' || !activeSession()) {
+    params.revoked()
+    return true
+  }
+  if (pathname === '/api/renderer/session') {
+    if (!await session.rendererBootstrap.isSessionCurrent() || !activeSession()) {
+      await retireSession()
+      json(response, 401, { error: 'UNAUTHORIZED' })
+      return true
+    }
+    json(response, 200, {
+      current: true,
+      rendererId: handle.rendererId,
+      generation: handle.ownerGeneration,
+    })
+    return true
+  }
+  const permissionKey = hasPermissionKey ? JSON.stringify(input.permissionPublicKey) : undefined
+  if (session.rendererBundle && session.rendererPermissionKey !== permissionKey) {
+    json(response, 400, { error: 'INVALID_REQUEST' })
+    return true
+  }
+  if (!session.rendererBundle) {
+    if (permissionKey !== undefined) session.rendererPermissionKey = permissionKey
+    session.rendererBundle = session.rendererBootstrap.prepare(input.permissionPublicKey)
+  }
+  try {
+    const built = await session.rendererBundle
+    if (!activeSession() || !await session.rendererBootstrap.isSessionCurrent() || !activeSession()) {
+      throw new Error('renderer-session-unavailable')
+    }
+    json(response, 200, {
+      status: 'ok',
+      bundleUrl: '/api/renderer/bundle.js',
+      initialGraphs: built.initialGraphs,
+      principal: toSessionPrincipalV1(session.principal ?? LOCAL_OWNER_PRINCIPAL),
+    })
+    return true
+  } catch {
+    await retireSession()
+    json(response, 503, { error: 'RENDERER_UNAVAILABLE' })
+    return true
+  }
 }

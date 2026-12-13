@@ -13,7 +13,10 @@ export async function createCertifiedWebVerifier(input: {
   readonly now?: () => number
   readonly sink: { replace(snapshot: CertifiedWebSnapshot): void; clear(): void }
 }) {
-  const subtle = input.crypto?.subtle
+  const rawSubtle = input.crypto?.subtle
+  const subtle = typeof rawSubtle?.importKey === 'function' && typeof rawSubtle?.verify === 'function'
+    ? rawSubtle
+    : undefined
   const decode = atob.bind(globalThis)
   const parseDate = Date.parse.bind(Date)
   const verifySignature = subtle

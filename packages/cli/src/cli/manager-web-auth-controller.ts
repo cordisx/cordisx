@@ -19,10 +19,12 @@ import { ManagerShareStore, type ShareRecordPublic } from './manager-share-store
 import {
   AUTH_SESSION_COOKIE_NAME,
   buildAuthSessionCookie,
+  buildRendererSessionCookie,
   handleAuthenticatedAuthRoutes,
   handlePublicAuthRoutes,
   isSecureRequest,
   parseCookies,
+  RENDERER_SESSION_COOKIE_NAME,
 } from './manager-web-auth-routes.js'
 import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-http.js'
 import { handleMeshLocalManagerApiRoutes } from '../mesh/http-routes.js'
@@ -46,17 +48,55 @@ export interface ManagerWebAuthControllerOptions {
   readonly htmlUrls: readonly URL[]
   readonly mintSessionWithPrincipal: (principal: ManagerPrincipal) => Promise<{ readonly token: string }>
   readonly getSessionByToken: (token: string) => { readonly principal: ManagerPrincipal } | undefined
+  readonly hasActiveRendererSession?: (token: string) => boolean
+  readonly claimInitialCookieSession?: (token: string) => boolean
+  readonly bindSessionAuthGrant?: (sessionToken: string, authGrantToken: string) => void
+  readonly getSessionAuthGrant?: (sessionToken: string) => string | undefined
+  readonly retireSessionsByAuthGrant?: (authGrantToken: string) => Promise<void>
   readonly retireSession: (token: string) => Promise<boolean>
   readonly retireSessionsWhere: (predicate: (principal: ManagerPrincipal) => boolean) => Promise<void>
   readonly meshService?: MeshNodeService
 }
 
+interface AuthSessionGrant {
+  readonly principal: ManagerPrincipal
+  deadline: number
+}
+
 export function createManagerWebAuthController(options: ManagerWebAuthControllerOptions) {
   const shareStore = options.homeDir ? new ManagerShareStore(options.homeDir) : undefined
   const accountStore = options.homeDir ? new ManagerAccountStore(options.homeDir) : undefined
+  const authGrants = new Map<string, AuthSessionGrant>()
   const registry = options.authProviderRegistry ?? defaultAuthProviderRegistry
   if (!options.authProviderRegistry && !registry.get('feishu')) {
     registry.register(createFeishuAuthProvider())
+  }
+
+  const computeGrantLifetimeMs = (principal: ManagerPrincipal): number =>
+    principal.kind === 'guest' && principal.expiresAt !== undefined
+      ? Math.max(1_000, Math.min(8 * 60 * 60_000, principal.expiresAt - Date.now()))
+      : 8 * 60 * 60_000
+
+  const registerAuthGrant = (token: string, principal: ManagerPrincipal): void => {
+    authGrants.set(token, { principal, deadline: Date.now() + computeGrantLifetimeMs(principal) })
+    options.bindSessionAuthGrant?.(token, token)
+  }
+
+  const getValidAuthGrant = (token: string): AuthSessionGrant | undefined => {
+    if (!token) return undefined
+    const grant = authGrants.get(token)
+    if (!grant) return undefined
+    if (grant.deadline <= Date.now() || isPrincipalExpired(grant.principal)) {
+      authGrants.delete(token)
+      return undefined
+    }
+    return grant
+  }
+
+  const purgeAuthGrantsWhere = (predicate: (principal: ManagerPrincipal) => boolean): void => {
+    for (const [token, grant] of authGrants.entries()) {
+      if (predicate(grant.principal)) authGrants.delete(token)
+    }
   }
 
   const resolvePublicOrigin = (): string | undefined => options.webAccess?.publicOrigin ?? options.getPublicOrigin()
@@ -94,7 +134,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     requestOrigin,
     mintGuestSession: async (share: ShareRecordPublic) => {
       const expiresAt = share.expiresAt ? Date.parse(share.expiresAt) : undefined
-      return await options.mintSessionWithPrincipal({
+      const principal: ManagerPrincipal = {
         kind: 'guest',
         shareId: share.shareId,
         role: 'viewer',
@@ -105,11 +145,17 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
           allowLiveStream: share.allowLiveStream,
         },
         ...(expiresAt !== undefined && Number.isFinite(expiresAt) ? { expiresAt } : {}),
-      })
+      }
+      const minted = await options.mintSessionWithPrincipal(principal)
+      registerAuthGrant(minted.token, principal)
+      return minted
     },
-    getSessionPrincipalByToken: (token: string) => options.getSessionByToken(token)?.principal,
+    getSessionPrincipalByToken: (token: string) =>
+      options.getSessionByToken(token)?.principal ?? getValidAuthGrant(token)?.principal,
     evictShareSessions: async (shareId: string) => {
-      await options.retireSessionsWhere(principal => isGuestPrincipal(principal) && principal.shareId === shareId)
+      const match = (principal: ManagerPrincipal) => isGuestPrincipal(principal) && principal.shareId === shareId
+      purgeAuthGrantsWhere(match)
+      await options.retireSessionsWhere(match)
     },
     serveGuestShareDocument,
   })
@@ -124,9 +170,15 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     ...(options.authProviderFetch ? { authProviderFetch: options.authProviderFetch } : {}),
     ...(options.authProviderApiBaseUrl ? { authProviderApiBaseUrl: options.authProviderApiBaseUrl } : {}),
     ...(options.env ? { env: options.env } : {}),
-    mintAccountSession: options.mintSessionWithPrincipal,
+    mintAccountSession: async (principal: ManagerPrincipal) => {
+      const minted = await options.mintSessionWithPrincipal(principal)
+      registerAuthGrant(minted.token, principal)
+      return minted
+    },
     evictAccountSessions: async (accountId: string) => {
-      await options.retireSessionsWhere(principal => !isGuestPrincipal(principal) && principal.accountId === accountId)
+      const match = (principal: ManagerPrincipal) => !isGuestPrincipal(principal) && principal.accountId === accountId
+      purgeAuthGrantsWhere(match)
+      await options.retireSessionsWhere(match)
     },
   })
 
@@ -134,12 +186,37 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     shareStore,
     accountStore,
     resolvePublicOrigin,
-    extractSessionToken(request: IncomingMessage): string {
+    getValidAuthGrant,
+    purgeAuthGrantsWhere,
+    clearAuthGrants(): void {
+      authGrants.clear()
+    },
+    extractSessionToken(request: IncomingMessage, pathname?: string): string {
       const bearer = request.headers.authorization?.startsWith('Bearer ')
         ? request.headers.authorization.slice(7)
         : ''
       if (bearer) return bearer
-      return parseCookies(request.headers.cookie).get(AUTH_SESSION_COOKIE_NAME) ?? ''
+      const cookies = parseCookies(request.headers.cookie)
+      if (pathname?.startsWith('/api/renderer/')) {
+        const rendererToken = cookies.get(RENDERER_SESSION_COOKIE_NAME) ?? ''
+        if (rendererToken && (options.hasActiveRendererSession?.(rendererToken) ?? true)) {
+          return rendererToken
+        }
+      }
+      return cookies.get(AUTH_SESSION_COOKIE_NAME) ?? ''
+    },
+    async exchangeCookieSession(request: IncomingMessage): Promise<{ readonly token: string } | undefined> {
+      const cookieToken = parseCookies(request.headers.cookie).get(AUTH_SESSION_COOKIE_NAME) ?? ''
+      if (!cookieToken) return undefined
+      if (options.claimInitialCookieSession?.(cookieToken) === true) {
+        return { token: cookieToken }
+      }
+      const grant = getValidAuthGrant(cookieToken)
+      if (!grant) return undefined
+      const minted = await options.mintSessionWithPrincipal(grant.principal)
+      options.bindSessionAuthGrant?.(minted.token, cookieToken)
+      grant.deadline = Math.max(grant.deadline, Date.now() + computeGrantLifetimeMs(grant.principal))
+      return minted
     },
     allowDirectSession(request: IncomingMessage, isPublicListener: boolean, configuredPublicOrigin?: string): boolean {
       if (isPublicListener || configuredPublicOrigin !== undefined) return false
@@ -147,6 +224,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     },
     redirectUnauthenticatedPublicDocument(request: IncomingMessage, response: ServerResponse): boolean {
       const cookieToken = parseCookies(request.headers.cookie).get(AUTH_SESSION_COOKIE_NAME) ?? ''
+      if (getValidAuthGrant(cookieToken)) return false
       const existing = cookieToken ? options.getSessionByToken(cookieToken) : undefined
       if (existing && !isPrincipalExpired(existing.principal)) return false
       response.writeHead(303, {
@@ -164,14 +242,24 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       principal: ManagerPrincipal,
       effectiveOrigin: string,
     ): void {
-      if (isGuestPrincipal(principal)) return
+      const secure = isSecureRequest(request, effectiveOrigin)
+      const addedCookies: string[] = [buildRendererSessionCookie(token, secure, 8 * 60 * 60)]
+      if (!isGuestPrincipal(principal)) {
+        const existingAuthCookie = parseCookies(request.headers.cookie).get(AUTH_SESSION_COOKIE_NAME) ?? ''
+        const hasValidAuth = existingAuthCookie !== ''
+          && (getValidAuthGrant(existingAuthCookie) !== undefined
+            || options.getSessionByToken(existingAuthCookie) !== undefined)
+        if (!hasValidAuth) {
+          registerAuthGrant(token, principal)
+          addedCookies.push(buildAuthSessionCookie(token, secure, 8 * 60 * 60))
+        }
+      }
       const existingCookies = response.getHeader('set-cookie')
-      const authCookie = buildAuthSessionCookie(token, isSecureRequest(request, effectiveOrigin), 8 * 60 * 60)
       const nextCookies = Array.isArray(existingCookies)
-        ? [...existingCookies.map(String), authCookie]
+        ? [...existingCookies.map(String), ...addedCookies]
         : typeof existingCookies === 'string'
-        ? [existingCookies, authCookie]
-        : [authCookie]
+        ? [existingCookies, ...addedCookies]
+        : addedCookies
       response.setHeader('set-cookie', nextCookies)
     },
     async handlePublicRoutes(input: {
@@ -223,6 +311,12 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
           principal: input.principal,
           auth: authOptions(input.requestOrigin),
           retireCurrentSession: async () => {
+            const grantToken = options.getSessionAuthGrant?.(input.token)
+              ?? (authGrants.has(input.token) ? input.token : undefined)
+            if (grantToken) {
+              authGrants.delete(grantToken)
+              await options.retireSessionsByAuthGrant?.(grantToken)
+            }
             await options.retireSession(input.token)
           },
         })

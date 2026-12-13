@@ -281,6 +281,14 @@ export function startStandaloneManager(input: {
       const openUnavailable = path === '/api/renderer/open' && response.status === 503
       const reconnectRequired = path === '/api/renderer/session' && response.status === 409
       if (path === '/api/session' && response.status === 401) throw new ManagerEntryDeniedError()
+      if (path === '/api/session' && response.status === 403) {
+        const detail: unknown = await response.clone().json().catch(() => undefined)
+        if (
+          detail && typeof detail === 'object' && !Array.isArray(detail)
+          && Object.keys(detail).length === 1
+          && (detail as Record<string, unknown>).error === 'DIRECT_SESSION_FORBIDDEN'
+        ) throw new ManagerEntryDeniedError()
+      }
       if (path.startsWith('/api/session/resume/') && response.status === 401) {
         const detail: unknown = await response.clone().json().catch(() => undefined)
         if (
@@ -542,7 +550,7 @@ export function startStandaloneManager(input: {
         }
       }
       let exchanged: Record<string, unknown>
-      if (isShareDocument) {
+      if (isShareDocument || useCookieLanTransport) {
         exchanged = await exchangeCookieSession()
       } else if (isEntry) {
         try {
@@ -585,7 +593,8 @@ export function startStandaloneManager(input: {
       }
       if (isEntry || usedDirect) forgetEntryAttempt()
       // Overlap WebCrypto ECDSA keygen with /api/renderer/open and SW bind.
-      const preparedPermissionKey = browser.crypto?.subtle
+      const hasWebCryptoKeygen = typeof browser.crypto?.subtle?.generateKey === 'function'
+      const preparedPermissionKey = hasWebCryptoKeygen
         ? prepareStandalonePermissionKey(browser.crypto).catch(() => undefined)
         : undefined
       // The server retires the prior recovery cookie on the first authorized
@@ -676,7 +685,7 @@ export function startStandaloneManager(input: {
           sessionToken: token,
           isSessionCurrent,
         })
-      const signerPending = opened.channels.includes('permission-policy') && browser.crypto?.subtle !== undefined
+      const signerPending = opened.channels.includes('permission-policy') && hasWebCryptoKeygen
         ? (() => {
           const creating = createStandalonePermissionSigner(scope, {
             crypto: browser.crypto,
