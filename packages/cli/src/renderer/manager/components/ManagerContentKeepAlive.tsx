@@ -30,7 +30,7 @@ export function ManagerContentKeepAlive(
     readonly model: ManagerModel
     readonly snapshot: ManagerSnapshot
     readonly router: ManagerRouter
-    readonly headerActionsSeat: HTMLElement | null
+    readonly headerActionsSeat?: HTMLElement | null | undefined
   },
 ) {
   const retainedRef = useRef<ManagerContentRoute | undefined>(undefined)

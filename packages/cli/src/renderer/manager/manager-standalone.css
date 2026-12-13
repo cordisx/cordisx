@@ -32,6 +32,10 @@
 .cxr-backdrop > .cxr-dialog[data-standalone-nav-collapsed="true"] {
   grid-template-columns: 64px minmax(0, 1fr);
 }
+.cxr-standalone-layer > .cxr-dialog[data-standalone-no-sidebar="true"],
+.cxr-backdrop > .cxr-dialog[data-standalone-no-sidebar="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
 .cxr-standalone-layer
   > .cxr-dialog[data-standalone-nav-collapsed="true"]
   .cxr-standalone-settings,

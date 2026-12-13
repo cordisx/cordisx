@@ -950,7 +950,7 @@ export function startStandaloneManager(input: {
         origin: url.origin,
         profileId: scope.profileId,
         postUpdates: async updates => {
-          if (closed || !sessionToken) return
+          if (closed || !sessionToken || browser.__cordisxSessionPrincipalV1?.mode === 'guest-readonly') return
           await post('/api/renderer/shell-cache', { updates }, sessionToken)
         },
       })

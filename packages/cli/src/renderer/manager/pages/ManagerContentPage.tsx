@@ -11,7 +11,7 @@ export function ManagerContentPage(
     readonly model: ManagerModel
     readonly router: ManagerRouter
     readonly locale: string
-    readonly headerActionsSeat?: HTMLElement | null
+    readonly headerActionsSeat?: HTMLElement | null | undefined
   },
 ) {
   const seat = useRef<HTMLDivElement>(null)

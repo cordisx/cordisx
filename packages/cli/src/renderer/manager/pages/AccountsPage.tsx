@@ -271,93 +271,91 @@ export function AccountsPage(
                 const draft = providerDrafts[provider.id] ?? {}
                 const enabled = Boolean(draft.enabled)
                 return (
-                  <div key={provider.id} className="cxacc-row" data-auth-provider-card={provider.id}>
-                    <div className="cxacc-row-main">
-                      <div className="cxacc-row-title">
-                        <span>{zh ? provider.label : (provider.labelEn ?? provider.label)}</span>
-                        <span className="cxacc-badge cxacc-badge-live">{provider.kind.toUpperCase()}</span>
-                        <span
-                          className={`cxacc-badge ${
-                            provider.configured ? 'cxacc-badge-active' : 'cxacc-badge-pending'
-                          }`}
-                        >
-                          {provider.configured ? (zh ? '已就绪' : 'Ready') : (zh ? '待配置' : 'Needs config')}
-                        </span>
+                  <div key={provider.id} className="cxacc-provider-card" data-auth-provider-card={provider.id}>
+                    <header className="cxacc-section-header">
+                      <div className="cxacc-row-main">
+                        <div className="cxacc-row-title">
+                          <span>{zh ? provider.label : (provider.labelEn ?? provider.label)}</span>
+                          <span className="cxacc-badge cxacc-badge-live">{provider.kind.toUpperCase()}</span>
+                          <span
+                            className={`cxacc-badge ${
+                              provider.configured ? 'cxacc-badge-active' : 'cxacc-badge-pending'
+                            }`}
+                          >
+                            {provider.configured ? (zh ? '已就绪' : 'Ready') : (zh ? '待配置' : 'Needs config')}
+                          </span>
+                        </div>
+                        {(zh ? provider.summary : (provider.summaryEn ?? provider.summary))
+                          ? (
+                            <p className="cxacc-section-desc">
+                              {zh ? provider.summary : (provider.summaryEn ?? provider.summary)}
+                            </p>
+                          )
+                          : null}
                       </div>
-                      {(zh ? provider.summary : (provider.summaryEn ?? provider.summary))
-                        ? (
-                          <p className="cxacc-section-desc">
-                            {zh ? provider.summary : (provider.summaryEn ?? provider.summary)}
-                          </p>
-                        )
-                        : null}
-                      {provider.callbackUrl
-                        ? (
-                          <div className="cxacc-callback-box">
-                            <code className="cxacc-callback-url" data-auth-callback-url={provider.id}>
-                              {provider.callbackUrl}
-                            </code>
-                            <Button
-                              size="small"
-                              variant="outline"
-                              onClick={() => void copyCallback(provider.id, provider.callbackUrl!)}
-                            >
-                              {copiedProviderId === provider.id ? (zh ? '已复制' : 'Copied') : (zh ? '复制' : 'Copy')}
-                            </Button>
-                          </div>
-                        )
-                        : null}
-                      {enabled && provider.fields && provider.fields.length > 0
-                        ? (
-                          <div className="cxacc-grid">
-                            {provider.fields.map(field =>
-                              field.type === 'boolean'
-                                ? (
-                                  <div key={field.key} className="cxacc-toggle-row cxacc-field-full">
-                                    <div className="cxacc-toggle-copy">
-                                      <span className="cxacc-label">
-                                        {zh ? field.label : (field.labelEn ?? field.label)}
-                                      </span>
-                                      {(zh ? field.description : (field.descriptionEn ?? field.description))
-                                        ? (
-                                          <span className="cxacc-section-desc">
-                                            {zh ? field.description : (field.descriptionEn ?? field.description)}
-                                          </span>
-                                        )
-                                        : null}
-                                    </div>
-                                    <Switch
-                                      value={draft[field.key] !== false}
-                                      onChange={checked =>
-                                        updateProviderField(provider.id, field.key, Boolean(checked))}
-                                    />
-                                  </div>
-                                )
-                                : (
-                                  <label key={field.key} className="cxacc-field">
-                                    <span className="cxacc-label">
-                                      {zh ? field.label : (field.labelEn ?? field.label)}
-                                    </span>
-                                    <input
-                                      className="cxacc-input"
-                                      value={typeof draft[field.key] === 'string' ? draft[field.key] as string : ''}
-                                      placeholder={field.placeholder ?? ''}
-                                      onChange={event =>
-                                        updateProviderField(provider.id, field.key, event.target.value)}
-                                    />
-                                  </label>
-                                )
-                            )}
-                          </div>
-                        )
-                        : null}
-                    </div>
-                    <div className="cxacc-row-controls">
                       <Switch
                         value={enabled}
                         onChange={checked => updateProviderField(provider.id, 'enabled', Boolean(checked))}
                       />
-                    </div>
+                    </header>
+                    {provider.callbackUrl
+                      ? (
+                        <div className="cxacc-callback-box">
+                          <code className="cxacc-callback-url" data-auth-callback-url={provider.id}>
+                            {provider.callbackUrl}
+                          </code>
+                          <Button
+                            size="small"
+                            variant="outline"
+                            onClick={() => void copyCallback(provider.id, provider.callbackUrl!)}
+                          >
+                            {copiedProviderId === provider.id ? (zh ? '已复制' : 'Copied') : (zh ? '复制' : 'Copy')}
+                          </Button>
+                        </div>
+                      )
+                      : null}
+                    {enabled && provider.fields && provider.fields.length > 0
+                      ? (
+                        <div className="cxacc-grid">
+                          {provider.fields.map(field =>
+                            field.type === 'boolean'
+                              ? (
+                                <div key={field.key} className="cxacc-toggle-row cxacc-field-full">
+                                  <div className="cxacc-toggle-copy">
+                                    <span className="cxacc-label">
+                                      {zh ? field.label : (field.labelEn ?? field.label)}
+                                    </span>
+                                    {(zh ? field.description : (field.descriptionEn ?? field.description))
+                                      ? (
+                                        <span className="cxacc-section-desc">
+                                          {zh ? field.description : (field.descriptionEn ?? field.description)}
+                                        </span>
+                                      )
+                                      : null}
+                                  </div>
+                                  <Switch
+                                    value={draft[field.key] !== false}
+                                    onChange={checked => updateProviderField(provider.id, field.key, Boolean(checked))}
+                                  />
+                                </div>
+                              )
+                              : (
+                                <label key={field.key} className="cxacc-field">
+                                  <span className="cxacc-label">
+                                    {zh ? field.label : (field.labelEn ?? field.label)}
+                                  </span>
+                                  <input
+                                    className="cxacc-input"
+                                    value={typeof draft[field.key] === 'string' ? draft[field.key] as string : ''}
+                                    placeholder={field.placeholder ?? ''}
+                                    onChange={event => updateProviderField(provider.id, field.key, event.target.value)}
+                                  />
+                                </label>
+                              )
+                          )}
+                        </div>
+                      )
+                      : null}
                   </div>
                 )
               })}

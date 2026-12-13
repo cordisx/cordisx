@@ -220,7 +220,7 @@ function Content(
     readonly pluginManagement: ManagerPluginManagementBinding | undefined
     readonly pluginManagementSnapshot: import('../../management/contracts.js').PluginManagementSnapshot | undefined
     readonly pluginManagementError: string | undefined
-    readonly headerActionsSeat: HTMLElement | null
+    readonly headerActionsSeat?: HTMLElement | null | undefined
     readonly onModelServicesSecondaryPageChange: (page: ModelServicesSecondaryPage | undefined) => void
     readonly standaloneFilters?: {
       readonly value: StandaloneMarketplaceFilters
@@ -954,7 +954,7 @@ export function ManagerApp(
                     model={model}
                     snapshot={snapshot}
                     router={router}
-                    headerActionsSeat={headerActionsSeat}
+                    headerActionsSeat={guestReadOnly ? undefined : headerActionsSeat}
                   />
                   <Content
                     model={model}
@@ -965,7 +965,7 @@ export function ManagerApp(
                     pluginManagement={pluginManagement}
                     pluginManagementSnapshot={management.snapshot}
                     pluginManagementError={management.error}
-                    headerActionsSeat={headerActionsSeat}
+                    headerActionsSeat={guestReadOnly ? undefined : headerActionsSeat}
                     onModelServicesSecondaryPageChange={setModelServicesSecondaryPage}
                     standaloneFilters={{ value: unifiedNav.filters, onChange: unifiedNav.setFilters }}
                   />
