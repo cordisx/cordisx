@@ -127,7 +127,7 @@ export async function serviceRuntimeModelCatalog(
   options?: { readonly probeTimeoutMs?: number; readonly modelPreferences?: ModelPreferencesMap },
 ) {
   const probeTimeoutMs = options?.probeTimeoutMs ?? DEFAULT_RUNTIME_PROBE_TIMEOUT_MS
-  const meshProviders = fleet.providerStatuses().filter(
+  const meshProviders = (typeof fleet.providerStatuses === 'function' ? fleet.providerStatuses() : []).filter(
     status => status.state === 'ready' && parseMeshProviderId(status.providerId) !== null,
   )
   const [base, localPages, remotePages, meshPages] = await Promise.all([
