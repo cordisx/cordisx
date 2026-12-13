@@ -16,24 +16,27 @@ import {
   isValidOperationId,
   parseTaskId,
 } from '../control-plane/index.js'
+import { MeshIdentityStore } from '../mesh/identity-store.js'
+import { MeshPeerRegistry } from '../mesh/peer-registry.js'
+import { parseMeshProviderId } from '../mesh/protocol-v1.js'
 import type { CordisXCliRuntime } from './run-runtime.js'
 import { rootFromConfigPath } from './run-support.js'
 
 export const TASK_COMMAND_HELP = `Usage:
-  cordisx task list [--runtime <id>] [--provider <id>] [--cwd <path>] [--search <text>] [--cursor <token>] [--limit <n>] [--json]
-  cordisx task get (<task-id|session-id> | --task <id> | --session <id>) [--provider <id>] [--runtime <id>] [--json]
-  cordisx task create [--runtime <codex|claude-code|agy|dsh|aiden>] [--provider <id>] [--service <id>] [--model <id>] \\
+  cordisx task list [--node <all|local|nodeId|name>] [--runtime <id>] [--provider <id>] [--cwd <path>] [--search <text>] [--cursor <token>] [--limit <n>] [--json]
+  cordisx task get (<task-id|session-id> | --task <id> | --session <id>) [--node <nodeId|name>] [--provider <id>] [--runtime <id>] [--json]
+  cordisx task create [--node <nodeId|name>] [--runtime <codex|claude-code|agy|dsh|aiden>] [--provider <id>] [--service <id>] [--model <id>] \\
     [--cwd <path> | --ssh-workspace <id>] [--message <text>] [--effort <minimal|low|medium|high|xhigh|max>] \\
     [--fast [true|false]] [--title <text>] [--operation <id>] [--json]
-  cordisx task send (<task-id|session-id> | --task <id> | --session <id>) --message <text> [--operation <id>] [--provider <id>] [--runtime <id>] [--json]
-  cordisx task steer (<task-id|session-id> | --task <id> | --session <id>) [--turn <turn-id>] --message <text> [--operation <id>] [--provider <id>] [--json]
-  cordisx task interrupt (<task-id|session-id> | --task <id> | --session <id>) [--turn <turn-id>] [--operation <id>] [--provider <id>] [--runtime <id>] [--json]
-  cordisx task resume (<task-id|session-id> | --task <id> | --session <id>) [--operation <id>] [--provider <id>] [--runtime <id>] [--json]
-  cordisx task events [<task-id|session-id> | --task <id> | --session <id>] [--after <seq>] [--count <n>] [--json]
+  cordisx task send (<task-id|session-id> | --task <id> | --session <id>) [--node <nodeId|name>] --message <text> [--operation <id>] [--provider <id>] [--runtime <id>] [--json]
+  cordisx task steer (<task-id|session-id> | --task <id> | --session <id>) [--node <nodeId|name>] [--turn <turn-id>] --message <text> [--operation <id>] [--provider <id>] [--json]
+  cordisx task interrupt (<task-id|session-id> | --task <id> | --session <id>) [--node <nodeId|name>] [--turn <turn-id>] [--operation <id>] [--provider <id>] [--runtime <id>] [--json]
+  cordisx task resume (<task-id|session-id> | --task <id> | --session <id>) [--node <nodeId|name>] [--operation <id>] [--provider <id>] [--runtime <id>] [--json]
+  cordisx task events [<task-id|session-id> | --task <id> | --session <id>] [--node <nodeId|name>] [--after <seq>] [--count <n>] [--json]
   cordisx task runtimes [--json]
 
 Unified Agent Control Plane CLI across Codex, Claude Code, AGY, DSH, and Aiden runtimes.
-All subcommands accept --app <id>, --profile <id>, and --json.`
+All subcommands accept --app <id>, --profile <id>, --node <nodeId|displayName>, and --json.`
 
 const SUBCOMMANDS = [
   'list',
@@ -143,12 +146,51 @@ function formatTaskSummaryLine(task: ControlPlaneTaskSummaryV1): string {
     ? `in-progress${task.activeTurnId ? `(${task.activeTurnId})` : ''}`
     : task.turnState ?? task.state
   const title = task.title ? `  "${task.title}"` : ''
+  const meshPeer = parseMeshProviderId(task.providerId)
+  const nodeBadge = meshPeer ? `  [node=${meshPeer.nodeId}]` : ''
   const workspace = task.workspace.kind === 'ssh'
     ? `ssh:${task.workspace.workspaceId}:${task.workspace.cwd}`
     : task.cwd
-  return `${task.taskId}  [${task.runtimeId}]  model=${
+  return `${task.taskId}  [${task.runtimeId}]${nodeBadge}  model=${
     task.modelId || '-'
   }  state=${turnBadge}  cwd=${workspace}${title}`
+}
+
+async function resolveMeshNodeSelection(
+  homeDir: string,
+  nodeSelector: string,
+): Promise<
+  | { readonly mode: 'all' }
+  | { readonly mode: 'local' }
+  | { readonly mode: 'peers'; readonly nodeIds: readonly string[] }
+> {
+  const selector = nodeSelector.trim()
+  if (!selector || selector === 'all') return { mode: 'all' }
+  if (selector === 'local' || selector === 'self') return { mode: 'local' }
+
+  const identityStore = new MeshIdentityStore(homeDir)
+  const peerRegistry = new MeshPeerRegistry(homeDir)
+  const [self, peers] = await Promise.all([identityStore.load(), peerRegistry.listPeers()])
+
+  if (self && (self.nodeId === selector || self.displayName.toLowerCase() === selector.toLowerCase())) {
+    return { mode: 'local' }
+  }
+
+  const matched = peers.filter(
+    peer =>
+      peer.nodeId === selector
+      || peer.displayName.toLowerCase() === selector.toLowerCase()
+      || peer.groups.includes(selector.toLowerCase()),
+  )
+  if (matched.length === 0) {
+    if (/^node_[0-9a-f]{24}$/u.test(selector)) {
+      return { mode: 'peers', nodeIds: [selector] }
+    }
+    throw new CordisXTaskCommandError(`Unknown Mesh peer node or group "${selector}"`, {
+      code: 'provider-unavailable',
+    })
+  }
+  return { mode: 'peers', nodeIds: matched.map(p => p.nodeId) }
 }
 
 function printTaskDetail(detail: ControlPlaneTaskDetailV1, stdout: (line: string) => void): void {
@@ -275,6 +317,7 @@ export async function runTaskCommand(
     let explicitOperationId: string | undefined
     let afterSequence: number | undefined
     let maxEvents: number | undefined
+    let nodeFlag: string | undefined
 
     const acceptsPositionalTarget = ['get', 'send', 'steer', 'interrupt', 'resume', 'events'].includes(subcommand)
 
@@ -380,6 +423,8 @@ export async function runTaskCommand(
           throw new CordisXTaskCommandError(`Invalid --count "${raw}"`, { code: 'invalid-request' })
         }
         maxEvents = Number(raw)
+      } else if (arg === '--node') {
+        nodeFlag = nextValue(args, i++, arg)
       } else {
         throw new CordisXTaskCommandError(`Unknown option: ${arg}`, { code: 'invalid-request' })
       }
@@ -415,6 +460,40 @@ export async function runTaskCommand(
       baseUrl: discovered.baseUrl,
       token: discovered.token,
     })
+
+    if (nodeFlag !== undefined && providerIds.length === 0) {
+      const nodeSelection = await resolveMeshNodeSelection(scope.homeDir, nodeFlag)
+      if (nodeSelection.mode !== 'all') {
+        const runtimesRes = await client.runtimes.list()
+        if (!runtimesRes.ok) rejectEnvelope(runtimesRes, json, stdout)
+        const allTargetProviders = [...new Set(runtimesRes.targets.map(t => t.providerId))]
+        const matchedProviders = nodeSelection.mode === 'local'
+          ? allTargetProviders.filter(id => parseMeshProviderId(id) === null)
+          : allTargetProviders.filter(id => {
+            const parsed = parseMeshProviderId(id)
+            return parsed !== null
+              && nodeSelection.nodeIds.includes(parsed.nodeId)
+              && (!runtimeId || runtimesRes.targets.some(t => t.providerId === id && t.runtimeId === runtimeId))
+          })
+        if (matchedProviders.length === 0 && nodeSelection.mode === 'peers') {
+          rejectEnvelope(
+            controlPlaneError(
+              'provider-unavailable',
+              `No online runtime provider is available on Mesh peer "${nodeFlag}"`,
+              { retryable: true },
+            ),
+            json,
+            stdout,
+          )
+        }
+        if (subcommand === 'list') {
+          providerIds.push(...matchedProviders)
+        } else if (matchedProviders[0]) {
+          providerIds.push(matchedProviders[0])
+        }
+      }
+    }
+    const effectiveSingleProviderId = providerIds[0] ?? singleProviderId
 
     if (subcommand === 'runtimes') {
       const result = await client.runtimes.list()
@@ -468,7 +547,7 @@ export async function runTaskCommand(
         positionalTarget,
         taskFlag,
         sessionFlag,
-        providerId: singleProviderId,
+        providerId: effectiveSingleProviderId,
         runtimeId,
         required: true,
       })
@@ -492,7 +571,7 @@ export async function runTaskCommand(
       const result = await client.tasks.create({
         operationId,
         ...(runtimeId ? { runtimeId } : {}),
-        ...(singleProviderId ? { providerId: singleProviderId } : {}),
+        ...(effectiveSingleProviderId ? { providerId: effectiveSingleProviderId } : {}),
         ...(serviceId ? { serviceId } : {}),
         ...(modelId ? { modelId } : {}),
         ...(cwd ? { cwd } : {}),
@@ -539,7 +618,7 @@ export async function runTaskCommand(
         positionalTarget,
         taskFlag,
         sessionFlag,
-        providerId: singleProviderId,
+        providerId: effectiveSingleProviderId,
         runtimeId,
         required: true,
       })
@@ -572,7 +651,7 @@ export async function runTaskCommand(
         positionalTarget,
         taskFlag,
         sessionFlag,
-        providerId: singleProviderId,
+        providerId: effectiveSingleProviderId,
         runtimeId,
         required: true,
       })
@@ -601,7 +680,7 @@ export async function runTaskCommand(
         positionalTarget,
         taskFlag,
         sessionFlag,
-        providerId: singleProviderId,
+        providerId: effectiveSingleProviderId,
         runtimeId,
         required: true,
       })
@@ -624,7 +703,7 @@ export async function runTaskCommand(
         positionalTarget,
         taskFlag,
         sessionFlag,
-        providerId: singleProviderId,
+        providerId: effectiveSingleProviderId,
         runtimeId,
         required: true,
       })
@@ -646,7 +725,7 @@ export async function runTaskCommand(
       positionalTarget,
       taskFlag,
       sessionFlag,
-      providerId: singleProviderId,
+      providerId: effectiveSingleProviderId,
       runtimeId,
       required: false,
     })

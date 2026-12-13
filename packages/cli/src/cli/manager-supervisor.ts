@@ -6,6 +6,7 @@ import { loadHomeConfig } from '../config/home-config.js'
 import { managerRendererGatewayPaths } from './manager-renderer-gateway.js'
 import { createManagerEntry, recoverManagerEntries, validateManagerEntry } from './manager-entry.js'
 import { openManagerOwner, resolveManagerProfile } from './manager-owner.js'
+import type { MeshNodeService } from '../mesh/node-service.js'
 import { startManagerWeb } from './manager-web.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import type { ManagerWebDevelopmentSource } from './manager-web-development.js'
@@ -268,7 +269,8 @@ export async function startServiceManager(input: {
   readonly onUnavailable: () => void
   readonly development?: ManagerWebDevelopmentSource | undefined
   readonly realtimeHub?: SessionRealtimeHub | undefined
-}): Promise<{ readonly origin: string; close(): Promise<void> }> {
+  readonly meshService?: MeshNodeService | undefined
+}): Promise<{ readonly origin: string; readonly publicListenerOrigin?: string | undefined; close(): Promise<void> }> {
   const paths = managerRendererGatewayPaths(input.homeDir, input.profileId)
   let handoffs = 0
   for (;;) {
@@ -313,6 +315,7 @@ export async function startServiceManager(input: {
           ...(homeConfig?.webAccess ? { webAccess: homeConfig.webAccess } : {}),
           ...(input.development === undefined ? {} : { development: input.development }),
           ...(input.realtimeHub === undefined ? {} : { realtimeHub: input.realtimeHub }),
+          ...(input.meshService === undefined ? {} : { meshService: input.meshService }),
           ...(deployment === undefined ? {} : { publicOrigin: deployment.publicOrigin }),
           ...(deployment?.publicConsoleOriginTemplates?.length
             ? { publicConsoleOriginTemplates: deployment.publicConsoleOriginTemplates }
@@ -367,6 +370,7 @@ export async function startServiceManager(input: {
         let closed = false
         return {
           origin: web.origin,
+          publicListenerOrigin: web.publicListenerOrigin,
           async close() {
             if (closed) return
             closed = true

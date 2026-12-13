@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { SshWorkspacesSnapshot } from '../cli/service-ssh-workspaces.js'
+import { parseMeshProviderId } from '../mesh/protocol-v1.js'
 import { isCodexThreadLockedMessage } from '../providers/codex-rpc-error-classification.js'
 import type {
   CordisXCreationSettings,
@@ -222,13 +223,15 @@ export async function resolveControlPlaneTaskReference(
 
 export function inferRuntimeId(providerId: string, declaredRuntimeId?: string): ControlPlaneRuntimeIdV1 {
   if (isControlPlaneRuntimeId(declaredRuntimeId)) return declaredRuntimeId
-  if (providerId === 'acp-aiden' || providerId === 'aiden-local') return 'aiden'
-  if (providerId === 'agy-local' || providerId === 'agy' || providerId.startsWith('acp-agy-')) return 'agy'
+  const parsedMesh = parseMeshProviderId(providerId)
+  const effectiveId = parsedMesh ? parsedMesh.remoteProviderId : providerId
+  if (effectiveId === 'acp-aiden' || effectiveId === 'aiden-local') return 'aiden'
+  if (effectiveId === 'agy-local' || effectiveId === 'agy' || effectiveId.startsWith('acp-agy-')) return 'agy'
   if (
-    providerId === 'claude-code-local' || providerId === 'claude-code'
-    || providerId.startsWith('acp-claude-code-')
+    effectiveId === 'claude-code-local' || effectiveId === 'claude-code'
+    || effectiveId.startsWith('acp-claude-code-')
   ) return 'claude-code'
-  if (providerId.startsWith('acp-dsh-')) return 'dsh'
+  if (effectiveId.startsWith('acp-dsh-')) return 'dsh'
   return 'codex'
 }
 

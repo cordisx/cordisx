@@ -300,7 +300,7 @@ export class ControlPlaneService {
         const requestedRuntime: ControlPlaneRuntimeIdV1 = input.runtimeId
           ?? (input.providerId ? inferRuntimeId(input.providerId) : 'codex')
 
-        if (requestedRuntime === 'aiden') {
+        if (requestedRuntime === 'aiden' && !input.providerId?.startsWith('mesh:')) {
           const cwd = input.cwd ?? this.defaultCwd
           if (!path.isAbsolute(cwd)) {
             return controlPlaneError('invalid-request', 'cwd must be an absolute directory path')
@@ -358,6 +358,9 @@ export class ControlPlaneService {
             return target.providerId === input.sshWorkspaceId
           }
           if (target.workspace?.kind === 'ssh' && input.providerId !== target.providerId) {
+            return false
+          }
+          if (target.providerId.startsWith('mesh:') && input.providerId !== target.providerId) {
             return false
           }
           if (input.providerId && target.providerId !== input.providerId && target.serviceId !== input.providerId) {

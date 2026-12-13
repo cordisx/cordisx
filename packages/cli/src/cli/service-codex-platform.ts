@@ -143,10 +143,7 @@ export function createServiceCodexPlatform(input: {
   readonly approvalRegistry?: Pick<ServiceApprovalRegistry, 'observe' | 'hasPending'>
   /** Profile setting for new service tasks; absent means ask for an escalation. */
   readonly taskApproval?: () => Promise<'inherit' | 'untrusted' | 'on-request' | 'never' | undefined>
-  /**
-   * Host-owned identity, config, and permission authority for `Codex -> local AGY` `linked`
-   * continuation. Omitting this leaves continuation unavailable.
-   */
+  /** Host-owned identity, config, and permission authority for `Codex -> local AGY` `linked` continuation. */
   readonly webContinuation?: ReturnType<typeof import('./headless-web-continuation.js').headlessWebContinuation>
   readonly continuationOwner?: import('./service-continuation-source-owner.js').ServiceContinuationSourceOwner
   readonly continuation?: ServicePlatformContinuationAuthority
@@ -155,9 +152,11 @@ export function createServiceCodexPlatform(input: {
   readonly localHistoryOptions?: LocalHistoryDiscoveryOptions
   readonly nativeExternalRuntimes?: boolean
   readonly realtimeHub?: SessionRealtimeHub
+  readonly onFleetReady?: (fleet: ProviderFleet) => Promise<void>
 }): CordisXPlatformAdapter & {
   close(): Promise<void>
   sshWorkspaceStatuses(): SshWorkspacesSnapshot
+  getFleet(): ProviderFleet | undefined
   readonly realtimeHub?: SessionRealtimeHub
   readonly reviewedExecution?: import('../session-execution-review.js').SessionExecutionReviewer
   readonly webContinuation?: import('./service-reviewed-continuation.js').ServiceWebContinuation
@@ -296,9 +295,7 @@ export function createServiceCodexPlatform(input: {
           if (method === 'thread/start' && request.sandbox === 'read-only' && request.approvalPolicy === 'never') {
             const selected = await input.taskApproval?.()
             if (!current()) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
-            // Existing tasks.create grants did not authorize filesystem writes.
-            // Keep the sandbox read-only and require a separate native approval
-            // for escalation unless the user explicitly chose another policy.
+            // Keep the sandbox read-only and require native approval unless explicitly chosen.
             request = { ...request, approvalPolicy: !selected || selected === 'inherit' ? 'on-request' : selected }
           }
           if (beforeEffect && !beforeEffect()) throw new Error('PROVIDER_AUTHORIZATION_CHANGED')
@@ -453,6 +450,7 @@ export function createServiceCodexPlatform(input: {
         await continuationService?.syncOwners(localRuntimeConfigs)
       }
       await paired.sync(fleet, new Set([...providers.map(p => p.providerId), ...admittedLocals.map(c => c.id)]))
+      await input.onFleetReady?.(fleet)
       for (const [id, value] of managedOwners) {
         if (localRuntimeConfigs.some(config => config.id === id)) continue
         value.detach()
@@ -566,6 +564,8 @@ export function createServiceCodexPlatform(input: {
         ...(await catalog()).map(provider => provider.providerId),
         ...localRuntimeConfigs.map(local => local.id),
         ...paired.available.map(config => config.id),
+        ...(fleet?.providerStatuses().filter(s => s.state === 'ready' && s.providerId.startsWith('mesh:'))
+          .map(s => s.providerId) ?? []),
       ]
     },
     listBase: async value => await (await ensure()).listTasks(value),
@@ -787,8 +787,7 @@ export function createServiceCodexPlatform(input: {
         if (!localRuntimeRegistered || !input.localRuntime || value.providerIds?.length) {
           return await fleet.listModels(value)
         }
-        // Legacy model-list consumers do not select a runtime. Avoid probing
-        // optional ACP accounts on this latency-sensitive path.
+        // Legacy model-list consumers do not select a runtime; skip optional ACP probes.
         const providers = (await catalog()).map(provider => provider.providerId)
         return providers.length
           ? await fleet.listModels({ ...value, providerIds: providers })
@@ -818,6 +817,9 @@ export function createServiceCodexPlatform(input: {
             ...(input.externalTasks?.()?.externalTaskSummaries() ?? []),
             ...recentLiveSummaries.values(),
           ],
+          activeMeshProviderIds: () =>
+            fleet?.providerStatuses().filter(s => s.state === 'ready' && s.providerId.startsWith('mesh:'))
+              .map(s => s.providerId) ?? [],
           warmFleetInBackground: () => {
             if (!fleet && !closed) void ensure().catch(() => undefined)
           },
@@ -933,8 +935,8 @@ export function createServiceCodexPlatform(input: {
       }
       if (!hasExternal || owner !== input.externalTasks?.()) {
         if (localHistory) {
-          // Check paired SSH workspaces first if already connected, otherwise serve directly from local history.
-          if (paired.available.some(ws => ws.id === providerId)) {
+          // Check paired SSH workspaces and Mesh peers first if connected, otherwise serve from local history.
+          if (providerId.startsWith('mesh:') || paired.available.some(ws => ws.id === providerId)) {
             return await (await ensure()).withExactProviderGeneration(
               providerId,
               adapter => operation(withExternal(adapter, owner)),
@@ -960,6 +962,7 @@ export function createServiceCodexPlatform(input: {
       }
       : {}),
     ...(input.realtimeHub ? { realtimeHub: input.realtimeHub } : {}),
+    getFleet: () => fleet,
     sshWorkspaceStatuses: () => paired.statuses(),
     close: async () => {
       closed = true

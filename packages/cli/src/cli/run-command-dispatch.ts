@@ -139,6 +139,11 @@ export async function prepareCliCommand(
     await runTaskCommand(argv.slice(1), runtime)
     return
   }
+  if (argv[0] === 'mesh') {
+    const { runMeshCommand } = await import('./mesh-command.js')
+    await runMeshCommand(argv.slice(1), runtime)
+    return
+  }
   if (argv[0] === 'service-owner') {
     const { runServiceOwner } = await import('./service-owner.js')
     await runServiceOwner(runtime)

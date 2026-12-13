@@ -42,17 +42,17 @@ import { attachManagerWebStream, type ManagerWebStreamAuthorizer } from './manag
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import { canonicalManagedConsoleBrowserOrigins } from '../launcher/managed-console-browser-gateway.js'
 import { canonicalManagerBrowserOrigin } from '../independent-manager/manager-browser-origin.js'
+import { managerWebBody as body, managerWebJson as json, managerWebObject as object } from './manager-web-http.js'
 import {
-  MANAGER_WEB_PWA_FILES as pwaFiles,
-  managerWebBody as body,
-  managerWebJson as json,
-  managerWebObject as object,
-} from './manager-web-http.js'
-import {
+  MANAGER_WEB_SHARED_STYLES as sharedStyles,
+  MANAGER_WEB_STATIC_FILES as files,
   ManagerWebStaticAssetCache,
   resolveManagerWebAssetUrls,
   serveManagerWebStaticOrDocument,
 } from './manager-web-static-cache.js'
+import { handleMeshPeerHttpRoutes } from '../mesh/http-routes.js'
+import type { MeshNodeService } from '../mesh/node-service.js'
+import { runWithMeshPrincipal } from '../mesh/principal-context.js'
 import * as development from './manager-web-development.js'
 import {
   createManagerPublicConsoleMapping,
@@ -63,29 +63,6 @@ import {
 const assets = new URL('../../assets/manager/', import.meta.url)
 const distAssets = new URL('../../dist/assets/manager/', import.meta.url)
 const retirementTimeoutMs = 15_000
-const files: Readonly<Record<string, string>> = {
-  '/': 'manager-standalone.html',
-  '/manager.js': 'manager.js',
-  '/manager-shell.js': 'manager-shell.js',
-  '/manager-host.css': 'manager-host.css',
-  '/manager-schema.js': 'manager-schema.js',
-  '/manager-channel-ui.js': 'manager-channel-ui.js',
-  '/manager.css': 'manager.css',
-  '/manager-resource-worker.js': 'manager-resource-worker.js',
-  '/manager/manager-resource-worker.js': 'manager-resource-worker.js',
-  '/manager-standalone.js': 'manager-standalone.js',
-  ...pwaFiles,
-}
-// Serve the same Host-owned styles used by the embedded Manager, never a copy.
-const sharedStyles: Readonly<Record<string, URL>> = {
-  '/shared/manager-navigation.css': new URL('../renderer/manager/manager-navigation.css', import.meta.url),
-  '/shared/manager-content.css': new URL('../renderer/manager/manager-content.css', import.meta.url),
-  '/shared/manager-browse.css': new URL('../renderer/manager/manager-browse.css', import.meta.url),
-  '/shared/manager-catalog.css': new URL('../renderer/manager/manager-catalog.css', import.meta.url),
-  '/shared/manager-compact-shell.css': new URL('../renderer/manager/manager-compact-shell.css', import.meta.url),
-  '/shared/search.css': new URL('../renderer/host-ui/search.css', import.meta.url),
-  '/shared/action-group.css': new URL('../renderer/host-ui/action-group.css', import.meta.url),
-}
 
 /** A browser-only adapter over the existing local owner; it has no profile authority of its own. */
 export async function startManagerWeb(owner: ManagerOwner, options: {
@@ -117,6 +94,8 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
   readonly authProviderApiBaseUrl?: string
   /** Optional environment override for reading auth secrets/config. */
   readonly env?: NodeJS.ProcessEnv
+  /** Optional symmetric Peer-to-Peer Mesh service (`/mesh/v1/*` and `/api/mesh/*`). */
+  readonly meshService?: MeshNodeService
 } = {}) {
   type BrowserSession = development.ManagerWebDevelopmentSession & {
     id: string
@@ -310,6 +289,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     ...(options.authProviderFetch ? { authProviderFetch: options.authProviderFetch } : {}),
     ...(options.authProviderApiBaseUrl ? { authProviderApiBaseUrl: options.authProviderApiBaseUrl } : {}),
     ...(options.env ? { env: options.env } : {}),
+    ...(options.meshService ? { meshService: options.meshService } : {}),
     htmlUrls: resolveManagerWebAssetUrls({
       assetsRoot: assets,
       distAssetsBase: distAssets,
@@ -337,6 +317,9 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     response: ServerResponse,
     isPublicListener: boolean,
   ) => {
+    if (options.meshService && await handleMeshPeerHttpRoutes({ request, response, service: options.meshService })) {
+      return
+    }
     const effectiveOrigin = isPublicListener
       ? (publicListenerOrigin ?? `http://${request.headers.host ?? authority}`)
       : managerOrigin
@@ -526,7 +509,10 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     const scopedRequest = async (operation: PluginManagementRpcOperation, mutation = false) => {
       if (!activeSession()) throw new Error('MANAGER_SESSION_REVOKED')
       if (mutation) mutationDispatched = true
-      const result = await owner.request(operation, { signal: session.controller.signal })
+      const result = await runWithMeshPrincipal(
+        session.principal,
+        () => owner.request(operation, { signal: session.controller.signal }),
+      )
       if (!activeSession()) throw new Error('MANAGER_SESSION_REVOKED')
       return result
     }
