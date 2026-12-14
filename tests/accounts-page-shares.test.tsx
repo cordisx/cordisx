@@ -64,6 +64,7 @@ describe('AccountsPage active anonymous shares icon buttons', () => {
                 allowLiveStream: true,
                 createdByAccountId: 'local-owner',
                 url: 'http://10.37.51.228:19646/s/token_active_123456789012345678901234567890',
+                jsonUrl: 'http://10.37.51.228:19646/s/token_active_123456789012345678901234567890.json',
               },
               {
                 shareId: 'share_legacy_1234567890',
@@ -115,21 +116,32 @@ describe('AccountsPage active anonymous shares icon buttons', () => {
       const activeCopyBtn = container.querySelector<HTMLButtonElement>(
         '[data-share-copy-btn="share_active_1234567890"]',
       )!
+      const activeJsonBtn = container.querySelector<HTMLButtonElement>(
+        '[data-share-copy-json-btn="share_active_1234567890"]',
+      )!
       const activeRevokeBtn = container.querySelector<HTMLButtonElement>(
         '[data-share-revoke-btn="share_active_1234567890"]',
       )!
       const legacyCopyBtn = container.querySelector<HTMLButtonElement>(
         '[data-share-copy-btn="share_legacy_1234567890"]',
       )!
+      const legacyJsonBtn = container.querySelector<HTMLButtonElement>(
+        '[data-share-copy-json-btn="share_legacy_1234567890"]',
+      )!
 
       expect(activeCopyBtn).not.toBeNull()
       expect(activeCopyBtn.disabled).toBe(false)
       expect(activeCopyBtn.getAttribute('aria-label')).toBe('复制分享链接')
+      expect(activeJsonBtn).not.toBeNull()
+      expect(activeJsonBtn.disabled).toBe(false)
+      expect(activeJsonBtn.getAttribute('aria-label')).toBe('复制 JSON 链接')
       expect(activeRevokeBtn.getAttribute('aria-label')).toBe('撤销分享链接')
       expect(activeRevokeBtn.textContent?.trim()).toBe('')
 
       expect(legacyCopyBtn).not.toBeNull()
       expect(legacyCopyBtn.disabled).toBe(true)
+      expect(legacyJsonBtn).not.toBeNull()
+      expect(legacyJsonBtn.disabled).toBe(true)
 
       await act(async () => {
         activeCopyBtn.click()
@@ -138,6 +150,13 @@ describe('AccountsPage active anonymous shares icon buttons', () => {
       expect(execCommand).toHaveBeenCalledWith('copy')
       expect(copiedText).toBe('http://10.37.51.228:19646/s/token_active_123456789012345678901234567890')
       expect(activeCopyBtn.dataset.copied).toBe('true')
+
+      await act(async () => {
+        activeJsonBtn.click()
+        await Promise.resolve()
+      })
+      expect(copiedText).toBe('http://10.37.51.228:19646/s/token_active_123456789012345678901234567890.json')
+      expect(activeJsonBtn.dataset.copied).toBe('true')
 
       await act(async () => {
         activeRevokeBtn.click()

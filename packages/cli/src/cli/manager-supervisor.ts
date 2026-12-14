@@ -7,6 +7,7 @@ import { managerRendererGatewayPaths } from './manager-renderer-gateway.js'
 import { createManagerEntry, recoverManagerEntries, validateManagerEntry } from './manager-entry.js'
 import { openManagerOwner, resolveManagerProfile } from './manager-owner.js'
 import type { MeshNodeService } from '../mesh/node-service.js'
+import type { ReadSharedSessionFn } from './manager-web-share-routes.js'
 import { startManagerWeb } from './manager-web.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import type { ManagerWebDevelopmentSource } from './manager-web-development.js'
@@ -270,6 +271,7 @@ export async function startServiceManager(input: {
   readonly development?: ManagerWebDevelopmentSource | undefined
   readonly realtimeHub?: SessionRealtimeHub | undefined
   readonly meshService?: MeshNodeService | undefined
+  readonly readSharedSession?: ReadSharedSessionFn | undefined
 }): Promise<{ readonly origin: string; readonly publicListenerOrigin?: string | undefined; close(): Promise<void> }> {
   const paths = managerRendererGatewayPaths(input.homeDir, input.profileId)
   let handoffs = 0
@@ -316,6 +318,7 @@ export async function startServiceManager(input: {
           ...(input.development === undefined ? {} : { development: input.development }),
           ...(input.realtimeHub === undefined ? {} : { realtimeHub: input.realtimeHub }),
           ...(input.meshService === undefined ? {} : { meshService: input.meshService }),
+          ...(input.readSharedSession === undefined ? {} : { readSharedSession: input.readSharedSession }),
           ...(deployment === undefined ? {} : { publicOrigin: deployment.publicOrigin }),
           ...(deployment?.publicConsoleOriginTemplates?.length
             ? { publicConsoleOriginTemplates: deployment.publicConsoleOriginTemplates }

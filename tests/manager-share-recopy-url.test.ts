@@ -214,9 +214,10 @@ describe('Owner-only share link re-copy (sealedToken + GET /api/shares url)', ()
         }),
       })
       expect(createRes.status).toBe(201)
-      const created = await createRes.json() as { share: { shareId: string }; url: string }
+      const created = await createRes.json() as { share: { shareId: string }; url: string; jsonUrl: string }
       createdShareId = created.share.shareId
       createdUrl = created.url
+      expect(created.jsonUrl).toBe(`${created.url}.json`)
 
       // Create and immediately revoke another share
       const createRevokedRes = await fetch(`${web1.localOrigin}/api/shares`, {
@@ -291,6 +292,7 @@ describe('Owner-only share link re-copy (sealedToken + GET /api/shares url)', ()
         shares: Array<{
           shareId: string
           url?: string
+          jsonUrl?: string
           token?: string
           tokenHash?: string
           sealedToken?: string
@@ -303,20 +305,24 @@ describe('Owner-only share link re-copy (sealedToken + GET /api/shares url)', ()
       expect(activeItem.tokenHash).toBeUndefined()
       expect(activeItem.sealedToken).toBeUndefined()
       expect(activeItem.url).toBeDefined()
+      expect(activeItem.jsonUrl).toBe(`${activeItem.url}.json`)
       expect(new URL(activeItem.url!).pathname).toBe(new URL(createdUrl).pathname)
 
-      // Legacy, revoked, and expired entries never expose url
+      // Legacy, revoked, and expired entries never expose url or jsonUrl
       const legacyItem = listed.shares.find(item => item.shareId === legacyShareId)!
       expect(legacyItem).toBeDefined()
       expect(legacyItem.url).toBeUndefined()
+      expect(legacyItem.jsonUrl).toBeUndefined()
 
       const revokedItem = listed.shares.find(item => item.shareId === revokedShareId)!
       expect(revokedItem).toBeDefined()
       expect(revokedItem.url).toBeUndefined()
+      expect(revokedItem.jsonUrl).toBeUndefined()
 
       const expiredItem = listed.shares.find(item => item.shareId === expiredShareId)!
       expect(expiredItem).toBeDefined()
       expect(expiredItem.url).toBeUndefined()
+      expect(expiredItem.jsonUrl).toBeUndefined()
 
       // Redeeming the exact url returned by GET /api/shares -> 303 /share/:shareId
       const recopiedPath = new URL(activeItem.url!).pathname
@@ -334,6 +340,145 @@ describe('Owner-only share link re-copy (sealedToken + GET /api/shares url)', ()
       expect(await guestListRes.text()).not.toContain('/s/')
     } finally {
       await web2.close()
+    }
+  })
+
+  it('serves anonymous read-only JSON transcript at /s/:token.json and /s/:token?format=json with fail-closed 404/410', async () => {
+    const readCalls: Array<{ providerId: string; remoteSessionId: string }> = []
+    const web = await startManagerWeb(createFakeOwner(homeDir), {
+      homeDir,
+      rendererGateway: { pid: process.pid, processStartedAt: '2026-12-14T00:00:00Z', instanceToken: INSTANCE_TOKEN },
+      webAccess: { enabled: true, bindHost: '127.0.0.1', port: 0 },
+      readSharedSession: async target => {
+        readCalls.push(target)
+        return {
+          ok: true,
+          value: {
+            contract: 'cordisx.platform-session/v1',
+            schemaVersion: 1,
+            ref: target,
+            hostId: 'secret-host-id',
+            accountId: 'secret-account-id',
+            cwd: '/private/owner/workspace',
+            model: { providerId: 'openai', modelId: 'gpt-5' },
+            runtimeLabel: 'Codex',
+            title: 'Shared Transcript Title',
+            state: 'idle',
+            createdAt: '2026-12-14T10:00:00Z',
+            updatedAt: '2026-12-14T10:05:00Z',
+            turns: [
+              {
+                id: 'turn-1',
+                state: 'completed',
+                items: [
+                  { id: 'u1', kind: 'user-message', text: 'Hello share!' },
+                  { id: 'a1', kind: 'assistant-message', text: 'Hi from JSON export!' },
+                ],
+              },
+            ],
+            totalTurnCount: 1,
+            hasOlderTurns: false,
+          },
+        }
+      },
+    })
+
+    try {
+      const ownerSessionRes = await fetch(`${web.localOrigin}/api/session`, {
+        method: 'POST',
+        headers: { origin: web.localOrigin, 'content-type': 'application/json' },
+        body: JSON.stringify({ direct: true, resume: true }),
+      })
+      const { token: ownerToken } = await ownerSessionRes.json() as { token: string }
+
+      const createRes = await fetch(`${web.localOrigin}/api/shares`, {
+        method: 'POST',
+        headers: {
+          origin: web.localOrigin,
+          authorization: `Bearer ${ownerToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          providerId: 'codex',
+          remoteSessionId: 'sess-json-1',
+          title: 'JSON Share Demo',
+          ttlSeconds: 3600,
+        }),
+      })
+      expect(createRes.status).toBe(201)
+      const created = await createRes.json() as { share: { shareId: string }; url: string; jsonUrl: string }
+      expect(created.jsonUrl).toBe(`${created.url}.json`)
+
+      // 1. GET /s/:token.json -> 200 valid JSON with no-store + no-referrer and no internal host/account/cwd leaks
+      const jsonPath = new URL(created.jsonUrl).pathname
+      const extRes = await fetch(`${web.publicListenerOrigin}${jsonPath}`)
+      expect(extRes.status).toBe(200)
+      expect(extRes.headers.get('content-type')).toContain('application/json')
+      expect(extRes.headers.get('cache-control')).toBe('no-store')
+      expect(extRes.headers.get('referrer-policy')).toBe('no-referrer')
+      const extBody = await extRes.json() as Record<string, unknown>
+      expect(extBody.schemaVersion).toBe('cordisx.share-transcript/v1')
+      expect(extBody.share).toMatchObject({ shareId: created.share.shareId, allowLiveStream: true })
+      expect(extBody.session).toMatchObject({
+        providerId: 'codex',
+        sessionId: 'sess-json-1',
+        title: 'Shared Transcript Title',
+        status: 'idle',
+      })
+      expect(JSON.stringify(extBody)).not.toContain('secret-host-id')
+      expect(JSON.stringify(extBody)).not.toContain('secret-account-id')
+      expect(JSON.stringify(extBody)).not.toContain('/private/owner/workspace')
+      expect(readCalls).toEqual([{ providerId: 'codex', remoteSessionId: 'sess-json-1' }])
+
+      // 2. GET /s/:token?format=json -> 200 valid JSON
+      const basePath = new URL(created.url).pathname
+      const queryRes = await fetch(`${web.publicListenerOrigin}${basePath}?format=json`)
+      expect(queryRes.status).toBe(200)
+      const queryBody = await queryRes.json() as { schemaVersion: string; turns: unknown[] }
+      expect(queryBody.schemaVersion).toBe('cordisx.share-transcript/v1')
+      expect(queryBody.turns).toHaveLength(1)
+
+      // 3. Unknown token -> 404 JSON
+      const unknownRes = await fetch(`${web.publicListenerOrigin}/s/${'z'.repeat(43)}.json`)
+      expect(unknownRes.status).toBe(404)
+      expect(await unknownRes.json()).toEqual({ error: 'SHARE_NOT_FOUND' })
+
+      // 4. Revoked share -> 410 Gone JSON
+      const revokeRes = await fetch(`${web.localOrigin}/api/shares/${created.share.shareId}`, {
+        method: 'DELETE',
+        headers: { origin: web.localOrigin, authorization: `Bearer ${ownerToken}` },
+      })
+      expect(revokeRes.status).toBe(200)
+
+      const revokedExtRes = await fetch(`${web.publicListenerOrigin}${jsonPath}`)
+      expect(revokedExtRes.status).toBe(410)
+      expect(await revokedExtRes.json()).toEqual({ error: 'SHARE_REVOKED' })
+
+      const revokedQueryRes = await fetch(`${web.publicListenerOrigin}${basePath}?format=json`)
+      expect(revokedQueryRes.status).toBe(410)
+      expect(await revokedQueryRes.json()).toEqual({ error: 'SHARE_REVOKED' })
+
+      // 5. Expired share -> 410 Gone JSON
+      const expRes = await fetch(`${web.localOrigin}/api/shares`, {
+        method: 'POST',
+        headers: {
+          origin: web.localOrigin,
+          authorization: `Bearer ${ownerToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          providerId: 'codex',
+          remoteSessionId: 'sess-json-exp',
+          ttlSeconds: 0.001,
+        }),
+      })
+      const expCreated = await expRes.json() as { jsonUrl: string }
+      await new Promise(resolve => setTimeout(resolve, 20))
+      const expiredJsonRes = await fetch(`${web.publicListenerOrigin}${new URL(expCreated.jsonUrl).pathname}`)
+      expect(expiredJsonRes.status).toBe(410)
+      expect(await expiredJsonRes.json()).toEqual({ error: 'SHARE_EXPIRED' })
+    } finally {
+      await web.close()
     }
   })
 })

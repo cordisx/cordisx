@@ -72,6 +72,7 @@ export function AccountsPage(
   const [saving, setSaving] = useState(false)
   const [copiedProviderId, setCopiedProviderId] = useState<string | null>(null)
   const [copiedShareId, setCopiedShareId] = useState<string | null>(null)
+  const [copiedShareJsonId, setCopiedShareJsonId] = useState<string | null>(null)
   const [webAccess, setWebAccess] = useState<HomeConfigWebAccess>({
     enabled: false,
     bindHost: '0.0.0.0',
@@ -192,6 +193,16 @@ export function AccountsPage(
       setTimeout(() => setCopiedShareId(prev => prev === shareId ? null : prev), 1800)
     } else {
       notify('error', zh ? '复制分享链接失败，请手动复制。' : 'Failed to copy share link.')
+    }
+  }
+
+  const copyShareJsonUrl = async (shareId: string, jsonUrl: string) => {
+    const copied = await writeTextToClipboard(jsonUrl)
+    if (copied) {
+      setCopiedShareJsonId(shareId)
+      setTimeout(() => setCopiedShareJsonId(prev => prev === shareId ? null : prev), 1800)
+    } else {
+      notify('error', zh ? '复制 JSON 链接失败，请手动复制。' : 'Failed to copy JSON link.')
     }
   }
 
@@ -861,6 +872,49 @@ export function AccountsPage(
                     >
                       <HostIcon token={copiedShareId === share.shareId ? 'control.check' : 'copy'} size={14} />
                     </button>
+                    {(() => {
+                      const jsonUrl = share.jsonUrl ?? (share.url ? `${share.url}.json` : undefined)
+                      const jsonCopied = copiedShareJsonId === share.shareId
+                      return (
+                        <button
+                          type="button"
+                          className="cxacc-btn cxacc-btn-ghost cxacc-icon-btn"
+                          data-share-copy-json-btn={share.shareId}
+                          data-copied={jsonCopied ? 'true' : undefined}
+                          disabled={!jsonUrl}
+                          aria-label={zh ? '复制 JSON 链接' : 'Copy JSON link'}
+                          title={!jsonUrl
+                            ? (zh
+                              ? '旧链接未保存原文，请重新生成'
+                              : 'Legacy link has no stored URL; regenerate to copy')
+                            : jsonCopied
+                            ? (zh ? '已复制' : 'Copied')
+                            : (zh ? '复制 JSON 链接' : 'Copy JSON link')}
+                          onClick={() => {
+                            if (jsonUrl) void copyShareJsonUrl(share.shareId, jsonUrl)
+                          }}
+                        >
+                          {jsonCopied
+                            ? <HostIcon token="control.check" size={14} />
+                            : (
+                              <svg
+                                viewBox="0 0 24 24"
+                                width={14}
+                                height={14}
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth={2}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                aria-hidden="true"
+                              >
+                                <path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1" />
+                                <path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1" />
+                              </svg>
+                            )}
+                        </button>
+                      )
+                    })()}
                     <button
                       type="button"
                       className="cxacc-btn cxacc-btn-danger-ghost cxacc-icon-btn"

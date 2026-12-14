@@ -20,6 +20,7 @@ import {
 } from './manager-auth-principal.js'
 import type { AuthProviderRegistry } from './manager-auth-providers.js'
 import { createManagerWebAuthController } from './manager-web-auth-controller.js'
+import type { StartManagerWebOptions } from './manager-web-options.js'
 import { handleManagerWebServiceRoutes } from './manager-web-service-routes.js'
 import type { ManagerOwner } from './manager-owner.js'
 import type { ManagerRendererGatewayProof } from './manager-renderer-gateway.js'
@@ -72,38 +73,7 @@ const distAssets = new URL('../../dist/assets/manager/', import.meta.url)
 const retirementTimeoutMs = 15_000
 
 /** A browser-only adapter over the existing local owner; it has no profile authority of its own. */
-export async function startManagerWeb(owner: ManagerOwner, options: {
-  /** Private supervisor identity; it must never be supplied by the browser. */
-  readonly rendererGateway?: ManagerRendererGatewayProof
-  /** Browser-facing origin when a separately configured ingress is used. */
-  readonly publicOrigin?: string
-  /** Service-owned recovery survives a new owner generation. */
-  readonly recovery?: ManagerRecoveryStore
-  /** Browser-facing hostname templates corresponding to the owner's local console listeners. */
-  readonly publicConsoleOriginTemplates?: readonly string[]
-  /** A service-owned gateway reports a failed listener to its owner. */
-  readonly onUnavailable?: () => void
-  /** Local-only source development revision feed. */
-  readonly development?: development.ManagerWebDevelopmentSource
-  /** Optional CordisX home directory override for attachment staging. */
-  readonly homeDir?: string
-  /** Optional real-time event fan-out hub for `/api/renderer/stream`. */
-  readonly realtimeHub?: SessionRealtimeHub
-  /** Optional custom authorization check for `/api/renderer/stream` subscriptions. */
-  readonly authorizeStreamSubscription?: ManagerWebStreamAuthorizer
-  /** Optional deployer-configured LAN/public Web listener (never permits direct loopback auth). */
-  readonly webAccess?: HomeConfigWebAccess
-  /** Optional pluggable auth provider registry (defaults to Host global registry). */
-  readonly authProviderRegistry?: AuthProviderRegistry
-  /** Optional HTTP fetch seam for auth providers in tests. */
-  readonly authProviderFetch?: (input: string, init?: RequestInit) => Promise<Response>
-  /** Optional API base URL override for auth providers in tests. */
-  readonly authProviderApiBaseUrl?: string
-  /** Optional environment override for reading auth secrets/config. */
-  readonly env?: NodeJS.ProcessEnv
-  /** Optional symmetric Peer-to-Peer Mesh service (`/mesh/v1/*` and `/api/mesh/*`). */
-  readonly meshService?: MeshNodeService
-} = {}) {
+export async function startManagerWeb(owner: ManagerOwner, options: StartManagerWebOptions = {}) {
   type BrowserSession = development.ManagerWebDevelopmentSession & {
     id: string
     principal: ManagerPrincipal
@@ -301,6 +271,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     ...(options.authProviderApiBaseUrl ? { authProviderApiBaseUrl: options.authProviderApiBaseUrl } : {}),
     ...(options.env ? { env: options.env } : {}),
     ...(options.meshService ? { meshService: options.meshService } : {}),
+    ...(options.readSharedSession ? { readSharedSession: options.readSharedSession } : {}),
     htmlUrls: resolveManagerWebAssetUrls({
       assetsRoot: assets,
       distAssetsBase: distAssets,

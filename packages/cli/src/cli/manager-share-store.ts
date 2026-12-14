@@ -30,6 +30,7 @@ export interface ShareRecordPublic {
 
 export interface ShareRecordWithUrl extends ShareRecordPublic {
   readonly url?: string
+  readonly jsonUrl?: string
 }
 
 interface ShareStoreDocument {

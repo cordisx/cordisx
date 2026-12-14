@@ -1,0 +1,44 @@
+import type { HomeConfigWebAccess } from '../config/home-config-web-auth.js'
+import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
+import type { MeshNodeService } from '../mesh/node-service.js'
+import type { AuthProviderRegistry } from './manager-auth-providers.js'
+import type { ManagerRecoveryStore } from './manager-recovery-store.js'
+import type { ManagerRendererGatewayProof } from './manager-renderer-gateway.js'
+import type { ManagerWebDevelopmentSource } from './manager-web-development.js'
+import type { ReadSharedSessionFn } from './manager-web-share-routes.js'
+import type { ManagerWebStreamAuthorizer } from './manager-web-stream.js'
+
+export interface StartManagerWebOptions {
+  /** Private supervisor identity; it must never be supplied by the browser. */
+  readonly rendererGateway?: ManagerRendererGatewayProof
+  /** Browser-facing origin when a separately configured ingress is used. */
+  readonly publicOrigin?: string
+  /** Service-owned recovery survives a new owner generation. */
+  readonly recovery?: ManagerRecoveryStore
+  /** Browser-facing hostname templates corresponding to the owner's local console listeners. */
+  readonly publicConsoleOriginTemplates?: readonly string[]
+  /** A service-owned gateway reports a failed listener to its owner. */
+  readonly onUnavailable?: () => void
+  /** Local-only source development revision feed. */
+  readonly development?: ManagerWebDevelopmentSource
+  /** Optional CordisX home directory override for attachment staging. */
+  readonly homeDir?: string
+  /** Optional real-time event fan-out hub for `/api/renderer/stream`. */
+  readonly realtimeHub?: SessionRealtimeHub
+  /** Optional custom authorization check for `/api/renderer/stream` subscriptions. */
+  readonly authorizeStreamSubscription?: ManagerWebStreamAuthorizer
+  /** Optional deployer-configured LAN/public Web listener (never permits direct loopback auth). */
+  readonly webAccess?: HomeConfigWebAccess
+  /** Optional pluggable auth provider registry (defaults to Host global registry). */
+  readonly authProviderRegistry?: AuthProviderRegistry
+  /** Optional HTTP fetch seam for auth providers in tests. */
+  readonly authProviderFetch?: (input: string, init?: RequestInit) => Promise<Response>
+  /** Optional API base URL override for auth providers in tests. */
+  readonly authProviderApiBaseUrl?: string
+  /** Optional environment override for reading auth secrets/config. */
+  readonly env?: NodeJS.ProcessEnv
+  /** Optional symmetric Peer-to-Peer Mesh service (`/mesh/v1/*` and `/api/mesh/*`). */
+  readonly meshService?: MeshNodeService
+  /** Optional Host read-only session reader for `/s/:token.json` anonymous share JSON exports. */
+  readonly readSharedSession?: ReadSharedSessionFn | undefined
+}

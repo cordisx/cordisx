@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { CordisXPlatformResult, CordisXSessionProjection } from '../platform-contracts.js'
 import {
   isAdminPrincipal,
   isGuestPrincipal,
@@ -28,6 +29,11 @@ const SHARE_VIEW_PREFIX = '/share/'
 
 export const SESSION_PRINCIPAL_ELEMENT_ID = 'cordisx-session-principal'
 
+export type ReadSharedSessionFn = (input: {
+  readonly providerId: string
+  readonly remoteSessionId: string
+}) => Promise<CordisXPlatformResult<CordisXSessionProjection>>
+
 export interface ManagerWebShareRouteContext {
   readonly shareStore: ManagerShareStore | undefined
   readonly getPublicOrigin: () => string | undefined
@@ -35,12 +41,49 @@ export interface ManagerWebShareRouteContext {
   readonly mintGuestSession: (share: ShareRecordPublic) => Promise<{ readonly token: string }>
   readonly getSessionPrincipalByToken: (token: string) => ManagerPrincipal | undefined
   readonly evictShareSessions: (shareId: string) => Promise<void>
+  readonly readSharedSession?: ReadSharedSessionFn | undefined
   readonly serveGuestShareDocument: (input: {
     readonly request: IncomingMessage
     readonly response: ServerResponse
     readonly share: ShareRecordPublic
     readonly principal: ManagerPrincipal
   }) => Promise<void>
+}
+
+function sendShareJson(response: ServerResponse, status: number, value: unknown): void {
+  response.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'referrer-policy': 'no-referrer',
+  })
+  response.end(JSON.stringify(value))
+}
+
+function buildShareTranscriptJson(share: ShareRecordPublic, projection: CordisXSessionProjection) {
+  const title = projection.title ?? share.title
+  return {
+    schemaVersion: 'cordisx.share-transcript/v1',
+    share: {
+      shareId: share.shareId,
+      ...(share.title ? { title: share.title } : {}),
+      createdAt: share.createdAt,
+      expiresAt: share.expiresAt,
+      allowLiveStream: share.allowLiveStream,
+    },
+    session: {
+      providerId: projection.ref?.providerId ?? share.providerId,
+      sessionId: projection.ref?.remoteSessionId ?? share.remoteSessionId,
+      ...(title ? { title } : {}),
+      ...(projection.state ? { status: projection.state } : {}),
+      ...(projection.model?.modelId ? { modelId: projection.model.modelId } : {}),
+      ...(projection.runtimeLabel ? { runtimeLabel: projection.runtimeLabel } : {}),
+      ...(projection.createdAt ? { createdAt: projection.createdAt } : {}),
+      ...(projection.updatedAt ? { updatedAt: projection.updatedAt } : {}),
+    },
+    turns: projection.turns,
+    ...(projection.totalTurnCount !== undefined ? { totalTurnCount: projection.totalTurnCount } : {}),
+    ...(projection.hasOlderTurns !== undefined ? { hasOlderTurns: projection.hasOlderTurns } : {}),
+  }
 }
 
 export function embedSessionPrincipalInHtml(html: Buffer, principal: ManagerPrincipal): Buffer {
@@ -67,8 +110,16 @@ export async function handlePublicShareRoutes(input: {
   const { request, response, url, ctx } = input
 
   if (request.method === 'GET' && url.pathname.startsWith(SHARE_PATH_PREFIX)) {
-    const token = decodeURIComponent(url.pathname.slice(SHARE_PATH_PREFIX.length))
+    const rawSegment = decodeURIComponent(url.pathname.slice(SHARE_PATH_PREFIX.length))
+    const wantsJsonByExt = rawSegment.endsWith('.json')
+    const wantsJsonByQuery = url.searchParams.get('format')?.toLowerCase() === 'json'
+    const wantsJson = wantsJsonByExt || wantsJsonByQuery
+    const token = wantsJsonByExt ? rawSegment.slice(0, -'.json'.length) : rawSegment
     if (!token || token.includes('/') || !ctx.shareStore) {
+      if (wantsJson) {
+        sendShareJson(response, 404, { error: 'SHARE_NOT_FOUND' })
+        return true
+      }
       sendHtmlPage(
         response,
         404,
@@ -83,6 +134,15 @@ export async function handlePublicShareRoutes(input: {
     const redeemed = await ctx.shareStore.redeemShareToken(token)
     if (redeemed.status !== 'ok') {
       const status = redeemed.status === 'not-found' ? 404 : 410
+      if (wantsJson) {
+        const error = redeemed.status === 'not-found'
+          ? 'SHARE_NOT_FOUND'
+          : redeemed.status === 'revoked'
+          ? 'SHARE_REVOKED'
+          : 'SHARE_EXPIRED'
+        sendShareJson(response, status, { error })
+        return true
+      }
       sendHtmlPage(
         response,
         status,
@@ -92,6 +152,23 @@ export async function handlePublicShareRoutes(input: {
           message: '分享链接已失效或已撤销。',
         }),
       )
+      return true
+    }
+    if (wantsJson) {
+      if (!ctx.readSharedSession) {
+        sendShareJson(response, 503, { error: 'SHARE_READ_UNAVAILABLE' })
+        return true
+      }
+      const read = await ctx.readSharedSession({
+        providerId: redeemed.share.providerId,
+        remoteSessionId: redeemed.share.remoteSessionId,
+      })
+      if (!read.ok) {
+        const status = read.error.code === 'task-not-found' ? 404 : 503
+        sendShareJson(response, status, { error: read.error.code, message: read.error.message })
+        return true
+      }
+      sendShareJson(response, 200, buildShareTranscriptJson(redeemed.share, read.value))
       return true
     }
     const minted = await ctx.mintGuestSession(redeemed.share)
@@ -200,7 +277,9 @@ export async function handleAuthenticatedShareRoutes(input: {
       const publicShare = toPublicShare(record)
       if (!isShareActive(record, now)) return publicShare
       const token = await ctx.shareStore!.unsealShareToken(record)
-      return token ? { ...publicShare, url: `${baseOrigin}/s/${token}` } : publicShare
+      return token
+        ? { ...publicShare, url: `${baseOrigin}/s/${token}`, jsonUrl: `${baseOrigin}/s/${token}.json` }
+        : publicShare
     }))
     managerWebJson(response, 200, {
       shares,
@@ -252,6 +331,7 @@ export async function handleAuthenticatedShareRoutes(input: {
     managerWebJson(response, 201, {
       share: created.share,
       url: `${baseOrigin}/s/${created.token}`,
+      jsonUrl: `${baseOrigin}/s/${created.token}.json`,
     })
     return true
   }
