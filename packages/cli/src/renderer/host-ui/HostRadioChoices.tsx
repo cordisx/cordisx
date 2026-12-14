@@ -32,7 +32,11 @@ export function HostRadioChoices({ field, value, onChange, icons, labels }: {
         const label = typeof choice.value === 'string' ? labels?.[choice.value] ?? choice.label : choice.label
         return (
           <Tooltip key={index} content={choice.label} placement="top">
-            <Radio.Button value={String(index)} aria-label={choice.label}>
+            <Radio.Button
+              value={String(index)}
+              aria-label={choice.label}
+              data-choice-value={typeof choice.value === 'string' ? choice.value : undefined}
+            >
               <span className="cxf-choice-label">
                 {icon === undefined ? null : <HostIcon token={icon} size={15} />}
                 <span className="cxf-choice-text">{label}</span>

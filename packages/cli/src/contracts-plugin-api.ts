@@ -153,6 +153,9 @@ export interface CordisXConfigFieldSnapshot {
   readonly role?: string
   readonly label?: string
   readonly description?: string
+  readonly placeholder?: string
+  readonly readOnly?: boolean
+  readonly copyable?: boolean
   readonly value: unknown
   /** Whether the leaf schema declares an explicit default value. */
   readonly hasDefault?: boolean

@@ -1,7 +1,7 @@
 .cxf-react-form {
   --cxf-field-padding-block: 14px;
   --cxf-field-title-line-height: 24px;
-  --cxf-number-input-width: 116px;
+  --cxf-number-input-width: 152px;
   display: flex;
   width: 100%;
   min-width: 0;
@@ -218,6 +218,48 @@
   :is(.t-input.t-is-focused, .t-select-input .t-input.t-is-focused) {
   border-color: var(--cx-focus);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--cx-focus) 20%, transparent);
+}
+
+.cxf-copyable-input {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.cxf-copyable-input-field {
+  min-width: 0;
+  flex: 1;
+}
+
+.cxf-copyable-input-field .t-input__inner {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.cxf-copyable-input-btn.t-button {
+  display: inline-flex;
+  height: 32px;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  border-color: var(--cx-border, #353a42);
+  border-radius: 8px;
+  padding: 0 10px;
+  background: transparent;
+  color: var(--cx-text, #eef0f3);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.cxf-copyable-input-btn.t-button:hover:not(:disabled, .t-is-disabled) {
+  border-color: color-mix(in srgb, var(--cx-text) 24%, var(--cx-border));
+  background: var(--cx-hover, rgb(255 255 255 / 8%));
+}
+
+.cxf-copyable-input-btn.t-button[data-copied="true"] {
+  color: var(--cx-success, #2ba471);
 }
 
 .cxf-help,

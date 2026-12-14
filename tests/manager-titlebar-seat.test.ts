@@ -240,6 +240,12 @@ describe('26.924 Manager titlebar seat', () => {
 describe('Manager leading control', () => {
   it('keeps primary and contributed roots as identity marks', () => {
     expect(managerHeaderBackRoute({ kind: 'primary', page: 'plugins' })).toBeUndefined()
+    expect(managerHeaderBackRoute({ kind: 'primary', page: 'model-services' })).toBeUndefined()
+    expect(managerHeaderBackRoute({ kind: 'appearance' })).toBeUndefined()
+    expect(managerHeaderBackRoute({ kind: 'appearance' }, undefined, { kind: 'primary', page: 'model-services' }))
+      .toBeUndefined()
+    expect(managerHeaderBackRoute({ kind: 'accounts' })).toBeUndefined()
+    expect(managerHeaderBackRoute({ kind: 'notification-rules' })).toBeUndefined()
     expect(managerHeaderBackRoute({ kind: 'manager-content', id: 'team', reference: { id: 'team' } }))
       .toBeUndefined()
   })

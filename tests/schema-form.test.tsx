@@ -260,3 +260,109 @@ it('keeps a new object-array item invalid without exposing untouched child error
   expect(input('name').value).toBe('parent draft')
   expect(changes).toEqual([])
 })
+
+it('renders declarative fields with groups, switches, selects, masked secrets, readOnly copyable inputs, and action footer', async () => {
+  expect(SchemaForm.supportsDeclarativeFields).toBe(true)
+  const submitted: unknown[] = []
+  function DeclarativeHost() {
+    const [value, setValue] = useState<Record<string, unknown>>({
+      enabled: false,
+      mode: 'workspace',
+      port: 19646,
+      secret: 's3cr3t',
+      callbackUrl: 'https://example.test/callback',
+    })
+    return (
+      <SchemaForm
+        identity="declarative-settings"
+        locale="zh-CN"
+        fields={[
+          {
+            key: 'enabled',
+            type: 'boolean',
+            label: '启用服务',
+            icon: 'host:settings',
+            group: { id: 'general', title: '基础设置', description: '通用开关与端口。' },
+          },
+          {
+            key: 'mode',
+            type: 'select',
+            label: '分组方式',
+            options: [
+              { value: 'workspace', label: '按工作区' },
+              { value: 'flat', label: '平铺列表' },
+            ],
+            group: { id: 'general', title: '基础设置', description: '通用开关与端口。' },
+          },
+          {
+            key: 'port',
+            type: 'integer',
+            label: '端口',
+            min: 1,
+            max: 65535,
+            disabled: true,
+            group: { id: 'general', title: '基础设置', description: '通用开关与端口。' },
+          },
+          {
+            key: 'secret',
+            type: 'string',
+            label: '密钥',
+            secret: true,
+            placeholder: '输入密钥',
+            group: { id: 'auth', title: '凭证配置' },
+          },
+          {
+            key: 'callbackUrl',
+            type: 'string',
+            label: '回调地址',
+            readOnly: true,
+            copyable: true,
+            group: { id: 'auth', title: '凭证配置' },
+          },
+        ]}
+        value={value}
+        onChange={next => setValue(next.value as Record<string, unknown>)}
+        onSubmit={next => {
+          submitted.push(next.value)
+        }}
+      />
+    )
+  }
+
+  await act(async () => root.render(<DeclarativeHost />))
+  expect(dom.window.document.querySelectorAll('.cxf-section')).toHaveLength(2)
+  expect(dom.window.document.querySelector('[data-config-path="enabled"] .t-switch')).not.toBeNull()
+  expect(dom.window.document.querySelector<HTMLInputElement>('[data-config-path="secret"] input')?.type).toBe(
+    'password',
+  )
+  expect(dom.window.document.querySelector<HTMLInputElement>('[data-config-path="callbackUrl"] input')?.readOnly).toBe(
+    true,
+  )
+  expect(dom.window.document.querySelector('[data-config-path="callbackUrl"] .cxf-copyable-input-btn')).not.toBeNull()
+  expect(dom.window.document.querySelector<HTMLInputElement>('[data-config-path="port"] input')?.disabled).toBe(true)
+
+  const submitBtn = dom.window.document.querySelector<HTMLButtonElement>('[data-schema-form-submit="true"]')!
+  const resetBtn = dom.window.document.querySelector<HTMLButtonElement>('[data-schema-form-reset="true"]')!
+  expect(submitBtn.disabled).toBe(true)
+  expect(resetBtn.disabled).toBe(true)
+
+  await act(async () => {
+    dom.window.document.querySelector<HTMLElement>('[data-config-path="enabled"] .t-switch')!.click()
+  })
+  expect(submitBtn.disabled).toBe(false)
+  expect(resetBtn.disabled).toBe(false)
+
+  await act(async () => submitBtn.click())
+  expect(submitted).toEqual([
+    {
+      enabled: true,
+      mode: 'workspace',
+      port: 19646,
+      secret: 's3cr3t',
+      callbackUrl: 'https://example.test/callback',
+    },
+  ])
+
+  await act(async () => resetBtn.click())
+  expect(submitBtn.disabled).toBe(true)
+})

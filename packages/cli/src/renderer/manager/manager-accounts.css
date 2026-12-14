@@ -1,63 +1,14 @@
 .cxacc-page {
   display: flex;
   width: 100%;
-  max-width: 960px;
   min-width: 0;
   flex-direction: column;
-  gap: 24px;
+  gap: 1.35rem;
   padding-bottom: 16px;
 }
 
-.cxacc-section {
-  display: grid;
+.cxacc-schema-form {
   min-width: 0;
-  gap: 10px;
-}
-
-.cxacc-section-header {
-  display: grid;
-  min-width: 0;
-  gap: 3px;
-  padding: 0 2px;
-}
-
-.cxacc-section-title-group {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-}
-
-.cxacc-section-icon {
-  display: inline-grid;
-  width: 24px;
-  height: 24px;
-  flex: none;
-  place-items: center;
-  border: 1px solid color-mix(in srgb, var(--cx-border) 82%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--cx-text) 4%, var(--cx-surface));
-  color: var(--cx-muted);
-}
-
-.cxacc-section-icon .cordisx-host-icon {
-  width: 14px;
-  height: 14px;
-}
-
-.cxacc-section-header h2 {
-  margin: 0;
-  color: var(--cx-text);
-  font-size: 14px;
-  font-weight: 650;
-  line-height: 20px;
-}
-
-.cxacc-section-desc {
-  margin: 0;
-  color: var(--cx-muted);
-  font-size: 12px;
-  line-height: 1.5;
 }
 
 .cxacc-loading-card {
@@ -72,15 +23,12 @@
   font-size: 12.5px;
 }
 
-.cxacc-empty-card {
+.cxacc-empty-row {
   display: flex;
   min-width: 0;
   align-items: center;
   gap: 12px;
-  border: 1px solid var(--cx-border);
-  border-radius: 12px;
-  padding: 12px 16px;
-  background: var(--cx-surface-raised);
+  padding: 14px 16px;
 }
 
 .cxacc-empty-icon {
@@ -107,67 +55,12 @@
   line-height: 1.45;
 }
 
-.cxacc-provider-stack {
-  display: grid;
-  min-width: 0;
-  gap: 12px;
-}
-
-.cxacc-card {
-  display: grid;
-  min-width: 0;
-  overflow: clip;
-  border: 1px solid var(--cx-border);
-  border-radius: 12px;
-  background: var(--cx-surface-raised);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--cx-shadow) 14%, transparent);
-}
-
-.cxacc-setting-row {
-  display: grid;
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr) minmax(14rem, min(52%, 28rem));
-  align-items: center;
-  gap: 8px 20px;
-  padding: 14px 16px;
-}
-
-.cxacc-setting-row + .cxacc-setting-row {
-  border-top: 1px solid var(--cx-border);
-}
-
-.cxacc-setting-row--toggle {
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
-.cxacc-setting-row--callback {
-  grid-template-columns: minmax(0, 1fr) minmax(16rem, min(58%, 34rem));
-}
-
-.cxacc-row-copy {
-  display: grid;
-  min-width: 0;
-  gap: 3px;
-}
-
 .cxacc-title-line {
   display: flex;
   min-width: 0;
   flex-wrap: wrap;
   align-items: center;
   gap: 7px;
-}
-
-.cxacc-field-label {
-  display: inline-flex;
-  min-width: 0;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  color: var(--cx-text);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 20px;
 }
 
 .cxacc-field-key {
@@ -180,25 +73,6 @@
   font-size: 11px;
   font-weight: 500;
   line-height: 17px;
-}
-
-.cxacc-field-help {
-  color: var(--cx-muted);
-  font-size: 12px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.cxacc-control-seat {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  justify-self: stretch;
-}
-
-.cxacc-control-seat--compact {
-  width: auto;
-  justify-self: end;
 }
 
 .cxacc-input {
@@ -228,96 +102,6 @@
   outline: none;
   border-color: var(--cx-focus);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--cx-focus) 20%, transparent);
-}
-
-.cxacc-input--port {
-  width: 120px;
-  font-variant-numeric: tabular-nums;
-}
-
-.cxacc-switch {
-  position: relative;
-  display: inline-flex;
-  width: 36px;
-  height: 20px;
-  flex: none;
-  align-items: center;
-  border: 1px solid var(--cx-border);
-  border-radius: 999px;
-  padding: 2px;
-  background: color-mix(in srgb, var(--cx-text) 10%, var(--cx-surface));
-  cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease;
-}
-
-.cxacc-switch:hover {
-  border-color: color-mix(in srgb, var(--cx-text) 26%, var(--cx-border));
-}
-
-.cxacc-switch[data-checked="true"] {
-  border-color: transparent;
-  background: var(--cx-primary);
-}
-
-.cxacc-switch:focus-visible {
-  outline: 2px solid var(--cx-focus);
-  outline-offset: 2px;
-}
-
-.cxacc-switch-thumb {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--cx-text);
-  opacity: 0.72;
-  transform: translateX(0);
-  transition:
-    transform 140ms ease,
-    background-color 140ms ease,
-    opacity 140ms ease;
-}
-
-.cxacc-switch[data-checked="true"] .cxacc-switch-thumb {
-  background: var(--cx-primary-text);
-  opacity: 1;
-  transform: translateX(16px);
-}
-
-.cxacc-callback-box {
-  display: flex;
-  width: 100%;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-  border: 1px solid var(--cx-border);
-  border-radius: 8px;
-  padding: 4px 4px 4px 10px;
-  background: var(--cx-surface);
-}
-
-.cxacc-callback-url {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  color: var(--cx-text);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cxacc-copy-btn {
-  height: 26px;
-  padding: 0 8px;
-  font-size: 12px;
-}
-
-.cxacc-footer-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 2px 2px 0;
 }
 
 .cxacc-btn {
@@ -430,7 +214,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px 16px;
-  padding: 13px 16px;
+  padding: 14px 16px;
   transition: background-color 140ms ease;
 }
 
@@ -631,26 +415,6 @@
 }
 
 @media (max-width: 760px) {
-  .cxacc-setting-row,
-  .cxacc-setting-row--callback {
-    grid-template-columns: minmax(0, 1fr);
-    align-items: start;
-    gap: 8px;
-  }
-
-  .cxacc-setting-row--toggle {
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-  }
-
-  .cxacc-control-seat--compact {
-    justify-self: start;
-  }
-
-  .cxacc-setting-row--toggle .cxacc-control-seat--compact {
-    justify-self: end;
-  }
-
   .cxacc-list-row {
     align-items: flex-start;
   }
@@ -663,8 +427,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .cxacc-input,
-  .cxacc-switch,
-  .cxacc-switch-thumb,
   .cxacc-btn,
   .cxacc-list-row,
   .cxacc-select {
