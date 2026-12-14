@@ -3,6 +3,7 @@ import { type ManagerRoute, normalizeManagerHistory, normalizeManagerRoute, prim
 import { readStandaloneManagerRoute, writeStandaloneManagerRoute } from '../model/standalone-route-storage.js'
 
 import type { ManagerSnapshot } from '../../manager.js'
+import type { PrincipalWindow } from '../../../independent-manager/standalone-session-principal.js'
 import { managerAddress, readManagerAddress } from '../model/browser-route.js'
 
 const browserAddress = (browser: Window) => browser.location.pathname + browser.location.search
@@ -49,8 +50,10 @@ export function useManagerRouter(
     const path = managerAddress(next, snapshot)
     return path ? browser.location.origin + path : undefined
   }, [browser])
+  const isGuestReadOnly = (browser as PrincipalWindow | undefined)?.__cordisxSessionPrincipalV1?.mode
+    === 'guest-readonly'
   const write = useCallback((next: ManagerRoute, replace: boolean) => {
-    if (!browser) return next
+    if (!browser || isGuestReadOnly) return next
     if (
       next.kind === 'manager-content' && next.sourceKey !== undefined
       && JSON.stringify(readManagerAddress(browserAddress(browser))) === JSON.stringify(next)
@@ -68,7 +71,7 @@ export function useManagerRouter(
       else browser.history.pushState(state, '', url)
     }
     return (href && next.kind === 'manager-content' ? readManagerAddress(url) : undefined) ?? next
-  }, [address, browser])
+  }, [address, browser, isGuestReadOnly])
   // Keep the browser subscription across permission, registry and session-poll updates.
   useLayoutEffect(() => {
     if (!browser) return
@@ -81,19 +84,20 @@ export function useManagerRouter(
     return () => browser.removeEventListener('popstate', read)
   }, [browser, commit])
   useEffect(() => {
-    if (!browser) return
+    if (!browser || isGuestReadOnly) return
     if (browser.location.pathname === '/' && !browser.location.hash) {
       const initial = entries.current.at(-1)!
       // The initial registry can arrive after bootstrap. Wait for its source identity.
       if (initial.kind !== 'manager-content' || address(initial)) commit([write(initial, true)])
     }
-  }, [address, browser, commit, write, snapshot?.settingsNavigationItems])
+  }, [address, browser, commit, isGuestReadOnly, write, snapshot?.settingsNavigationItems])
   useEffect(() => {
     storage?.setItem(PLAYGROUND_ROUTE_KEY, JSON.stringify(history))
   }, [history, storage])
   useEffect(() => {
+    if (isGuestReadOnly) return
     writeStandaloneManagerRoute(standaloneStorage, route)
-  }, [route, standaloneStorage])
+  }, [isGuestReadOnly, route, standaloneStorage])
 
   const navigate = useCallback((next: ManagerRoute) => {
     const normalized = write(normalizeManagerRoute(next), false)

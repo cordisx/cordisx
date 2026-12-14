@@ -28,6 +28,7 @@ import {
 import { createStandaloneStartup } from '../packages/cli/src/independent-manager/standalone-startup.js'
 import type { ManagerSnapshot } from '../packages/cli/src/renderer/manager.js'
 import { AccountMenu } from '../packages/cli/src/renderer/manager/components/AccountMenu.js'
+import { useGuestReadOnlySession } from '../packages/cli/src/renderer/manager/hooks/useGuestReadOnlySession.js'
 import { useManagerRouter } from '../packages/cli/src/renderer/manager/hooks/useManagerRouter.js'
 import { installStandaloneManager } from '../packages/cli/src/renderer/manager/install-standalone.js'
 import { managerAddress } from '../packages/cli/src/renderer/manager/model/browser-route.js'
@@ -725,15 +726,24 @@ describe('guest share seamless loading & host routing', () => {
       const targetAppPath =
         '/manager/app/conversations%3Aopen-web/web-chat-session?p.providerId=%22fm-aiden%22&p.sessionId=%22sess-e2e-1%22'
 
-      // Flow A: Logged-in user opens /s/:token -> /share/:shareId -> /api/auth/continue?next=/manager/app/... -> 303 directly to /manager/app/... -> 200 HTML!
+      // Flow A: Logged-in user opens /s/:token -> /share/:shareId -> reloading /share/:shareId stays in guest-readonly mode -> /api/auth/continue?next=/manager/app/... -> 303 directly to /manager/app/... -> 200 HTML!
       const redeemLoggedIn = await fetch(`${publicBase}${sharePath}`, {
         redirect: 'manual',
         headers: { cookie: formatJar(loggedInJar) },
       })
       expect(redeemLoggedIn.status).toBe(303)
+      const shareViewPath = redeemLoggedIn.headers.get('location')!
+      expect(shareViewPath).toMatch(/^\/share\//u)
       mergeCookies(loggedInJar, redeemLoggedIn.headers.getSetCookie())
       expect(loggedInJar.has(AUTH_SESSION_COOKIE_NAME)).toBe(true)
       expect(loggedInJar.has(SHARE_SESSION_COOKIE_NAME)).toBe(true)
+
+      const reloadShareLoggedIn = await fetch(`${publicBase}${shareViewPath}`, {
+        redirect: 'manual',
+        headers: { cookie: formatJar(loggedInJar) },
+      })
+      expect(reloadShareLoggedIn.status).toBe(200)
+      expect(await reloadShareLoggedIn.text()).toContain('"mode":"guest-readonly"')
 
       const continueLoggedIn = await fetch(
         `${publicBase}/api/auth/continue?next=${encodeURIComponent(targetAppPath)}`,
@@ -769,6 +779,13 @@ describe('guest share seamless loading & host routing', () => {
       expect(redeemAnon.status).toBe(303)
       mergeCookies(anonJar, redeemAnon.headers.getSetCookie())
       expect(anonJar.has(SHARE_SESSION_COOKIE_NAME)).toBe(true)
+
+      const reloadShareAnon = await fetch(`${publicBase}${shareViewPath}`, {
+        redirect: 'manual',
+        headers: { cookie: formatJar(anonJar) },
+      })
+      expect(reloadShareAnon.status).toBe(200)
+      expect(await reloadShareAnon.text()).toContain('"mode":"guest-readonly"')
 
       const continueAnon = await fetch(
         `${publicBase}/api/auth/continue?next=${encodeURIComponent(targetAppPath)}`,
@@ -863,6 +880,72 @@ describe('guest share seamless loading & host routing', () => {
       expect(await runContinue(true)).toEqual({ status: 303, location: `/login?next=${encodeURIComponent(nextPath)}` })
     } finally {
       await rm(lanConfiguredHome, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps window.location.pathname pinned to /share/:shareId in guest-readonly mode without rewriting URL to /manager/app/...', async () => {
+    const sharePath = `/share/${GUEST_SHARE_ID}`
+    const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', {
+      url: `${origin}${sharePath}`,
+    })
+    publishSessionPrincipal(dom.window as unknown as Window, GUEST_PRINCIPAL)
+    attachDomGlobals(dom)
+    const pushSpy = vi.spyOn(dom.window.history, 'pushState')
+    const replaceSpy = vi.spyOn(dom.window.history, 'replaceState')
+
+    const snapshotWithConv = {
+      localization: { locale: 'zh-CN' },
+      plugins: [{ id: 'conversations', source: 'https://example.test/conversations' }],
+      navigation: {
+        routes: [{
+          owner: 'conversations',
+          id: 'web-chat-session',
+          valid: true,
+          authorized: true,
+          definition: { outlet: 'manager.content', path: '/manager/extensions/conversations/:providerId/:sessionId' },
+        }],
+        pages: [],
+        outlets: [],
+      },
+      settingsNavigationItems: [{ id: 'conversations:open-web', owner: 'conversations', disabled: false }],
+    } as unknown as ManagerSnapshot
+
+    let capturedRoute: unknown
+    function Probe() {
+      const router = useManagerRouter(
+        undefined,
+        dom.window.sessionStorage,
+        dom.window as unknown as Window,
+        snapshotWithConv,
+      )
+      useGuestReadOnlySession(dom.window as unknown as Window, snapshotWithConv, router)
+      capturedRoute = router.route
+      return <span data-route-kind={router.route.kind} />
+    }
+
+    const root = createRoot(dom.window.document.getElementById('root')!)
+    try {
+      await act(async () => {
+        root.render(<Probe />)
+      })
+      expect(capturedRoute).toEqual({
+        kind: 'manager-content',
+        id: 'conversations:open-web',
+        reference: {
+          id: 'web-chat-session',
+          params: {
+            providerId: 'fm-aiden',
+            sessionId: 'sess-guest-1',
+          },
+        },
+      })
+      expect(dom.window.location.pathname).toBe(sharePath)
+      expect(dom.window.location.search).toBe('')
+      expect(pushSpy).not.toHaveBeenCalled()
+      expect(replaceSpy).not.toHaveBeenCalled()
+    } finally {
+      await act(async () => root.unmount())
+      dom.window.close()
     }
   })
 })
