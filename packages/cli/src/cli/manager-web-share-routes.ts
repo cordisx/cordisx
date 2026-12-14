@@ -5,7 +5,13 @@ import {
   type ManagerPrincipal,
   toSessionPrincipalV1,
 } from './manager-auth-principal.js'
-import type { ManagerShareStore, ShareRecordPublic } from './manager-share-store.js'
+import {
+  isShareActive,
+  type ManagerShareStore,
+  type ShareRecordPublic,
+  type ShareRecordWithUrl,
+  toPublicShare,
+} from './manager-share-store.js'
 import {
   AUTH_SESSION_COOKIE_NAME,
   buildAuthSessionCookie,
@@ -183,11 +189,19 @@ export async function handleAuthenticatedShareRoutes(input: {
     const providerId = url.searchParams.get('providerId') ?? undefined
     const remoteSessionId = url.searchParams.get('remoteSessionId') ?? undefined
     const includeInactive = url.searchParams.get('includeInactive') === '1'
-    const shares = await ctx.shareStore.listShares({
+    const baseOrigin = (ctx.getPublicOrigin() ?? ctx.requestOrigin).replace(/\/+$/u, '')
+    const now = Date.now()
+    const records = await ctx.shareStore.listStoredShares({
       ...(providerId ? { providerId } : {}),
       ...(remoteSessionId ? { remoteSessionId } : {}),
       ...(includeInactive ? { includeInactive: true } : {}),
     })
+    const shares: ShareRecordWithUrl[] = await Promise.all(records.map(async record => {
+      const publicShare = toPublicShare(record)
+      if (!isShareActive(record, now)) return publicShare
+      const token = await ctx.shareStore!.unsealShareToken(record)
+      return token ? { ...publicShare, url: `${baseOrigin}/s/${token}` } : publicShare
+    }))
     managerWebJson(response, 200, {
       shares,
       publicOrigin: ctx.getPublicOrigin() ?? null,
@@ -234,7 +248,7 @@ export async function handleAuthenticatedShareRoutes(input: {
       allowLiveStream,
       createdByAccountId: principal.accountId,
     })
-    const baseOrigin = ctx.getPublicOrigin() ?? ctx.requestOrigin
+    const baseOrigin = (ctx.getPublicOrigin() ?? ctx.requestOrigin).replace(/\/+$/u, '')
     managerWebJson(response, 201, {
       share: created.share,
       url: `${baseOrigin}/s/${created.token}`,

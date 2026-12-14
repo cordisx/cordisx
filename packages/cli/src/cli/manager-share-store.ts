@@ -1,10 +1,11 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 export interface ShareRecordStored {
   readonly shareId: string
   readonly tokenHash: string
+  readonly sealedToken?: string
   readonly providerId: string
   readonly remoteSessionId: string
   readonly title?: string
@@ -27,6 +28,10 @@ export interface ShareRecordPublic {
   readonly createdByAccountId: string
 }
 
+export interface ShareRecordWithUrl extends ShareRecordPublic {
+  readonly url?: string
+}
+
 interface ShareStoreDocument {
   readonly version: 1
   readonly shares: readonly ShareRecordStored[]
@@ -39,6 +44,11 @@ export type RedeemShareResult =
 const SHARE_ID_PATTERN = /^[A-Za-z0-9_-]{16,32}$/u
 const SHARE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,128}$/u
 const MAX_SHARES = 2_048
+const SEAL_FORMAT_PREFIX = 'v1'
+const SEAL_KEY_BYTES = 32
+const SEAL_IV_BYTES = 12
+const SEAL_TAG_BYTES = 16
+const SEAL_KEY_FILENAME = 'share-seal.key'
 
 function sha256Hex(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex')
@@ -52,7 +62,55 @@ function timingSafeHexEqual(a: string, b: string): boolean {
   return timingSafeEqual(bufA, bufB)
 }
 
-function toPublicShare(record: ShareRecordStored): ShareRecordPublic {
+function parseSealKeyHex(raw: string): Buffer | undefined {
+  const trimmed = raw.trim()
+  if (!/^[a-f0-9]{64}$/iu.test(trimmed)) return undefined
+  const buf = Buffer.from(trimmed, 'hex')
+  return buf.length === SEAL_KEY_BYTES ? buf : undefined
+}
+
+function buildSealAad(shareId: string, tokenHash: string): Buffer {
+  return Buffer.from(`cordisx-share-v1:${shareId}:${tokenHash}`, 'utf8')
+}
+
+function sealTokenWithKey(key: Buffer, shareId: string, tokenHash: string, token: string): string {
+  const iv = randomBytes(SEAL_IV_BYTES)
+  const cipher = createCipheriv('aes-256-gcm', key, iv)
+  cipher.setAAD(buildSealAad(shareId, tokenHash))
+  const ciphertext = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()])
+  const authTag = cipher.getAuthTag()
+  return `${SEAL_FORMAT_PREFIX}:${iv.toString('base64url')}:${authTag.toString('base64url')}:${
+    ciphertext.toString('base64url')
+  }`
+}
+
+function unsealTokenWithKey(
+  key: Buffer,
+  record: Pick<ShareRecordStored, 'shareId' | 'tokenHash' | 'sealedToken'>,
+): string | undefined {
+  if (typeof record.sealedToken !== 'string' || record.sealedToken.length === 0) return undefined
+  const parts = record.sealedToken.split(':')
+  if (parts.length !== 4 || parts[0] !== SEAL_FORMAT_PREFIX) return undefined
+  try {
+    const iv = Buffer.from(parts[1]!, 'base64url')
+    const authTag = Buffer.from(parts[2]!, 'base64url')
+    const ciphertext = Buffer.from(parts[3]!, 'base64url')
+    if (iv.length !== SEAL_IV_BYTES || authTag.length !== SEAL_TAG_BYTES || ciphertext.length === 0) {
+      return undefined
+    }
+    const decipher = createDecipheriv('aes-256-gcm', key, iv)
+    decipher.setAAD(buildSealAad(record.shareId, record.tokenHash))
+    decipher.setAuthTag(authTag)
+    const token = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8')
+    if (!SHARE_TOKEN_PATTERN.test(token)) return undefined
+    if (!timingSafeHexEqual(sha256Hex(token), record.tokenHash)) return undefined
+    return token
+  } catch {
+    return undefined
+  }
+}
+
+export function toPublicShare(record: ShareRecordStored): ShareRecordPublic {
   return {
     shareId: record.shareId,
     providerId: record.providerId,
@@ -71,6 +129,7 @@ function isValidStoredRecord(value: unknown): value is ShareRecordStored {
   const record = value as Record<string, unknown>
   return typeof record.shareId === 'string' && SHARE_ID_PATTERN.test(record.shareId)
     && typeof record.tokenHash === 'string' && /^[a-f0-9]{64}$/u.test(record.tokenHash)
+    && (record.sealedToken === undefined || typeof record.sealedToken === 'string')
     && typeof record.providerId === 'string' && record.providerId.length > 0 && record.providerId.length <= 128
     && typeof record.remoteSessionId === 'string' && record.remoteSessionId.length > 0
     && record.remoteSessionId.length <= 256
@@ -94,14 +153,60 @@ export function isShareActive(record: Pick<ShareRecordPublic, 'expiresAt' | 'rev
 
 /** Atomic 0600 JSON store for anonymous session share tokens (`<CORDISX_HOME>/shares.json`). */
 export class ManagerShareStore {
-  readonly filePath: string
+  readonly filePath: string | undefined
+  readonly sealKeyPath: string | undefined
+  private sealKey: Buffer | undefined
+  private memoryShares: ShareRecordStored[] = []
   private writeQueue: Promise<void> = Promise.resolve()
 
-  constructor(homeDir: string) {
-    this.filePath = path.join(homeDir, 'shares.json')
+  constructor(homeDir?: string) {
+    this.filePath = homeDir ? path.join(homeDir, 'shares.json') : undefined
+    this.sealKeyPath = homeDir ? path.join(homeDir, SEAL_KEY_FILENAME) : undefined
+  }
+
+  private async readSealKeyFromDisk(): Promise<Buffer | undefined> {
+    if (!this.sealKeyPath) return undefined
+    try {
+      const raw = await readFile(this.sealKeyPath, 'utf8')
+      return parseSealKeyHex(raw)
+    } catch {
+      return undefined
+    }
+  }
+
+  private async loadOrCreateSealKey(): Promise<Buffer> {
+    if (this.sealKey) return this.sealKey
+    if (!this.sealKeyPath) {
+      this.sealKey = randomBytes(SEAL_KEY_BYTES)
+      return this.sealKey
+    }
+    const existing = await this.readSealKeyFromDisk()
+    if (existing) {
+      this.sealKey = existing
+      return existing
+    }
+    const dir = path.dirname(this.sealKeyPath)
+    await mkdir(dir, { recursive: true, mode: 0o700 })
+    const generated = randomBytes(SEAL_KEY_BYTES)
+    try {
+      await writeFile(this.sealKeyPath, `${generated.toString('hex')}\n`, { mode: 0o600, flag: 'wx' })
+      await chmod(this.sealKeyPath, 0o600)
+      this.sealKey = generated
+      return generated
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') {
+        const raced = await this.readSealKeyFromDisk()
+        if (raced) {
+          this.sealKey = raced
+          return raced
+        }
+      }
+      throw error
+    }
   }
 
   private async readAll(): Promise<ShareRecordStored[]> {
+    if (!this.filePath) return [...this.memoryShares]
     try {
       const raw = await readFile(this.filePath, 'utf8')
       const parsed: unknown = JSON.parse(raw)
@@ -116,6 +221,10 @@ export class ManagerShareStore {
   }
 
   private async writeAll(shares: readonly ShareRecordStored[]): Promise<void> {
+    if (!this.filePath) {
+      this.memoryShares = [...shares]
+      return
+    }
     const dir = path.dirname(this.filePath)
     await mkdir(dir, { recursive: true, mode: 0o700 })
     const tmpPath = `${this.filePath}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`
@@ -152,6 +261,8 @@ export class ManagerShareStore {
       const shareId = randomBytes(16).toString('base64url') // 22 chars
       const token = randomBytes(32).toString('base64url') // 43 chars
       const tokenHash = sha256Hex(token)
+      const sealKey = await this.loadOrCreateSealKey()
+      const sealedToken = sealTokenWithKey(sealKey, shareId, tokenHash, token)
       const now = Date.now()
       const createdAt = new Date(now).toISOString()
       const expiresAt = typeof input.ttlSeconds === 'number' && Number.isFinite(input.ttlSeconds)
@@ -162,6 +273,7 @@ export class ManagerShareStore {
       const record: ShareRecordStored = {
         shareId,
         tokenHash,
+        sealedToken,
         providerId: input.providerId,
         remoteSessionId: input.remoteSessionId,
         ...(trimmedTitle ? { title: trimmedTitle.slice(0, 200) } : {}),
@@ -176,11 +288,21 @@ export class ManagerShareStore {
     })
   }
 
-  async listShares(filters: {
+  async unsealShareToken(
+    record: Pick<ShareRecordStored, 'shareId' | 'tokenHash' | 'sealedToken'>,
+  ): Promise<string | undefined> {
+    if (!record.sealedToken) return undefined
+    const key = this.sealKey ?? await this.readSealKeyFromDisk()
+    if (!key) return undefined
+    this.sealKey = key
+    return unsealTokenWithKey(key, record)
+  }
+
+  async listStoredShares(filters: {
     readonly providerId?: string
     readonly remoteSessionId?: string
     readonly includeInactive?: boolean
-  } = {}): Promise<readonly ShareRecordPublic[]> {
+  } = {}): Promise<readonly ShareRecordStored[]> {
     const all = await this.readAll()
     const now = Date.now()
     return all
@@ -191,7 +313,15 @@ export class ManagerShareStore {
         return true
       })
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
-      .map(toPublicShare)
+  }
+
+  async listShares(filters: {
+    readonly providerId?: string
+    readonly remoteSessionId?: string
+    readonly includeInactive?: boolean
+  } = {}): Promise<readonly ShareRecordPublic[]> {
+    const records = await this.listStoredShares(filters)
+    return records.map(toPublicShare)
   }
 
   async revokeShare(shareId: string): Promise<{ readonly revoked: boolean; readonly share?: ShareRecordPublic }> {
@@ -201,9 +331,12 @@ export class ManagerShareStore {
       let updated: ShareRecordStored | undefined
       const next = all.map(record => {
         if (record.shareId !== shareId) return record
-        updated = record.revokedAt !== null
-          ? record
-          : { ...record, revokedAt: new Date().toISOString() }
+        if (record.revokedAt !== null) {
+          updated = record
+          return record
+        }
+        const { sealedToken: _dropped, ...rest } = record
+        updated = { ...rest, revokedAt: new Date().toISOString() }
         return updated
       })
       if (!updated) return { revoked: false }

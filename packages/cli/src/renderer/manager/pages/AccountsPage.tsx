@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from 'react'
 import type { HomeConfigAuthProviderConfig, HomeConfigWebAccess } from '../../../config/home-config-web-auth.js'
 import type { AccountRole, ManagerAccountRecord } from '../../../cli/manager-account-store.js'
 import type { AuthProviderConfigFieldDescriptor, AuthProviderKind } from '../../../cli/manager-auth-providers.js'
-import type { ShareRecordPublic } from '../../../cli/manager-share-store.js'
+import type { ShareRecordWithUrl } from '../../../cli/manager-share-store.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
 import type { NotificationCenter } from '../../notifications/model.js'
+import { writeTextToClipboard } from '../clipboard.js'
 
 interface AuthProviderSettingsItem {
   readonly id: string
@@ -70,6 +71,7 @@ export function AccountsPage(
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [copiedProviderId, setCopiedProviderId] = useState<string | null>(null)
+  const [copiedShareId, setCopiedShareId] = useState<string | null>(null)
   const [webAccess, setWebAccess] = useState<HomeConfigWebAccess>({
     enabled: false,
     bindHost: '0.0.0.0',
@@ -78,7 +80,7 @@ export function AccountsPage(
   const [providers, setProviders] = useState<readonly AuthProviderSettingsItem[]>([])
   const [providerDrafts, setProviderDrafts] = useState<Record<string, Record<string, unknown>>>({})
   const [accounts, setAccounts] = useState<readonly ManagerAccountRecord[]>([])
-  const [shares, setShares] = useState<readonly ShareRecordPublic[]>([])
+  const [shares, setShares] = useState<readonly ShareRecordWithUrl[]>([])
   const [linkingAccountId, setLinkingAccountId] = useState<string | null>(null)
   const [linkProvider, setLinkProvider] = useState('feishu')
   const [linkCustomProvider, setLinkCustomProvider] = useState('')
@@ -121,7 +123,7 @@ export function AccountsPage(
         setAccounts(data.accounts ?? [])
       }
       if (sharesRes.ok) {
-        const data = await sharesRes.json() as { shares: ShareRecordPublic[] }
+        const data = await sharesRes.json() as { shares: ShareRecordWithUrl[] }
         setShares(data.shares ?? [])
       }
     } finally {
@@ -174,12 +176,22 @@ export function AccountsPage(
   }
 
   const copyCallback = async (providerId: string, callbackUrl: string) => {
-    try {
-      await navigator.clipboard.writeText(callbackUrl)
+    const copied = await writeTextToClipboard(callbackUrl)
+    if (copied) {
       setCopiedProviderId(providerId)
       setTimeout(() => setCopiedProviderId(prev => prev === providerId ? null : prev), 1800)
-    } catch {
+    } else {
       notify('error', zh ? '复制失败，请手动复制。' : 'Copy failed.')
+    }
+  }
+
+  const copyShareUrl = async (shareId: string, shareUrl: string) => {
+    const copied = await writeTextToClipboard(shareUrl)
+    if (copied) {
+      setCopiedShareId(shareId)
+      setTimeout(() => setCopiedShareId(prev => prev === shareId ? null : prev), 1800)
+    } else {
+      notify('error', zh ? '复制分享链接失败，请手动复制。' : 'Failed to copy share link.')
     }
   }
 
@@ -833,11 +845,31 @@ export function AccountsPage(
                   <div className="cxacc-row-controls">
                     <button
                       type="button"
-                      className="cxacc-btn cxacc-btn-danger-ghost cxacc-btn-compact"
+                      className="cxacc-btn cxacc-btn-ghost cxacc-icon-btn"
+                      data-share-copy-btn={share.shareId}
+                      data-copied={copiedShareId === share.shareId ? 'true' : undefined}
+                      disabled={!share.url}
+                      aria-label={zh ? '复制分享链接' : 'Copy share link'}
+                      title={!share.url
+                        ? (zh ? '旧链接未保存原文，请重新生成' : 'Legacy link has no stored URL; regenerate to copy')
+                        : copiedShareId === share.shareId
+                        ? (zh ? '已复制' : 'Copied')
+                        : (zh ? '复制链接' : 'Copy link')}
+                      onClick={() => {
+                        if (share.url) void copyShareUrl(share.shareId, share.url)
+                      }}
+                    >
+                      <HostIcon token={copiedShareId === share.shareId ? 'control.check' : 'copy'} size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="cxacc-btn cxacc-btn-danger-ghost cxacc-icon-btn"
+                      data-share-revoke-btn={share.shareId}
+                      aria-label={zh ? '撤销分享链接' : 'Revoke share link'}
+                      title={zh ? '撤销链接' : 'Revoke link'}
                       onClick={() => void revokeShare(share.shareId)}
                     >
                       <HostIcon token="delete" size={14} />
-                      <span>{zh ? '撤销' : 'Revoke'}</span>
                     </button>
                   </div>
                 </div>
