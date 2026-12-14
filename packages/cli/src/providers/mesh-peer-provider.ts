@@ -19,9 +19,12 @@ import type { MeshAuth } from '../mesh/auth.js'
 import type { MeshPeerHttpClient, MeshSseSubscription } from '../mesh/http-client.js'
 import { currentMeshPrincipal } from '../mesh/principal-context.js'
 import {
+  canMeshEdgeControl,
   formatMeshProviderId,
   MESH_SCHEMA_VERSION,
+  type MeshEdgeControlAction,
   type MeshNodeDescriptor,
+  type MeshPeerLinkPolicy,
   type MeshPrincipalAssertion,
   type MeshRbacAction,
   type MeshTaskCreateRequest,
@@ -33,6 +36,7 @@ import {
   type MeshTaskSummary,
   type MeshTaskTurnRequest,
   type MeshTaskTurnResponse,
+  type MeshZoneId,
 } from '../mesh/protocol-v1.js'
 import type { CordisXTaskStreamEvent } from '../platform-task-stream.js'
 import type {
@@ -66,10 +70,12 @@ export interface MeshPeerProviderConnectionOptions {
   readonly runtimeId?: string
   readonly serviceId?: string
   readonly serviceLabel?: string
+  readonly zoneId?: MeshZoneId
   readonly generation?: string
   readonly listTimeoutMs?: number
   readonly requestTimeoutMs?: number
   readonly getPeerDescriptor: () => MeshNodeDescriptor | undefined
+  readonly getLinkPolicy?: () => MeshPeerLinkPolicy | undefined
   readonly getAuth: () => MeshAuth | undefined
   readonly httpClient: MeshPeerHttpClient
   readonly realtimeHub?: SessionRealtimeHub
@@ -232,8 +238,27 @@ export class MeshPeerProviderConnection implements ProviderConnection {
     | { readonly ok: true; readonly assertion: MeshPrincipalAssertion }
     | { readonly ok: false; readonly error: CordisXPlatformDiagnostic }
   {
+    const linkPolicy = this.options.getLinkPolicy?.()
+    if (linkPolicy) {
+      const edgeAction: MeshEdgeControlAction = action === 'session.write'
+        ? 'outbound.manage'
+        : 'outbound.observe'
+      if (!canMeshEdgeControl(linkPolicy.controlDirection, edgeAction)) {
+        return {
+          ok: false,
+          error: {
+            code: 'permission-denied',
+            message: `Forbidden by Mesh edge link policy (${linkPolicy.controlDirection} disallows ${edgeAction})`,
+            retryable: false,
+          },
+        }
+      }
+    }
     const principal = currentMeshPrincipal()
-    const assertion = auth.signPrincipalAssertion(principal)
+    const effectiveZoneId = this.options.zoneId ?? linkPolicy?.zoneId ?? auth.zoneId
+    const assertion = auth.signPrincipalAssertion(principal, {
+      ...(effectiveZoneId ? { zoneId: effectiveZoneId } : {}),
+    })
     const decision = auth.authorizeAction(assertion, action, {
       localOrMeshProviderId: this.providerId,
       ...(remoteSessionId ? { remoteSessionId } : {}),
@@ -334,12 +359,14 @@ export class MeshPeerProviderConnection implements ProviderConnection {
     const authz = this.prepareAuthorizedAssertion(resolved.auth, 'mesh.view')
     if (!authz.ok) return authz
 
-    const query = `/mesh/v1/tasks/models?providerId=${encodeURIComponent(this.remoteProviderId)}`
+    const zoneQuery = authz.assertion.zoneId ? `&zoneId=${encodeURIComponent(authz.assertion.zoneId)}` : ''
+    const query = `/mesh/v1/tasks/models?providerId=${encodeURIComponent(this.remoteProviderId)}${zoneQuery}`
     const res = await this.options.httpClient.requestPeerJson<MeshTasksModelsWireResponse>({
       peer: resolved.peer,
       method: 'GET',
       pathAndQuery: query,
       principalAssertion: authz.assertion,
+      authOverride: resolved.auth,
       timeoutMs: this.listTimeoutMs,
     })
     if (!res.ok || !res.data || !Array.isArray(res.data.models)) {
@@ -394,6 +421,7 @@ export class MeshPeerProviderConnection implements ProviderConnection {
       schemaVersion: MESH_SCHEMA_VERSION,
       assertion: authz.assertion,
       providerId: this.remoteProviderId,
+      ...(authz.assertion.zoneId ? { zoneId: authz.assertion.zoneId } : {}),
       ...(input.cursor ? { cursor: input.cursor } : {}),
       ...(input.limit !== undefined ? { limit: input.limit } : {}),
       ...(input.cwd ? { cwd: input.cwd } : {}),
@@ -409,6 +437,7 @@ export class MeshPeerProviderConnection implements ProviderConnection {
       pathAndQuery: '/mesh/v1/tasks/list',
       body,
       principalAssertion: authz.assertion,
+      authOverride: resolved.auth,
       timeoutMs: this.listTimeoutMs,
     })
 
@@ -443,6 +472,7 @@ export class MeshPeerProviderConnection implements ProviderConnection {
       assertion: authz.assertion,
       providerId: this.remoteProviderId,
       remoteSessionId: ref.remoteSessionId,
+      ...(authz.assertion.zoneId ? { zoneId: authz.assertion.zoneId } : {}),
     }
     const res = await this.options.httpClient.requestPeerJson<MeshTaskReadResponse>({
       peer: resolved.peer,
@@ -450,6 +480,7 @@ export class MeshPeerProviderConnection implements ProviderConnection {
       pathAndQuery: '/mesh/v1/tasks/read',
       body,
       principalAssertion: authz.assertion,
+      authOverride: resolved.auth,
       timeoutMs: this.requestTimeoutMs,
     })
     if (!res.ok || !res.data || !res.data.session) {
@@ -494,6 +525,7 @@ export class MeshPeerProviderConnection implements ProviderConnection {
       modelId: input.model.modelId,
       cwd: input.cwd,
       prompt: '',
+      ...(authz.assertion.zoneId ? { zoneId: authz.assertion.zoneId } : {}),
       options: {
         ...(input.settings ? { settings: input.settings } : {}),
         ...(input.effort ? { effort: input.effort } : {}),
@@ -507,6 +539,7 @@ export class MeshPeerProviderConnection implements ProviderConnection {
       pathAndQuery: '/mesh/v1/tasks/create',
       body,
       principalAssertion: authz.assertion,
+      authOverride: resolved.auth,
       timeoutMs: this.requestTimeoutMs,
     })
     if (!res.ok || !res.data || !res.data.remoteSessionId) {
@@ -560,6 +593,7 @@ export class MeshPeerProviderConnection implements ProviderConnection {
       remoteSessionId: input.session.remoteSessionId,
       action: 'send',
       prompt: input.message,
+      ...(authz.assertion.zoneId ? { zoneId: authz.assertion.zoneId } : {}),
     }
     const res = await this.options.httpClient.requestPeerJson<MeshTaskTurnResponse>({
       peer: resolved.peer,
@@ -567,6 +601,7 @@ export class MeshPeerProviderConnection implements ProviderConnection {
       pathAndQuery: '/mesh/v1/tasks/turn',
       body,
       principalAssertion: authz.assertion,
+      authOverride: resolved.auth,
       timeoutMs: this.requestTimeoutMs,
     })
     if (!res.ok || !res.data) {
@@ -615,6 +650,7 @@ export class MeshPeerProviderConnection implements ProviderConnection {
       providerId: this.remoteProviderId,
       remoteSessionId: input.session.remoteSessionId,
       action: input.action,
+      ...(authz.assertion.zoneId ? { zoneId: authz.assertion.zoneId } : {}),
       ...(input.action === 'steer' ? { prompt: input.message } : {}),
       ...(input.turnId ? { turnId: input.turnId } : {}),
     }
@@ -624,6 +660,7 @@ export class MeshPeerProviderConnection implements ProviderConnection {
       pathAndQuery: '/mesh/v1/tasks/turn',
       body,
       principalAssertion: authz.assertion,
+      authOverride: resolved.auth,
       timeoutMs: this.requestTimeoutMs,
     })
     if (!res.ok || !res.data) {
@@ -718,13 +755,15 @@ export class MeshPeerProviderConnection implements ProviderConnection {
     const authz = this.prepareAuthorizedAssertion(resolved.auth, 'session.stream', remoteSessionId)
     if (!authz.ok) return authz
 
+    const zoneQuery = authz.assertion.zoneId ? `&zoneId=${encodeURIComponent(authz.assertion.zoneId)}` : ''
     const query = `/mesh/v1/tasks/events?providerId=${encodeURIComponent(this.remoteProviderId)}&sessionId=${
       encodeURIComponent(remoteSessionId)
-    }`
+    }${zoneQuery}`
     const opened = await this.options.httpClient.openPeerSseStream({
       peer: resolved.peer,
       pathAndQuery: query,
       principalAssertion: authz.assertion,
+      authOverride: resolved.auth,
       onFrame: frame => {
         if (!frame.data) return
         try {
