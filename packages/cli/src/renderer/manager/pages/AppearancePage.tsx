@@ -1,7 +1,8 @@
-import { useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
 import { Switch } from 'tdesign-react/es/switch/index.js'
 import type { SchemaFormFieldV1 } from '../../../ui.js'
+import { HostThemeProjection } from '../../host-theme.js'
 import { HostBrandIcon } from '../../host-ui/HostBrandIcon.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
 import { SchemaForm } from '../../host-ui/SchemaForm.js'
@@ -27,6 +28,16 @@ export function AppearancePage({
   readonly snapshot: ManagerSnapshot
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const node = containerRef.current
+    if (!node) return
+    const projection = new HostThemeProjection(node.ownerDocument)
+    const detach = projection.attach(node)
+    return () => {
+      detach()
+      projection.dispose()
+    }
+  }, [])
   const locale = snapshot.localization.locale
   const zh = locale.toLowerCase().startsWith('zh')
   const view = containerRef.current?.ownerDocument.defaultView
@@ -183,7 +194,7 @@ export function AppearancePage({
   }
 
   return (
-    <div ref={containerRef} className="cxap-page" data-manager-appearance-page="true">
+    <div ref={containerRef} className="cxh-tdesign-root cxap-page" data-manager-appearance-page="true">
       <SchemaForm
         identity="manager-appearance"
         fields={fields}

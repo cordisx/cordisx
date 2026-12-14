@@ -1,7 +1,7 @@
 .cxf-react-form {
   --cxf-field-padding-block: 14px;
   --cxf-field-title-line-height: 24px;
-  --cxf-number-input-width: 116px;
+  --cxf-number-input-width: 152px;
   display: flex;
   width: 100%;
   min-width: 0;
