@@ -44,6 +44,7 @@ import {
   embedSessionPrincipalInHtml,
   handleAuthenticatedShareRoutes,
   handlePublicShareRoutes,
+  type ReadSharedSessionFn,
 } from './manager-web-share-routes.js'
 import type {
   ManagerSessionTerminationReason,
@@ -77,6 +78,7 @@ export interface ManagerWebAuthControllerOptions {
     reason?: ManagerSessionTerminationReason,
   ) => Promise<void>
   readonly meshService?: MeshNodeService
+  readonly readSharedSession?: ReadSharedSessionFn | undefined
 }
 
 interface AuthSessionGrant {
@@ -559,6 +561,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     shareStore,
     getPublicOrigin: resolvePublicOrigin,
     requestOrigin,
+    ...(options.readSharedSession ? { readSharedSession: options.readSharedSession } : {}),
     mintGuestSession: async (share: ShareRecordPublic) => {
       const expiresAt = share.expiresAt ? Date.parse(share.expiresAt) : undefined
       const principal: ManagerPrincipal = {
