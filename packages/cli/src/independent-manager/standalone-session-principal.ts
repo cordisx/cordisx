@@ -104,6 +104,7 @@ export function createCookieBackedResourceAuth(): import('./resource-auth-client
     start: async () => true,
     isBound: async () => true,
     recover: async () => true,
+    rebind: async () => true,
     revokeLocal: async () => true,
   }
 }

@@ -6,6 +6,7 @@ import {
   type CordisXWorkspaceSearchEntriesInput,
   type CordisXWorkspaceSearchEntriesResult,
 } from '../platform-attachments.js'
+import { classifyHttpDisconnect, readHttpErrorCode, type TerminalDisconnectReason } from './reconnect-classifier.js'
 
 const UPLOAD_BINDING = '__cordisxPlatformAttachmentUploadV1'
 const REMOVE_BINDING = '__cordisxPlatformAttachmentRemoveV1'
@@ -82,9 +83,11 @@ export function installIndependentAttachmentBindings(input: {
   readonly rendererAdmission?: Promise<boolean>
   readonly isClosed: () => boolean
   readonly onUnauthorized: () => void
-}): () => void {
+  readonly onTerminalDisconnect?: (reason: TerminalDisconnectReason) => void
+}): (() => void) & { rebindSession(nextToken: string): void } {
   const host = input.window as BindingWindow
   const active = new Set<AbortController>()
+  let currentSessionToken = input.sessionToken
 
   const withRequest = async <T>(
     timeoutMs: number,
@@ -102,9 +105,18 @@ export function installIndependentAttachmentBindings(input: {
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
       const response = await run(controller.signal)
-      if (response.status === 401 && !input.isClosed()) {
-        input.onUnauthorized()
-        return unavailable
+      if ((response.status === 401 || response.status === 410 || response.status === 403) && !input.isClosed()) {
+        const errorCode = await readHttpErrorCode(response)
+        const classified = classifyHttpDisconnect(response.status, errorCode)
+        if (classified.kind === 'terminal') {
+          if (input.onTerminalDisconnect) input.onTerminalDisconnect(classified.reason)
+          else input.onUnauthorized()
+          return unavailable
+        }
+        if (response.status === 401) {
+          input.onUnauthorized()
+          return unavailable
+        }
       }
       return await parse(response)
     } catch {
@@ -140,7 +152,7 @@ export function installIndependentAttachmentBindings(input: {
         await input.window.fetch('/api/renderer/attachments/upload', {
           method: 'POST',
           headers: {
-            authorization: `Bearer ${input.sessionToken}`,
+            authorization: `Bearer ${currentSessionToken}`,
             'content-type': 'application/octet-stream',
             'x-cordisx-attachment-name': encodeURIComponent(request.name),
             ...(request.mediaType ? { 'x-cordisx-attachment-media-type': request.mediaType } : {}),
@@ -176,7 +188,7 @@ export function installIndependentAttachmentBindings(input: {
         await input.window.fetch('/api/renderer/attachments/remove', {
           method: 'POST',
           headers: {
-            authorization: `Bearer ${input.sessionToken}`,
+            authorization: `Bearer ${currentSessionToken}`,
             'content-type': 'application/json',
           },
           body: JSON.stringify({ id: request.id }),
@@ -212,7 +224,7 @@ export function installIndependentAttachmentBindings(input: {
         await input.window.fetch('/api/renderer/workspace/entries', {
           method: 'POST',
           headers: {
-            authorization: `Bearer ${input.sessionToken}`,
+            authorization: `Bearer ${currentSessionToken}`,
             'content-type': 'application/json',
           },
           body: JSON.stringify({
@@ -251,7 +263,7 @@ export function installIndependentAttachmentBindings(input: {
         await input.window.fetch('/api/renderer/channel/sender-avatar', {
           method: 'POST',
           headers: {
-            authorization: `Bearer ${input.sessionToken}`,
+            authorization: `Bearer ${currentSessionToken}`,
             'content-type': 'application/json',
           },
           body: JSON.stringify({
@@ -324,7 +336,7 @@ export function installIndependentAttachmentBindings(input: {
         await input.window.fetch('/api/renderer/workspace/skills', {
           method: 'POST',
           headers: {
-            authorization: `Bearer ${input.sessionToken}`,
+            authorization: `Bearer ${currentSessionToken}`,
             'content-type': 'application/json',
           },
           body: JSON.stringify(bodyPayload),
@@ -351,7 +363,7 @@ export function installIndependentAttachmentBindings(input: {
   host[WORKSPACE_SKILLS_BINDING] = listWorkspaceSkills
   host[CHANNEL_SENDER_AVATAR_BINDING] = resolveChannelSenderAvatar
 
-  return () => {
+  const dispose = () => {
     for (const controller of active) controller.abort()
     active.clear()
     if (host[UPLOAD_BINDING] === upload) delete host[UPLOAD_BINDING]
@@ -360,4 +372,9 @@ export function installIndependentAttachmentBindings(input: {
     if (host[WORKSPACE_SKILLS_BINDING] === listWorkspaceSkills) delete host[WORKSPACE_SKILLS_BINDING]
     if (host[CHANNEL_SENDER_AVATAR_BINDING] === resolveChannelSenderAvatar) delete host[CHANNEL_SENDER_AVATAR_BINDING]
   }
+  return Object.assign(dispose, {
+    rebindSession: (nextToken: string) => {
+      if (/^[a-f0-9]{64}$/u.test(nextToken)) currentSessionToken = nextToken
+    },
+  })
 }

@@ -69,9 +69,38 @@ export interface AttachManagerWebStreamOptions {
   readonly heartbeatIntervalMs?: number
 }
 
+export type ManagerSessionTerminationReason =
+  | 'AUTH_REVOKED'
+  | 'ACCOUNT_DISABLED'
+  | 'SHARE_REVOKED'
+  | 'SHARE_EXPIRED'
+  | 'LOGGED_OUT'
+  | 'TERMINATED_BY_SERVER'
+
 export interface ManagerWebStreamController {
-  closeSession(token: string): void
+  closeSession(token: string, reason?: ManagerSessionTerminationReason): void
   close(): Promise<void>
+}
+
+function closeFrameForTerminationReason(
+  reason?: ManagerSessionTerminationReason,
+): { readonly code: number; readonly reason: string } {
+  switch (reason) {
+    case 'SHARE_REVOKED':
+      return { code: 4001, reason: 'share-revoked' }
+    case 'SHARE_EXPIRED':
+      return { code: 4001, reason: 'share-expired' }
+    case 'ACCOUNT_DISABLED':
+      return { code: 4001, reason: 'account-disabled' }
+    case 'LOGGED_OUT':
+      return { code: 4001, reason: 'logged-out' }
+    case 'AUTH_REVOKED':
+      return { code: 4001, reason: 'auth-revoked' }
+    case 'TERMINATED_BY_SERVER':
+      return { code: 4001, reason: 'terminated-by-server' }
+    default:
+      return { code: 4001, reason: 'session-revoked' }
+  }
 }
 
 function asObject(value: unknown): Record<string, unknown> | undefined {
@@ -553,11 +582,12 @@ export function attachManagerWebStream(options: AttachManagerWebStreamOptions): 
   options.server.on('upgrade', onUpgrade)
 
   return {
-    closeSession(token: string) {
+    closeSession(token: string, reason?: ManagerSessionTerminationReason) {
       const set = socketsByToken.get(token)
       if (!set) return
       socketsByToken.delete(token)
-      closeSocketSet(set, 4001, 'session-revoked')
+      const frame = closeFrameForTerminationReason(reason)
+      closeSocketSet(set, frame.code, frame.reason)
     },
     async close() {
       if (closed) return

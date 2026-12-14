@@ -45,7 +45,11 @@ import {
   handleAuthenticatedShareRoutes,
   handlePublicShareRoutes,
 } from './manager-web-share-routes.js'
-import type { ManagerWebStreamAuthorizer, ManagerWebStreamAuthorizeRequest } from './manager-web-stream.js'
+import type {
+  ManagerSessionTerminationReason,
+  ManagerWebStreamAuthorizer,
+  ManagerWebStreamAuthorizeRequest,
+} from './manager-web-stream.js'
 
 export interface ManagerWebAuthControllerOptions {
   readonly homeDir: string | undefined
@@ -63,9 +67,15 @@ export interface ManagerWebAuthControllerOptions {
   readonly claimInitialCookieSession?: (token: string) => boolean
   readonly bindSessionAuthGrant?: (sessionToken: string, authGrantToken: string) => void
   readonly getSessionAuthGrant?: (sessionToken: string) => string | undefined
-  readonly retireSessionsByAuthGrant?: (authGrantToken: string) => Promise<void>
-  readonly retireSession: (token: string) => Promise<boolean>
-  readonly retireSessionsWhere: (predicate: (principal: ManagerPrincipal) => boolean) => Promise<void>
+  readonly retireSessionsByAuthGrant?: (
+    authGrantToken: string,
+    reason?: ManagerSessionTerminationReason,
+  ) => Promise<void>
+  readonly retireSession: (token: string, reason?: ManagerSessionTerminationReason) => Promise<boolean>
+  readonly retireSessionsWhere: (
+    predicate: (principal: ManagerPrincipal) => boolean,
+    reason?: ManagerSessionTerminationReason,
+  ) => Promise<void>
   readonly meshService?: MeshNodeService
 }
 
@@ -107,7 +117,26 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
   const sessionStore = options.homeDir ? new ManagerAuthSessionStore(options.homeDir) : undefined
   const authGrants = new Map<string, AuthSessionGrant>()
   const rawTokensByHash = new Map<string, string>()
+  const evictedGrants = new Map<
+    string,
+    { readonly reason: ManagerSessionTerminationReason; readonly deadline: number }
+  >()
   const browserKeyrings = new Map<string, BrowserKeyringEntry>()
+  const recordEvictedGrant = (tokenHash: string, reason: ManagerSessionTerminationReason): void => {
+    evictedGrants.set(tokenHash, { reason, deadline: Date.now() + 5 * 60_000 })
+    while (evictedGrants.size > 256) evictedGrants.delete(evictedGrants.keys().next().value!)
+  }
+  const getEvictedGrantReason = (token: string): ManagerSessionTerminationReason | undefined => {
+    if (!token) return undefined
+    const tokenHash = hashAuthToken(token)
+    const entry = evictedGrants.get(tokenHash)
+    if (!entry) return undefined
+    if (entry.deadline <= Date.now()) {
+      evictedGrants.delete(tokenHash)
+      return undefined
+    }
+    return entry.reason
+  }
   const registry = options.authProviderRegistry ?? defaultAuthProviderRegistry
   if (!options.authProviderRegistry && !registry.get('feishu')) {
     registry.register(createFeishuAuthProvider())
@@ -211,13 +240,17 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     return grant
   }
 
-  const purgeAuthGrantsWhere = (predicate: (principal: ManagerPrincipal) => boolean): void => {
+  const purgeAuthGrantsWhere = (
+    predicate: (principal: ManagerPrincipal) => boolean,
+    reason?: ManagerSessionTerminationReason,
+  ): void => {
     const removedHashes = new Set<string>()
     for (const [tokenHash, grant] of authGrants.entries()) {
       if (predicate(grant.principal)) {
         authGrants.delete(tokenHash)
         rawTokensByHash.delete(tokenHash)
         removedHashes.add(tokenHash)
+        if (reason) recordEvictedGrant(tokenHash, reason)
       }
     }
     if (removedHashes.size > 0) {
@@ -413,7 +446,8 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
         const raw = rawTokensByHash.get(tokenHash) ?? (tokenHash === activeCookieHash ? activeCookieToken : undefined)
         authGrants.delete(tokenHash)
         rawTokensByHash.delete(tokenHash)
-        if (raw) await options.retireSessionsByAuthGrant?.(raw)
+        recordEvictedGrant(tokenHash, 'LOGGED_OUT')
+        if (raw) await options.retireSessionsByAuthGrant?.(raw, 'LOGGED_OUT')
       }
       if (state.keyringIdHash) browserKeyrings.delete(state.keyringIdHash)
       await persistAuthSessions()
@@ -437,8 +471,9 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       const raw = rawTokensByHash.get(tokenHash) ?? (tokenHash === activeCookieHash ? activeCookieToken : undefined)
       authGrants.delete(tokenHash)
       rawTokensByHash.delete(tokenHash)
+      recordEvictedGrant(tokenHash, 'LOGGED_OUT')
       if (state.keyringIdHash) browserKeyrings.get(state.keyringIdHash)?.tokenHashes.delete(tokenHash)
-      if (raw) await options.retireSessionsByAuthGrant?.(raw)
+      if (raw) await options.retireSessionsByAuthGrant?.(raw, 'LOGGED_OUT')
     }
     if (state.keyringIdHash && remainingHashes.length === 0) {
       browserKeyrings.delete(state.keyringIdHash)
@@ -546,8 +581,8 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       options.getSessionByToken(token)?.principal ?? getValidAuthGrant(token)?.principal,
     evictShareSessions: async (shareId: string) => {
       const match = (principal: ManagerPrincipal) => isGuestPrincipal(principal) && principal.shareId === shareId
-      purgeAuthGrantsWhere(match)
-      await options.retireSessionsWhere(match)
+      purgeAuthGrantsWhere(match, 'SHARE_REVOKED')
+      await options.retireSessionsWhere(match, 'SHARE_REVOKED')
     },
     serveGuestShareDocument,
   })
@@ -573,8 +608,8 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     },
     evictAccountSessions: async (accountId: string) => {
       const match = (principal: ManagerPrincipal) => !isGuestPrincipal(principal) && principal.accountId === accountId
-      purgeAuthGrantsWhere(match)
-      await options.retireSessionsWhere(match)
+      purgeAuthGrantsWhere(match, 'ACCOUNT_DISABLED')
+      await options.retireSessionsWhere(match, 'ACCOUNT_DISABLED')
     },
     addGrantToBrowserKeyring,
     listBrowserAccounts,
@@ -618,14 +653,29 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       }
       return cookies.get(AUTH_SESSION_COOKIE_NAME) ?? ''
     },
-    async exchangeCookieSession(request: IncomingMessage): Promise<{ readonly token: string } | undefined> {
+    async exchangeCookieSession(
+      request: IncomingMessage,
+    ): Promise<
+      | { readonly token: string }
+      | { readonly error: ManagerSessionTerminationReason; readonly status: number }
+      | undefined
+    > {
       const cookieToken = parseCookies(request.headers.cookie).get(AUTH_SESSION_COOKIE_NAME) ?? ''
       if (!cookieToken) return undefined
       if (options.claimInitialCookieSession?.(cookieToken) === true) {
         return { token: cookieToken }
       }
       const grant = getValidAuthGrant(cookieToken)
-      if (!grant) return undefined
+      if (!grant) {
+        const evicted = getEvictedGrantReason(cookieToken)
+        if (evicted) {
+          return {
+            error: evicted,
+            status: evicted === 'SHARE_REVOKED' || evicted === 'SHARE_EXPIRED' ? 410 : 401,
+          }
+        }
+        return undefined
+      }
       const minted = await options.mintSessionWithPrincipal(grant.principal)
       options.bindSessionAuthGrant?.(minted.token, cookieToken)
       grant.deadline = Math.max(grant.deadline, Date.now() + computeGrantLifetimeMs(grant.principal))
@@ -736,17 +786,18 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
               const grantHash = hashAuthToken(grantToken)
               authGrants.delete(grantHash)
               rawTokensByHash.delete(grantHash)
+              recordEvictedGrant(grantHash, 'LOGGED_OUT')
               for (const [keyringIdHash, entry] of browserKeyrings.entries()) {
                 entry.tokenHashes.delete(grantHash)
                 if (entry.tokenHashes.size === 0) browserKeyrings.delete(keyringIdHash)
               }
               await persistAuthSessions()
-              await options.retireSessionsByAuthGrant?.(grantToken)
+              await options.retireSessionsByAuthGrant?.(grantToken, 'LOGGED_OUT')
             }
-            await options.retireSession(input.token)
+            await options.retireSession(input.token, 'LOGGED_OUT')
           },
           retireRendererSession: async () => {
-            await options.retireSession(input.token)
+            await options.retireSession(input.token, 'LOGGED_OUT')
           },
         })
       ) return true

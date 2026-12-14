@@ -25,6 +25,8 @@ export interface ManagerResourceAuthClient {
   upgradeController?(): Promise<boolean>
   /** Rebind after worker memory is lost, only after rechecking the server session. */
   recover(): Promise<boolean>
+  /** Hot-swap to a freshly established renderer session token without tearing down the document. */
+  rebind?(nextToken: string): Promise<boolean>
   /** Erase the local token and abort worker requests; the caller must also revoke server authority. */
   revokeLocal(): Promise<boolean>
 }
@@ -299,6 +301,21 @@ export function createManagerResourceAuthClient(input: {
     },
     async recover(): Promise<boolean> {
       return await bind()
+    },
+    async rebind(nextToken: string): Promise<boolean> {
+      if (disposed || !container || !sessionTokenPattern.test(nextToken)) return false
+      token = nextToken
+      try {
+        const reply = await send(container, expectedUrl, {
+          version: 1,
+          kind: 'bind',
+          token: nextToken,
+          sequence: nextSequence(),
+        })
+        return !disposed && reply.ok
+      } catch {
+        return false
+      }
     },
     async revokeLocal(): Promise<boolean> {
       if (disposed) return false
