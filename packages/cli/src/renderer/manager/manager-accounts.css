@@ -367,6 +367,16 @@
   font-size: 12px;
 }
 
+.cxacc-icon-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+.cxacc-icon-btn[data-copied="true"] {
+  color: var(--cx-success);
+}
+
 .cxacc-btn-primary {
   border-color: transparent;
   background: var(--cx-primary);

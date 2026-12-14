@@ -4,6 +4,10 @@ import type { ManagerBootstrapSession } from './manager-bootstrap-entries.js'
 
 type Issued = ManagerBootstrapSession & { readonly previousResumeId?: string }
 
+type CookieExchangeResult =
+  | Issued
+  | { readonly error: string; readonly status: number }
+
 /** Admit a page directly on the local gateway or exchange a legacy/public/cookie entry. */
 export async function createManagerWebSession(input: {
   readonly request: IncomingMessage
@@ -12,7 +16,7 @@ export async function createManagerWebSession(input: {
   readonly allowDirect: boolean
   readonly issueDirect: (attempt: string | undefined) => Promise<Issued | undefined>
   readonly exchange: (token: string, attempt: string | undefined, resume: boolean) => Promise<Issued | undefined>
-  readonly exchangeCookie?: (preferShare: boolean) => Promise<Issued | undefined>
+  readonly exchangeCookie?: (preferShare: boolean) => Promise<CookieExchangeResult | undefined>
   readonly deleteCookie: (id: string) => string
 }): Promise<void> {
   const { request, response } = input
@@ -28,8 +32,12 @@ export async function createManagerWebSession(input: {
       if (Object.keys(offered).some(key => key !== 'cookie' && !(key === 'share' && offered.share === true))) {
         return managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
       }
-      exchanged = await input.exchangeCookie?.(offered.share === true)
-      if (!exchanged) return managerWebJson(response, 401, { error: 'UNAUTHORIZED' })
+      const cookieResult = await input.exchangeCookie?.(offered.share === true)
+      if (!cookieResult) return managerWebJson(response, 401, { error: 'UNAUTHORIZED' })
+      if ('error' in cookieResult) {
+        return managerWebJson(response, cookieResult.status, { error: cookieResult.error })
+      }
+      exchanged = cookieResult
     } else if (offered.direct === true) {
       if (!input.allowDirect) return managerWebJson(response, 403, { error: 'DIRECT_SESSION_FORBIDDEN' })
       if (

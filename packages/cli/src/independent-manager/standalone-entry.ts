@@ -4,6 +4,8 @@ import { startStandaloneManager } from './standalone-client.js'
 import { publishSessionPrincipal, readEmbeddedSessionPrincipal } from './standalone-session-principal.js'
 import { createStandaloneStartup } from './standalone-startup.js'
 import { applyManagerThemePreference, readManagerUiPreferences } from '../renderer/manager/model/ui-preferences.js'
+import { createStandaloneReconnectBanner } from './standalone-reconnect-banner.js'
+import type { TerminalDisconnectReason } from './reconnect-classifier.js'
 import type { StandaloneStartupFailure } from '../renderer/manager/standalone-startup-contract.js'
 
 const openedOnManagerPath = location.pathname.startsWith('/manager/')
@@ -41,11 +43,59 @@ let recovering = (() => {
     return false
   }
 })()
-window.addEventListener('pagehide', () => stopped = true, { once: true })
+let activeManager: ReturnType<typeof startStandaloneManager> | undefined
+const reconnectBanner = createStandaloneReconnectBanner(document, {
+  onRetryNow: () => activeManager?.retryNow?.(),
+})
+window.addEventListener('pagehide', () => {
+  stopped = true
+  reconnectBanner.dispose()
+}, { once: true })
 const showUnavailable = (reason?: StandaloneStartupFailure) => {
+  reconnectBanner.update('hidden')
   delete document.documentElement.dataset.cordisxManagerReady
   if (startup.disposed) startup = createStandaloneStartup(document)
   startup.unavailable(reason)
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1' || hostname === '[::1]'
+}
+
+function handleTerminalDisconnect(reason: TerminalDisconnectReason): void {
+  if (stopped) return
+  reconnectBanner.dispose()
+  rememberRecovery(false)
+  if (reason === 'share-revoked' || reason === 'share-expired' || reason === 'share-forbidden') {
+    showUnavailable(reason)
+    return
+  }
+  const principal = (window as Window & { __cordisxSessionPrincipalV1?: { accountId?: string } })
+    .__cordisxSessionPrincipalV1
+  const shouldRedirectToLogin = !isLoopbackHost(location.hostname)
+    || (principal?.accountId !== undefined && principal.accountId !== 'local-owner')
+  if (
+    shouldRedirectToLogin
+    && (reason === 'auth-required' || reason === 'auth-revoked'
+      || reason === 'account-disabled' || reason === 'logged-out')
+  ) {
+    const target = reason === 'account-disabled'
+      ? '/login?status=disabled'
+      : reason === 'logged-out'
+      ? '/login?status=logged-out'
+      : '/login'
+    try {
+      location.replace(target)
+      return
+    } catch {
+      // Fall back to clean terminal screen if navigation is blocked.
+    }
+  }
+  showUnavailable(
+    reason === 'account-disabled' || reason === 'logged-out' || reason === 'forced-offline'
+      ? reason
+      : 'forced-offline',
+  )
 }
 
 function reloadWhenAvailable(): void {
@@ -138,10 +188,27 @@ function start(options: { readonly freshBundleGeneration?: boolean } = {}): void
   }
   manager = startStandaloneManager({
     window,
+    autoReconnect: true,
     ...(options.freshBundleGeneration ? { freshBundleGeneration: true } : {}),
     onShellProjection: projection => startup.hydrateShellProjection?.(projection),
+    onConnectionStateChange: state => {
+      if (stopped) return
+      reconnectBanner.update(state === 'connected' ? 'hidden' : state)
+    },
+    onTerminalDisconnect: handleTerminalDisconnect,
+    onUpgradeReloadRequired: () => {
+      if (stopped) return
+      rememberRecovery(true)
+      try {
+        location.reload()
+      } catch {
+        rememberRecovery(false)
+        showUnavailable('refresh')
+      }
+    },
     onUnavailable: unavailable,
   })
+  activeManager = manager
   void manager.ready.then(ready => {
     if (!ready || failed || stopped) return
     try {

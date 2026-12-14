@@ -1,7 +1,17 @@
 import type { ShellProjection } from '../../independent-manager/shell-projection-contract.js'
 import type { ManagerRoute } from './model/routes.js'
 
-export type StandaloneStartupFailure = 'result-unknown' | 'refresh' | 'insecure-context' | undefined
+export type StandaloneStartupFailure =
+  | 'result-unknown'
+  | 'refresh'
+  | 'insecure-context'
+  | 'share-revoked'
+  | 'share-expired'
+  | 'share-forbidden'
+  | 'account-disabled'
+  | 'logged-out'
+  | 'forced-offline'
+  | undefined
 
 /** Host-private handoff from the unprivileged starting surface to the admitted Manager. */
 export interface StandaloneStartupSurface {

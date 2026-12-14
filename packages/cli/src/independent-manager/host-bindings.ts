@@ -3,6 +3,7 @@ import { isRendererManagementRead } from '../management/renderer-operation-mode.
 import { installIndependentAttachmentBindings } from './host-bindings-attachments.js'
 import { installIndependentTaskStreamBinding } from './session-stream-client.js'
 import { MANAGER_DOCUMENT_REQUEST_BYTES, MANAGER_RENDERER_BINDING_WIRE_BYTES } from './owner-document-limits.js'
+import { classifyHttpDisconnect, readHttpErrorCode, type TerminalDisconnectReason } from './reconnect-classifier.js'
 
 /** Host-private channels. The owner must explicitly grant each one per renderer. */
 export const INDEPENDENT_HOST_CHANNELS = {
@@ -112,15 +113,21 @@ export function installIndependentHostBindings(input: {
   /** True only while a trusted navigation is leaving this document. */
   readonly isNavigating?: () => boolean
   readonly onSessionLost?: (reason?: 'result-unknown') => void
+  /** Called on recoverable session/transport drops when non-destructive auto-reconnect is active. */
+  readonly onRecoverableDisconnect?: () => void
+  /** Called immediately on explicit server-pushed revocation / termination. */
+  readonly onTerminalDisconnect?: (reason: TerminalDisconnectReason) => void
 }): (() => void) & {
   canResume(): boolean
   canQuiesce(): boolean
   canRecoverAfterTransport(): boolean
   canReloadForDevelopment(): boolean
   hasUncertainWrite(): boolean
+  rebindSession(nextToken: string): void
 } {
   if (!/^[a-f0-9]{64}$/u.test(input.sessionToken)) throw new Error('independent-host-session-invalid')
   const host = input.window as BindingWindow
+  let currentSessionToken = input.sessionToken
   const granted = new Set(input.channels)
   if (granted.size !== input.channels.length) throw new Error('independent-host-channels-invalid')
   for (const channel of granted) {
@@ -132,8 +139,8 @@ export function installIndependentHostBindings(input: {
   const installed = new Map<string, Binding>()
   let closed = false
   let uncertainNavigationWrite = false
-  let disposeAttachmentBindings: (() => void) | undefined
-  let disposeTaskStreamBinding: (() => void) | undefined
+  let disposeAttachmentBindings: ReturnType<typeof installIndependentAttachmentBindings> | undefined
+  let disposeTaskStreamBinding: ReturnType<typeof installIndependentTaskStreamBinding> | undefined
   const deliver = (key: string, payload: string) => {
     const request = pending.get(key)
     if (request === undefined) return
@@ -156,7 +163,7 @@ export function installIndependentHostBindings(input: {
       const uncertain = reason === 'INDEPENDENT_HOST_RESULT_UNKNOWN' && request.dispatched && !request.readOnly
         && !recoveryDuringNavigation
       deliver(key, JSON.stringify({ requestId: request.requestId, ok: false, error: reason, code: reason }))
-      if (uncertain && !closed) {
+      if (uncertain && !closed && !input.onRecoverableDisconnect) {
         dispose()
         input.onSessionLost?.('result-unknown')
       }
@@ -291,7 +298,7 @@ export function installIndependentHostBindings(input: {
             method: 'POST',
             headers: {
               'content-type': 'application/json',
-              authorization: `Bearer ${input.sessionToken}`,
+              authorization: `Bearer ${currentSessionToken}`,
               ...(observationWait ? { prefer: 'respond-async' } : {}),
             },
             body,
@@ -350,11 +357,59 @@ export function installIndependentHostBindings(input: {
           }
         }
       }).then(async response => {
-        if (response.status === 401 && !closed) {
-          const uncertain = [...pending.values()].some(request => request.dispatched && !request.readOnly)
-          dispose()
-          input.onSessionLost?.(uncertain ? 'result-unknown' : undefined)
-          return
+        if ((response.status === 401 || response.status === 410 || response.status === 403) && !closed) {
+          const errorCode = await readHttpErrorCode(response)
+          const classified = classifyHttpDisconnect(response.status, errorCode)
+          if (classified.kind === 'terminal') {
+            dispose()
+            if (input.onTerminalDisconnect) input.onTerminalDisconnect(classified.reason)
+            else input.onSessionLost?.(undefined)
+            return
+          }
+          if (response.status === 401) {
+            if (input.onRecoverableDisconnect) {
+              deliver(
+                key,
+                JSON.stringify({
+                  requestId: request.requestId,
+                  ok: false,
+                  error: request.dispatched && !request.readOnly
+                    ? 'INDEPENDENT_HOST_RESULT_UNKNOWN'
+                    : 'INDEPENDENT_HOST_SESSION_REVOKED',
+                  code: request.dispatched && !request.readOnly
+                    ? 'INDEPENDENT_HOST_RESULT_UNKNOWN'
+                    : 'INDEPENDENT_HOST_SESSION_REVOKED',
+                }),
+              )
+              input.onRecoverableDisconnect()
+              return
+            }
+            const uncertain = [...pending.values()].some(item => item.dispatched && !item.readOnly)
+            dispose()
+            input.onSessionLost?.(uncertain ? 'result-unknown' : undefined)
+            return
+          }
+        }
+        if ([502, 503, 504].includes(response.status) && !closed && input.onRecoverableDisconnect) {
+          const errorCode = response.status === 503 ? await readHttpErrorCode(response) : undefined
+          // A structured JSON 503 (e.g. RENDERER_BINDING_UNAVAILABLE while the owner is busy/fenced)
+          // means the Manager Web HTTP server is reachable and our session token is still valid,
+          // unless OPERATION_RESULT_UNKNOWN retired the session on the server.
+          const sessionLostOrGatewayDown = response.status === 502 || response.status === 504
+            || errorCode === undefined || errorCode === 'OPERATION_RESULT_UNKNOWN'
+          if (sessionLostOrGatewayDown) {
+            deliver(
+              key,
+              JSON.stringify({
+                requestId: request.requestId,
+                ok: false,
+                error: request.dispatched ? 'INDEPENDENT_HOST_RESULT_UNKNOWN' : 'INDEPENDENT_HOST_SESSION_REVOKED',
+                code: request.dispatched ? 'INDEPENDENT_HOST_RESULT_UNKNOWN' : 'INDEPENDENT_HOST_SESSION_REVOKED',
+              }),
+            )
+            input.onRecoverableDisconnect()
+            return
+          }
         }
         if (!response.ok) return failure(key, 'INDEPENDENT_HOST_RESULT_UNKNOWN')
         const text = await response.text()
@@ -367,9 +422,26 @@ export function installIndependentHostBindings(input: {
           return failure(key, 'INDEPENDENT_HOST_RESULT_UNKNOWN')
         }
         deliver(key, text)
-      }).catch(() =>
+      }).catch(error => {
+        const isInternalCancel = error instanceof Error && (
+          error.message === 'independent-host-session-revoked'
+          || error.message === 'independent-host-response-invalid'
+        )
+        if (!closed && !controller.signal.aborted && !isInternalCancel && input.onRecoverableDisconnect) {
+          deliver(
+            key,
+            JSON.stringify({
+              requestId: request.requestId,
+              ok: false,
+              error: request.dispatched ? 'INDEPENDENT_HOST_RESULT_UNKNOWN' : 'INDEPENDENT_HOST_SESSION_REVOKED',
+              code: request.dispatched ? 'INDEPENDENT_HOST_RESULT_UNKNOWN' : 'INDEPENDENT_HOST_SESSION_REVOKED',
+            }),
+          )
+          input.onRecoverableDisconnect()
+          return
+        }
         failure(key, request.dispatched ? 'INDEPENDENT_HOST_RESULT_UNKNOWN' : 'INDEPENDENT_HOST_SESSION_REVOKED')
-      )
+      })
     }
     host[name] = binding
     installed.set(name, binding)
@@ -377,23 +449,36 @@ export function installIndependentHostBindings(input: {
   if (granted.has('platform-tasks')) {
     const onBindingUnauthorized = () => {
       if (closed) return
+      if (input.onRecoverableDisconnect) {
+        input.onRecoverableDisconnect()
+        return
+      }
       const uncertain = [...pending.values()].some(request => request.dispatched && !request.readOnly)
       dispose()
       input.onSessionLost?.(uncertain ? 'result-unknown' : undefined)
     }
+    const onBindingTerminal = (reason: TerminalDisconnectReason) => {
+      if (closed) return
+      dispose()
+      if (input.onTerminalDisconnect) input.onTerminalDisconnect(reason)
+      else input.onSessionLost?.(undefined)
+    }
     disposeAttachmentBindings = installIndependentAttachmentBindings({
       window: input.window,
-      sessionToken: input.sessionToken,
+      sessionToken: currentSessionToken,
       ...(input.rendererAdmission === undefined ? {} : { rendererAdmission: input.rendererAdmission }),
       isClosed: () => closed,
       onUnauthorized: onBindingUnauthorized,
+      onTerminalDisconnect: onBindingTerminal,
     })
     disposeTaskStreamBinding = installIndependentTaskStreamBinding({
       window: input.window,
-      sessionToken: input.sessionToken,
+      sessionToken: currentSessionToken,
       ...(input.rendererAdmission === undefined ? {} : { rendererAdmission: input.rendererAdmission }),
       isClosed: () => closed,
       onUnauthorized: onBindingUnauthorized,
+      onTerminalDisconnect: onBindingTerminal,
+      preserveOnSessionLost: input.onRecoverableDisconnect !== undefined,
     })
   }
   // A recovery attempt is not a quiescence receipt. An in-flight permission
@@ -412,5 +497,11 @@ export function installIndependentHostBindings(input: {
     canReloadForDevelopment: () =>
       !closed && !uncertainNavigationWrite && [...pending.values()].every(item => item.readOnly),
     hasUncertainWrite: () => uncertainNavigationWrite,
+    rebindSession: (nextToken: string) => {
+      if (closed || !/^[a-f0-9]{64}$/u.test(nextToken)) return
+      currentSessionToken = nextToken
+      disposeAttachmentBindings?.rebindSession(nextToken)
+      disposeTaskStreamBinding?.rebindSession(nextToken)
+    },
   })
 }

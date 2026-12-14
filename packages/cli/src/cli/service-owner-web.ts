@@ -161,7 +161,23 @@ export async function startOwnerWebManager(
     getFleet: () => input.platform?.()?.getFleet?.(),
     getRealtimeHub: () => input.realtimeHub ?? input.platform?.()?.realtimeHub,
   })
-  const manager = await startServiceManager({ ...input, meshService })
+  const readSharedSession = input.platform
+    ? async (target: { readonly providerId: string; readonly remoteSessionId: string }) => {
+      const platform = input.platform?.()
+      if (!platform) {
+        return {
+          ok: false as const,
+          error: { code: 'adapter-unavailable' as const, message: 'Platform session reader unavailable' },
+        }
+      }
+      return await platform.readTask({ session: target })
+    }
+    : undefined
+  const manager = await startServiceManager({
+    ...input,
+    meshService,
+    ...(readSharedSession ? { readSharedSession } : {}),
+  })
   activeOrigin = manager.origin
   activePublicOrigin = manager.publicListenerOrigin
   await meshService.start().catch(() => undefined)

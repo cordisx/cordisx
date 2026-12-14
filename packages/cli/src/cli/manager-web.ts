@@ -20,6 +20,7 @@ import {
 } from './manager-auth-principal.js'
 import type { AuthProviderRegistry } from './manager-auth-providers.js'
 import { createManagerWebAuthController } from './manager-web-auth-controller.js'
+import type { StartManagerWebOptions } from './manager-web-options.js'
 import { handleManagerWebServiceRoutes } from './manager-web-service-routes.js'
 import type { ManagerOwner } from './manager-owner.js'
 import type { ManagerRendererGatewayProof } from './manager-renderer-gateway.js'
@@ -43,7 +44,12 @@ import type { ManagerLifecyclePolls } from './manager-lifecycle-polls.js'
 import { handleManagerRendererLifecycleHttp } from './manager-renderer-lifecycle-http.js'
 import { handleManagerWebAttachmentHttp } from './manager-web-attachments.js'
 import { handleManagerWebChannelAvatarHttp } from './manager-web-channel-avatars.js'
-import { attachManagerWebStream, type ManagerWebStreamAuthorizer } from './manager-web-stream.js'
+import {
+  attachManagerWebStream,
+  type ManagerSessionTerminationReason,
+  type ManagerWebStreamAuthorizer,
+} from './manager-web-stream.js'
+import { createManagerWebSessionRetirer } from './manager-web-session-retire.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import { canonicalManagedConsoleBrowserOrigins } from '../launcher/managed-console-browser-gateway.js'
 import { canonicalManagerBrowserOrigin, isManagerBrowserOrigin } from '../independent-manager/manager-browser-origin.js'
@@ -69,41 +75,9 @@ import {
 
 const assets = new URL('../../assets/manager/', import.meta.url)
 const distAssets = new URL('../../dist/assets/manager/', import.meta.url)
-const retirementTimeoutMs = 15_000
 
 /** A browser-only adapter over the existing local owner; it has no profile authority of its own. */
-export async function startManagerWeb(owner: ManagerOwner, options: {
-  /** Private supervisor identity; it must never be supplied by the browser. */
-  readonly rendererGateway?: ManagerRendererGatewayProof
-  /** Browser-facing origin when a separately configured ingress is used. */
-  readonly publicOrigin?: string
-  /** Service-owned recovery survives a new owner generation. */
-  readonly recovery?: ManagerRecoveryStore
-  /** Browser-facing hostname templates corresponding to the owner's local console listeners. */
-  readonly publicConsoleOriginTemplates?: readonly string[]
-  /** A service-owned gateway reports a failed listener to its owner. */
-  readonly onUnavailable?: () => void
-  /** Local-only source development revision feed. */
-  readonly development?: development.ManagerWebDevelopmentSource
-  /** Optional CordisX home directory override for attachment staging. */
-  readonly homeDir?: string
-  /** Optional real-time event fan-out hub for `/api/renderer/stream`. */
-  readonly realtimeHub?: SessionRealtimeHub
-  /** Optional custom authorization check for `/api/renderer/stream` subscriptions. */
-  readonly authorizeStreamSubscription?: ManagerWebStreamAuthorizer
-  /** Optional deployer-configured LAN/public Web listener (never permits direct loopback auth). */
-  readonly webAccess?: HomeConfigWebAccess
-  /** Optional pluggable auth provider registry (defaults to Host global registry). */
-  readonly authProviderRegistry?: AuthProviderRegistry
-  /** Optional HTTP fetch seam for auth providers in tests. */
-  readonly authProviderFetch?: (input: string, init?: RequestInit) => Promise<Response>
-  /** Optional API base URL override for auth providers in tests. */
-  readonly authProviderApiBaseUrl?: string
-  /** Optional environment override for reading auth secrets/config. */
-  readonly env?: NodeJS.ProcessEnv
-  /** Optional symmetric Peer-to-Peer Mesh service (`/mesh/v1/*` and `/api/mesh/*`). */
-  readonly meshService?: MeshNodeService
-} = {}) {
+export async function startManagerWeb(owner: ManagerOwner, options: StartManagerWebOptions = {}) {
   type BrowserSession = development.ManagerWebDevelopmentSession & {
     id: string
     principal: ManagerPrincipal
@@ -143,7 +117,6 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     publicOrigin?.startsWith('https://') ?? false,
     options.recovery,
   )
-  const closedSessions = new Map<string, { deadline: number; retired: Promise<boolean> }>()
   let authority = ''
   let managerOrigin = ''
   let publicListenerOrigin: string | undefined
@@ -165,75 +138,14 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     : createManagerPublicConsoleMapping(publicOrigin!, ownerConsoleOrigins, options.publicConsoleOriginTemplates)
   const consoleOrigins = publicOrigin === undefined ? ownerConsoleOrigins : publicConsoles?.origins
   let bootstraps!: ManagerBootstrapEntries
-  const retireSession = async (
-    token: string,
-    preserveResume = false,
-    preserveBootstrap = false,
-    preserveResumeExchange = false,
-  ) => {
-    if (!preserveResumeExchange) resumes.finalizeSession(token)
-    const session = sessions.get(token)
-    if (!session) return await closedSessions.get(token)?.retired ?? false
-    if (!preserveBootstrap) bootstraps.finalizeSession(token)
-    sessions.delete(token)
-    clearTimeout(session.timer)
-    session.controller.abort()
-    session.observations?.close()
-    session.lifecyclePolls?.close()
-    session.graphs?.close()
-    streamController?.closeSession(token)
-    publicStreamController?.closeSession(token)
-    for (const response of session.resources ?? []) response.destroy()
-    void session.rendererBundle?.then(result => {
-      result.bundle.fill(0)
-      result.brotli.fill(0)
-    }).catch(() => undefined)
-    const retireKinds = [
-      ...(session.managedServicesUsed
-        ? [{
-          kind: 'manager-service-auth',
-          stateful: session.managedServicesStateful,
-          absent: 'OWNER_UNAVAILABLE',
-        }]
-        : []),
-      ...(session.channelCredentialsUsed
-        ? [{
-          kind: 'manager-channel-credentials',
-          stateful: session.channelCredentialsStateful,
-          absent: 'CHANNEL_OWNER_UNAVAILABLE',
-        }]
-        : []),
-    ]
-    const retireOperations = retireKinds.map(({ kind, stateful, absent }) => {
-      const operation = { kind, action: 'retire', sessionId: session.id }
-      return owner.request(operation as unknown as PluginManagementRpcOperation, { timeoutMs: retirementTimeoutMs })
-        .then(result => {
-          const value = object(result)
-          return value?.status === 'retired'
-            || !stateful && value?.status === 'unavailable' && value.code === absent
-        })
-    })
-    // Revoke even if opening is still in flight: the owner tombstones the
-    // browser session before admitting a late result.
-    if (session.rendererOpenAttempted && options.rendererGateway !== undefined) {
-      retireOperations.push(
-        owner.request({
-          kind: 'manager-renderer',
-          action: 'revoke',
-          gateway: options.rendererGateway,
-          browserSessionId: session.id,
-        }, { timeoutMs: retirementTimeoutMs }).then(result => object(result)?.status === 'ok'),
-      )
-    }
-    const retired = Promise.allSettled(retireOperations).then(results =>
-      results.every(result => result.status === 'fulfilled' && result.value)
-    )
-    if (preserveResume) resumes.park(token, retired)
-    else resumes.revoke(token)
-    closedSessions.set(token, { deadline: Date.now() + 60_000, retired })
-    while (closedSessions.size > 128) closedSessions.delete(closedSessions.keys().next().value!)
-    return await retired
-  }
+  const { closedSessions, retireSession, getActiveTerminalReason } = createManagerWebSessionRetirer({
+    owner,
+    rendererGateway: options.rendererGateway,
+    sessions,
+    resumes,
+    getBootstraps: () => bootstraps,
+    getStreamControllers: () => [streamController, publicStreamController],
+  })
   bootstraps = new ManagerBootstrapEntries(async token => await retireSession(token, false, true))
   const directAttempts = new ManagerDirectSessionAttempts(bootstraps)
   const issueUrl = (onRetire?: () => Promise<void>) => `${managerOrigin}/#${bootstraps.issue(onRetire)}`
@@ -280,12 +192,17 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     touchSession(token, browserSessionId(), false, principal)
     return { token }
   }
-  const retireSessionsWhere = async (predicate: (principal: ManagerPrincipal) => boolean): Promise<void> => {
+  const retireSessionsWhere = async (
+    predicate: (principal: ManagerPrincipal) => boolean,
+    terminationReason?: ManagerSessionTerminationReason,
+  ): Promise<void> => {
     const tokens: string[] = []
     for (const [token, session] of sessions.entries()) {
       if (predicate(session.principal)) tokens.push(token)
     }
-    await Promise.allSettled(tokens.map(token => retireSession(token, false)))
+    await Promise.allSettled(
+      tokens.map(token => retireSession(token, false, false, false, terminationReason)),
+    )
   }
   const getSessionByToken = (token: string) => {
     const s = sessions.get(token)
@@ -301,6 +218,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     ...(options.authProviderApiBaseUrl ? { authProviderApiBaseUrl: options.authProviderApiBaseUrl } : {}),
     ...(options.env ? { env: options.env } : {}),
     ...(options.meshService ? { meshService: options.meshService } : {}),
+    ...(options.readSharedSession ? { readSharedSession: options.readSharedSession } : {}),
     htmlUrls: resolveManagerWebAssetUrls({
       assetsRoot: assets,
       distAssetsBase: distAssets,
@@ -322,11 +240,17 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
       if (targetSession) targetSession.authGrantToken = authGrantToken
     },
     getSessionAuthGrant: sessionToken => sessions.get(sessionToken)?.authGrantToken,
-    retireSessionsByAuthGrant: async authGrantToken => {
-      const matching = [...sessions].filter(([t, s]) => t === authGrantToken || s.authGrantToken === authGrantToken)
-      await Promise.allSettled(matching.map(([t]) => retireSession(t, false)))
+    retireSessionsByAuthGrant: async (authGrantToken, terminationReason) => {
+      const matchingTokens: string[] = []
+      for (const [sToken, session] of sessions.entries()) {
+        if (sToken === authGrantToken || session.authGrantToken === authGrantToken) matchingTokens.push(sToken)
+      }
+      await Promise.allSettled(
+        matchingTokens.map(sToken => retireSession(sToken, false, false, false, terminationReason)),
+      )
     },
-    retireSession: async token => await retireSession(token, false),
+    retireSession: async (token, terminationReason) =>
+      await retireSession(token, false, false, false, terminationReason),
     retireSessionsWhere,
   })
   const issueResumedSession = async () => {
@@ -399,6 +323,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
         response,
         url,
         requestOrigin: effectiveOrigin,
+        isPublicListener,
       })
     ) return
     if (await devChannel.read(request, response, url, publicOrigin, sessions)) return
@@ -531,6 +456,10 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
         token,
         previousSession !== undefined && options.recovery !== undefined && !isGuestPrincipal(previousSession.principal),
       )
+      const terminalReason = getActiveTerminalReason(token)
+      if (terminalReason) {
+        return json(response, 401, { error: terminalReason })
+      }
       if (managerResume.mayHintManagerReconnect(request, effectiveOrigin, url.pathname, resumes)) {
         return json(response, 409, { error: 'RECONNECT_REQUIRED' })
       }

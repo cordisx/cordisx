@@ -32,7 +32,7 @@ export async function createStandaloneCertifiedSync(input: {
     settleInitial = resolve
   })
 
-  const verifier = await createCertifiedWebVerifier({
+  let verifier = await createCertifiedWebVerifier({
     ...(input.window.crypto ? { crypto: input.window.crypto } : {}),
     publicKey: structuredClone(input.publicKey),
     scope: input.scope,
@@ -41,13 +41,14 @@ export async function createStandaloneCertifiedSync(input: {
       clear: () => adopter?.clear(),
     },
   })
+  let requestBinding = input.requestBinding
 
   const refresh = async (): Promise<boolean> => {
     while (pollRunning) await pollRunning
     if (closed || !adopter) return false
     const run = (async () => {
       const requestId = nextCertifiedRequestId(input.window.crypto)
-      const result = await input.requestBinding(requestId)
+      const result = await requestBinding(requestId)
       const accepted = result.requestId === requestId && result.ok === true
         && await verifier.accept(result.value)
       if (!accepted) verifier.clear()
@@ -112,6 +113,35 @@ export async function createStandaloneCertifiedSync(input: {
       detachTimers()
       settleInitial(false)
       verifier.clear()
+    },
+    pause(): void {
+      detachTimers()
+    },
+    async rebind(
+      nextScope: Readonly<{ rendererId: string; profileId: string; ownerGeneration: string }>,
+      nextRequestBinding: (requestId: string) => Promise<Record<string, unknown>>,
+    ): Promise<boolean> {
+      if (closed) return false
+      detachTimers()
+      const previousVerifier = verifier
+      requestBinding = nextRequestBinding
+      verifier = await createCertifiedWebVerifier({
+        ...(input.window.crypto ? { crypto: input.window.crypto } : {}),
+        publicKey: structuredClone(input.publicKey),
+        scope: nextScope,
+        sink: {
+          replace: snapshot => adopter?.replace(snapshot),
+          clear: () => adopter?.clear(),
+        },
+      })
+      previousVerifier.close()
+      const accepted = await refresh()
+      if (!closed && admitted) {
+        timer = setInterval(poll, 5_000)
+        input.window.document?.addEventListener?.('visibilitychange', onVisibilityChange)
+        input.window.addEventListener?.('focus', poll)
+      }
+      return accepted
     },
     close(): void {
       if (closed) return

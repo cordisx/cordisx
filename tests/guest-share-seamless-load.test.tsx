@@ -1,5 +1,5 @@
 import { webcrypto } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -8,6 +8,8 @@ import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createDefaultHomeConfig } from '../packages/cli/src/config/home-config.js'
+import { startManagerWeb } from '../packages/cli/src/cli/manager-web.js'
 import { createManagerWebAuthController } from '../packages/cli/src/cli/manager-web-auth-controller.js'
 import { AuthProviderRegistry } from '../packages/cli/src/cli/manager-auth-providers.js'
 import {
@@ -619,6 +621,197 @@ describe('guest share seamless loading & host routing', () => {
       expect(cbRes.setCookies.some(c => c.startsWith('cordisx_auth_next=;') && c.includes('Max-Age=0'))).toBe(true)
       expect(cbRes.setCookies.some(c => c.startsWith(`${AUTH_SESSION_COOKIE_NAME}=${newOAuthToken}`))).toBe(true)
     } finally {
+      await rm(tempHome, { recursive: true, force: true })
+    }
+  })
+
+  it('serves 200 SPA HTML on /manager/app/... for both logged-in skip-login and anonymous OAuth continue flows (never 404)', async () => {
+    const tempHome = await mkdtemp(path.join(os.tmpdir(), 'cx-continue-e2e-'))
+    await writeFile(
+      path.join(tempHome, 'config.json'),
+      JSON.stringify({
+        ...createDefaultHomeConfig(),
+        auth: {
+          providers: {
+            'mock-sso': { enabled: true, bootstrapFirstAdmin: true, allowSelfRegistration: true },
+          },
+        },
+      }),
+      'utf8',
+    )
+    const registry = new AuthProviderRegistry()
+    registry.register({
+      id: 'mock-sso',
+      label: 'Mock SSO',
+      kind: 'oauth2',
+      isEnabled: () => true,
+      buildAuthorizeRedirect: async () => ({
+        redirectUrl: 'https://sso.example.test/authorize?state=e2e-state',
+        stateCookie:
+          'cordisx_oauth_state=e2e-state; HttpOnly; SameSite=Lax; Path=/api/auth/providers/mock-sso; Max-Age=600',
+      }),
+      handleCallback: async (_req, url) => ({
+        ok: true,
+        identity: {
+          providerId: 'mock-sso',
+          subject: url.searchParams.get('subject') ?? 'sub-guest-login',
+          displayName: 'E2E User',
+        },
+        clearCookies: [
+          'cordisx_oauth_state=; HttpOnly; SameSite=Lax; Path=/api/auth/providers/mock-sso; Max-Age=0',
+        ],
+      }),
+    })
+    const owner = {
+      appId: 'codex',
+      profileId: 'continue-e2e',
+      generation: 'owner-1',
+      isCurrent: async () => true,
+      request: async () => ({ status: 'unavailable' }),
+    } as unknown as Parameters<typeof startManagerWeb>[0]
+    const web = await startManagerWeb(owner, {
+      homeDir: tempHome,
+      authProviderRegistry: registry,
+      webAccess: {
+        enabled: true,
+        bindHost: '127.0.0.1',
+        port: 0,
+      },
+    })
+    const mergeCookies = (jar: Map<string, string>, setCookies: readonly string[]) => {
+      for (const raw of setCookies) {
+        const [pair = '', ...attrs] = raw.split(';')
+        const eq = pair.indexOf('=')
+        if (eq <= 0) continue
+        const name = pair.slice(0, eq).trim()
+        const value = pair.slice(eq + 1).trim()
+        const maxAgeZero = attrs.some(a => a.trim().toLowerCase() === 'max-age=0')
+        if (maxAgeZero || value === '') jar.delete(name)
+        else jar.set(name, value)
+      }
+    }
+    const formatJar = (jar: Map<string, string>) => [...jar.entries()].map(([k, v]) => `${k}=${v}`).join('; ')
+    try {
+      const publicBase = web.publicListenerOrigin!
+      // Bootstrap first active admin account via OAuth callback on public listener
+      const loggedInJar = new Map<string, string>()
+      const bootStart = await fetch(`${publicBase}/api/auth/providers/mock-sso/start`, { redirect: 'manual' })
+      mergeCookies(loggedInJar, bootStart.headers.getSetCookie())
+      const bootCb = await fetch(`${publicBase}/api/auth/providers/mock-sso/callback?code=1&subject=sub-owner`, {
+        redirect: 'manual',
+        headers: { cookie: formatJar(loggedInJar) },
+      })
+      expect(bootCb.status).toBe(303)
+      mergeCookies(loggedInJar, bootCb.headers.getSetCookie())
+      expect(loggedInJar.has(AUTH_SESSION_COOKIE_NAME)).toBe(true)
+
+      // Create an anonymous share link as the logged-in admin
+      const shareCreateRes = await fetch(`${publicBase}/api/shares`, {
+        method: 'POST',
+        headers: {
+          origin: publicBase,
+          cookie: formatJar(loggedInJar),
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          providerId: 'fm-aiden',
+          remoteSessionId: 'sess-e2e-1',
+          allowLiveStream: true,
+        }),
+      })
+      expect(shareCreateRes.status).toBe(201)
+      const createdShare = await shareCreateRes.json() as { readonly url: string }
+      const sharePath = new URL(createdShare.url).pathname
+      const targetAppPath =
+        '/manager/app/conversations%3Aopen-web/web-chat-session?p.providerId=%22fm-aiden%22&p.sessionId=%22sess-e2e-1%22'
+
+      // Flow A: Logged-in user opens /s/:token -> /share/:shareId -> /api/auth/continue?next=/manager/app/... -> 303 directly to /manager/app/... -> 200 HTML!
+      const redeemLoggedIn = await fetch(`${publicBase}${sharePath}`, {
+        redirect: 'manual',
+        headers: { cookie: formatJar(loggedInJar) },
+      })
+      expect(redeemLoggedIn.status).toBe(303)
+      mergeCookies(loggedInJar, redeemLoggedIn.headers.getSetCookie())
+      expect(loggedInJar.has(AUTH_SESSION_COOKIE_NAME)).toBe(true)
+      expect(loggedInJar.has(SHARE_SESSION_COOKIE_NAME)).toBe(true)
+
+      const continueLoggedIn = await fetch(
+        `${publicBase}/api/auth/continue?next=${encodeURIComponent(targetAppPath)}`,
+        {
+          redirect: 'manual',
+          headers: { cookie: formatJar(loggedInJar) },
+        },
+      )
+      expect(continueLoggedIn.status).toBe(303)
+      expect(continueLoggedIn.headers.get('location')).toBe(targetAppPath)
+      mergeCookies(loggedInJar, continueLoggedIn.headers.getSetCookie())
+      expect(loggedInJar.has(SHARE_SESSION_COOKIE_NAME)).toBe(false)
+      expect(loggedInJar.has(AUTH_SESSION_COOKIE_NAME)).toBe(true)
+
+      const appDocLoggedIn = await fetch(`${publicBase}${targetAppPath}`, {
+        redirect: 'manual',
+        headers: { cookie: formatJar(loggedInJar) },
+      })
+      expect(appDocLoggedIn.status).toBe(200)
+      expect(appDocLoggedIn.headers.get('content-type')).toContain('text/html')
+
+      // Bare /manager/app/:id/:leaf without query string also serves 200 HTML when authenticated
+      const bareAppDoc = await fetch(`${publicBase}/manager/app/conversations%3Aopen-web/web-chat`, {
+        redirect: 'manual',
+        headers: { cookie: formatJar(loggedInJar) },
+      })
+      expect(bareAppDoc.status).toBe(200)
+      expect(bareAppDoc.headers.get('content-type')).toContain('text/html')
+
+      // Flow B: Anonymous guest clicks /api/auth/continue?next=/manager/app/... -> /login?next=... -> OAuth callback -> 303 /manager/app/... -> 200 HTML!
+      const anonJar = new Map<string, string>()
+      const redeemAnon = await fetch(`${publicBase}${sharePath}`, { redirect: 'manual' })
+      expect(redeemAnon.status).toBe(303)
+      mergeCookies(anonJar, redeemAnon.headers.getSetCookie())
+      expect(anonJar.has(SHARE_SESSION_COOKIE_NAME)).toBe(true)
+
+      const continueAnon = await fetch(
+        `${publicBase}/api/auth/continue?next=${encodeURIComponent(targetAppPath)}`,
+        {
+          redirect: 'manual',
+          headers: { cookie: formatJar(anonJar) },
+        },
+      )
+      expect(continueAnon.status).toBe(303)
+      expect(continueAnon.headers.get('location')).toBe(`/login?next=${encodeURIComponent(targetAppPath)}`)
+      mergeCookies(anonJar, continueAnon.headers.getSetCookie())
+      expect(anonJar.has(SHARE_SESSION_COOKIE_NAME)).toBe(false)
+
+      const startAnon = await fetch(
+        `${publicBase}/api/auth/providers/mock-sso/start?next=${encodeURIComponent(targetAppPath)}`,
+        {
+          redirect: 'manual',
+          headers: { cookie: formatJar(anonJar) },
+        },
+      )
+      expect(startAnon.status).toBe(303)
+      mergeCookies(anonJar, startAnon.headers.getSetCookie())
+
+      const cbAnon = await fetch(
+        `${publicBase}/api/auth/providers/mock-sso/callback?code=2&subject=sub-owner`,
+        {
+          redirect: 'manual',
+          headers: { cookie: formatJar(anonJar) },
+        },
+      )
+      expect(cbAnon.status).toBe(303)
+      expect(cbAnon.headers.get('location')).toBe(targetAppPath)
+      mergeCookies(anonJar, cbAnon.headers.getSetCookie())
+      expect(anonJar.has(AUTH_SESSION_COOKIE_NAME)).toBe(true)
+
+      const appDocAfterOAuth = await fetch(`${publicBase}${targetAppPath}`, {
+        redirect: 'manual',
+        headers: { cookie: formatJar(anonJar) },
+      })
+      expect(appDocAfterOAuth.status).toBe(200)
+      expect(appDocAfterOAuth.headers.get('content-type')).toContain('text/html')
+    } finally {
+      await web.close()
       await rm(tempHome, { recursive: true, force: true })
     }
   })

@@ -197,12 +197,15 @@ export function createManagerRendererLifecycleClient(input: {
   readonly quiesced: boolean
   handle(command: unknown): Promise<ManagerRendererLifecycleReceipt>
   canResume(): boolean
+  canReconnectInPlace(): boolean
   /** Rebind resources only while no lifecycle operation or recovery is in flight. */
   recoverResources(recover: () => Promise<boolean>): Promise<boolean>
+  /** Hot-swap to a new owner renderer scope after a seamless background reconnect. */
+  rebindScope(nextScope: Scope): boolean
   close(): Promise<void>
 } {
   const { runtime, loader } = input
-  const scope = Object.freeze({ ...input.scope })
+  let scope = Object.freeze({ ...input.scope })
   if (
     !idPattern.test(scope.profileId) || !idPattern.test(scope.generation)
     || !/^[a-f0-9]{64}$/u.test(scope.rendererId)
@@ -622,6 +625,8 @@ export function createManagerRendererLifecycleClient(input: {
     },
     canResume: () =>
       !closed && !quiesced && !busy && synchronized && transaction === undefined && awaitingAdoption === undefined,
+    canReconnectInPlace: () =>
+      !closed && !quiesced && !busy && transaction === undefined && awaitingAdoption === undefined,
     async recoverResources(recover) {
       if (closed || quiesced || busy || !synchronized || transaction !== undefined || awaitingAdoption !== undefined) {
         return false
@@ -668,6 +673,19 @@ export function createManagerRendererLifecycleClient(input: {
       } finally {
         busy = false
       }
+    },
+    rebindScope(nextScope) {
+      if (
+        closed || quiesced || busy || transaction !== undefined || awaitingAdoption !== undefined
+        || !idPattern.test(nextScope.profileId) || !idPattern.test(nextScope.generation)
+        || !/^[a-f0-9]{64}$/u.test(nextScope.rendererId)
+      ) {
+        return false
+      }
+      scope = Object.freeze({ ...nextScope })
+      sequence = 0
+      synchronized = false
+      return true
     },
     close,
   }

@@ -28,7 +28,18 @@ import {
 } from './shell-projection-contract.js'
 import type { PrincipalWindow } from './standalone-session-principal.js'
 
-type State = 'loading' | 'unavailable' | 'result-unknown' | 'refresh' | 'insecure-context'
+type State =
+  | 'loading'
+  | 'unavailable'
+  | 'result-unknown'
+  | 'refresh'
+  | 'insecure-context'
+  | 'share-revoked'
+  | 'share-expired'
+  | 'share-forbidden'
+  | 'account-disabled'
+  | 'logged-out'
+  | 'forced-offline'
 
 const browsePages = new Set<ManagerBrowseSearchKind>([
   'plugins',
@@ -158,6 +169,22 @@ function StartingManager({ document, state, shellProjection, reportRoute }: {
           ? zh
             ? '浏览器需要安全连接，请使用 HTTPS 或本机地址打开管理页面。'
             : 'This browser requires a secure connection. Open the Manager over HTTPS or on this device.'
+          : state === 'share-revoked' || state === 'share-expired' || state === 'share-forbidden'
+          ? zh
+            ? '分享链接已失效或已被撤销。'
+            : 'This share link has expired or been revoked.'
+          : state === 'account-disabled'
+          ? zh
+            ? '当前账号已被停用或移除，请联系管理员。'
+            : 'This account has been disabled or removed. Contact an administrator.'
+          : state === 'logged-out'
+          ? zh
+            ? '当前登录会话已退出，请重新登录。'
+            : 'You have been signed out. Please sign in again.'
+          : state === 'forced-offline'
+          ? zh
+            ? '服务端已主动断开当前会话，请重新登录或重新打开页面。'
+            : 'This session was ended by the server. Please sign in or reopen the Manager.'
           : zh
           ? 'CordisX 连接不可用，请重新打开管理页面。'
           : 'CordisX connection unavailable. Reopen the Manager.'}
