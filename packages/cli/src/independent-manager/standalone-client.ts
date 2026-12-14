@@ -17,6 +17,7 @@ import { startManagerRendererLifecyclePump } from './lifecycle-pump.js'
 import { createManagerResourceAuthClient, type ManagerResourceAuthClient } from './resource-auth-client.js'
 import {
   createStandalonePermissionSigner,
+  preparedPermissionPublicKey,
   prepareStandalonePermissionKey,
   type StandalonePermissionSigner,
 } from './standalone-permission-signer.js'
@@ -33,6 +34,7 @@ import {
 const tokenPattern = /^[a-f0-9]{64}$/u
 const scopePattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
 const bundleUrl = '/api/renderer/bundle.js'
+const immutableBundleUrlPattern = /^\/api\/renderer\/bundle\/[a-f0-9]{64}\.js$/u
 const heartbeatMilliseconds = 15_000
 const requestMilliseconds = 20_000
 const bootMilliseconds = 60_000
@@ -232,7 +234,10 @@ export function startStandaloneManager(input: {
     const timeout = new AbortController()
     // The owner builds and compresses the initial renderer bundle on demand.
     // Give that one operation the same bounded startup budget as bundle import.
-    const deadline = path === '/api/renderer/bootstrap' ? bootMilliseconds : requestMilliseconds
+    const deadline = path === '/api/renderer/bootstrap'
+        || (path === '/api/renderer/open' && typeof body === 'object' && body !== null && 'bootstrap' in body)
+      ? bootMilliseconds
+      : requestMilliseconds
     const timer = setTimeout(() => timeout.abort(), deadline)
     try {
       const transportFailure = (error: unknown): never => {
@@ -592,15 +597,23 @@ export function startStandaloneManager(input: {
         browser.history.replaceState(null, '', `${url.pathname}${url.search}`)
       }
       if (isEntry || usedDirect) forgetEntryAttempt()
-      // Overlap WebCrypto ECDSA keygen with /api/renderer/open and SW bind.
+      // Overlap WebCrypto ECDSA keygen with /api/renderer/open (+ combined bootstrap) and SW bind.
       const hasWebCryptoKeygen = typeof browser.crypto?.subtle?.generateKey === 'function'
       const preparedPermissionKey = hasWebCryptoKeygen
         ? prepareStandalonePermissionKey(browser.crypto).catch(() => undefined)
         : undefined
+      const preparedKeyHandle = preparedPermissionKey === undefined
+        ? undefined
+        : await preparedPermissionKey
+      const preparedPublicKey = preparedPermissionPublicKey(preparedKeyHandle)
       // The server retires the prior recovery cookie on the first authorized
       // request. Accept that Set-Cookie without sending cookies to other APIs.
+      const openPayload = {
+        bootstrap: true,
+        ...(preparedPublicKey === undefined ? {} : { permissionPublicKey: preparedPublicKey }),
+      }
       const opened = record(
-        await post('/api/renderer/open', {}, sessionToken, true),
+        await post('/api/renderer/open', openPayload, sessionToken, true),
         [
           'status',
           'rendererId',
@@ -609,7 +622,7 @@ export function startStandaloneManager(input: {
           'channels',
           'commands',
         ],
-        ['shellProjection', 'principal'],
+        ['shellProjection', 'principal', 'bootstrap'],
       )
       if (opened.principal !== undefined) publishSessionPrincipal(browser, opened.principal)
       if (
@@ -738,17 +751,19 @@ export function startStandaloneManager(input: {
         permissionSigner = await bounded(signerPending, lifetime.signal, bootMilliseconds)
       }
       const bootstrap = record(
-        await post(
-          '/api/renderer/bootstrap',
-          permissionSigner === undefined ? {} : { permissionPublicKey: permissionSigner.publicKey },
-          token,
-        ),
+        opened.bootstrap !== undefined
+          ? opened.bootstrap
+          : await post(
+            '/api/renderer/bootstrap',
+            permissionSigner === undefined ? {} : { permissionPublicKey: permissionSigner.publicKey },
+            token,
+          ),
         [
           'status',
           'bundleUrl',
           'initialGraphs',
         ],
-        ['principal'],
+        ['principal', 'immutableBundleUrl', 'bootstrapConfig'],
       )
       if (bootstrap.principal !== undefined) publishSessionPrincipal(browser, bootstrap.principal)
       if (bootstrap.status !== 'ok' || bootstrap.bundleUrl !== bundleUrl || !Array.isArray(bootstrap.initialGraphs)) {
@@ -759,6 +774,16 @@ export function startStandaloneManager(input: {
         initialGraphs.length > 256 || new Set(initialGraphs.map(graph => graph.leaseId)).size !== initialGraphs.length
         || new Set(initialGraphs.map(graph => graph.pluginId)).size !== initialGraphs.length
       ) throw new Error('manager-bootstrap-invalid')
+      const useImmutableBundle = typeof bootstrap.immutableBundleUrl === 'string'
+        && immutableBundleUrlPattern.test(bootstrap.immutableBundleUrl)
+        && bootstrap.bootstrapConfig !== null
+        && typeof bootstrap.bootstrapConfig === 'object'
+        && !Array.isArray(bootstrap.bootstrapConfig)
+        && resourceAuth.supportsHostChunks?.() !== false
+      const targetBundleBase = useImmutableBundle ? bootstrap.immutableBundleUrl as string : bundleUrl
+      const bootstrapConfigPayload = useImmutableBundle
+        ? { ...(bootstrap.bootstrapConfig as Record<string, unknown>), graphs: initialGraphs }
+        : undefined
       removeBindings = installIndependentHostBindings({
         window: browser,
         sessionToken: token,
@@ -769,19 +794,22 @@ export function startStandaloneManager(input: {
       })
       const importBundle = input.importBundle ?? (async (path: string) => await import(/* @vite-ignore */ path))
       const bundleTarget = input.freshBundleGeneration && resourceAuth.supportsBundleGeneration?.() === true
-        ? `${bundleUrl}#cxg-${
+        ? `${targetBundleBase}#cxg-${
           Array.from(browser.crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
         }`
-        : bundleUrl
+        : targetBundleBase
       const composition = await bounded(importBundle(bundleTarget), lifetime.signal, bootMilliseconds)
       if (typeof composition?.startStandaloneManagerComposition !== 'function' || !await isSessionCurrent() || closed) {
         throw new Error('manager-owner-unavailable')
       }
-      if (composition.certifiedWebPublicKey) {
+      const certifiedWebPublicKey = useImmutableBundle
+        ? (bootstrapConfigPayload as { certifiedWebPublicKey?: JsonWebKey | null }).certifiedWebPublicKey
+        : composition.certifiedWebPublicKey
+      if (certifiedWebPublicKey) {
         if (!opened.channels.includes('certified-trust')) throw new Error('manager-certification-unavailable')
         certifiedSync = await createStandaloneCertifiedSync({
           window: browser,
-          publicKey: composition.certifiedWebPublicKey,
+          publicKey: certifiedWebPublicKey,
           scope: { rendererId: scope.rendererId, profileId: scope.profileId, ownerGeneration: scope.generation },
           requestBinding: async requestId =>
             await post('/api/renderer/binding', {
@@ -814,6 +842,7 @@ export function startStandaloneManager(input: {
           certifiedSync === undefined
             ? undefined
             : (sink: StandaloneCertifiedAdopter) => certifiedSync!.registerAdopter(sink),
+          ...(bootstrapConfigPayload === undefined ? [] : [bootstrapConfigPayload]),
         )
       )
       void starting.then(started => {

@@ -4,6 +4,7 @@ const clientsState = new Map()
 const id = /^[a-f0-9]{64}$/u
 const hostRoot = '/api/renderer/host/'
 const hostPath = /^\/api\/renderer\/host\/[a-f0-9]{64}\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.js$/u
+const immutableBundlePath = /^\/api\/renderer\/bundle\/[a-f0-9]{64}\.js$/u
 const graphRoot = '/api/renderer/graphs/'
 const graphPath =
   /^\/api\/renderer\/graphs\/[a-f0-9]{64}\/[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*){0,7}\.(?:js|mjs|css|avif|gif|jpeg|jpg|png|svg|webp|woff|woff2|wasm)$/u
@@ -208,15 +209,23 @@ self.addEventListener('fetch', event => {
     return
   }
   const isBundle = url.pathname === '/api/renderer/bundle.js'
+  const isImmutableBundle = immutableBundlePath.test(url.pathname)
   const isHostChunk = url.pathname.startsWith(hostRoot)
   const isGraph = url.pathname.startsWith(graphRoot)
-  if (url.origin !== self.location.origin || (!isBundle && !isHostChunk && !isGraph)) return
+  if (url.origin !== self.location.origin || (!isBundle && !isImmutableBundle && !isHostChunk && !isGraph)) return
   event.respondWith((async () => {
     const state = event.clientId && clientsState.get(event.clientId)
     const token = state?.token
+    if (
+      !token && (isHostChunk || isImmutableBundle)
+      && event.request.method === 'GET' && event.request.destination === 'script'
+      && !url.search && !url.hash
+    ) {
+      return await fetch(event.request)
+    }
     // A fresh module identity lets a recovered document import a new owner
     // generation without reloading the page or exposing credentials in a URL.
-    const validGeneration = isBundle && /^#cxg-[a-f0-9]{32}$/u.test(url.hash)
+    const validGeneration = (isBundle || isImmutableBundle) && /^#cxg-[a-f0-9]{32}$/u.test(url.hash)
     if (
       !token || event.request.method !== 'GET' || event.request.mode === 'navigate'
       || !allowedDestinations.has(event.request.destination) || url.search || (url.hash && !validGeneration)
@@ -227,8 +236,10 @@ self.addEventListener('fetch', event => {
 
     const headers = new Headers(event.request.headers)
     headers.set('authorization', `Bearer ${token}`)
-    if (isBundle || isHostChunk || isGraph) headers.set('x-cordisx-resource-encoding', 'br-v1')
-    const useHttpCache = (isHostChunk || isGraph) && event.request.cache !== 'no-store'
+    if (isBundle || isImmutableBundle || isHostChunk || isGraph) {
+      headers.set('x-cordisx-resource-encoding', 'br-v1')
+    }
+    const useHttpCache = (isImmutableBundle || isHostChunk || isGraph) && event.request.cache !== 'no-store'
     if (useHttpCache) {
       // Allow the browser's private HTTP cache to serve immutable content-hashed Host
       // chunks and content-addressed plugin graph assets across warm reloads.

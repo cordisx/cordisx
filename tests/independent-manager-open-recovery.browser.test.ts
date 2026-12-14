@@ -271,6 +271,9 @@ it.skipIf(chrome === undefined).each(
             const original = window.fetch.bind(window)
             globalThis.__bootstrapAttempts = 0
             window.fetch = async (request, options) => {
+              if (request === '/api/renderer/open') {
+                return await original(request, { ...options, body: '{}' })
+              }
               if (request !== '/api/renderer/bootstrap') return await original(request, options)
               globalThis.__bootstrapAttempts++
               const response = await original(request, options)

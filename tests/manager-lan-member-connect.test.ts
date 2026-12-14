@@ -353,9 +353,13 @@ describe('Plain-HTTP LAN Authenticated Member & Admin Connection', () => {
             const res = await lanFetch(u.pathname + u.search, { ...init, headers })
             recordSetCookies(res.headers.getSetCookie())
             statuses.push({ path: u.pathname, status: res.status })
-            if (u.pathname === '/api/renderer/bootstrap' && res.ok) {
-              const cloned = await res.clone().json() as { initialGraphs?: Array<{ entryUrl: string }> }
-              latestBootstrapGraphs = cloned.initialGraphs ?? []
+            if ((u.pathname === '/api/renderer/bootstrap' || u.pathname === '/api/renderer/open') && res.ok) {
+              const cloned = await res.clone().json() as {
+                initialGraphs?: Array<{ entryUrl: string }>
+                bootstrap?: { initialGraphs?: Array<{ entryUrl: string }> }
+              }
+              const graphs = cloned.initialGraphs ?? cloned.bootstrap?.initialGraphs
+              if (graphs) latestBootstrapGraphs = graphs
             }
             return res
           },

@@ -163,6 +163,35 @@ export function resolveManagerWebAssetUrls(input: {
   return [primary, new URL(input.file!, input.distAssetsBase)]
 }
 
+/** Return immutable modulepreload URLs when warm Host ESM + static runtime entry are ready. */
+export function resolveManagerModulePreloadUrls(
+  host: {
+    readonly digest: string
+    readonly esm?: { readonly entry: string }
+    readonly staticBundle?: { readonly digest: string }
+  } | undefined,
+): readonly string[] | undefined {
+  if (!host?.esm || !host.staticBundle) return undefined
+  return [
+    `/api/renderer/bundle/${host.staticBundle.digest}.js`,
+    `/api/renderer/host/${host.digest}/${host.esm.entry}`,
+  ]
+}
+
+/** Inject `<link rel="modulepreload">` hints into the standalone Manager HTML `<head>`. */
+export function embedModulePreloadLinksInHtml(html: Buffer, urls: readonly string[] | undefined): Buffer {
+  if (!urls || urls.length === 0) return html
+  const text = html.toString('utf8')
+  const headCloseIndex = text.indexOf('</head>')
+  if (headCloseIndex < 0) return html
+  const tags = urls
+    .filter(href => /^\/api\/renderer\/(?:host|bundle)\/[A-Za-z0-9._/-]+\.js$/u.test(href))
+    .map(href => `  <link rel="modulepreload" href="${href}">\n`)
+    .join('')
+  if (!tags) return html
+  return Buffer.from(`${text.slice(0, headCloseIndex)}${tags}${text.slice(headCloseIndex)}`, 'utf8')
+}
+
 /** Serve Manager HTML documents (with local-only ShellProjection) and static assets (with ETag + br/gzip). */
 export async function serveManagerWebStaticOrDocument(input: {
   readonly request: IncomingMessage
@@ -174,8 +203,20 @@ export async function serveManagerWebStaticOrDocument(input: {
   readonly publicOrigin: string | undefined
   readonly homeDir: string | undefined
   readonly profileId: string
+  readonly modulePreloadUrls?: readonly string[] | undefined
 }): Promise<void> {
-  const { request, response, pathname, document, urls, staticCache, publicOrigin, homeDir, profileId } = input
+  const {
+    request,
+    response,
+    pathname,
+    document,
+    urls,
+    staticCache,
+    publicOrigin,
+    homeDir,
+    profileId,
+    modulePreloadUrls,
+  } = input
   const extension = document ? '.html' : pathname.slice(pathname.lastIndexOf('.'))
   const contentType = mime[extension] ?? 'application/octet-stream'
   try {
@@ -205,6 +246,7 @@ export async function serveManagerWebStaticOrDocument(input: {
         })
         contents = embedShellProjectionInHtml(contents, projection)
       }
+      contents = embedModulePreloadLinksInHtml(contents, modulePreloadUrls)
     }
     applyManagerWebAssetHeaders(pathname, response)
     response.writeHead(200, { 'content-type': contentType })

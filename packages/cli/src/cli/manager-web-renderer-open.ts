@@ -177,7 +177,26 @@ export async function openManagerWebRenderer(
   return result
 }
 
-/** Handle `/api/renderer/open` (including authenticated ShellProjection) and `/api/renderer/shell-cache`. */
+function buildBootstrapPayload(
+  built: Awaited<ReturnType<ReturnType<typeof createManagerRendererBootstrap>['prepare']>>,
+  principal: ManagerPrincipal,
+) {
+  const immutableBundleUrl = built.shared?.staticBundle !== undefined && built.bootstrapConfig !== undefined
+    ? `/api/renderer/bundle/${built.shared.staticBundle.digest}.js`
+    : undefined
+  return {
+    status: 'ok',
+    bundleUrl: '/api/renderer/bundle.js',
+    ...(immutableBundleUrl === undefined ? {} : { immutableBundleUrl }),
+    ...(immutableBundleUrl !== undefined && built.bootstrapConfig !== undefined
+      ? { bootstrapConfig: built.bootstrapConfig }
+      : {}),
+    initialGraphs: built.initialGraphs,
+    principal: toSessionPrincipalV1(principal),
+  }
+}
+
+/** Handle `/api/renderer/open` (including optional combined bootstrap + ShellProjection) and `/api/renderer/shell-cache`. */
 export async function handleManagerWebRendererOpenHttp(params: {
   readonly request: IncomingMessage
   readonly response: ServerResponse
@@ -187,8 +206,10 @@ export async function handleManagerWebRendererOpenHttp(params: {
   readonly gateway: ManagerRendererGatewayProof | undefined
   readonly session: OpenSession
   readonly managerOrigin: string
+  readonly isPublicListener?: boolean
   readonly token: string
   readonly activeSession: () => boolean
+  readonly retireSession?: (preserveResume?: boolean) => Promise<boolean>
   readonly hostCode: ManagerHostCodeReader
   readonly bootstrapCache?: ManagerRendererBootstrapCache
   readonly homeDir: string | undefined
@@ -197,16 +218,23 @@ export async function handleManagerWebRendererOpenHttp(params: {
 }): Promise<boolean> {
   const { request, response, pathname, input, owner, gateway, session, managerOrigin, token, activeSession } = params
   if (pathname === '/api/renderer/open') {
+    const inputKeys = Object.keys(input)
+    const wantsBootstrap = input.bootstrap === true
+    const hasPermissionKey = Object.hasOwn(input, 'permissionPublicKey')
+    const validOpenInput = inputKeys.length === 0
+      || (wantsBootstrap
+        && inputKeys.every(key => key === 'bootstrap' || key === 'permissionPublicKey')
+        && (!hasPermissionKey || Boolean(object(input.permissionPublicKey))))
     const principal = session.principal ?? LOCAL_OWNER_PRINCIPAL
     const guest = isGuestPrincipal(principal)
-    const projectionPromise = !guest && Object.keys(input).length === 0 && gateway !== undefined
+    const projectionPromise = !guest && validOpenInput && gateway !== undefined
       ? buildManagerShellProjection({
         homeDir: params.homeDir,
         profileId: owner.profileId,
         locale: resolveShellRequestLocale(request.headers['accept-language']),
       }).catch(() => undefined)
       : Promise.resolve(undefined)
-    const handle = Object.keys(input).length !== 0
+    const handle = !validOpenInput
       ? 'invalid-open-request'
       : gateway === undefined
       ? 'gateway-unavailable'
@@ -229,6 +257,38 @@ export async function handleManagerWebRendererOpenHttp(params: {
       json(response, 503, { error: 'RENDERER_UNAVAILABLE' })
       return true
     }
+    let combinedBootstrap: ReturnType<typeof buildBootstrapPayload> | undefined
+    if (wantsBootstrap && session.rendererCommands && session.rendererBootstrap) {
+      const isPlainHttpNonLoopback = managerOrigin.startsWith('http://')
+        && !/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::|$)/u.test(managerOrigin)
+      const supportsPermissionPolicy = session.rendererChannels.includes('permission-policy')
+      const needsPermissionKey = supportsPermissionPolicy && !params.isPublicListener && !isPlainHttpNonLoopback
+      const effectivePermissionPublicKey = supportsPermissionPolicy && hasPermissionKey
+        ? input.permissionPublicKey
+        : undefined
+      if (!needsPermissionKey || effectivePermissionPublicKey !== undefined) {
+        const permissionKey = effectivePermissionPublicKey === undefined
+          ? undefined
+          : JSON.stringify(effectivePermissionPublicKey)
+        if (!session.rendererBundle || session.rendererPermissionKey === permissionKey) {
+          if (!session.rendererBundle) {
+            if (permissionKey !== undefined) session.rendererPermissionKey = permissionKey
+            session.rendererBundle = session.rendererBootstrap.prepare(effectivePermissionPublicKey)
+          }
+          try {
+            const built = await session.rendererBundle
+            if (!activeSession() || !await session.rendererBootstrap.isSessionCurrent() || !activeSession()) {
+              throw new Error('renderer-session-unavailable')
+            }
+            combinedBootstrap = buildBootstrapPayload(built, principal)
+          } catch {
+            await params.retireSession?.()
+            json(response, 503, { error: 'RENDERER_UNAVAILABLE' })
+            return true
+          }
+        }
+      }
+    }
     const shellProjection = await projectionPromise
     if (!activeSession()) {
       params.revoked()
@@ -244,6 +304,7 @@ export async function handleManagerWebRendererOpenHttp(params: {
         ? { commands: true, rendererId: handle.rendererId, generation: handle.ownerGeneration }
         : {}),
       ...(shellProjection === undefined ? {} : { shellProjection }),
+      ...(combinedBootstrap === undefined ? {} : { bootstrap: combinedBootstrap }),
     })
     return true
   }
@@ -433,12 +494,7 @@ export async function handleManagerWebRendererBootstrapHttp(params: {
     if (!activeSession() || !await session.rendererBootstrap.isSessionCurrent() || !activeSession()) {
       throw new Error('renderer-session-unavailable')
     }
-    json(response, 200, {
-      status: 'ok',
-      bundleUrl: '/api/renderer/bundle.js',
-      initialGraphs: built.initialGraphs,
-      principal: toSessionPrincipalV1(session.principal ?? LOCAL_OWNER_PRINCIPAL),
-    })
+    json(response, 200, buildBootstrapPayload(built, session.principal ?? LOCAL_OWNER_PRINCIPAL))
     return true
   } catch {
     await retireSession()

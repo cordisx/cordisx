@@ -593,6 +593,17 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       rawTokensByHash.clear()
       browserKeyrings.clear()
     },
+    hasValidAuthCookie(request: IncomingMessage): boolean {
+      const cookies = parseCookies(request.headers.cookie)
+      const authToken = cookies.get(AUTH_SESSION_COOKIE_NAME) ?? ''
+      if (
+        authToken && (getValidAuthGrant(authToken) !== undefined || options.getSessionByToken(authToken) !== undefined)
+      ) {
+        return true
+      }
+      const rendererToken = cookies.get(RENDERER_SESSION_COOKIE_NAME) ?? ''
+      return rendererToken !== '' && (options.hasActiveRendererSession?.(rendererToken) ?? false)
+    },
     extractSessionToken(request: IncomingMessage, pathname?: string): string {
       const bearer = request.headers.authorization?.startsWith('Bearer ')
         ? request.headers.authorization.slice(7)

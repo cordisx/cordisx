@@ -6,6 +6,7 @@ import {
   unpackStandaloneHostArchive,
 } from '../launcher/standalone-host-archive.js'
 import { StandaloneRendererSource } from '../launcher/standalone-renderer-source.js'
+import { resourceRegistryInstallSource } from '../launcher/plugin-generation-artifact-server.js'
 import {
   compressBrotliFlushedPrefix,
   encodeBrotliUncompressedTail,
@@ -206,6 +207,10 @@ export interface ManagerHostChunk {
   gzip?: Promise<Buffer>
 }
 
+export interface ManagerStaticBundleEntry extends ManagerHostChunk {
+  readonly digest: string
+}
+
 export interface ManagerHostCode {
   readonly digest: string
   readonly bytes: Buffer
@@ -216,6 +221,85 @@ export interface ManagerHostCode {
     readonly entry: string
     readonly chunks: ReadonlyMap<string, ManagerHostChunk>
   }
+  /** Immutable content-hashed static runtime entry served at `/api/renderer/bundle/<digest>.js`. */
+  readonly staticBundle?: ManagerStaticBundleEntry
+}
+
+/**
+ * Build the secret-free, immutable static standalone runtime entry for one
+ * verified ESM Host digest. Per-session plugins, metadata, and graph leases
+ * are supplied dynamically at boot time via `bootstrapConfig`.
+ */
+export function buildStaticStandaloneBundleEntry(hostDigest: string, hostEntry: string): ManagerStaticBundleEntry {
+  const hostSpecifier = JSON.stringify(`${hostChunkPrefix}${hostDigest}/${hostEntry}`)
+  const registryBootstrap = resourceRegistryInstallSource()
+  const source = `import { installCordisX, installCordisXComposition } from ${hostSpecifier};
+let __cordisxStandaloneStarted = false;
+export function startStandaloneManagerComposition(signal, verifySession, onResultUnknown, registerPolicyAdopter, permissionSigner, registerCertifiedAdopter, config) {
+  if (__cordisxStandaloneStarted || !signal || signal.aborted || typeof signal.addEventListener !== 'function' || !config || typeof config !== 'object') {
+    throw new Error('Standalone Manager session is unavailable');
+  }
+  __cordisxStandaloneStarted = true;
+  ${registryBootstrap};
+  return Promise.resolve().then(() => {
+    signal.throwIfAborted();
+    const registry = globalThis.__cordisxPluginGenerationResourcesV1;
+    const graphs = Array.isArray(config.graphs) ? config.graphs : [];
+    const graphByPlugin = new Map(graphs.map(g => [g.pluginId, g]));
+    const plugins = (Array.isArray(config.plugins) ? config.plugins : []).map(plugin => {
+      const graph = plugin && plugin.enabled && !plugin.standaloneUnavailable ? graphByPlugin.get(plugin.id) : undefined;
+      if (!graph) return plugin;
+      const base = graph.baseUrl;
+      const relStyles = (Array.isArray(graph.initialStyleUrls) ? graph.initialStyleUrls : []).map(u => './' + u.slice(base.length));
+      const stageLazy = { id: graph.leaseId, baseUrl: base, initialStyles: [] };
+      return {
+        ...plugin,
+        loadModule: async () => {
+          if (!registry) throw new Error('plugin graph registry unavailable');
+          const lease = registry.stage(stageLazy);
+          await lease.ready;
+          await registry.loadLazyStyles(graph.entryUrl, relStyles);
+          return await import(graph.entryUrl);
+        },
+      };
+    });
+    const metadata = {
+      ...(config.metadata && typeof config.metadata === 'object' ? config.metadata : {}),
+      standaloneReviewSession: verifySession,
+      standaloneWriteUncertain: onResultUnknown,
+      standalonePolicyAdopter: registerPolicyAdopter,
+      standalonePermissionSigner: permissionSigner,
+      standaloneCertifiedAdopter: registerCertifiedAdopter,
+    };
+    if (graphs.length === 0) {
+      return installCordisX(plugins, metadata, undefined, signal);
+    }
+    return installCordisXComposition(async () => {
+      if (!registry) throw new Error('plugin graph registry unavailable');
+      for (const graph of graphs) {
+        registry.stage({ id: graph.leaseId, baseUrl: graph.baseUrl, initialStyles: [] });
+      }
+      return plugins;
+    }, metadata, () => {
+      for (const graph of graphs) {
+        if (!registry || registry.publish(graph.leaseId) !== true) {
+          throw new Error('plugin graph publication failed');
+        }
+      }
+    }, () => {
+      for (const graph of graphs) {
+        try { registry?.retire(graph.leaseId); } catch {}
+      }
+    }, undefined, signal);
+  }).catch(error => {
+    globalThis.__cordisxPluginGenerationResourcesV1?.dispose();
+    throw error;
+  });
+}
+`
+  const raw = Buffer.from(source, 'utf8')
+  const digest = createHash('sha256').update(raw).digest('hex')
+  return { digest, raw }
 }
 
 export interface DecodedManagerBundle {
@@ -230,6 +314,7 @@ export interface DecodedManagerBundle {
 }
 
 const sharedCodeContainsCache = new WeakMap<ManagerHostCode, Map<string, boolean>>()
+const ARTIFACT_LEASE_PREFIX = /^(https?:\/\/[^/]+\/cordisx-plugin-artifacts\/[a-f0-9]{64}\/)[a-f0-9]{64}\/$/u
 
 function sharedHostCodeContains(shared: ManagerHostCode, value: string): boolean {
   let cache = sharedCodeContainsCache.get(shared)
@@ -239,6 +324,10 @@ function sharedHostCodeContains(shared: ManagerHostCode, value: string): boolean
   }
   const existing = cache.get(value)
   if (existing !== undefined) return existing
+  const leasePrefix = ARTIFACT_LEASE_PREFIX.exec(value)?.[1]
+  if (leasePrefix !== undefined && !sharedHostCodeContains(shared, leasePrefix)) {
+    return false
+  }
   let found = false
   if (shared.esm !== undefined) {
     for (const chunk of shared.esm.chunks.values()) {
@@ -327,9 +416,11 @@ export class ManagerHostCodeReader {
         const chunks = new Map<string, ManagerHostChunk>()
         for (const [name, raw] of unpacked.chunks) chunks.set(name, { raw })
         const entryChunk = chunks.get(unpacked.entry)
-        // Warm the entry chunk's Brotli stream in parallel with the browser receiving bootstrap.
+        const staticBundle = buildStaticStandaloneBundleEntry(digest, unpacked.entry)
+        // Warm the entry chunk and static runtime entry Brotli streams in parallel with bootstrap.
         if (entryChunk) void getManagerHostChunkBrotli(entryChunk).catch(() => undefined)
-        return { digest, bytes, esm: { entry: unpacked.entry, chunks } }
+        void getManagerHostChunkBrotli(staticBundle).catch(() => undefined)
+        return { digest, bytes, esm: { entry: unpacked.entry, chunks }, staticBundle }
       } catch (error) {
         bytes.fill(0)
         throw error

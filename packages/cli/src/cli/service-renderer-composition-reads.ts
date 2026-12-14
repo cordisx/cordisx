@@ -1,4 +1,5 @@
 import { PluginPackageReadbackProof } from '../launcher/plugin-package-readback-proof.js'
+import { StagedPluginPackageReadbackCache } from '../launcher/plugin-package-readback-cache.js'
 import type { CordisXConfigPlugin } from '../launcher/config.js'
 import { loadPluginComposition } from '../launcher/plugin-composition.js'
 import { attachmentEqual } from '../launcher/renderer-lifecycle-peer.js'
@@ -31,6 +32,7 @@ function copyComposition(plugins: readonly CordisXConfigPlugin[]): readonly Cord
 /** Owner-local. Only callers already waiting when verification starts share its observation. */
 export class ServiceRendererCompositionReads {
   private proofs = new Map<string, PluginPackageReadbackProof>()
+  private readonly readbackCache = new StagedPluginPackageReadbackCache()
   private readonly waiting = new Set<WaitingRead>()
   private tail = Promise.resolve()
 
@@ -41,15 +43,21 @@ export class ServiceRendererCompositionReads {
     if (waiting) return copyComposition(await waiting.result)
     const result = this.tail.then(async () => {
       this.waiting.delete(item)
+      const activeDigests = new Set(active.plugins.map(plugin => plugin.digest))
       this.proofs = new Map(active.plugins.map(({ digest }) => [
         digest,
         this.proofs.get(digest) ?? new PluginPackageReadbackProof(),
       ]))
-      return await loadPluginComposition(this.store, active, this.proofs)
+      this.readbackCache.prune(activeDigests)
+      return await loadPluginComposition(this.store, active, this.proofs, this.readbackCache)
     })
     const item = { active, result }
     this.waiting.add(item)
     this.tail = result.then(() => undefined, () => undefined)
     return copyComposition(await result)
+  }
+
+  invalidate(): void {
+    this.readbackCache.clear()
   }
 }

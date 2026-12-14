@@ -53,6 +53,7 @@ import {
   MANAGER_WEB_SHARED_STYLES as sharedStyles,
   MANAGER_WEB_STATIC_FILES as files,
   ManagerWebStaticAssetCache,
+  resolveManagerModulePreloadUrls,
   resolveManagerWebAssetUrls,
   serveManagerWebStaticOrDocument,
 } from './manager-web-static-cache.js'
@@ -435,6 +436,9 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
         publicOrigin: isPublicListener ? effectiveOrigin : publicOrigin,
         homeDir: shellHomeDir,
         profileId: owner.profileId,
+        modulePreloadUrls: document && authController.hasValidAuthCookie(request)
+          ? resolveManagerModulePreloadUrls(hostCode.current)
+          : undefined,
       })
       return
     }
@@ -493,7 +497,12 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     }
     const token = authController.extractSessionToken(request, url.pathname)
     let previousSession = sessions.get(token)
-    if (previousSession === undefined && token && !url.pathname.startsWith('/api/renderer/')) {
+    const isImmutableRendererStatic = (request.method === 'GET' || request.method === 'HEAD')
+      && (url.pathname.startsWith('/api/renderer/host/') || url.pathname.startsWith('/api/renderer/bundle/'))
+    if (
+      previousSession === undefined && token
+      && (!url.pathname.startsWith('/api/renderer/') || isImmutableRendererStatic)
+    ) {
       const grant = authController.getValidAuthGrant(token)
       if (grant) {
         previousSession = touchSession(token, browserSessionId(), false, grant.principal)
@@ -592,6 +601,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
           pathname: url.pathname,
           owner,
           session,
+          hostCode,
           activeSession,
           retireSession: async () => await retireSession(token),
         })
@@ -673,8 +683,10 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
           gateway: options.rendererGateway,
           session,
           managerOrigin: effectiveOrigin,
+          isPublicListener,
           token,
           activeSession,
+          retireSession: async preserveResume => await retireSession(token, preserveResume),
           hostCode,
           bootstrapCache,
           homeDir: shellHomeDir,

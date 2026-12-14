@@ -115,6 +115,14 @@ export async function prepareStandalonePermissionKey(
   return handle
 }
 
+/** Return the exportable public JWK of a prepared key without exposing the private key. */
+export function preparedPermissionPublicKey(
+  handle: PreparedStandalonePermissionKey | undefined,
+): JsonWebKey | undefined {
+  if (handle === undefined) return undefined
+  return preparedKeyMaterials.get(handle)?.publicKey
+}
+
 /** The private signing key stays in this closure and cannot be exported. */
 export async function createStandalonePermissionSigner(
   scope: { readonly rendererId: string; readonly profileId: string; readonly generation: string },

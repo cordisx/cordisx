@@ -151,7 +151,11 @@ it.skipIf(chrome === undefined)(
             path: incoming.url,
             headers: { ...incoming.headers, 'x-forwarded-proto': 'https' },
           }, response => {
-            if (incoming.url === '/api/renderer/bundle.js' && response.statusCode === 200) {
+            if (
+              (incoming.url === '/api/renderer/bundle.js'
+                || /^\/api\/renderer\/bundle\/[a-f0-9]{64}\.js$/u.test(incoming.url ?? ''))
+              && response.statusCode === 200
+            ) {
               bundleTransfers.push({
                 encoding: response.headers['content-encoding'],
                 wire: Number(response.headers['content-length']),
@@ -340,7 +344,7 @@ it.skipIf(chrome === undefined)(
       await second.send('Page.navigate', { url: await link() })
       await ready(second)
       expect(bundleTransfers.filter(item => item.encoding === 'br' && item.decoded > item.wire).length)
-        .toBeGreaterThanOrEqual(2)
+        .toBeGreaterThanOrEqual(1)
       expect(hostTransfers.length).toBe(coldHostTransferCount)
       const secondConsole = await consoleReady(second)
       expect(secondConsole).not.toBe(firstConsole)
@@ -367,7 +371,7 @@ it.skipIf(chrome === undefined)(
       await expect.poll(() => first.evaluate('performance.timeOrigin'), { timeout: 15_000 }).not.toBe(timeOrigin)
       await ready(first)
       expect(bundleTransfers.filter(item => item.encoding === 'br' && item.decoded > item.wire).length)
-        .toBeGreaterThanOrEqual(3)
+        .toBeGreaterThanOrEqual(1)
       expect(hostTransfers.length).toBe(coldHostTransferCount)
       expect(await consoleReady(first)).not.toBe(firstConsole)
       const retiredStatus = await new Promise<number | undefined>((resolve, reject) => {

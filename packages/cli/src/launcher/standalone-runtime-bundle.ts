@@ -1,4 +1,4 @@
-import { StandaloneRendererSource } from './standalone-renderer-source.js'
+import { type StandaloneBootstrapConfigV1, StandaloneRendererSource } from './standalone-renderer-source.js'
 import {
   isValidHostChunkName,
   packStandaloneHostArchive,
@@ -49,7 +49,11 @@ export class StandaloneRuntimeBundleCache {
     return (await this.composeParts(source, runtimeImport)).combined()
   }
 
-  async composeParts(source: string, runtimeImport: string): Promise<StandaloneRendererSource> {
+  async composeParts(
+    source: string,
+    runtimeImport: string,
+    bootstrapConfig?: StandaloneBootstrapConfigV1,
+  ): Promise<StandaloneRendererSource> {
     const header = 'import { installCordisX, installCordisXComposition } from ' + JSON.stringify(runtimeImport)
     if (this.closed || !path.isAbsolute(runtimeImport) || !source.startsWith(header + '\n')) {
       throw new Error('standalone-runtime-bundle-unavailable')
@@ -63,7 +67,7 @@ export class StandaloneRuntimeBundleCache {
     if (cachedLaunch !== undefined) {
       this.launchCache.delete(entry)
       this.launchCache.set(entry, cachedLaunch)
-      return StandaloneRendererSource.fromHost(host, cachedLaunch)
+      return StandaloneRendererSource.fromHost(host, cachedLaunch, bootstrapConfig)
     }
     const composition = await transform(entry, {
       loader: 'ts',
@@ -81,7 +85,7 @@ export class StandaloneRuntimeBundleCache {
       if (oldest === undefined) break
       this.launchCache.delete(oldest)
     }
-    return StandaloneRendererSource.fromHost(host, composition.code)
+    return StandaloneRendererSource.fromHost(host, composition.code, bootstrapConfig)
   }
 
   /** Return only the immutable Host-only ESM graph, never a launch composition. */
