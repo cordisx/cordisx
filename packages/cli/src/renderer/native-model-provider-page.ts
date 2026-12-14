@@ -28,15 +28,42 @@ export function nativeModelProviderScope(
   return nativeSubmissionScope(owner, navigation, composerId, currentThreadId(document, composer))
 }
 
-export function readNativeEditTurn(
+export async function readNativeEditTurn(
   client: { request(method: string, params: any): Promise<unknown> },
   threadId: string,
+  turnId?: string,
+  metadataOnly = false,
 ) {
-  return client.request('thread/turns/list', {
-    threadId,
-    limit: 1,
-    sortDirection: 'desc',
-    itemsView: 'full',
-    itemSnapshot: 'latest',
-  })
+  if (
+    turnId !== undefined
+    && (!turnId || turnId.length > 512 || [0, 10, 13].some(c => turnId.includes(String.fromCharCode(c))))
+  ) return undefined
+  let cursor: string | undefined
+  const seen = new Set<string>(), turns = new Set<string>()
+  for (let count = 0; count < 20; count++) {
+    const page = await client.request('thread/turns/list', {
+      threadId,
+      limit: turnId === undefined ? 1 : 100,
+      sortDirection: 'desc',
+      itemsView: metadataOnly ? 'notLoaded' : 'full',
+      itemSnapshot: 'latest',
+      ...(cursor ? { cursor } : {}),
+    }) as { data?: { id?: unknown }[]; nextCursor?: unknown } | undefined
+    if (!Array.isArray(page?.data) || page.data.length > (turnId === undefined ? 1 : 100)) return undefined
+    for (const turn of page.data) {
+      if (!turn || typeof turn.id !== 'string' || !turn.id || turn.id.length > 512 || turns.has(turn.id)) {
+        return undefined
+      }
+      turns.add(turn.id)
+    }
+    const found = turnId === undefined ? page.data[0] : page.data.find(turn => turn.id === turnId)
+    if (found) return { data: [found] }
+    if (turnId === undefined || !page.nextCursor) return undefined
+    if (typeof page.nextCursor !== 'string' || page.nextCursor.length > 4096 || seen.has(page.nextCursor)) {
+      return undefined
+    }
+    cursor = page.nextCursor
+    seen.add(cursor)
+  }
+  return undefined
 }

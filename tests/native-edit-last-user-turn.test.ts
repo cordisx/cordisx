@@ -97,3 +97,76 @@ it('fails closed when the exact owner disappears', async () => {
   await expect(edit(h.request, h.original)).rejects.toThrow('Edit owner unavailable')
   expect(h.original).not.toHaveBeenCalled()
 })
+
+it('uses settled edit metadata without widening interrupted Resume and owns preparation before reads', async () => {
+  const h = setup()
+  const release = vi.fn()
+  const begin = vi.fn(() => release)
+  const read = vi.fn(async () => {
+    expect(begin).toHaveBeenCalledOnce()
+    return 'stopped-turn'
+  })
+  const owner = { ...h.owner, beginEditPreparation: begin, refreshEditableTurn: read }
+  await nativeEditLastUserTurn({ owners: () => [owner] })(h.request, h.original)
+  expect(h.owner.refreshInterruptedTurn).not.toHaveBeenCalled()
+  expect(release).toHaveBeenCalledOnce()
+  expect(h.manager.startTurn).toHaveBeenCalledOnce()
+})
+
+it('releases preparation on admission rejection and retains both original and edit', async () => {
+  const h = setup({ failure: 'admission' })
+  const release = vi.fn()
+  const owner = { ...h.owner, beginEditPreparation: () => release }
+  await expect(nativeEditLastUserTurn({ owners: () => [owner] })(h.request, h.original)).rejects.toThrow()
+  expect(release).toHaveBeenCalledOnce()
+  expect(h.source[0]!.content).toEqual([{ type: 'text', text: 'original' }])
+  expect(h.request.options.message).toBe('edited draft')
+})
+
+it('does not dispatch after the user navigates during destination preparation', async () => {
+  const h = setup()
+  let changed = false
+  const originalScope = h.owner.snapshot().scope
+  h.owner.snapshot = () => ({
+    scope: changed ? { ...originalScope, navigationGeneration: 2 } : originalScope,
+    idle: true,
+  })
+  h.manager.resumeConversation.mockImplementation(async () => {
+    changed = true
+    return { status: 'ready' }
+  })
+  await expect(h.edit(h.request, h.original)).rejects.toThrow('scope changed')
+  expect(h.manager.startTurn).not.toHaveBeenCalled()
+  expect(h.owner.cancelSubmission).toHaveBeenCalledOnce()
+})
+
+it('keeps an accepted branch without stealing navigation when the user leaves during dispatch', async () => {
+  const h = setup()
+  let changed = false
+  const originalScope = h.owner.snapshot().scope
+  h.owner.snapshot = () => ({
+    scope: changed ? { ...originalScope, navigationGeneration: 2 } : originalScope,
+    idle: true,
+  })
+  h.manager.startTurn.mockImplementation(async () => {
+    changed = true
+  })
+  await h.edit(h.request, h.original)
+  expect(h.manager.startTurn).toHaveBeenCalledOnce()
+  expect(h.owner.navigateContinuation).not.toHaveBeenCalled()
+  expect(h.owner.cancelSubmission).not.toHaveBeenCalled()
+})
+
+it('edits the selected historical settled message and passes its exact ID to both source reads', async () => {
+  const h = setup()
+  h.request.options.turnId = 'older-turn'
+  const source = [{ type: 'userMessage', content: [{ type: 'text', text: 'older original' }] }]
+  const read = vi.fn(async () => ({ data: [{ id: 'older-turn', status: 'completed', items: source }] }))
+  const eligible = vi.fn(async () => 'older-turn')
+  const owner = { ...h.owner, readEditTurn: read, refreshEditableTurn: eligible }
+  await nativeEditLastUserTurn({ owners: () => [owner] })(h.request, h.original)
+  expect(eligible).toHaveBeenCalledWith('source', 'older-turn')
+  expect(read).toHaveBeenCalledWith('source', 'older-turn')
+  expect(h.owner.submit).toHaveBeenCalledWith(expect.objectContaining({ editTurnId: 'older-turn' }))
+  expect(source[0]!.content).toEqual([{ type: 'text', text: 'older original' }])
+})

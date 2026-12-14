@@ -49,13 +49,21 @@ export async function prepareNativeEditBranch(input: {
     operationTtlMs,
   } = input
   const key = scopeKey(scope)
+  const sourceCurrent = async (): Promise<boolean> => {
+    try {
+      return !input.disposed() && await options.runtime.revalidate(scope, true)
+        && await options.runtime.readEditableTurn?.(scope, action.editTurnId) === action.editTurnId
+        && await options.runtime.revalidate(scope, true)
+    } catch {
+      return false
+    }
+  }
   if (
     action.editTurnId === undefined || action.intent !== 'edit-retry' || !scope.threadId || snapshot.pending
     || snapshot.pendingProviderIntent
     || options.providerSource?.(snapshot.effective.providerId) !== 'remote'
-    || !options.existingThread.continue || !options.runtime.readInterruptedTurn
-    || !await options.runtime.revalidate(scope, true)
-    || await options.runtime.readInterruptedTurn(scope) !== action.editTurnId
+    || !options.existingThread.continue || !options.runtime.readEditableTurn
+    || !await sourceCurrent()
     || !await validSelection(snapshot.effective)
   ) return { kind: 'reject', reason: 'stale-operation' }
   let credential: SubmissionLease
@@ -88,11 +96,15 @@ export async function prepareNativeEditBranch(input: {
     editBranch: true,
   }
   operations.set(token, operation)
+  const current = (): boolean =>
+    !input.disposed() && operations.get(token) === operation && operation.state === 'available'
+    && operation.expiresAt > now() && revalidateOperationSelection(operation, scope)
+  const validOperation = async (): Promise<boolean> =>
+    current() && await validateLease(credential) && await validSelection(operation.pending)
+    && await sourceCurrent() && current() && await validateLease(credential) && current()
+  let orphanDestination: string | undefined
   try {
-    if (
-      input.disposed() || !await options.runtime.revalidate(scope, true) || !await validateLease(credential)
-      || await options.runtime.readInterruptedTurn(scope) !== action.editTurnId
-    ) throw new Error('Edit source changed')
+    if (!await validOperation()) throw new Error('Edit source changed')
     const fork = await options.existingThread.continue({
       scope,
       threadId: scope.threadId,
@@ -103,19 +115,27 @@ export async function prepareNativeEditBranch(input: {
       beforeTurnId: action.editTurnId,
     })
     if (!validText(fork.threadId, 512) || fork.threadId === scope.threadId) throw new Error('Invalid edit destination')
+    if (operations.get(token) !== operation) {
+      orphanDestination = fork.threadId
+      throw new Error('Edit operation released')
+    }
     operation.continuationThreadId = fork.threadId
-    if (
-      input.disposed() || !await options.runtime.revalidate(scope, true)
-      || !revalidateOperationSelection(operation, scope)
-      || await options.runtime.readInterruptedTurn(scope) !== action.editTurnId
-    ) throw new Error('Edit source changed')
+    if (!await validOperation()) throw new Error('Edit source changed')
     return {
       kind: 'allow-original',
       operationToken: token,
       continuation: { sourceThreadId: scope.threadId, threadId: fork.threadId },
     }
   } catch {
-    await releaseOperation(operation)
+    if (operations.get(token) === operation) await releaseOperation(operation)
+    else if (orphanDestination && operation.state !== 'consumed') {
+      // Cancellation/expiry may have released the lease before the fork returned.
+      // The normal release could not retire a destination it did not yet know.
+      await options.existingThread.discardContinuation?.({
+        threadId: orphanDestination,
+        operationToken: token,
+      })
+    }
     return { kind: 'reject', reason: 'provider-preparation-failed' }
   }
 }

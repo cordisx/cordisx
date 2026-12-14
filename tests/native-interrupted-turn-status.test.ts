@@ -35,13 +35,18 @@ it('refreshes stopped-turn metadata without reading messages and fences navigati
     status = 'idle'
     turnStatus = 'completed'
     expect(await tracker.refreshInterrupted('thread')).toBeUndefined()
+    expect(await tracker.refreshEditable('thread')).toBe('stopped')
+    turnStatus = 'failed'
+    expect(await tracker.refreshEditable('thread')).toBe('stopped')
+    turnStatus = 'inProgress'
+    expect(await tracker.refreshEditable('thread')).toBeUndefined()
     turnStatus = 'interrupted'
     readLatestTurn.mockImplementationOnce(async () => {
       thread = 'other'
       return { data: [{ id: 'stopped', status: 'interrupted' }] }
     })
     expect(await tracker.refreshInterrupted('thread')).toBeUndefined()
-    expect(publish).toHaveBeenCalledOnce()
+    expect(publish).toHaveBeenCalledTimes(3)
   } finally {
     tracker.clearRetry()
     dom.window.close()

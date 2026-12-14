@@ -46,6 +46,7 @@ import { createNativeProviderCredentialBroker } from './native-provider-credenti
 import { nativeSubmissionCredentialBroker } from './native-submission-credentials.js'
 import { createNativeSubmissionController, type NativeSubmissionController } from './native-submission-controller.js'
 import { nativeInterruptedTurnReader } from './native-interrupted-turn.js'
+import { nativeEditableTurnReader } from './native-editable-turn.js'
 import {
   createNativeSubmissionCdpAuthority,
   type NativeSubmissionCdpAuthority,
@@ -147,9 +148,7 @@ export class NativeSubmissionCompatibilityError extends Error {
 export function nativeAppServerIntermediaryPath(): string {
   return fileURLToPath(new URL('../../assets/launcher/native-app-server-intermediary.mjs', import.meta.url))
 }
-
 export { createNativeSubmissionComposition } from './native-submission-convenience.js'
-
 /** Start only the fail-closed native transport; compatibility discovery continues off the Host launch path. */
 export async function prepareNativeSubmissionBootstrap(
   desktopExecutable: string,
@@ -664,6 +663,7 @@ export async function prepareNativeSubmissionBootstrap(
           isStartupProvider: id => startupAuthority?.hasProvider(id) === true,
           isThreadIdle: id => control.isThreadIdle(id),
           readInterruptedTurn: nativeInterruptedTurnReader(control),
+          readEditableTurn: nativeEditableTurnReader(control),
           defaults: () =>
             readCodexDraftDefaults(
               chatExecution,

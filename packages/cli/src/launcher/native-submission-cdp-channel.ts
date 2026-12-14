@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto'
 import { nativeSubmissionChannelCleanup } from './native-submission-channel-cleanup.js'
 import { nativeDraftDocumentWitness } from './native-draft-document-witness.js'
 import { scopedNativeInterruptedTurnReader } from './native-interrupted-turn.js'
+import { scopedNativeEditableTurnReader } from './native-editable-turn.js'
 import { type NativeQueueCdpAuthority, queueCdpOperation } from './native-queue-cdp.js'
 import { type ModelProviderDisplay, modelProviderDisplays } from '../model-provider-display.js'
 import { modelProviderDisplayExpression } from '../renderer/adapter/model-provider-display.js'
@@ -53,7 +54,6 @@ import type {
   ModelServicesSaveRequest,
   ModelServicesSaveResult,
 } from '../model-service-contracts.js'
-
 const BINDING = '__cordisxNativeSubmissionCommand'
 const RECEIVER = '__cordisxNativeSubmissionReceive'
 interface DocumentOwner {
@@ -81,7 +81,6 @@ export interface NativeSubmissionCdpAuthority {
   providerDisplays(): Promise<readonly ModelProviderDisplay[]>
   install(session: CdpSession, target: CdpTarget): Promise<{ dispose(session?: CdpSession): Promise<void> }>
 }
-
 /** Each binding belongs to one native renderer generation, never a shared global request queue. */
 export function createNativeSubmissionCdpAuthority(options: {
   readonly accountCapability?: NativeAccountCapabilityDescriptor
@@ -93,6 +92,7 @@ export function createNativeSubmissionCdpAuthority(options: {
   isStartupProvider?(providerId: string): boolean
   isThreadIdle(threadId: string): Promise<boolean>
   readInterruptedTurn?(threadId: string): Promise<string | undefined>
+  readEditableTurn?(threadId: string, turnId?: string): Promise<string | undefined>
   readonly defaultProviderId?: string
   readonly defaultModelId?: string
   readonly defaults?: () => Promise<{ providerId?: string; model?: string; reasoningEffort?: string; pinned?: boolean }>
@@ -223,6 +223,8 @@ export function createNativeSubmissionCdpAuthority(options: {
   }
   const runtime: NativeSubmissionRuntimeAuthority = {
     readInterruptedTurn: scope => scopedNativeInterruptedTurnReader(runtime, options.readInterruptedTurn)(scope),
+    readEditableTurn: (scope, turnId) =>
+      scopedNativeEditableTurnReader(runtime, options.readEditableTurn)(scope, turnId),
     async revalidateContinuation(source, threadId, requireIdle) {
       if (!text(threadId) || threadId === source.threadId || !await runtime.revalidate(source, false)) return false
       return (!requireIdle || await options.isThreadIdle(threadId)) && await runtime.revalidate(source, false)

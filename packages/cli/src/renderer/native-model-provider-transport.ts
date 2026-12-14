@@ -1,3 +1,4 @@
+import { NativeEditPreparation } from './native-edit-preparation.js'
 import {
   assertNativeHomeDraftSynchronization,
   nativeModelDraftSelection,
@@ -72,7 +73,6 @@ import {
   type SelectionSnapshot,
   string,
 } from './native-model-provider-state.js'
-/** Host-private selection control using the launcher's verified native capability. */
 export class CodexDesktopNativeModelProviderTransport implements ProviderSelectionTransport {
   private readonly listeners = new Set<() => void>()
   private readonly requestObserver: NativeComposerRequestObserver
@@ -89,6 +89,18 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
   private controlDiscoveryRetry?: ReturnType<typeof setTimeout>
   private disposed = false
   private selecting = false
+  private readonly editPreparation = new NativeEditPreparation({
+    thread: () => this.currentSubmissionScope().threadId,
+    composer: () => this.composer,
+    suspended: () => this.suspendedAvailability,
+    restore: available => {
+      this.suspendedAvailability = undefined
+      this.publishPatch({ available })
+    },
+    changed: () => {
+      if (!this.disposed) this.observeComposer()
+    },
+  })
   private readonly turn = new NativeProviderTurnStatus({
     disposed: () => this.disposed,
     composer: () => this.composer,
@@ -97,6 +109,7 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     current: (navigation, thread) => this.isCurrent(navigation, thread),
     read: threadId => this.requestClient.request('thread/read', { threadId, includeTurns: false }),
     readLatestTurn: threadId => this.requestClient.request('thread/turns/list', nativeLatestTurnParameters(threadId)),
+    readEditableTurn: (threadId, turnId) => readNativeEditTurn(this.requestClient, threadId, turnId, true),
     publish: () => this.publishPatch(),
     refreshSelection: () => this.selectionClient.refresh(),
   })
@@ -250,7 +263,9 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       submit: this.selectionClient.submitHook,
       bindQueue: this.selectionClient.bindQueue,
       refreshQuestionTurn: threadId => this.turn.refreshQuestion(threadId),
-      readEditTurn: threadId => readNativeEditTurn(this.requestClient, threadId),
+      readEditTurn: (threadId, turnId) => readNativeEditTurn(this.requestClient, threadId, turnId),
+      refreshEditableTurn: (threadId, turnId) => this.turn.refreshEditable(threadId, turnId),
+      beginEditPreparation: this.editPreparation.begin,
       refreshInterruptedTurn: threadId => this.turn.refreshInterrupted(threadId),
       cancelSubmission: (scope, token) => commandChannel.submissionCancel({ scope, id: token }),
       serviceTier: () => nativeSubmissionServiceTier(this.state),
@@ -407,14 +422,12 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     this.refreshGeneration++
     return this.selectionClient.selectProviderIntent(providerId)
   }
-
   async cancelProviderIntent(): Promise<'accepted' | 'busy' | 'unavailable'> {
     this.selectionClient.cancelReadAdmission()
     if (this.disposed) return 'unavailable'
     if (this.selectionClient.submissionActive() || this.selectionClient.selectionActive()) return 'busy'
     return this.selectionClient.cancelProviderIntent()
   }
-
   async select(target: {
     readonly providerId: string
     readonly model: string
@@ -455,7 +468,6 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       this.publishPatch({ error: null, ...(result === 'accepted' ? { submissionError: null } : {}) })
       return result
     }
-    // Returning to the effective provider cancels a pending cross-provider choice.
     const hadPending = this.selectionClient.snapshot().pending !== undefined
     if (hadPending) {
       const result = await this.selectionClient.select({
@@ -521,7 +533,6 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       if (this.isCurrent(navigation, threadId)) this.publishPatch()
     }
   }
-
   async selectReasoningEffort(reasoningEffort: string): Promise<'accepted' | 'busy' | 'unavailable'> {
     this.selectionClient.cancelReadAdmission()
     if (this.disposed || !this.nativeManagedModelRoutingAvailable || !this.state.available) return 'unavailable'
@@ -596,7 +607,6 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       }
     }
   }
-
   async selectFastMode(enabled: boolean): Promise<'accepted' | 'busy' | 'unavailable'> {
     this.selectionClient.cancelReadAdmission()
     if (this.disposed || !this.nativeManagedModelRoutingAvailable || !this.state.available) return 'unavailable'
@@ -630,7 +640,6 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       }
     }
   }
-
   dispose(): void {
     if (this.disposed) return
     this.invalidateNativeModelAssignments()
@@ -649,7 +658,6 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     this.effectiveByThread.clear()
     this.listeners.clear()
   }
-
   private readonly observeComposer = (): void => {
     if (this.disposed) return
     const threadId = currentThreadId(this.document, this.composer)
@@ -664,11 +672,8 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
       this.visibleTrigger = questionTrigger
       return
     }
-    // Keep the last confirmed labels during modal isolation, but never authorize interaction from this cache.
     if (threadId === this.visibleThreadId && mount && !nativeModelProviderInteractionAllowed(mount.trigger)) {
-      // Desktop marks its own layout busy while the user's Send waits for a focus read.
-      // Keep the confirmed presentation through that wait. The controls remain inert.
-      const waitingOnOwnLayout = this.selectionClient.waitingForSubmitRead()
+      const waitingOnOwnLayout = (this.selectionClient.waitingForSubmitRead() || this.editPreparation.active())
         && nativeModelProviderInteractionAllowed(mount.trigger, { allowSubmitInertComposer: true })
       if (!waitingOnOwnLayout && !this.hasActiveSubmission() && this.suspendedAvailability === undefined) {
         this.suspendedAvailability = this.state.available
@@ -683,7 +688,6 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
         this.publishPatch({ available })
       }
     }
-    // Native submit makes its composer inert while awaiting our confirmation.
     if (threadId === this.visibleThreadId && this.hasActiveSubmission()) return
     const trigger = locateNativeModelProviderSeat(this.document, this.composer)?.trigger
     if (threadId !== this.visibleThreadId) {
@@ -720,7 +724,6 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     }
     this.syncControl()
   }
-
   private async refreshComposer(controlDiscoveryAttempt = 0, refreshedConfig?: Record<string, unknown>): Promise<void> {
     this.clearControlDiscoveryRetry()
     const generation = ++this.refreshGeneration
@@ -730,7 +733,11 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     const trigger = seat?.trigger ?? questionTrigger
     const control = trigger === undefined ? undefined : locateNativeModelSelectionControl(trigger)
     const confirmed = this.state.threadId === threadId ? this.state : undefined
-    if (trigger && trigger !== questionTrigger && !nativeModelProviderInteractionAllowed(trigger)) {
+    if (
+      trigger && trigger !== questionTrigger && !nativeModelProviderInteractionAllowed(trigger)
+      && !(this.editPreparation.active()
+        && nativeModelProviderInteractionAllowed(trigger, { allowSubmitInertComposer: true }))
+    ) {
       this.suspendedAvailability = this.state.available
     }
     this.visibleThreadId = threadId
@@ -772,7 +779,6 @@ export class CodexDesktopNativeModelProviderTransport implements ProviderSelecti
     this.controlPending = false
     const startedAt = performance.now()
     let refreshState: 'ready' | 'failed' | 'stale' = 'stale'
-    // Native startup mutates the DOM while these bridge reads are pending.
     // Keep their generation valid until they settle; a different thread/trigger
     // still starts a new generation through observeComposer's earlier branches.
     this.pendingComposerRefresh = { generation, control: JSON.stringify(control) }

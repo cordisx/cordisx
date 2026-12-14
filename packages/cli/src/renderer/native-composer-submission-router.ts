@@ -14,7 +14,9 @@ interface ComposerSubmission extends NativeContinuationOwner {
   submit: NativeProviderSelectionClient['submitHook']
   bindQueue?: NativeProviderSelectionClient['bindQueue']
   refreshQuestionTurn?(threadId: string): Promise<boolean>
-  readEditTurn?(threadId: string): Promise<unknown>
+  readEditTurn?(threadId: string, turnId?: string): Promise<unknown>
+  refreshEditableTurn?(threadId: string, turnId?: string): Promise<string | undefined>
+  beginEditPreparation?(): () => void
   refreshInterruptedTurn?(threadId: string): Promise<string | undefined>
   cancelSubmission?(scope: NativeSubmissionScope, token: string): Promise<unknown>
   serviceTier(): 'priority' | 'default' | undefined

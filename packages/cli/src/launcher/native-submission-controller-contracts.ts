@@ -84,6 +84,8 @@ export interface NativeSubmissionRuntimeAuthority {
   revalidate(scope: NativeSubmissionScope, requireIdle: boolean, createdFrom?: NativeSubmissionScope): Promise<boolean>
   /** Reads only the latest interrupted turn id, fenced to the exact idle document owner. */
   readInterruptedTurn?(scope: NativeSubmissionScope): Promise<string | undefined>
+  /** Exact selected terminal turn (latest if omitted), fenced to the idle edit source. */
+  readEditableTurn?(scope: NativeSubmissionScope, turnId?: string): Promise<string | undefined>
   resolveCreatedScope(draft: NativeSubmissionScope, threadId: string): Promise<NativeSubmissionScope | undefined>
   revalidateContinuation?(source: NativeSubmissionScope, threadId: string, requireIdle: boolean): Promise<boolean>
 }

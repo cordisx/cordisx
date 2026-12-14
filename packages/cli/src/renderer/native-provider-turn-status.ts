@@ -18,6 +18,7 @@ interface TurnStatusOwner {
   current(navigation: number, threadId: string): boolean
   read(threadId: string): Promise<unknown>
   readLatestTurn?(threadId: string): Promise<unknown>
+  readEditableTurn?(threadId: string, turnId: string): Promise<unknown>
   publish(): void
   refreshSelection(): Promise<unknown>
 }
@@ -36,6 +37,19 @@ export class NativeProviderTurnStatus {
 
   /** Read metadata only; a stopped run must still be this composer's latest idle turn. */
   async refreshInterrupted(threadId: string): Promise<string | undefined> {
+    return this.refreshTerminal(threadId, false)
+  }
+
+  /** Editing accepts a settled latest turn; Resume remains interrupted-only. */
+  async refreshEditable(threadId: string, turnId?: string): Promise<string | undefined> {
+    const scope = this.owner.scope()
+    const result = await this.refreshTerminal(threadId, true, turnId)
+    if (result || this.owner.disposed() || !sameNativeSubmissionScope(scope, this.owner.scope())) return result
+    // Stop/completion may publish while metadata is pending. Re-read metadata once, never replay a send.
+    return this.refreshTerminal(threadId, true, turnId)
+  }
+
+  private async refreshTerminal(threadId: string, editing: boolean, turnId?: string): Promise<string | undefined> {
     const scope = this.owner.scope(), generation = this.generation
     const composer = this.owner.composer()
     if (
@@ -44,13 +58,20 @@ export class NativeProviderTurnStatus {
       || !this.owner.readLatestTurn
     ) return undefined
     try {
-      const turns = record(await this.owner.readLatestTurn(threadId))
+      const turns = record(
+        await (editing && turnId !== undefined
+          ? this.owner.readEditableTurn?.(threadId, turnId)
+          : this.owner.readLatestTurn(threadId)),
+      )
       const latest = Array.isArray(turns?.data) && turns.data.length === 1 ? record(turns.data[0]) : undefined
       const thread = record(record(await this.owner.read(threadId))?.thread)
       if (
         this.owner.disposed() || !composer.isConnected || generation !== this.generation
         || !sameNativeSubmissionScope(scope, this.owner.scope()) || thread?.id !== threadId
-        || record(thread.status)?.type !== 'idle' || latest?.status !== 'interrupted'
+        || record(thread.status)?.type !== 'idle' || !latest
+        || turnId !== undefined && latest.id !== turnId
+        || !(latest.status === 'interrupted'
+          || editing && (latest.status === 'completed' || latest.status === 'failed'))
         || typeof latest.id !== 'string' || !latest.id || latest.id.length > 512
         || /[\0\r\n]/u.test(latest.id)
       ) return undefined

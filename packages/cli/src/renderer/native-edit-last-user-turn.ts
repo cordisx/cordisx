@@ -10,7 +10,9 @@ export function nativeEditLastUserTurn(input: {
   owners(): readonly {
     snapshot(): { scope: NativeSubmissionScope; idle: boolean }
     composer(): HTMLElement | null | undefined
-    readEditTurn?(threadId: string): Promise<unknown>
+    readEditTurn?(threadId: string, turnId?: string): Promise<unknown>
+    refreshEditableTurn?(threadId: string, turnId?: string): Promise<string | undefined>
+    beginEditPreparation?(): () => void
     submit: NativeProviderSelectionClient['submitHook']
     refreshInterruptedTurn?(threadId: string): Promise<string | undefined>
     navigateContinuation?(threadId: string): void | Promise<void>
@@ -25,15 +27,25 @@ export function nativeEditLastUserTurn(input: {
     if (owners.length !== 1) throw new Error('Edit owner unavailable; original retained')
     const owner = owners[0]!, scope = owner.snapshot().scope
     if (
-      !options || typeof options.message !== 'string' || !options.message.trim() || !owner.navigateContinuation
-      || !owner.refreshInterruptedTurn || active.has(threadId)
+      !options || typeof options.turnId !== 'string' || !options.turnId || options.turnId.length > 512
+      || typeof options.message !== 'string' || !options.message.trim() || !owner.navigateContinuation
+      || !(owner.refreshEditableTurn ?? owner.refreshInterruptedTurn) || active.has(threadId)
     ) throw new Error('Message edit unavailable; original retained')
     active.add(threadId)
     let token: string | undefined
+    const current = () =>
+      input.owners().includes(owner) && owner.composer()?.isConnected
+      && sameNativeSubmissionScope(scope, owner.snapshot().scope)
+    let release: (() => void) | undefined
     try {
-      const latest = await owner.refreshInterruptedTurn(threadId)
-      if (!latest || latest !== options.turnId) throw new Error('Only the latest stopped message can be edited')
-      const page = record(await owner.readEditTurn?.(threadId))
+      release = owner.beginEditPreparation?.()
+      const latest = await (owner.refreshEditableTurn ?? owner.refreshInterruptedTurn)!.call(
+        owner,
+        threadId,
+        options.turnId,
+      )
+      if (!latest || latest !== options.turnId) throw new Error('Only a settled message can be edited')
+      const page = record(await owner.readEditTurn?.(threadId, options.turnId))
       const turn = Array.isArray(page?.data) && page.data.length === 1 ? page.data[0] : undefined
       const messages = Array.isArray(turn?.items)
         ? turn.items.filter((item: RecordValue) => item.type === 'userMessage')
@@ -41,7 +53,7 @@ export function nativeEditLastUserTurn(input: {
       if (
         turn?.id !== latest || messages.length !== 1 || !Array.isArray(messages[0].content)
         || messages[0].content.some((item: RecordValue) => item.type !== 'text')
-        || !owner.composer()?.isConnected || !sameNativeSubmissionScope(scope, owner.snapshot().scope)
+        || !current()
       ) {
         throw new Error('Edit source unavailable; original retained')
       }
@@ -64,7 +76,7 @@ export function nativeEditLastUserTurn(input: {
         || decision.continuation.sourceThreadId !== threadId
       ) throw new Error('Edit admission rejected; original retained')
       token = decision.operationToken
-      if (!owner.composer()?.isConnected || !sameNativeSubmissionScope(scope, owner.snapshot().scope)) {
+      if (!current()) {
         throw new Error('Edit scope changed; original retained')
       }
       const destination = decision.continuation.threadId
@@ -76,8 +88,10 @@ export function nativeEditLastUserTurn(input: {
         collaborationMode: null,
       })
       if (resumed?.status === 'not-ready') throw new Error('Edit destination unavailable; original retained')
+      if (!current()) throw new Error('Edit scope changed; original retained')
       const follow = await manager.getFollowUpContext(destination, true)
       try {
+        if (!current()) throw new Error('Edit scope changed; original retained')
         await manager.startTurn(destination, {
           context: {
             writingBlockContextPrepared: options.writingBlockContextPrepared,
@@ -98,10 +112,11 @@ export function nativeEditLastUserTurn(input: {
         follow?.[Symbol.dispose]?.()
       }
       token = undefined
-      await owner.navigateContinuation(destination)
+      if (current()) await owner.navigateContinuation(destination)
       return undefined
     } finally {
       if (token) await owner.cancelSubmission?.(scope, token).catch(() => undefined)
+      release?.()
       active.delete(threadId)
     }
   }
