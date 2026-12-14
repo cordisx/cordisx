@@ -323,12 +323,13 @@ it('isolates the same owner lease between sessions and retires only the previous
     const [initial] = first.projectInitial([descriptor(previous)])
     const [other] = second.projectInitial([descriptor(previous)])
     expect(initial!.leaseId).not.toBe(other!.leaseId)
-    expect(initial!.baseUrl).not.toBe(other!.baseUrl)
-    expect((await second.resolve({ method: 'GET', target: new URL(initial!.entryUrl).pathname })).status).toBe(404)
+    expect(initial!.baseUrl).toBe(other!.baseUrl)
+    expect((await second.resolve({ method: 'GET', target: new URL(initial!.entryUrl).pathname })).status).toBe(200)
     const result = first.projectCommand(command('stage', 1, stage('old', 'new', descriptor(candidate)))) as {
       payload: { graphs: Array<{ entryUrl: string }> }
     }
     const next = result.payload.graphs[0]!
+    expect((await second.resolve({ method: 'GET', target: new URL(next.entryUrl).pathname })).status).toBe(404)
     first.acknowledge({ id: 'e'.repeat(64), sequence: 1, ok: true })
     first.projectCommand(command('finalize', 2, { transactionId: 'transaction' }))
     first.acknowledge({ id: 'f'.repeat(64), sequence: 2, ok: true })

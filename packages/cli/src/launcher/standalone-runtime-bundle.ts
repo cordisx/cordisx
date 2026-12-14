@@ -14,12 +14,14 @@ import { createSlimShikiPlugin } from './slim-shiki-esbuild-plugin.js'
 const HOST_ENTRY_VIRTUAL = 'virtual:cordisx-standalone-host-entry'
 const HOST_CHUNK_PREFIX = '/api/renderer/host/'
 const MAX_RUNTIME_BYTES = 64 * 1024 * 1024
+const MAX_COMPOSED_LAUNCH_CACHE = 16
 
-/** Cache only immutable Host code for this owner. Per-renderer composition never enters the cache. */
+/** Cache only immutable Host code and deterministic launch transforms for this owner. */
 export class StandaloneRuntimeBundleCache {
   private runtime:
     | { readonly path: string; readonly revision: string; readonly value: Promise<StandaloneHostBundle> }
     | undefined
+  private readonly launchCache = new Map<string, string>()
   private closed = false
 
   constructor(private readonly development?: { readonly bundleDirectory: string; readonly revisionFile: string }) {
@@ -57,6 +59,12 @@ export class StandaloneRuntimeBundleCache {
     const entry = 'import { installCordisX, installCordisXComposition } from '
       + JSON.stringify(`${HOST_CHUNK_PREFIX}${host.digest}/${host.entry}`)
       + ';\n' + source.slice(header.length)
+    const cachedLaunch = this.launchCache.get(entry)
+    if (cachedLaunch !== undefined) {
+      this.launchCache.delete(entry)
+      this.launchCache.set(entry, cachedLaunch)
+      return StandaloneRendererSource.fromHost(host, cachedLaunch)
+    }
     const composition = await transform(entry, {
       loader: 'ts',
       format: 'esm',
@@ -67,6 +75,12 @@ export class StandaloneRuntimeBundleCache {
       legalComments: 'none',
     })
     if (this.closed) throw new Error('standalone-runtime-bundle-unavailable')
+    this.launchCache.set(entry, composition.code)
+    while (this.launchCache.size > MAX_COMPOSED_LAUNCH_CACHE) {
+      const oldest = this.launchCache.keys().next().value
+      if (oldest === undefined) break
+      this.launchCache.delete(oldest)
+    }
     return StandaloneRendererSource.fromHost(host, composition.code)
   }
 
@@ -78,6 +92,7 @@ export class StandaloneRuntimeBundleCache {
   close(): void {
     this.closed = true
     this.runtime = undefined
+    this.launchCache.clear()
   }
 
   private async sharedRuntime(runtimeImport: string): Promise<StandaloneHostBundle> {

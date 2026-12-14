@@ -84,6 +84,7 @@ self.addEventListener('message', event => {
         ok: typeof clientsState.get(client.id)?.token === 'string',
         bundleGeneration: true,
         hostChunks: true,
+        graphCaching: true,
       })
       return
     }
@@ -226,10 +227,11 @@ self.addEventListener('fetch', event => {
 
     const headers = new Headers(event.request.headers)
     headers.set('authorization', `Bearer ${token}`)
-    if (isBundle || isHostChunk) headers.set('x-cordisx-resource-encoding', 'br-v1')
-    if (isHostChunk) {
+    if (isBundle || isHostChunk || isGraph) headers.set('x-cordisx-resource-encoding', 'br-v1')
+    const useHttpCache = (isHostChunk || isGraph) && event.request.cache !== 'no-store'
+    if (useHttpCache) {
       // Allow the browser's private HTTP cache to serve immutable content-hashed Host
-      // chunks directly across warm reloads without forcing revalidation.
+      // chunks and content-addressed plugin graph assets across warm reloads.
       headers.delete('cache-control')
       headers.delete('pragma')
       headers.delete('if-none-match')
@@ -253,7 +255,7 @@ self.addEventListener('fetch', event => {
     let reader
     let upstream
     try {
-      const upstreamRequest = isHostChunk
+      const upstreamRequest = useHttpCache
         ? new Request(url.href, {
           method: 'GET',
           headers,
@@ -281,8 +283,9 @@ self.addEventListener('fetch', event => {
         return unavailable([401, 403, 404].includes(response.status) ? response.status : 503)
       }
       const encoding = response.headers.get('content-encoding')
-      const encoded = encoding !== null && encoding.toLowerCase() !== 'identity'
-      if (encoded && (!(isBundle || isHostChunk) || encoding.toLowerCase() !== 'br')) {
+      const normalizedEncoding = encoding === null ? 'identity' : encoding.toLowerCase()
+      const encoded = normalizedEncoding !== 'identity'
+      if (encoded && normalizedEncoding !== 'br' && normalizedEncoding !== 'gzip') {
         return unavailable(503)
       }
       const wireLength = response.headers.get('content-length')
@@ -318,11 +321,17 @@ self.addEventListener('fetch', event => {
         bytes.set(chunk, offset)
         offset += chunk.byteLength
       }
+      const upstreamCacheControl = response.headers.get('cache-control')
+      const immutableResource = isHostChunk
+        || (isGraph && typeof upstreamCacheControl === 'string' && upstreamCacheControl.includes('immutable'))
       const responseHeaders = new Headers(response.headers)
       responseHeaders.delete('content-encoding')
       responseHeaders.delete('x-cordisx-decoded-length')
       responseHeaders.set('content-length', String(length))
-      responseHeaders.set('cache-control', isHostChunk ? 'private, max-age=31536000, immutable' : 'no-store')
+      responseHeaders.set(
+        'cache-control',
+        useHttpCache && immutableResource ? 'private, max-age=31536000, immutable' : 'no-store',
+      )
       return new Response(bytes, { status: 200, headers: responseHeaders })
     } catch {
       return unavailable(controller.signal.aborted ? abortedStatus() : 503)

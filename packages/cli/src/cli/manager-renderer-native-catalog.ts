@@ -2,6 +2,24 @@ import { loadHomeConfig } from '../config/home-config.js'
 import { codexConfigModelProviders } from '../launcher/codex-config-model-providers.js'
 import type { ManagerRendererChannel, ManagerRendererChannelContext } from './manager-renderer-sessions.js'
 
+function raceReadAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new Error('NATIVE_CATALOG_ABORTED'))
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error('NATIVE_CATALOG_ABORTED'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    work.then(
+      value => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      error => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
 /** Read the selected Codex profile inside its owner; connection details never leave it. */
 export function createManagerRendererNativeCatalogChannel(input: {
   readonly configPath: string
@@ -38,7 +56,7 @@ export function createManagerRendererNativeCatalogChannel(input: {
         channelConfigurationIndependent: true,
         dispatch: async () => {
           if (!current(context)) throw new Error('NATIVE_CATALOG_UNAVAILABLE')
-          try {
+          const runRead = async () => {
             const first = await loadHomeConfig(input.configPath)
             const profile = first.apps.codex?.profiles[input.profileId]
             if (!profile || !current(context)) throw new Error('unavailable')
@@ -75,6 +93,9 @@ export function createManagerRendererNativeCatalogChannel(input: {
             }))
             if (Buffer.byteLength(JSON.stringify(providers)) > 6 * 1024 * 1024) throw new Error('unavailable')
             return { requestId, ok: true, value: { status: 'ok', providers } }
+          }
+          try {
+            return await raceReadAbort(runRead(), context.signal)
           } catch {
             throw new Error('NATIVE_CATALOG_UNAVAILABLE')
           }

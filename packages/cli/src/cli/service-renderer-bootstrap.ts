@@ -20,12 +20,14 @@ import type { createManagerManagedServiceUIBridge } from './manager-managed-serv
 import { MANAGER_BUNDLE_RPC_LIMIT } from './manager-renderer-bundle-codec.js'
 import { ManagerRendererWriteLifetimes } from './manager-renderer-write-lifetimes.js'
 import { ManagerRendererReadLifetimes } from './manager-renderer-read-lifetimes.js'
-import { prepareServiceRendererConfiguredGraphs } from './service-renderer-configured-graphs.js'
 import {
   composeServiceRendererPlugins,
-  prepareServiceRendererInstalledGraphs,
   projectInstalledPermissionSettings,
 } from './service-renderer-installed-graphs.js'
+import {
+  prepareServiceRendererEntryGraphs,
+  ServiceRendererBootstrapGenerationCache,
+} from './service-renderer-bootstrap-cache.js'
 import {
   assertConfiguredSourcesHidden,
   disabledConfiguredPlugin,
@@ -48,7 +50,6 @@ import { readOwnerProfileInputs } from './service-renderer-profile-inputs.js'
 import { ServiceRendererLifecycleHandoff } from './service-renderer-lifecycle-handoff.js'
 import { ServiceRendererPermissionAccess } from './service-renderer-permission-access.js'
 import type { ManagerPermissionProofAuthority } from './manager-permission-proof-authority.js'
-import { restrictedLifecycleIds } from './service-renderer-management-eligibility.js'
 import { createServiceRendererManagementPlans } from './service-renderer-management-plans.js'
 import { serviceRendererBootstrapStatus } from './service-renderer-bootstrap-status.js'
 import { closeBootstrapFences } from './service-renderer-bootstrap-cleanup.js'
@@ -57,7 +58,6 @@ import { projectAgentSessions, projectManagementWithSessions } from './service-r
 import { projectInitialManagedServiceUI } from './service-renderer-managed-initial.js'
 import { ServiceRendererDocuments } from './service-renderer-documents.js'
 import {
-  prepareServiceRendererDevelopment,
   projectServiceDevelopmentOverlay,
   resolveServiceDevelopmentCandidate,
   selectedRendererPluginIds,
@@ -72,9 +72,6 @@ import {
   DesktopConfiguredSelection,
   desktopPackageConfigBundleOptions,
   emptyPluginConfig,
-  preflightDesktopManagerConfigs,
-  prepareDesktopConfiguredConfigWrites,
-  prepareDesktopManagerConfigs,
 } from './desktop-manager-config-eligibility.js'
 import {
   type ServiceRendererBootstrapEntry as Entry,
@@ -95,6 +92,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
   readonly readLifetimes = new ManagerRendererReadLifetimes()
   private readonly entries = new Map<string, Entry>()
   private readonly composition: ServiceRendererCompositionReads
+  private readonly generationCache = new ServiceRendererBootstrapGenerationCache()
   private readonly retirements = new Map<string, Promise<boolean>>()
   private readonly unsubscribeFinalization: () => void
   private readonly permissionFence: SharedProfilePermissionFence | undefined
@@ -181,9 +179,10 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
       profileInputs: async snapshot => await this.profileInputs(snapshot),
       current: (rendererId, entry) => this.current(rendererId, entry),
     })
-    this.unsubscribeFinalization = input.lifecycle.onActivationFinalized(active =>
+    this.unsubscribeFinalization = input.lifecycle.onActivationFinalized(active => {
+      this.generationCache.invalidate()
       retireFinalizedServiceRendererGraphs(this.entries.values(), active)
-    )
+    })
   }
 
   /** Bind only before an owner publishes Manager admission; never from a browser. */
@@ -523,117 +522,28 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         }
         const active = snapshot.active.plugins.filter(plugin => plugin.enabled)
         if (active.length + activeConfigured.length > MAX_INITIAL_GRAPHS) throw new Error('renderer-bootstrap-limit')
-        const initialConfigs = await preflightDesktopManagerConfigs(
-          this.input.protectProfileInputs ? this.input.projectPluginConfig : undefined,
-          snapshot,
-          plugins,
-          () => this.current(rendererId, entry),
-        )
-        const installed = await prepareServiceRendererInstalledGraphs({
-          homeDir: this.input.homeDir,
-          plugins: snapshot.active.plugins.filter(plugin => plugin !== developmentOriginal),
-          unprojectedConfigIds: initialConfigs.unavailable,
-          managedServiceUIAvailable: this.managedServiceUI !== undefined,
-          ownerChannel: item => installedChannelOwnerMatches(item, this.input.installedChannelOwner?.()),
+        await prepareServiceRendererEntryGraphs({
+          options: this.input,
+          cache: this.generationCache,
+          entry,
           leases,
-          server: async () => await this.input.lifecycle.artifactServer(),
-          current: () => this.current(rendererId, entry),
-        })
-        const { unavailable, managedOwners } = installed
-        // Installing candidates requires an owner-issued identity even for an empty profile.
-        let needsIdentityProjection = installed.needsIdentityProjection || entry.managementPlans !== undefined
-          || development !== undefined
-        const availablePlugins = plugins.filter(plugin => !unavailable.has(plugin.id))
-        const {
-          projectedConfigs,
-          writablePlugins: desktopPackageConfigPlugins,
-          lifecyclePlugins: desktopLifecycleConfigPlugins,
-        } = await prepareDesktopManagerConfigs(
-          this.input,
           snapshot,
-          availablePlugins,
-          managedOwners,
-          () => this.current(rendererId, entry),
-          initialConfigs.values,
-        )
-        if (projectedConfigs.size > 0 || desktopPackageConfigPlugins.length > 0) needsIdentityProjection = true
-        if (needsIdentityProjection && !this.input.protectProfileInputs) {
-          throw new Error('renderer-bootstrap-plugin-unsupported')
-        }
-        entry.configuredPlugins = []
-        entry.unavailableConfiguredPlugins = []
-        if (development) {
-          const prepared = await prepareServiceRendererDevelopment({
-            homeDir: this.input.homeDir,
-            development,
-            configured: activeConfigured,
-            installed: plugins,
-            ...(developmentOriginal === undefined ? {} : { original: developmentOriginal }),
-            current: () => this.current(rendererId, entry),
-          })
-          entry.leases.push(prepared.lease)
-          entry.developmentDataSource = prepared.dataSource
-          if (developmentOriginal) entry.developmentOriginal = developmentOriginal
-          entry.developmentPlugin = prepared.plugin
-        }
-        await prepareServiceRendererConfiguredGraphs({
-          homeDir: this.input.homeDir,
-          configPath: this.input.configPath,
-          profileId: this.input.profileId,
-          plugins: configuredPlugins,
-          ...(channelPlugin === undefined ? {} : { channel: channelPlugin }),
-          ...(this.configuredChannel === undefined ? {} : { channelOwner: this.configuredChannel }),
-          configured: entry.configuredPlugins,
-          unavailable: entry.unavailableConfiguredPlugins,
-          leases: entry.leases,
-          setChannel: channel => entry.configuredChannel = channel,
-          server: async () => await this.input.lifecycle.artifactServer(),
-          allowConfiguration: this.input.experimentalChannelServiceConfig === true,
-          allowConnectionControl: this.input.experimentalChannelControl === true,
-          allowConnectionReconnect: this.input.experimentalChannelReconnect === true,
-          allowPendingTenantResolution: this.input.experimentalChannelCredentials === true,
+          config,
+          plugins,
+          policies,
+          packageInputs: inputsRead.value,
+          activeConfigured,
+          channelPlugin,
+          configuredPlugins,
+          configuredChannel: this.configuredChannel,
+          managedServiceUIAvailable: this.managedServiceUI !== undefined,
           allowModels: this.documents !== undefined && this.input.experimentalConfiguredPluginPermissionPolicy === true,
+          development,
+          developmentOriginal,
+          server: async () => await this.input.lifecycle.artifactServer(),
           current: () => this.current(rendererId, entry),
-          unchanged: async () => await this.channelAuthorityCurrent(rendererId, entry),
-          retire: () => entry.peer.close(),
-          ...(this.input.protectProfileInputs && this.input.projectPluginConfig
-            ? { projectConfiguration: async plugin => await this.input.projectPluginConfig!.project(snapshot, plugin) }
-            : {}),
+          channelAuthorityCurrent: async () => await this.channelAuthorityCurrent(rendererId, entry),
         })
-        needsIdentityProjection ||= entry.configuredPlugins.some(plugin => plugin.modelCapable)
-        if (needsIdentityProjection && !this.input.protectProfileInputs) {
-          throw new Error('renderer-bootstrap-plugin-unsupported')
-        }
-        desktopPackageConfigPlugins.push(
-          ...await prepareDesktopConfiguredConfigWrites(
-            this.input,
-            snapshot,
-            configuredPlugins,
-            entry.configuredPlugins,
-            () => this.current(rendererId, entry),
-          ),
-        )
-        entry.snapshot = snapshot
-        entry.config = config
-        entry.plugins = plugins
-        entry.projectedConfigs = projectedConfigs
-        entry.desktopPackageConfigPlugins = desktopPackageConfigPlugins
-        entry.desktopLifecycleConfigPlugins = desktopLifecycleConfigPlugins
-        entry.policies = policies
-        entry.packageInputs = inputsRead.value
-        entry.managedOwners = managedOwners
-        entry.unavailableInstalledPlugins = unavailable
-        entry.needsIdentityProjection = needsIdentityProjection
-        if (entry.managementPlans) {
-          entry.restrictedLifecycleIds = await restrictedLifecycleIds(
-            this.input.homeDir,
-            snapshot,
-            plugins,
-            new Set(entry.desktopLifecycleConfigPlugins),
-            unavailable,
-            this.input.dynamicManagedServiceUI === true,
-          )
-        }
         if (!await this.unchanged(rendererId, entry)) throw new Error('renderer-bootstrap-stale')
         return {
           status: 'ok',
@@ -984,9 +894,13 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
   documentAuthority(): ServiceRendererDocuments | undefined {
     return this.documents
   }
+  generationCacheStats() {
+    return this.generationCache.stats()
+  }
   close(): Promise<boolean> {
     if (this.closing) return this.closing
     this.closed = true
+    this.generationCache.invalidate()
     this.runtimeBundle.close()
     this.lifecycleHandoff.close()
     this.unsubscribeFinalization()

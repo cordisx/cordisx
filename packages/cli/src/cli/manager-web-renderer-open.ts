@@ -5,7 +5,7 @@ import type { ManagerOwner } from './manager-owner.js'
 import type { ManagerRendererGatewayProof } from './manager-renderer-gateway.js'
 import type { ManagerRendererHandle } from './manager-renderer-sessions.js'
 import { createManagerRendererGraphSession } from './manager-renderer-graph-session.js'
-import { createManagerRendererBootstrap } from './manager-renderer-bootstrap.js'
+import { createManagerRendererBootstrap, type ManagerRendererBootstrapCache } from './manager-renderer-bootstrap.js'
 import { managerWebJson as json, managerWebObject as object } from './manager-web-http.js'
 import {
   GUEST_ALLOWED_PLUGIN_IDS,
@@ -72,6 +72,7 @@ export async function openManagerWebRenderer(
   token: string,
   activeSession: () => boolean,
   hostCode?: ManagerHostCodeReader,
+  bootstrapCache?: ManagerRendererBootstrapCache,
 ) {
   if (session.rendererOpen) return await session.rendererOpen
   // Retirement must reconcile every attempted open, including one with a lost owner reply.
@@ -145,8 +146,11 @@ export async function openManagerWebRenderer(
           forbiddenSecrets: [token, gateway.instanceToken, privateHandle.grant],
           ...(guest ? { allowedPluginIds: GUEST_ALLOWED_PLUGIN_IDS } : {}),
         })
+        const filteredSetKey = guest ? [...GUEST_ALLOWED_PLUGIN_IDS].sort().join(',') : '*'
         session.rendererBootstrap = createManagerRendererBootstrap({
           ...(hostCode ? { hostCode } : {}),
+          ...(bootstrapCache ? { bootstrapCache } : {}),
+          filteredSetKey,
           owner,
           invocation: { gateway, browserSessionId: session.id, handle: privateHandle },
           managerOrigin,
@@ -186,6 +190,7 @@ export async function handleManagerWebRendererOpenHttp(params: {
   readonly token: string
   readonly activeSession: () => boolean
   readonly hostCode: ManagerHostCodeReader
+  readonly bootstrapCache?: ManagerRendererBootstrapCache
   readonly homeDir: string | undefined
   readonly scopedReply: (value: unknown) => void
   readonly revoked: () => void
@@ -213,6 +218,7 @@ export async function handleManagerWebRendererOpenHttp(params: {
         token,
         activeSession,
         params.hostCode,
+        params.bootstrapCache,
       )
     if (!activeSession()) {
       params.revoked()
@@ -309,10 +315,12 @@ export async function handleManagerRendererGraphsHttp(params: {
   timer.unref()
   let result: Awaited<ReturnType<NonNullable<GraphBearerSession['graphs']>['resolve']>> | undefined
   try {
+    const ifNoneMatch = request.headers['if-none-match']
     for (const candidate of graphSessions) {
       result = await candidate.graphs!.resolve({
         method: request.method,
         target,
+        ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }),
         signal: AbortSignal.any([candidate.controller.signal, transfer.signal]),
       })
       if (result.status !== 404) break
@@ -332,6 +340,15 @@ export async function handleManagerRendererGraphsHttp(params: {
   if (!activeSession() || !await owner.isCurrent().catch(() => false)) {
     await retireSession()
     json(response, 401, { error: 'UNAUTHORIZED' })
+    return true
+  }
+  if (result.status === 403) {
+    json(response, 403, { error: 'FORBIDDEN' })
+    return true
+  }
+  if (result.status === 304) {
+    response.writeHead(304, result.headers)
+    response.end()
     return true
   }
   response.writeHead(result.status, result.headers)

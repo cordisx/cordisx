@@ -5,6 +5,10 @@ import { createServer, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import type { RuntimeModuleAccess } from './packages/authority.js'
+import {
+  PluginGenerationArtifactVerificationCache,
+  type VerifiedArtifactFileSnapshot,
+} from './plugin-generation-artifact-cache.js'
 import { assertPluginGenerationArtifactFileReferences } from './plugin-generation-artifact-validation.js'
 
 const ARTIFACT_SCHEMA =
@@ -545,28 +549,50 @@ export function resourceRegistryInstallSource(): string {
       let rejectReady;
       const retired = new Promise((_, reject) => { rejectReady = reject; });
       const record = { id: input.id, baseUrl: input.baseUrl, state: 'staged', links: new Set(), loads: new Map(), publicLease: undefined, rejectReady };
-      const loading = input.initialStyles.map(href => {
+      const adoptOrAppendStyle = (href, staged) => {
+        const existingLoad = record.loads.get(href);
+        if (existingLoad !== undefined) return existingLoad.promise;
+        for (const candidate of document.querySelectorAll('link[rel~="stylesheet"]')) {
+          remember(candidate);
+          if (candidate.href === href && !candidate.disabled && candidate.isConnected) {
+            if (staged) candidate.media = 'not all';
+            if (candidate.sheet !== null) {
+              const settled = { promise: Promise.resolve(), reject: () => {} };
+              record.loads.set(href, settled);
+              return settled.promise;
+            }
+            let settleReject;
+            const promise = new Promise((resolve, reject) => {
+              settleReject = reject;
+              candidate.addEventListener('load', () => resolve(), { once: true });
+              candidate.addEventListener('error', () => reject(new Error('plugin generation stylesheet failed to load')), { once: true });
+            });
+            record.loads.set(href, { promise, reject: settleReject });
+            return promise;
+          }
+        }
         let settleReject;
         const promise = new Promise((resolve, reject) => {
-        settleReject = reject;
-        const link = document.createElement('link');
-        link.rel = 'stylesheet';
-        link.href = href;
-        link.media = 'not all';
-        link.addEventListener('load', () => resolve(), { once: true });
-        link.addEventListener('error', () => reject(new Error('plugin generation stylesheet failed to load')), { once: true });
-        links.set(link, { record, media: null });
-        record.links.add(link);
-        link.dataset.cordisxPluginGeneration = record.id;
-        (document.head || document.documentElement).append(link);
+          settleReject = reject;
+          const link = document.createElement('link');
+          link.rel = 'stylesheet';
+          link.href = href;
+          if (staged) link.media = 'not all';
+          link.addEventListener('load', () => resolve(), { once: true });
+          link.addEventListener('error', () => reject(new Error('plugin generation stylesheet failed to load')), { once: true });
+          links.set(link, { record, media: null });
+          record.links.add(link);
+          link.dataset.cordisxPluginGeneration = record.id;
+          (document.head || document.documentElement).append(link);
         });
         record.loads.set(href, { promise, reject: settleReject });
         return promise;
-      });
+      };
+      records.set(record.id, record);
+      const loading = input.initialStyles.map(href => adoptOrAppendStyle(href, true));
       const ready = Promise.race([Promise.all(loading).then(() => undefined), retired]);
       ready.catch(() => undefined);
       record.publicLease = Object.freeze({ id: record.id, ready });
-      records.set(record.id, record);
       for (const link of document.querySelectorAll('link[rel~="stylesheet"]')) remember(link);
       return record.publicLease;
     },
@@ -590,6 +616,25 @@ export function resourceRegistryInstallSource(): string {
         const href = new URL(style.slice(2), record.baseUrl).href;
         const existing = record.loads.get(href);
         if (existing !== undefined) return existing.promise;
+        for (const candidate of document.querySelectorAll('link[rel~="stylesheet"]')) {
+          remember(candidate);
+          if (candidate.href === href && !candidate.disabled && candidate.isConnected) {
+            if (record.state === 'staged') candidate.media = 'not all';
+            if (candidate.sheet !== null) {
+              const settled = { promise: Promise.resolve(), reject: () => {} };
+              record.loads.set(href, settled);
+              return settled.promise;
+            }
+            let settleReject;
+            const promise = new Promise((resolve, reject) => {
+              settleReject = reject;
+              candidate.addEventListener('load', resolve, { once: true });
+              candidate.addEventListener('error', () => reject(new Error('plugin generation stylesheet failed to load')), { once: true });
+            });
+            record.loads.set(href, { promise, reject: settleReject });
+            return promise;
+          }
+        }
         let settleReject;
         const promise = new Promise((resolve, reject) => {
           settleReject = reject;
@@ -641,6 +686,7 @@ export function resourceRegistryInstallSource(): string {
 interface Route {
   readonly root: string
   readonly files: ReadonlyMap<string, PluginGenerationArtifactFileV1>
+  readonly snapshots?: ReadonlyMap<string, VerifiedArtifactFileSnapshot>
 }
 
 function headers(response: ServerResponse): void {
@@ -661,6 +707,7 @@ export async function startPluginGenerationArtifactServer(): Promise<PluginGener
   const secret = randomBytes(32).toString('hex')
   const routes = new Map<string, Route>()
   const activeLeases = new Map<string, PluginGenerationGraphLease>()
+  const verificationCache = new PluginGenerationArtifactVerificationCache()
   const trace: PluginGenerationArtifactRequestTrace[] = []
   let closed = false
   let origin = ''
@@ -729,7 +776,12 @@ export async function startPluginGenerationArtifactServer(): Promise<PluginGener
         return
       }
       try {
-        const bytes = await readVerifiedFile(route.root, file)
+        const bytes = await verificationCache.readFile(
+          route.root,
+          file,
+          route.snapshots?.get(artifactPath),
+          readVerifiedFile,
+        )
         headers(response)
         response.statusCode = 200
         response.setHeader('content-type', file.mediaType)
@@ -766,16 +818,19 @@ export async function startPluginGenerationArtifactServer(): Promise<PluginGener
       }
       if (!GENERATION.test(moduleGeneration)) throw new Error('plugin module generation is invalid')
       const root = await realpath(module.artifactDirectory)
-      const artifact = suppliedArtifact === undefined
-        ? await readPluginGenerationArtifactV1(root)
-        : parsePluginGenerationArtifactV1(suppliedArtifact)
-      if (artifact === undefined) throw new Error('plugin generation artifact graph is unavailable')
-      if (module.runtimeEntry !== artifact.entry) throw new Error('runtime module projection entry is invalid')
-      // Keep descriptor-count concurrency from turning into thousands of open
-      // files while still binding every route to verified bytes before exposure.
-      const verifiedFiles = new Map<`./${string}`, Uint8Array>()
-      for (const file of artifact.files) verifiedFiles.set(file.path, await readVerifiedFile(root, file))
-      await assertPluginGenerationArtifactFileReferences(artifact, verifiedFiles)
+      const verified = await verificationCache.getOrVerify({
+        root,
+        pluginId: module.packageIdentity.pluginId,
+        version: module.packageIdentity.version,
+        integrity: module.packageIdentity.integrity,
+        runtimeEntry: module.runtimeEntry,
+        suppliedArtifact,
+        parseArtifact: parsePluginGenerationArtifactV1,
+        readArtifact: readPluginGenerationArtifactV1,
+        readVerifiedFile,
+        verifyReferences: assertPluginGenerationArtifactFileReferences,
+      })
+      const { artifact, files, snapshots } = verified
       const leaseId = createHash('sha256')
         .update(randomBytes(32))
         .update('\0')
@@ -785,8 +840,7 @@ export async function startPluginGenerationArtifactServer(): Promise<PluginGener
         .update('\0')
         .update(moduleGeneration)
         .digest('hex')
-      const files = new Map(artifact.files.map(file => [file.path, file]))
-      routes.set(leaseId, { root, files })
+      routes.set(leaseId, { root, files, snapshots })
       const baseUrl = `${origin}/cordisx-plugin-artifacts/${secret}/${leaseId}/`
       const entryUrl = new URL(artifact.entry.slice(2), baseUrl).href
       const initialStyleUrls = artifact.initialStyles.map(style => new URL(style.slice(2), baseUrl).href)
@@ -835,6 +889,7 @@ export async function startPluginGenerationArtifactServer(): Promise<PluginGener
       closed = true
       routes.clear()
       activeLeases.clear()
+      verificationCache.clear()
       await new Promise<void>((resolve, reject) =>
         server.close(error => error === undefined ? resolve() : reject(error))
       )

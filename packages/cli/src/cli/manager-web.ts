@@ -24,7 +24,7 @@ import { handleManagerWebServiceRoutes } from './manager-web-service-routes.js'
 import type { ManagerOwner } from './manager-owner.js'
 import type { ManagerRendererGatewayProof } from './manager-renderer-gateway.js'
 import { createManagerRendererGraphSession } from './manager-renderer-graph-session.js'
-import { createManagerRendererBootstrap } from './manager-renderer-bootstrap.js'
+import { createManagerRendererBootstrap, ManagerRendererBootstrapCache } from './manager-renderer-bootstrap.js'
 import { handleManagerRendererBundleHttp } from './manager-bundle-encoding.js'
 import { managerDocumentWrite } from './manager-document-write.js'
 import { permittedTaskBindingSize } from '../platform-turn-files.js'
@@ -48,6 +48,7 @@ import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import { canonicalManagedConsoleBrowserOrigins } from '../launcher/managed-console-browser-gateway.js'
 import { canonicalManagerBrowserOrigin, isManagerBrowserOrigin } from '../independent-manager/manager-browser-origin.js'
 import { managerWebBody as body, managerWebJson as json, managerWebObject as object } from './manager-web-http.js'
+import { ManagerWebCompressionCache, wrapManagerWebCompression } from './manager-web-compression.js'
 import {
   MANAGER_WEB_SHARED_STYLES as sharedStyles,
   MANAGER_WEB_STATIC_FILES as files,
@@ -131,7 +132,9 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     : canonicalManagerBrowserOrigin(options.publicOrigin)
   const devChannel = new development.ManagerWebDevelopmentChannel(options.development)
   const hostCode = new ManagerHostCodeReader()
+  const bootstrapCache = new ManagerRendererBootstrapCache()
   const staticCache = new ManagerWebStaticAssetCache()
+  const compressionCache = new ManagerWebCompressionCache()
   const shellHomeDir = options.homeDir ?? owner.homeDir
   const sessions = new Map<string, BrowserSession>()
   const browserSessionId = createManagerBrowserSessionIdIssuer(options.rendererGateway)
@@ -343,6 +346,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     response: ServerResponse,
     isPublicListener: boolean,
   ) => {
+    wrapManagerWebCompression(request, response, compressionCache)
     if (options.meshService && await handleMeshPeerHttpRoutes({ request, response, service: options.meshService })) {
       return
     }
@@ -672,6 +676,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
           token,
           activeSession,
           hostCode,
+          bootstrapCache,
           homeDir: shellHomeDir,
           scopedReply,
           revoked,
@@ -958,8 +963,11 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     consoleMapping: publicConsoles,
     issueUrl,
     revokeUrl,
+    bootstrapCacheStats: () => bootstrapCache.stats(),
     async close(input: { readonly preserveResume?: boolean } = {}) {
       devChannel.close()
+      bootstrapCache.clear()
+      compressionCache.clear()
       authController.clearAuthGrants()
       publicConsoles?.close()
       await bootstraps.close()

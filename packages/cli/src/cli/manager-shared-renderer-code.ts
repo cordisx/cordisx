@@ -107,6 +107,29 @@ async function inlineStandaloneHostBundle(host: StandaloneHostBundle, launch: st
 export class ManagerHostCodeEncoder {
   private code?: { source: string; encoded: ReturnType<typeof encodeManagerRendererBundle> }
   private hostCode?: { digest: string; encoded: ReturnType<typeof encodeManagerRendererBundle> }
+  private readonly launchCache = new Map<string, ReturnType<typeof encodeManagerRendererBundle>>()
+
+  private encodeLaunch(launchSource: string): ReturnType<typeof encodeManagerRendererBundle> {
+    const existing = this.launchCache.get(launchSource)
+    if (existing !== undefined) {
+      this.launchCache.delete(launchSource)
+      this.launchCache.set(launchSource, existing)
+      return existing
+    }
+    const tail = Buffer.from(launchSource)
+    const encoded = encodeManagerRendererBundle(tail)
+    tail.fill(0)
+    this.launchCache.set(launchSource, encoded)
+    while (this.launchCache.size > 16) {
+      const oldest = this.launchCache.keys().next().value
+      if (oldest === undefined) break
+      this.launchCache.delete(oldest)
+    }
+    void encoded.catch(() => {
+      if (this.launchCache.get(launchSource) === encoded) this.launchCache.delete(launchSource)
+    })
+    return encoded
+  }
 
   warm(source: string): ReturnType<typeof encodeManagerRendererBundle> {
     if (this.code?.source === source) return this.code.encoded
@@ -144,35 +167,25 @@ export class ManagerHostCodeEncoder {
           full.fill(0)
         }
       }
-      const tail = Buffer.from(source.launch)
-      try {
-        const [core, launch] = await Promise.all([this.warmHost(source.host), encodeManagerRendererBundle(tail)])
-        if (core.sha256 !== source.host.digest) throw new Error('MANAGER_BUNDLE_INTEGRITY')
-        const response = {
-          contract: esmHostContract,
-          digest: source.host.digest,
-          ...(knownDigest === source.host.digest ? {} : { core }),
-          launch,
-        }
-        if (Buffer.byteLength(JSON.stringify(response)) > MANAGER_BUNDLE_ENVELOPE_LIMIT) {
-          throw new Error('MANAGER_BUNDLE_TOO_LARGE')
-        }
-        return response
-      } finally {
-        tail.fill(0)
+      const [core, launch] = await Promise.all([this.warmHost(source.host), this.encodeLaunch(source.launch)])
+      if (core.sha256 !== source.host.digest) throw new Error('MANAGER_BUNDLE_INTEGRITY')
+      const response = {
+        contract: esmHostContract,
+        digest: source.host.digest,
+        ...(knownDigest === source.host.digest ? {} : { core }),
+        launch,
       }
+      if (Buffer.byteLength(JSON.stringify(response)) > MANAGER_BUNDLE_ENVELOPE_LIMIT) {
+        throw new Error('MANAGER_BUNDLE_TOO_LARGE')
+      }
+      return response
     }
     const byteLength = Buffer.byteLength(source.runtime) + Buffer.byteLength(source.launch)
     if (byteLength > MANAGER_BUNDLE_OUTPUT_LIMIT) throw new Error('MANAGER_BUNDLE_TOO_LARGE')
     if (knownDigest !== undefined) {
-      const tail = Buffer.from(source.launch)
-      try {
-        const [core, launch] = await Promise.all([this.warm(source.runtime), encodeManagerRendererBundle(tail)])
-        const response = { contract, digest: core.sha256, ...(knownDigest === core.sha256 ? {} : { core }), launch }
-        if (Buffer.byteLength(JSON.stringify(response)) <= MANAGER_BUNDLE_ENVELOPE_LIMIT) return response
-      } finally {
-        tail.fill(0)
-      }
+      const [core, launch] = await Promise.all([this.warm(source.runtime), this.encodeLaunch(source.launch)])
+      const response = { contract, digest: core.sha256, ...(knownDigest === core.sha256 ? {} : { core }), launch }
+      if (Buffer.byteLength(JSON.stringify(response)) <= MANAGER_BUNDLE_ENVELOPE_LIMIT) return response
     }
     const full = Buffer.allocUnsafe(byteLength)
     try {
@@ -189,6 +202,8 @@ export interface ManagerHostChunk {
   readonly raw: Buffer
   /** Lazily computed & cached Brotli-compressed representation of `raw`. */
   brotli?: Promise<Buffer>
+  /** Lazily computed & cached Gzip-compressed representation of `raw`. */
+  gzip?: Promise<Buffer>
 }
 
 export interface ManagerHostCode {
@@ -214,18 +229,44 @@ export interface DecodedManagerBundle {
   readonly shared?: ManagerHostCode
 }
 
+const sharedCodeContainsCache = new WeakMap<ManagerHostCode, Map<string, boolean>>()
+
+function sharedHostCodeContains(shared: ManagerHostCode, value: string): boolean {
+  let cache = sharedCodeContainsCache.get(shared)
+  if (cache === undefined) {
+    cache = new Map()
+    sharedCodeContainsCache.set(shared, cache)
+  }
+  const existing = cache.get(value)
+  if (existing !== undefined) return existing
+  let found = false
+  if (shared.esm !== undefined) {
+    for (const chunk of shared.esm.chunks.values()) {
+      if (chunk.raw.includes(value)) {
+        found = true
+        break
+      }
+    }
+  } else {
+    found = shared.bytes.includes(value)
+  }
+  if (cache.size >= 512) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) cache.delete(oldest)
+  }
+  cache.set(value, found)
+  return found
+}
+
 /** Check all bytes, including a secret spanning the legacy immutable-core/private-launch boundary. */
 export function managerBundleContains(built: DecodedManagerBundle, value: string): boolean {
   if (built.bundle.includes(value)) return true
   if (built.shared?.esm !== undefined) {
-    for (const chunk of built.shared.esm.chunks.values()) {
-      if (chunk.raw.includes(value)) return true
-    }
-    return false
+    return sharedHostCodeContains(built.shared, value)
   }
   const core = built.shared?.bytes
   if (!core) return false
-  if (core.includes(value)) return true
+  if (sharedHostCodeContains(built.shared!, value)) return true
   const bytes = Buffer.from(value)
   if (bytes.length < 2) return false
   const edge = bytes.length - 1

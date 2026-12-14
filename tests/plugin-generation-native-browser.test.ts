@@ -810,7 +810,6 @@ globalThis.__cordisxStrictCspBoot = import(${JSON.stringify(lease.entryUrl)}).th
       `),
       ).toEqual([
         expect.objectContaining({ media: 'not all' }),
-        expect.objectContaining({ media: 'not all' }),
       ])
 
       await cdp.evaluate(lease.publishSource)
@@ -820,7 +819,7 @@ globalThis.__cordisxStrictCspBoot = import(${JSON.stringify(lease.entryUrl)}).th
           .filter(link => link.href.startsWith(${JSON.stringify(lease.baseUrl)}))
           .map(link => link.media)
       `),
-      ).toEqual(['', ''])
+      ).toEqual([''])
 
       const second = await cdp.evaluate<{ readonly executions: number }>(`(async () =>
         await globalThis.__cordisxNativeGraphModule.trigger()

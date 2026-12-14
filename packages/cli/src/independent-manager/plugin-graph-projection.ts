@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import {
   MAX_PLUGIN_GENERATION_GRAPH_FILE_BYTES,
   type PluginGenerationArtifactServer,
@@ -38,6 +38,51 @@ const PRIVATE_HEADERS = Object.freeze({
   'x-frame-options': 'DENY',
 })
 
+const IMMUTABLE_GRAPH_HEADERS = Object.freeze({
+  'cache-control': 'private, max-age=31536000, immutable',
+  'content-security-policy': "default-src 'none'; sandbox; frame-ancestors 'none'",
+  'cross-origin-resource-policy': 'same-origin',
+  'referrer-policy': 'no-referrer',
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+})
+
+/** Compute a deterministic content-addressed 64-hex graph route ID for an immutable plugin generation. */
+export function deterministicPluginGraphId(input: {
+  readonly pluginId: string
+  readonly moduleGeneration: string
+  readonly relativeEntry: string
+  readonly relativeInitialStyles: readonly string[]
+}): string {
+  return createHash('sha256')
+    .update('cordisx.plugin-graph.v2\0')
+    .update(input.pluginId)
+    .update('\0')
+    .update(input.moduleGeneration)
+    .update('\0')
+    .update(input.relativeEntry)
+    .update('\0')
+    .update(input.relativeInitialStyles.join('\0'))
+    .digest('hex')
+}
+
+function matchesWeakIfNoneMatch(header: string | readonly string[] | undefined, etag: string): boolean {
+  if (header === undefined) return false
+  const raw = typeof header === 'string' ? header : header.join(',')
+  const trimmed = raw.trim()
+  if (!trimmed) return false
+  if (trimmed === '*') return true
+  const target = etag.startsWith('W/') ? etag.slice(2) : etag
+  for (const part of trimmed.split(',')) {
+    const candidate = part.trim()
+    if (!candidate) continue
+    if (candidate === '*') return true
+    const normalized = candidate.startsWith('W/') ? candidate.slice(2) : candidate
+    if (normalized === target) return true
+  }
+  return false
+}
+
 export interface ProjectedPluginGraph {
   readonly graphId: string
   readonly leaseId: string
@@ -54,7 +99,7 @@ export interface ProjectedPluginGraph {
 }
 
 export interface ProjectedGraphResponse {
-  readonly status: 200 | 404 | 405
+  readonly status: 200 | 304 | 403 | 404 | 405
   readonly headers: Readonly<Record<string, string>>
   readonly body?: Uint8Array
 }
@@ -63,7 +108,12 @@ export interface SessionPluginGraphProjection {
   /** Only trusted owner code may project a lease it obtained from artifactServer. */
   project(lease: PluginGenerationGraphLease, isCurrent: () => boolean): ProjectedPluginGraph
   /** Called only after the HTTP request has been authenticated to this exact session. */
-  resolve(request: { readonly method: string; readonly target: string; readonly signal?: AbortSignal }): Promise<
+  resolve(request: {
+    readonly method: string
+    readonly target: string
+    readonly ifNoneMatch?: string | readonly string[]
+    readonly signal?: AbortSignal
+  }): Promise<
     ProjectedGraphResponse
   >
   retire(graphId: string): void
@@ -189,9 +239,17 @@ export function createSessionPluginGraphProjection(input: {
         // An unavailable authority cannot grant a lease.
       }
       if (!live) throw new Error('plugin-graph-lease-stale')
-      let graphId: string
-      do graphId = randomBytes(32).toString('hex')
-      while (entries.has(graphId))
+      const relativeEntry = lease.entryUrl.slice(lease.baseUrl.length)
+      const relativeInitialStyles = lease.initialStyleUrls.map(url => url.slice(lease.baseUrl.length))
+      let graphId = deterministicPluginGraphId({
+        pluginId: lease.pluginId,
+        moduleGeneration: lease.moduleGeneration,
+        relativeEntry,
+        relativeInitialStyles,
+      })
+      if (entries.has(graphId)) {
+        graphId = createHash('sha256').update(graphId).update('\0').update(lease.leaseId).digest('hex')
+      }
       const baseUrl = `${input.managerOrigin}${GRAPH_PREFIX}${graphId}/`
       const graph: ProjectedPluginGraph = Object.freeze({
         graphId,
@@ -246,8 +304,23 @@ export function createSessionPluginGraphProjection(input: {
         if (rawLength === null || !/^(?:0|[1-9][0-9]*)$/u.test(rawLength)) return missing()
         const length = Number(rawLength)
         if (!Number.isSafeInteger(length) || length > MAX_PLUGIN_GENERATION_GRAPH_FILE_BYTES) return missing()
-        const headers = Object.freeze({ ...PRIVATE_HEADERS, 'content-type': media, 'content-length': rawLength })
-        if (request.method === 'HEAD') return current(entry) && !signal.aborted ? { status: 200, headers } : missing()
+        const upstreamEtag = response.headers.get('etag')
+        const validUpstreamEtag = upstreamEtag !== null && /^"[a-f0-9]{64}"$/u.test(upstreamEtag)
+          ? upstreamEtag
+          : undefined
+        if (request.method === 'HEAD') {
+          if (!current(entry) || signal.aborted) return missing()
+          if (validUpstreamEtag && matchesWeakIfNoneMatch(request.ifNoneMatch, validUpstreamEtag)) {
+            return { status: 304, headers: Object.freeze({ ...IMMUTABLE_GRAPH_HEADERS, etag: validUpstreamEtag }) }
+          }
+          const headers = Object.freeze({
+            ...IMMUTABLE_GRAPH_HEADERS,
+            'content-type': media,
+            'content-length': rawLength,
+            ...(validUpstreamEtag === undefined ? {} : { etag: validUpstreamEtag }),
+          })
+          return { status: 200, headers }
+        }
         if (response.body === null) return missing()
         const reader = response.body.getReader()
         const cancelReader = () => void reader.cancel().catch(() => undefined)
@@ -275,7 +348,18 @@ export function createSessionPluginGraphProjection(input: {
           body.set(chunk, position)
           position += chunk.byteLength
         }
-        return current(entry) && !signal.aborted ? { status: 200, headers, body } : missing()
+        const etag = validUpstreamEtag ?? `"${createHash('sha256').update(body).digest('hex')}"`
+        if (!current(entry) || signal.aborted) return missing()
+        if (matchesWeakIfNoneMatch(request.ifNoneMatch, etag)) {
+          return { status: 304, headers: Object.freeze({ ...IMMUTABLE_GRAPH_HEADERS, etag }) }
+        }
+        const headers = Object.freeze({
+          ...IMMUTABLE_GRAPH_HEADERS,
+          'content-type': media,
+          'content-length': rawLength,
+          etag,
+        })
+        return { status: 200, headers, body }
       } catch {
         // Do not leak upstream URLs, lease secrets, or transport errors.
         return missing()

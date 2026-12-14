@@ -14,14 +14,15 @@ import {
 afterEach(cleanup)
 
 describe('independent renderer plugin graph projection', () => {
-  it('projects verified JS, relative lazy imports, CSS and images into distinct non-cacheable sessions', async () => {
+  it('projects verified JS, relative lazy imports, CSS and images into deterministic immutable session routes', async () => {
     const input = await fixture()
     const first = projection(input.server)
     const second = projection(input.server)
+    const unprojected = projection(input.server)
     const graph = first.project(input.lease, () => true)
     const otherGraph = second.project(input.lease, () => true)
     expect(first.project(input.lease, () => true)).toBe(graph)
-    expect(otherGraph.baseUrl).not.toBe(graph.baseUrl)
+    expect(otherGraph.baseUrl).toBe(graph.baseUrl)
     expect(graph.importSource).toContain(graph.entryUrl)
     expect(graph.importSource).toContain(graph.initialStyleUrls[0])
     expect(graph.importSource).not.toContain(input.lease.baseUrl)
@@ -40,13 +41,21 @@ describe('independent renderer plugin graph projection', () => {
       expect(new TextDecoder().decode(response.body)).toBe(value)
       expect(response.headers).toMatchObject({
         'content-type': media,
-        'cache-control': 'private, no-store, max-age=0',
+        'cache-control': 'private, max-age=31536000, immutable',
         'content-security-policy': "default-src 'none'; sandbox; frame-ancestors 'none'",
         'cross-origin-resource-policy': 'same-origin',
         'x-content-type-options': 'nosniff',
       })
-      expect(response.headers).not.toHaveProperty('etag')
-      expect((await second.resolve({ method: 'GET', target: target(url) })).status).toBe(404)
+      expect(response.headers.etag).toMatch(/^"[a-f0-9]{64}"$/u)
+      const notModified = await first.resolve({
+        method: 'GET',
+        target: target(url),
+        ifNoneMatch: response.headers.etag,
+      })
+      expect(notModified.status).toBe(304)
+      expect(notModified.body).toBeUndefined()
+      expect((await second.resolve({ method: 'GET', target: target(url) })).status).toBe(200)
+      expect((await unprojected.resolve({ method: 'GET', target: target(url) })).status).toBe(404)
     }
     const head = await first.resolve({ method: 'HEAD', target: target(graph.entryUrl) })
     expect(head.status).toBe(200)

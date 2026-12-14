@@ -697,7 +697,8 @@ it('bootstraps two authenticated renderer sessions without exposing private grap
     expect(secondBootstrap.status).toBe(200)
     const firstGraph = firstBootstrap.body.initialGraphs[0]
     const secondGraph = secondBootstrap.body.initialGraphs[0]
-    expect(firstGraph.baseUrl).not.toBe(secondGraph.baseUrl)
+    expect(firstGraph.baseUrl).toBe(secondGraph.baseUrl)
+    expect(firstGraph.leaseId).not.toBe(secondGraph.leaseId)
     for (const hidden of [lease.baseUrl, lease.leaseId, gateway.instanceToken, first]) {
       expect(JSON.stringify(firstBootstrap.body)).not.toContain(hidden)
     }
@@ -738,7 +739,7 @@ it('bootstraps two authenticated renderer sessions without exposing private grap
     expect(Number(head.headers['content-length'])).toBe(compressed.body.length)
     expect(head.body.length).toBe(0)
     expect(await (await fetchResource(first, firstGraph.entryUrl)).text()).toBe(fixture.source)
-    expect((await fetchResource(second, firstGraph.entryUrl)).status).toBe(404)
+    expect((await fetchResource(second, `${origin}/api/renderer/graphs/${'f'.repeat(64)}/module.js`)).status).toBe(404)
     interruptNextStatus = true
     expect(await post('/api/renderer/session', {}, second)).toMatchObject({
       status: 200,
