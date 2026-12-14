@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
 import type { PermissionDecisionHistoryItem } from '../../../permission-decision-history.js'
 import { BrowserPermissionHistoryBinding } from '../../permission-history-binding.js'
 import type { ManagerModel, ManagerPermissionSnapshot } from '../../manager.js'

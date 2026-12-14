@@ -5,6 +5,12 @@ import { NotificationViewport } from './view.js'
 import styles from './styles.css?inline'
 import { HostThemeProjection } from '../host-theme.js'
 
+declare const __CORDISX_STANDALONE_EXTERNAL_STYLES__: boolean | undefined
+
+const inlineNotificationStyles = typeof __CORDISX_STANDALONE_EXTERNAL_STYLES__ !== 'undefined'
+    && __CORDISX_STANDALONE_EXTERNAL_STYLES__
+  ? ''
+  : styles
 const centers = new WeakMap<Document, NotificationCenter>()
 const viewports = new WeakMap<Document, HTMLElement>()
 /** Keep the one existing notification viewport in the active modal's flat tree. */
@@ -43,9 +49,9 @@ export function installNotificationHost(
   const container = document.createElement('div')
   container.className = 'cxn-root'
   container.dataset.cordisxNotifications = 'v1'
-  if (!options.externalStyles) {
+  if (!options.externalStyles && inlineNotificationStyles !== '') {
     const style = document.createElement('style')
-    style.textContent = styles
+    style.textContent = inlineNotificationStyles
     container.append(style)
   }
   const seat = document.createElement('div')

@@ -1,7 +1,7 @@
 import type { SchemaFormOptionsV1 } from '@cordisx/protocol/schema-form/v1'
 import Schema from '@deepseek-ai/schemastery'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Button } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
 import type { CordisXConfigFormIcon } from '../../../../contracts.js'
 import type {
   ModelServiceInput,

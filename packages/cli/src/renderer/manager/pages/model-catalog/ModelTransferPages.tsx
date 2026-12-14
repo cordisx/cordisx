@@ -1,6 +1,6 @@
 import type { SchemaFormSnapshotV1 } from '@cordisx/protocol/schema-form/v1'
 import { useEffect, useRef, useState } from 'react'
-import { Button } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
 import type {
   CatalogTransferEnvironmentVariable,
   CatalogTransferVariablePreparation,

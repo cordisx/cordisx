@@ -129,8 +129,10 @@ it('uses only the fixed same-origin stylesheet for an external standalone shell'
     expect(asset.tagName).toBe('LINK')
     expect(asset.getAttribute('rel')).toBe('stylesheet')
     expect(asset.getAttribute('href')).toBe('/manager-host.css')
-    expect(fixture.document.querySelector('[data-manager-surface="standalone"] [data-unified-plugins-page]'))
-      .not.toBeNull()
+    await vi.waitFor(() =>
+      expect(fixture.document.querySelector('[data-manager-surface="standalone"] [data-unified-plugins-page]'))
+        .not.toBeNull()
+    )
     await act(async () => dispose?.())
     dispose = undefined
     expect(fixture.document.getElementById('cordisx-react-manager-style')).toBeNull()

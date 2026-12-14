@@ -28,13 +28,17 @@ export interface ReactManagerInstallOptions {
   readonly legacyModal?: boolean
 }
 
+declare const __CX_STANDALONE__: boolean | undefined
+
 /** One React root owns the Desktop CordisX rail trigger and fixed-viewport modal shell. */
 export function installReactCordisXManager(
   document: Document,
   model: ManagerModel,
   options: ReactManagerInstallOptions = {},
 ): () => void {
-  if (options.presentationMode === 'standalone') return installStandaloneManager(document, model, options)
+  if (typeof __CX_STANDALONE__ !== 'undefined' || options.presentationMode === 'standalone') {
+    return installStandaloneManager(document, model, options)
+  }
   const view = document.defaultView
   const installedAnimationFrameFallback = view !== null && typeof view.requestAnimationFrame !== 'function'
   if (installedAnimationFrameFallback) {

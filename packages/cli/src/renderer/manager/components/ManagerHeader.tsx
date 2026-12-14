@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Button } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
 import { projectPermissionCapabilityName } from '../../../permission-locales.js'
 import type { ManagerModel, ManagerSnapshot } from '../../manager.js'
 import { BrandMark } from '../../host-ui/BrandMark.js'

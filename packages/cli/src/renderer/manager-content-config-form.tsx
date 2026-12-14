@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import type {
@@ -8,7 +8,10 @@ import type {
 import type { ConfigMutationOperation } from './configuration.js'
 import type { ManagerContentConfigBindingHandle } from './manager-content-config.js'
 import type { ManagerModel, ManagerPluginSnapshot, ManagerSnapshot } from './manager.js'
-import { HostForm } from './host-ui/HostForm.js'
+
+const LazyHostForm = lazy(async () => ({
+  default: (await import('./host-ui/HostForm.js')).HostForm,
+}))
 
 const COMMAND_SCHEMA =
   'https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/manager-content-config-command.v1.schema.json' as const
@@ -143,7 +146,9 @@ function ManagerContentConfigForm({ handle, locale, subscribeLocale }: {
   return (
     <div className="cxf-form-surface" data-manager-content-config-host="true">
       {error === undefined ? null : <div className="cxr-notice cxf-alert" data-tone="error" role="alert">{error}</div>}
-      <HostForm model={model} plugin={plugin} />
+      <Suspense fallback={null}>
+        <LazyHostForm model={model} plugin={plugin} />
+      </Suspense>
     </div>
   )
 }

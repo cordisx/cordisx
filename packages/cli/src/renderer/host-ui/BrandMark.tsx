@@ -111,10 +111,15 @@ function animatedAsset(source: string, appearance: Appearance): AnimatedAsset {
   return { appearance, official, outer: outerIndexes.map(index => item(official, index, 'official line')) }
 }
 
-const animatedAssets = {
-  dark: animatedAsset(cordisxMarkDark, 'dark'),
-  light: animatedAsset(cordisxMarkLight, 'light'),
-} as const
+let animatedAssetsCache: { readonly dark: AnimatedAsset; readonly light: AnimatedAsset } | undefined
+
+function getAnimatedAssets() {
+  animatedAssetsCache ??= {
+    dark: animatedAsset(cordisxMarkDark, 'dark'),
+    light: animatedAsset(cordisxMarkLight, 'light'),
+  }
+  return animatedAssetsCache
+}
 
 function setLine(node: SVGLineElement, values: LineData): void {
   node.setAttribute('x1', values[0].toFixed(2))
@@ -261,6 +266,7 @@ export function BrandMark({ className }: { readonly className?: string }) {
 
 /** About-page mark that unfolds once whenever the page is mounted. */
 export function AnimatedBrandMark({ className }: { readonly className?: string }) {
+  const animatedAssets = getAnimatedAssets()
   return (
     <span
       className={['cxr-brand-mark', 'cxr-brand-mark-animated', className].filter(Boolean).join(' ')}

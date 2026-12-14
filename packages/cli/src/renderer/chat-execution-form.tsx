@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import Schema from '@deepseek-ai/schemastery'
-import { Button } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
 import type { ChatExecutionReadbackV1, ChatExecutionSettingsV1 } from '@cordisx/protocol/chat-execution-settings/v1'
 import type { ChannelManagerFormOutcomeV1 } from '@cordisx/protocol/channel-manager/v7'
 import type { SchemaFormSourceV1 } from '@cordisx/protocol/schema-form/v1'

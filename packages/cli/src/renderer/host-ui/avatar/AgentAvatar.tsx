@@ -1,7 +1,7 @@
 import { type AgentAvatarRef, cloneAgentAvatarRef } from '@cordisx/protocol/agent-avatar/v1'
 import { type AvatarDefinition, createSeededAvatarDefinition, parseAvatarDefinition } from '@oneworks/avatar'
-import { Avatar as OneWorksAvatar } from '@oneworks/avatar-react/renderer'
 import avatarVendorCss from '@oneworks/avatar-react/renderer.css'
+import type { Avatar as OneWorksAvatarType } from '@oneworks/avatar-react/renderer'
 import * as React from 'react'
 import type { HostAppTheme } from '../../host-theme.js'
 import type { AgentAvatarProps } from '../../../ui.js'
@@ -182,6 +182,18 @@ export interface HostAgentAvatarProps {
   readonly fallback?: 'initials' | 'neutral'
 }
 
+let cachedOneWorksAvatar: typeof OneWorksAvatarType | undefined
+let pendingOneWorksAvatar: Promise<typeof OneWorksAvatarType> | undefined
+
+function loadOneWorksAvatar(): Promise<typeof OneWorksAvatarType> {
+  if (cachedOneWorksAvatar !== undefined) return Promise.resolve(cachedOneWorksAvatar)
+  pendingOneWorksAvatar ??= import('./OneWorksAvatarCanvas.js').then(mod => {
+    cachedOneWorksAvatar = mod.OneWorksAvatar
+    return mod.OneWorksAvatar
+  })
+  return pendingOneWorksAvatar
+}
+
 /** Decorative Host-owned renderer with deterministic initials fallback. */
 export function HostAgentAvatar(
   { participant, resolver = defaultHostAgentAvatarResolver, fallback = 'initials' }: HostAgentAvatarProps,
@@ -190,6 +202,7 @@ export function HostAgentAvatar(
   const [theme, setTheme] = React.useState<HostAppTheme>('light')
   const [clientReady, setClientReady] = React.useState(false)
   const [renderFailed, setRenderFailed] = React.useState(false)
+  const [Renderer, setRenderer] = React.useState<typeof OneWorksAvatarType | undefined>(() => cachedOneWorksAvatar)
   const resolution = React.useMemo(
     () => {
       if (participant.avatar === undefined) return undefined
@@ -205,6 +218,20 @@ export function HostAgentAvatar(
   React.useEffect(() => {
     setRenderFailed(false)
   }, [key])
+  React.useEffect(() => {
+    if (resolution?.status !== 'resolved' || Renderer !== undefined) return
+    let active = true
+    void loadOneWorksAvatar()
+      .then(loaded => {
+        if (active) setRenderer(() => loaded)
+      })
+      .catch(() => {
+        if (active) setRenderFailed(true)
+      })
+    return () => {
+      active = false
+    }
+  }, [Renderer, resolution?.status])
   React.useEffect(() => {
     const wrapper = wrapperRef.current
     if (wrapper === null) return
@@ -234,8 +261,9 @@ export function HostAgentAvatar(
   const fallbackNode = fallback === 'neutral'
     ? <span className="cxa-avatar-neutral" />
     : <span className="cxa-avatar-initials">{participantInitials(participant.name)}</span>
-  const resolved = resolution?.status === 'resolved' && clientReady && !renderFailed
+  const resolved = resolution?.status === 'resolved' && clientReady && !renderFailed && Renderer !== undefined
   const state = resolved ? 'resolved' : 'fallback'
+  const ActiveRenderer = Renderer
   return (
     <span
       ref={wrapperRef}
@@ -246,10 +274,10 @@ export function HostAgentAvatar(
       {...(resolution === undefined ? {} : { 'data-avatar-kind': resolution.avatar.kind })}
       {...(resolution?.status === 'unsupported' ? { 'data-avatar-code': resolution.code } : {})}
     >
-      {resolved
+      {resolved && ActiveRenderer !== undefined
         ? (
           <AvatarFailureBoundary resetKey={key} fallback={fallbackNode} onFailure={() => setRenderFailed(true)}>
-            <OneWorksAvatar
+            <ActiveRenderer
               className="cxa-avatar-renderer"
               definition={resolution.definition}
               theme={theme}

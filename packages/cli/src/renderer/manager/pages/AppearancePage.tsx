@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
-import { Button, Switch } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
+import { Switch } from 'tdesign-react/es/switch/index.js'
 import { HostBrandIcon } from '../../host-ui/HostBrandIcon.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
 import type { ManagerSnapshot } from '../../manager.js'

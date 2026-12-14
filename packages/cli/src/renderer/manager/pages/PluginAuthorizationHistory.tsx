@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
 import type { PluginAuthorizationHistoryItem } from '../../../permission-decision-history.js'
 import { projectPermissionCapabilityName } from '../../../permission-locales.js'
 import { BrowserPermissionHistoryBinding } from '../../permission-history-binding.js'

@@ -1,6 +1,8 @@
 import { EmptyStateIllustration } from '../../../host-ui/EmptyStateIllustration.js'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Button, Checkbox, Switch } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
+import { Checkbox } from 'tdesign-react/es/checkbox/index.js'
+import { Switch } from 'tdesign-react/es/switch/index.js'
 import type {
   CatalogManagementCommand,
   CatalogManagementOperation,

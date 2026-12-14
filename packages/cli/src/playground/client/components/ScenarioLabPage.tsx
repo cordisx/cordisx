@@ -1,5 +1,6 @@
 import { Component, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ConfigProvider, Select } from 'tdesign-react'
+import { ConfigProvider } from 'tdesign-react/es/config-provider/index.js'
+import { Select } from 'tdesign-react/es/select/index.js'
 import type { PlaygroundMockTaskTrace } from '../../../renderer/playground-mock-agent-loop.js'
 import { HostIcon } from '../../../renderer/host-ui/HostIcon.js'
 import { IconButton } from '../../../renderer/host-ui/IconButton.js'

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
-import { ConfigProvider } from 'tdesign-react'
+import { ConfigProvider } from 'tdesign-react/es/config-provider/index.js'
 import type { DesktopWebManagerBinding } from '../desktop-web-manager-binding.js'
 import { BrandMark } from '../host-ui/BrandMark.js'
 import type { ManagerModel } from '../manager.js'

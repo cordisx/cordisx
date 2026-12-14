@@ -1,0 +1,142 @@
+import { type ComponentType, createElement, lazy, type ReactNode, Suspense } from 'react'
+
+declare const __CX_STANDALONE__: boolean | undefined
+
+export interface LazyManagerPageDefinition<Props extends object> {
+  /** Exact filename inside `packages/cli/src/renderer/manager/pages/` for automated CI governance. */
+  readonly pageFile: `${string}.tsx`
+  /** Async module loader — synchronous component references are structurally rejected. */
+  readonly loader: () => Promise<ComponentType<Props>>
+}
+
+const registeredLazyPageFiles = new Set<string>()
+
+/**
+ * Structural registry entry point for built-in Manager Settings, Marketplace,
+ * and detail pages. Every page MUST supply an async `loader: () => Promise<...>`
+ * so adding new pages automatically code-splits them out of `host-*.js`.
+ */
+export function defineLazyManagerPage<Props extends object>(
+  definition: LazyManagerPageDefinition<Props>,
+): ComponentType<Props> {
+  registeredLazyPageFiles.add(definition.pageFile)
+  const eager = (definition as { readonly __vitestEager?: ComponentType<Props> }).__vitestEager
+  if (eager !== undefined) return eager
+  let resolved: ComponentType<Props> | undefined
+  let pending: Promise<{ default: ComponentType<Props> }> | undefined
+  const load = (): Promise<{ default: ComponentType<Props> }> => {
+    pending ??= definition.loader().then(component => {
+      resolved = component
+      return { default: component }
+    })
+    return pending
+  }
+  // In standalone `host-*.js` builds (`__CX_STANDALONE__ === true`), esbuild folds
+  // this branch out so pages remain 100% lazy on-demand ESM chunks; in unsplit IIFE
+  // bundles (`bundle.integration.test.ts`), prewarming avoids Suspense scheduler ticks.
+  if (typeof __CX_STANDALONE__ === 'undefined') {
+    void load()
+  }
+  const LazyPage = lazy(load)
+  const RegisteredManagerPage = (props: Props) =>
+    resolved !== undefined ? createElement(resolved, props) : createElement(LazyPage, props)
+  RegisteredManagerPage.displayName = `LazyManagerPage(${definition.pageFile})`
+  return RegisteredManagerPage
+}
+
+export function getRegisteredLazyManagerPageFiles(): ReadonlySet<string> {
+  return registeredLazyPageFiles
+}
+
+export function ManagerPageSuspense({ children }: { readonly children: ReactNode }) {
+  return (
+    <Suspense
+      fallback={<div className="cxr-page-loading" role="status" aria-busy="true" data-manager-page-loading="true" />}
+    >
+      {children}
+    </Suspense>
+  )
+}
+
+export const MANAGER_LAZY_PAGES = Object.freeze({
+  AboutPage: defineLazyManagerPage({
+    pageFile: 'AboutPage.tsx',
+    loader: async () => (await import('./pages/AboutPage.js')).AboutPage,
+  }),
+  AccountsPage: defineLazyManagerPage({
+    pageFile: 'AccountsPage.tsx',
+    loader: async () => (await import('./pages/AccountsPage.js')).AccountsPage,
+  }),
+  AcknowledgementsPage: defineLazyManagerPage({
+    pageFile: 'AcknowledgementsPage.tsx',
+    loader: async () => (await import('./pages/AcknowledgementsPage.js')).AcknowledgementsPage,
+  }),
+  AppearancePage: defineLazyManagerPage({
+    pageFile: 'AppearancePage.tsx',
+    loader: async () => (await import('./pages/AppearancePage.js')).AppearancePage,
+  }),
+  ChatExecutionPage: defineLazyManagerPage({
+    pageFile: 'ChatExecutionPage.tsx',
+    loader: async () => (await import('./pages/ChatExecutionPage.js')).ChatExecutionPage,
+  }),
+  ExtensionPointDetailPage: defineLazyManagerPage({
+    pageFile: 'ExtensionPointDetailPage.tsx',
+    loader: async () => (await import('./pages/ExtensionPointDetailPage.js')).ExtensionPointDetailPage,
+  }),
+  ExtensionPointsPage: defineLazyManagerPage({
+    pageFile: 'ExtensionPointsPage.tsx',
+    loader: async () => (await import('./pages/ExtensionPointsPage.js')).ExtensionPointsPage,
+  }),
+  MarketplacePage: defineLazyManagerPage({
+    pageFile: 'MarketplacePage.tsx',
+    loader: async () => (await import('./pages/MarketplacePage.js')).MarketplacePage,
+  }),
+  MarketplacePluginPage: defineLazyManagerPage({
+    pageFile: 'MarketplacePluginPage.tsx',
+    loader: async () => (await import('./pages/MarketplacePluginPage.js')).MarketplacePluginPage,
+  }),
+  MarketplaceSourceEditPage: defineLazyManagerPage({
+    pageFile: 'MarketplaceSourceEditPage.tsx',
+    loader: async () => (await import('./pages/MarketplaceSourceEditPage.js')).MarketplaceSourceEditPage,
+  }),
+  MarketplaceSourcesPage: defineLazyManagerPage({
+    pageFile: 'MarketplaceSourcesPage.tsx',
+    loader: async () => (await import('./pages/MarketplaceSourcesPage.js')).MarketplaceSourcesPage,
+  }),
+  ModelConnectionCreatePage: defineLazyManagerPage({
+    pageFile: 'ModelConnectionCreatePage.tsx',
+    loader: async () => (await import('./pages/ModelConnectionCreatePage.js')).ModelConnectionCreatePage,
+  }),
+  ModelServicesPage: defineLazyManagerPage({
+    pageFile: 'ModelServicesPage.tsx',
+    loader: async () => (await import('./pages/ModelServicesPage.js')).ModelServicesPage,
+  }),
+  NavigationDetailPage: defineLazyManagerPage({
+    pageFile: 'NavigationDetailPage.tsx',
+    loader: async () => (await import('./pages/NavigationDetailPage.js')).NavigationDetailPage,
+  }),
+  NotificationRulesPage: defineLazyManagerPage({
+    pageFile: 'NotificationRulesPage.tsx',
+    loader: async () => (await import('./pages/NotificationRulesPage.js')).NotificationRulesPage,
+  }),
+  PermissionDetailPage: defineLazyManagerPage({
+    pageFile: 'PermissionDetailPage.tsx',
+    loader: async () => (await import('./pages/PermissionDetailPage.js')).PermissionDetailPage,
+  }),
+  PluginBundleDetailPage: defineLazyManagerPage({
+    pageFile: 'PluginBundleDetailPage.tsx',
+    loader: async () => (await import('./pages/PluginBundleDetailPage.js')).PluginBundleDetailPage,
+  }),
+  PluginDetailPage: defineLazyManagerPage({
+    pageFile: 'PluginDetailPage.tsx',
+    loader: async () => (await import('./pages/PluginDetailPage.js')).PluginDetailPage,
+  }),
+  PluginsPage: defineLazyManagerPage({
+    pageFile: 'PluginsPage.tsx',
+    loader: async () => (await import('./pages/PluginsPage.js')).PluginsPage,
+  }),
+  RoutesPage: defineLazyManagerPage({
+    pageFile: 'RoutesPage.tsx',
+    loader: async () => (await import('./pages/RoutesPage.js')).RoutesPage,
+  }),
+})

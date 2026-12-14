@@ -1,7 +1,7 @@
 import { EmptyState } from '../../host-ui/EmptyState.js'
 import { useState } from 'react'
 import { projectPermissionCapabilityName } from '../../../permission-locales.js'
-import { Button } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
 import type { ManagerModel, ManagerPluginSnapshot, ManagerSnapshot } from '../../manager.js'
 import { managerCopy } from '../../ui-copy.js'
 import { HostForm } from '../../host-ui/HostForm.js'

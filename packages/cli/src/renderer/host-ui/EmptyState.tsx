@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Button } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
 import type { ManagerIconToken } from '../icons.js'
 import { HostIcon } from './HostIcon.js'
 import { EmptyStateIllustration, EmptyStateIllustrationStyles } from './EmptyStateIllustration.js'

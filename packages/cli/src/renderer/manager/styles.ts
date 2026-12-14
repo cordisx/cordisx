@@ -20,8 +20,8 @@ import managerAccountMenuCss from './manager-account-menu.css?inline'
 import searchCss from '../host-ui/search.css?inline'
 import actionGroupCss from '../host-ui/action-group.css?inline'
 import accountIdentityCss from '../host-ui/account-identity.css?inline'
-import { PLUGIN_CONSOLE_REACT_STYLES } from './components/PluginConsolePanel.js'
-import { HOST_FORM_REACT_STYLES } from '../host-ui/HostForm.js'
+import { PLUGIN_CONSOLE_REACT_STYLES } from './components/PluginConsolePanel.styles.js'
+import { HOST_FORM_REACT_STYLES } from '../host-ui/HostForm.styles.js'
 import { HOST_COLLECTION_STYLES } from '../host-collection.js'
 import { HOST_ICON_16PX_CSS } from '../icons.js'
 import tdesignReactCss from 'tdesign-react/dist/tdesign.css'
@@ -43,32 +43,38 @@ const scopedTDesignReactCss = typeof __CORDISX_STANDALONE_EXTERNAL_STYLES__ !== 
 
 // Keep responsibility modules in the original cascade order, including the
 // compact shell overrides after collection styles and before embedded Host styles.
-export const REACT_MANAGER_CORE_STYLES = [
-  scopedTDesignReactCss,
-  HOST_ICON_16PX_CSS,
-  searchCss,
-  actionGroupCss,
-  managerNavigationCss,
-  managerContentCss,
-  managerRecordSummaryCss,
-  managerCatalogCss,
-  managerDetailsCss,
-  managerMarketplaceCss,
-  managerMarkdownCss,
-  managerPluginDetailsCss,
-  managerAboutCss,
-  managerCollectionCss,
-  accountIdentityCss,
-  managerCompactShellCss,
-  managerBrowseCss,
-  managerSessionReviewCss,
-  desktopWebManagerModalCss,
-  PLUGIN_CONSOLE_REACT_STYLES,
-  HOST_FORM_REACT_STYLES,
-  managerChatExecutionCss,
-  managerAccountsCss,
-  managerAppearanceCss,
-  HOST_COLLECTION_STYLES,
-].join('\n')
+export const REACT_MANAGER_CORE_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_STYLES__ !== 'undefined'
+    && __CORDISX_STANDALONE_EXTERNAL_STYLES__
+  ? ''
+  : [
+    scopedTDesignReactCss,
+    HOST_ICON_16PX_CSS,
+    searchCss,
+    actionGroupCss,
+    managerNavigationCss,
+    managerContentCss,
+    managerRecordSummaryCss,
+    managerCatalogCss,
+    managerDetailsCss,
+    managerMarketplaceCss,
+    managerMarkdownCss,
+    managerPluginDetailsCss,
+    managerAboutCss,
+    managerCollectionCss,
+    accountIdentityCss,
+    managerCompactShellCss,
+    managerBrowseCss,
+    managerSessionReviewCss,
+    desktopWebManagerModalCss,
+    PLUGIN_CONSOLE_REACT_STYLES,
+    HOST_FORM_REACT_STYLES,
+    managerChatExecutionCss,
+    managerAccountsCss,
+    managerAppearanceCss,
+    HOST_COLLECTION_STYLES,
+  ].join('\n')
 
-export const REACT_MANAGER_STYLES = `${REACT_MANAGER_CORE_STYLES}\n${managerStandaloneCss}\n${managerAccountMenuCss}`
+export const REACT_MANAGER_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_STYLES__ !== 'undefined'
+    && __CORDISX_STANDALONE_EXTERNAL_STYLES__
+  ? ''
+  : `${REACT_MANAGER_CORE_STYLES}\n${managerStandaloneCss}\n${managerAccountMenuCss}`

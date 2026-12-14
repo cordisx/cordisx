@@ -1,4 +1,4 @@
-import { createElement } from 'react'
+import { createElement, lazy, Suspense } from 'react'
 import type {
   ChannelManagerFormMountResultV1,
   ChannelManagerFormOptionsV1,
@@ -8,11 +8,14 @@ import type { ChannelCredentialRef } from '../launcher/channel-credential-drafts
 import type { PublicChannelManagerController } from './channel-manager-public.js'
 import type { ChannelCredentialAuthorizer, ChannelCredentialWorkflow } from './channel-credential-workflow.js'
 import { mountChannelHostForm } from './channel-form-mount.js'
-import { ChannelConnectionForm, type ChannelConnectionFormSnapshot } from './channel-connection-form.js'
+import type { ChannelConnectionFormSnapshot } from './channel-connection-form.js'
 import { applyInlineChannelCredential } from './channel-inline-credential.js'
 import { channelReceiveSelectors } from './channel-connection-form-fields.js'
-import { ChannelCredentialForm } from './channel-credential-form.js'
 import type { HostServiceConfigDescriptor } from '../launcher/service-config.js'
+
+const LazyChannelCredentialForm = lazy(async () => ({
+  default: (await import('./channel-credential-form.js')).ChannelCredentialForm,
+}))
 import { channelPendingTenantResolutionAllowed } from './channel-manager-presentation-scope.js'
 
 export function channelConnectionFormSnapshot(
@@ -73,15 +76,19 @@ export function mountLegacyChannelCredentialForm(input: {
     options: input.options,
     live: input.live,
     render: signal =>
-      createElement(ChannelCredentialForm, {
-        account: input.account,
-        locale: input.target.ownerDocument.documentElement.lang || 'en',
-        signal,
-        onResult: result => {
-          if (input.live() && !signal.aborted) input.options.onResult?.(result)
-        },
-        apply: secret => applyInlineChannelCredential({ ...input, owner: input.operationOwner, signal, secret }),
-      }),
+      createElement(
+        Suspense,
+        { fallback: null },
+        createElement(LazyChannelCredentialForm, {
+          account: input.account,
+          locale: input.target.ownerDocument.documentElement.lang || 'en',
+          signal,
+          onResult: result => {
+            if (input.live() && !signal.aborted) input.options.onResult?.(result)
+          },
+          apply: secret => applyInlineChannelCredential({ ...input, owner: input.operationOwner, signal, secret }),
+        }),
+      ),
   })
 }
 
@@ -107,7 +114,10 @@ export async function mountChannelConnectionForm(input: {
   ) => Promise<ChannelManagerFormOutcomeV1>
 }): Promise<ChannelManagerFormMountResultV1> {
   const signal = AbortSignal.any([input.lifetime, input.options.signal])
-  const initial = await input.read()
+  const [{ ChannelConnectionForm }, initial] = await Promise.all([
+    import('./channel-connection-form.js'),
+    input.read(),
+  ])
   if (!input.live() || signal.aborted) return { status: 'unavailable', code: 'STALE_GENERATION' }
   return mountChannelHostForm({
     target: input.target,

@@ -1,6 +1,5 @@
-import { isNativeRequiredTaskSession } from './native-agent-session-recovery.js'
+import { historicalNativeSessionDetails, isNativeRequiredTaskSession } from './native-agent-session-recovery.js'
 import { runStartupPluginActivation } from './runtime-startup-plugins.js'
-import { historicalNativeSessionDetails } from './native-agent-session-recovery.js'
 import { CordisXEntitySettingsNavigationService } from './entity-settings-navigation.js'
 import { CordisXManagerSelfConfigurationService } from './manager-self-configuration.js'
 import { installUsageService } from './usage.js'
@@ -263,6 +262,8 @@ import { runtimeOwnerPlatformExtensions } from './platform/runtime-owner-attachm
 import { runtimeOwnerContinuation } from './platform/runtime-owner-continuation.js'
 import type { RuntimeClosureScope } from './runtime-closure-scope.js'
 
+declare const __CX_STANDALONE__: boolean | undefined
+
 export const createRuntimeAgentSessionRuntime = (
   runtimeScope: RuntimeClosureScope,
   nativePersistence?: import('./agent-session-runtime.js').CordisXSessionEventPersistence,
@@ -391,9 +392,7 @@ export const createRuntimeAgentSessionRuntime = (
     pageAdmissionBindings: runtimeScope.pageAdmissionBindings()!,
     navigatePageAdmission: async (owner, _command, route) => {
       const controller = runtimeScope.controllerForAgentOwner()!(owner)
-      if (controller === undefined || runtimeScope.routeService === undefined) {
-        return 'navigation-failed'
-      }
+      if (controller === undefined || runtimeScope.routeService === undefined) return 'navigation-failed'
       try {
         await runtimeScope.routeService.navigateFor(controller.item.id, {
           id: route.routeDefinitionId,
@@ -408,7 +407,8 @@ export const createRuntimeAgentSessionRuntime = (
 
 export const runRuntimeStage1188 = async (runtimeScope: RuntimeClosureScope): Promise<void> => {
   if (
-    runtimeScope.metadata()!.hostKind === 'playground'
+    typeof __CX_STANDALONE__ === 'undefined'
+    && runtimeScope.metadata()!.hostKind === 'playground'
     && runtimeScope.metadata()!.playgroundSessionScenarios?.enabled === true
   ) {
     runtimeScope.scenarioSessionScopeAuthority! = new PlaygroundScenarioSessionScopeAuthority({
@@ -442,7 +442,7 @@ export const runRuntimeStage1188 = async (runtimeScope: RuntimeClosureScope): Pr
       authorize: async (owner, capability, sessionId) =>
         await runtimeScope.agentRouteScopes()!.authorize(owner, capability, sessionId),
       mountRoute: route => {
-        if (runtimeScope.playgroundScenarioAgentRuntimeRoute()! === undefined) {
+        if (!runtimeScope.playgroundScenarioAgentRuntimeRoute()!) {
           throw new Error('Playground scenario route authority is unavailable')
         }
         return runtimeScope.broker()!.activateCapturedPlaygroundScenarioAgentRuntimeRoute(
@@ -831,42 +831,43 @@ export const runRuntimeStage4077 = async (runtimeScope: RuntimeClosureScope, sig
       runtimeScope.slotService.subscribeInternal(runtimeScope.notifyFrom()!('surfaces')),
       runtimeScope.iconThemeRegistry()!.subscribe(runtimeScope.notifyFrom()!('icon-themes')),
     )
-    runtimeScope.adapterHandle = runtimeScope.metadata()!.managerPresentationMode === 'standalone'
-      ? installStandaloneManagerAdapter(
-        runtimeScope.routeService,
-        runtimeScope.extensionPointDescriptors()!,
-        runtimeScope.slotService,
-        runtimeScope.generation()!,
-      )
-      : runtimeScope.metadata()!.hostKind === 'playground'
-      ? installPlaygroundAdapter(
-        document,
-        runtimeScope.slotService,
-        runtimeScope.commandService,
-        runtimeScope.routeService,
-        runtimeScope.i18nService,
-        runtimeScope.extensionPointDescriptors()!,
-        {
-          profileId: runtimeScope.metadata()!.profileId,
-          transientCanvas: runtimeScope.transientCanvasCoordinator,
-          selectedNavigationActions: runtimeScope.selectedNavigationActions()!,
-        },
-      )
-      : installCodexAdapter(
-        document,
-        runtimeScope.slotService,
-        runtimeScope.commandService,
-        runtimeScope.routeService,
-        runtimeScope.i18nService,
-        runtimeScope.extensionPointDescriptors()!,
-        {
-          generation: runtimeScope.generation()!,
-          adapterVersion: runtimeScope.metadata()!.version,
-          profileId: runtimeScope.metadata()!.profileId,
-          transientCanvas: runtimeScope.transientCanvasCoordinator,
-          selectedNavigationActions: runtimeScope.selectedNavigationActions()!,
-        },
-      )
+    runtimeScope.adapterHandle =
+      typeof __CX_STANDALONE__ !== 'undefined' || runtimeScope.metadata()!.managerPresentationMode === 'standalone'
+        ? installStandaloneManagerAdapter(
+          runtimeScope.routeService,
+          runtimeScope.extensionPointDescriptors()!,
+          runtimeScope.slotService,
+          runtimeScope.generation()!,
+        )
+        : runtimeScope.metadata()!.hostKind === 'playground'
+        ? installPlaygroundAdapter(
+          document,
+          runtimeScope.slotService,
+          runtimeScope.commandService,
+          runtimeScope.routeService,
+          runtimeScope.i18nService,
+          runtimeScope.extensionPointDescriptors()!,
+          {
+            profileId: runtimeScope.metadata()!.profileId,
+            transientCanvas: runtimeScope.transientCanvasCoordinator,
+            selectedNavigationActions: runtimeScope.selectedNavigationActions()!,
+          },
+        )
+        : installCodexAdapter(
+          document,
+          runtimeScope.slotService,
+          runtimeScope.commandService,
+          runtimeScope.routeService,
+          runtimeScope.i18nService,
+          runtimeScope.extensionPointDescriptors()!,
+          {
+            generation: runtimeScope.generation()!,
+            adapterVersion: runtimeScope.metadata()!.version,
+            profileId: runtimeScope.metadata()!.profileId,
+            transientCanvas: runtimeScope.transientCanvasCoordinator,
+            selectedNavigationActions: runtimeScope.selectedNavigationActions()!,
+          },
+        )
     const legacyAuthorizationGroups = new Map<string, {
       readonly source: string
       readonly pluginId: string
@@ -928,10 +929,9 @@ export const runRuntimeStage4077 = async (runtimeScope: RuntimeClosureScope, sig
       if (runtimeScope.iconThemePreferenceBridge()! !== undefined) {
         runtimeScope.disposeIconThemePreferenceSubscription = runtimeScope.iconThemePreferenceBridge()!.subscribe(
           preference => {
-            if (runtimeScope.disposed) {
-              return
+            if (!runtimeScope.disposed) {
+              reconcileIconThemePreference(runtimeScope.iconThemeRegistry()!, runtimeScope.generation()!, preference)
             }
-            reconcileIconThemePreference(runtimeScope.iconThemeRegistry()!, runtimeScope.generation()!, preference)
           },
         )
         const currentPreference = runtimeScope.iconThemePreferenceBridge()!.current()
@@ -941,17 +941,16 @@ export const runRuntimeStage4077 = async (runtimeScope: RuntimeClosureScope, sig
         await runtimeScope.iconThemePreferenceBridge()!.ready()
       }
       const pluginManagement = runtimeScope.pluginManagementBinding()
+      const meta = runtimeScope.metadata()!
       runtimeScope.disposeManager = installReactCordisXManager(document, runtimeScope.managerModel()!, {
         navigationController: runtimeScope.managerNavigationController()!,
-        ...(runtimeScope.metadata()!.hostKind === 'standalone'
+        ...(typeof __CX_STANDALONE__ !== 'undefined' || meta.hostKind === 'standalone'
           ? { standaloneStyleHref: '/manager-host.css' as const }
           : { nativeRouteHistory: new CodexNativeRouteObserver(document, runtimeScope.routeHistory()!) }),
-        presentationMode: runtimeScope.metadata()!.managerPresentationMode ?? 'overlay',
-        ...(runtimeScope.metadata()!.nativeAppVersion === undefined
-          ? {}
-          : { nativeAppVersion: runtimeScope.metadata()!.nativeAppVersion! }),
+        presentationMode: meta.managerPresentationMode ?? 'overlay',
+        ...(meta.nativeAppVersion === undefined ? {} : { nativeAppVersion: meta.nativeAppVersion }),
         ...(pluginManagement === undefined ? {} : { pluginManagement }),
-        ...(runtimeScope.metadata()!.hostKind === 'playground'
+        ...(typeof __CX_STANDALONE__ === 'undefined' && meta.hostKind === 'playground'
           ? {
             triggerTarget: () =>
               document.querySelector<HTMLElement>('[data-cordisx-playground-manager-trigger]') ?? undefined,
@@ -959,7 +958,11 @@ export const runRuntimeStage4077 = async (runtimeScope: RuntimeClosureScope, sig
           : {}),
       })
     }, signal)
-    if (runtimeScope.metadata()!.hostKind !== 'playground' && runtimeScope.metadata()!.hostKind !== 'standalone') {
+    if (
+      typeof __CX_STANDALONE__ === 'undefined'
+      && runtimeScope.metadata()!.hostKind !== 'playground'
+      && runtimeScope.metadata()!.hostKind !== 'standalone'
+    ) {
       const native = globalThis as typeof globalThis & {
         __cordisxNativeProviderOwner?: NativeProviderSelectionOwner
         __cordisxNativeProviderCommandChannel?: NativeProviderSelectionCommandChannel

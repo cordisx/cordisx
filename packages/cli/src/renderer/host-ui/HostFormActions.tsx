@@ -1,4 +1,4 @@
-import { Button } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
 import { managerCopy } from '../ui-copy.js'
 import { HostSurfaceIcon } from './HostSurfaceIcon.js'
 

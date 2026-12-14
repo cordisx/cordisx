@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ConfigProvider } from 'tdesign-react'
+import { ConfigProvider } from 'tdesign-react/es/config-provider/index.js'
 import { createRoot } from 'react-dom/client'
 import type { CordisXConfigFieldSnapshot } from '../../contracts.js'
 import { HostFieldRow } from './HostForm.js'

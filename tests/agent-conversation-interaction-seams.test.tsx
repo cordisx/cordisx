@@ -4,16 +4,20 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('tdesign-react', async () => {
-  const actual = await vi.importActual<Record<string, unknown>>('tdesign-react')
+vi.mock('tdesign-react/es/button/index.js', async () => {
   const react = await import('react')
   return {
-    ...actual,
     Button: ({ children, ...props }: Record<string, unknown> & { readonly children?: unknown }) =>
       react.createElement('button', { ...props, type: 'button' }, children),
-    Input: (props: Record<string, unknown>) => react.createElement('input', props),
-    Textarea: (props: Record<string, unknown>) => react.createElement('textarea', props),
   }
+})
+vi.mock('tdesign-react/es/input/index.js', async () => {
+  const react = await import('react')
+  return { Input: (props: Record<string, unknown>) => react.createElement('input', props) }
+})
+vi.mock('tdesign-react/es/textarea/index.js', async () => {
+  const react = await import('react')
+  return { Textarea: (props: Record<string, unknown>) => react.createElement('textarea', props) }
 })
 
 import { HostAgentTaskDetailsNavigator } from '../packages/cli/src/renderer/host-ui/AgentTaskDetailsNavigator.js'

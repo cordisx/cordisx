@@ -1,6 +1,6 @@
 import { HostThemeProjection } from '../host-theme.js'
 import { createContext, type ReactNode, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react'
-import { ConfigProvider } from 'tdesign-react'
+import { ConfigProvider } from 'tdesign-react/es/config-provider/index.js'
 import type { SchemaFormOptionsV1, SchemaFormSnapshotV1 } from '@cordisx/protocol/schema-form/v1'
 import type { SchemaNode } from '../configuration/model.js'
 import { fields } from '../configuration/form-presentation.js'

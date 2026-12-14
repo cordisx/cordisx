@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
 import type { ManagerModel } from '../../manager.js'
 import type { RuntimeApprovalAction } from '../../../runtime-approval-proof.js'
 import type { ChannelManagerActionResult } from '../../../launcher/channel-manager-api.js'

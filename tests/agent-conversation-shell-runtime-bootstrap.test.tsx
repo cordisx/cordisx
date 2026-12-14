@@ -31,41 +31,37 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 // See the renderer suite: this test installs JSDOM after module evaluation,
 // while TDesign's textarea records useInsertionEffect at evaluation time.
-vi.mock('tdesign-react', async () => {
-  const actual = await vi.importActual<Record<string, unknown>>('tdesign-react')
+vi.mock('tdesign-react/es/button/index.js', async () => {
   const react = await import('react')
   return {
-    ...actual,
-    Button: (
-      { children, disabled, onClick, loading: _loading, theme: _theme, variant: _variant, ...props }:
-        & Record<string, unknown>
-        & { readonly children?: unknown; readonly disabled?: boolean; readonly onClick?: () => void },
-    ) =>
-      react.createElement('button', {
-        ...props,
-        type: 'button',
-        disabled,
-        onClick,
-      }, children),
+    Button: ({ children, disabled, onClick, loading: _l, theme: _t, variant: _v, ...props }: Record<string, unknown> & {
+      readonly children?: unknown
+      readonly disabled?: boolean
+      readonly onClick?: () => void
+    }) => react.createElement('button', { ...props, type: 'button', disabled, onClick }, children),
+  }
+})
+vi.mock('tdesign-react/es/input/index.js', async () => {
+  const react = await import('react')
+  return {
     Input: ({ onChange, ...props }: Record<string, unknown> & { readonly onChange?: (value: string) => void }) =>
       react.createElement('input', {
         ...props,
-        onChange: (event: { readonly currentTarget: { readonly value: string } }) =>
-          onChange?.(event.currentTarget.value),
-        onInput: (event: { readonly currentTarget: { readonly value: string } }) =>
-          onChange?.(event.currentTarget.value),
+        onChange: (e: { readonly currentTarget: { readonly value: string } }) => onChange?.(e.currentTarget.value),
+        onInput: (e: { readonly currentTarget: { readonly value: string } }) => onChange?.(e.currentTarget.value),
       }),
-    Textarea: (
-      { onChange, autosize: _autosize, ...props }: Record<string, unknown> & {
-        readonly onChange?: (value: string) => void
-      },
-    ) =>
+  }
+})
+vi.mock('tdesign-react/es/textarea/index.js', async () => {
+  const react = await import('react')
+  return {
+    Textarea: ({ onChange, autosize: _a, ...props }: Record<string, unknown> & {
+      readonly onChange?: (value: string) => void
+    }) =>
       react.createElement('textarea', {
         ...props,
-        onChange: (event: { readonly currentTarget: { readonly value: string } }) =>
-          onChange?.(event.currentTarget.value),
-        onInput: (event: { readonly currentTarget: { readonly value: string } }) =>
-          onChange?.(event.currentTarget.value),
+        onChange: (e: { readonly currentTarget: { readonly value: string } }) => onChange?.(e.currentTarget.value),
+        onInput: (e: { readonly currentTarget: { readonly value: string } }) => onChange?.(e.currentTarget.value),
       }),
   }
 })

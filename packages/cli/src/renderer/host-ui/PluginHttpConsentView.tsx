@@ -1,5 +1,7 @@
 import { type FormEvent, useLayoutEffect, useRef } from 'react'
-import { Button, ConfigProvider, Input, type InputRef } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
+import { ConfigProvider } from 'tdesign-react/es/config-provider/index.js'
+import { Input, type InputRef } from 'tdesign-react/es/input/index.js'
 import { PERMISSION_AUTHORIZATION_STYLES } from '../permission-authorization-styles.js'
 import { PLUGIN_HTTP_CONSENT_STYLES } from '../plugin-http-consent-styles.js'
 import { HostIcon } from './HostIcon.js'
