@@ -3,7 +3,6 @@ import type { CordisXRuntimeHandle } from '../renderer/runtime-shared.js'
 import type { StandaloneDomPolicyAdopter } from '../standalone-permission-contract.js'
 import {
   createManagerRendererGraphLoader,
-  type ManagerRendererGraph,
   type ManagerRendererResourceRegistry,
   parseManagerRendererGraph,
 } from './graph-stage-loader.js'
@@ -30,13 +29,34 @@ import {
   type ShellProjection,
   writeSessionShellProjection,
 } from './shell-projection-contract.js'
+import type { TerminalDisconnectReason } from './reconnect-classifier.js'
+import {
+  computeGraphFingerprint,
+  createStandaloneReconnectController,
+  type StandaloneReconnectController,
+} from './standalone-reconnect-controller.js'
+import {
+  bounded,
+  createStandalonePostClient,
+  ManagerBootstrapTransportError,
+  ManagerEntryDeniedError,
+  ManagerEntryTransportError,
+  ManagerOpenTransportError,
+  ManagerOpenUnavailableError,
+  ManagerReconnectRequiredError,
+  ManagerResumeExpiredError,
+  ManagerResumeTransportError,
+  ManagerSessionTransportError,
+  ManagerTerminalDisconnectError,
+  record,
+  verifyInitialGraphs,
+} from './standalone-client-http.js'
 
 const tokenPattern = /^[a-f0-9]{64}$/u
 const scopePattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
 const bundleUrl = '/api/renderer/bundle.js'
 const immutableBundleUrlPattern = /^\/api\/renderer\/bundle\/[a-f0-9]{64}\.js$/u
 const heartbeatMilliseconds = 15_000
-const requestMilliseconds = 20_000
 const bootMilliseconds = 60_000
 const resumeMilliseconds = 45_000
 const resumePendingLimit = 80
@@ -48,16 +68,6 @@ import {
   publishSessionPrincipal,
   readEmbeddedSessionPrincipal,
 } from './standalone-session-principal.js'
-
-class ManagerSessionTransportError extends Error {}
-class ManagerReconnectRequiredError extends Error {}
-class ManagerEntryTransportError extends Error {}
-class ManagerEntryDeniedError extends Error {}
-class ManagerResumeTransportError extends Error {}
-class ManagerResumeExpiredError extends Error {}
-class ManagerOpenUnavailableError extends Error {}
-class ManagerOpenTransportError extends Error {}
-class ManagerBootstrapTransportError extends Error {}
 
 type Runtime = Parameters<typeof createManagerRendererLifecycleClient>[0]['runtime']
 type ResourceFactory = typeof createManagerResourceAuthClient
@@ -77,97 +87,6 @@ type Browser = PrincipalWindow & {
   __cordisxPluginGenerationResourcesV1?: ManagerRendererResourceRegistry
 }
 
-function record(
-  value: unknown,
-  keys: readonly string[],
-  optionalKeys: readonly string[] = [],
-): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('manager-response-invalid')
-  const result = value as Record<string, unknown>
-  const actualKeys = Object.keys(result)
-  if (
-    keys.some(key => !Object.hasOwn(result, key))
-    || actualKeys.some(key => !keys.includes(key) && !optionalKeys.includes(key))
-  ) {
-    throw new Error('manager-response-invalid')
-  }
-  return result
-}
-
-async function bounded<T>(
-  work: Promise<T>,
-  signal: AbortSignal,
-  milliseconds: number,
-  timeoutError?: Error,
-): Promise<T> {
-  if (signal.aborted) throw new Error('manager-session-revoked')
-  return await new Promise<T>((resolve, reject) => {
-    const cleanup = () => {
-      clearTimeout(timer)
-      signal.removeEventListener('abort', abort)
-    }
-    const abort = () => {
-      cleanup()
-      reject(new Error('manager-session-revoked'))
-    }
-    const timer = setTimeout(() => {
-      cleanup()
-      reject(timeoutError ?? new Error('manager-session-timeout'))
-    }, milliseconds)
-    signal.addEventListener('abort', abort, { once: true })
-    work.then(value => {
-      cleanup()
-      resolve(value)
-    }, error => {
-      cleanup()
-      reject(error)
-    })
-    if (signal.aborted) abort()
-  })
-}
-
-function verifyInitialGraphs(
-  initialGraphs: readonly ManagerRendererGraph[],
-  runtime: Runtime & Pick<CordisXRuntimeHandle, 'configuredPluginGraphGenerations'>,
-  scope: { readonly profileId: string; readonly generation: string },
-  isGuestReadOnly = false,
-): void {
-  if (isGuestReadOnly) return
-  const active = runtime.activePluginGeneration()
-  const epoch = runtime.pluginRegistryEpoch()
-  if (
-    !active || active.recordKind !== 'active' || active.profileId !== scope.profileId
-    || active.runtimeGeneration !== scope.generation || !Array.isArray(active.plugins)
-    || !Number.isSafeInteger(epoch) || epoch < 0
-  ) throw new Error('manager-runtime-stale')
-  const plugins = new Map(active.plugins.map(plugin => [plugin.id, plugin]))
-  if (plugins.size !== active.plugins.length) throw new Error('manager-runtime-stale')
-  const configured = runtime.configuredPluginGraphGenerations?.() ?? []
-  if (!Array.isArray(configured) || configured.length > 256) throw new Error('manager-runtime-stale')
-  const configuredById = new Map(configured.map(plugin => [plugin.pluginId, plugin]))
-  if (
-    configuredById.size !== configured.length
-    || configured.some(plugin =>
-      !plugin || typeof plugin.pluginId !== 'string'
-      || typeof plugin.moduleGeneration !== 'string' || plugins.has(plugin.pluginId)
-    )
-    || configured.some(plugin =>
-      !initialGraphs.some(graph =>
-        graph.pluginId === plugin.pluginId && graph.moduleGeneration === plugin.moduleGeneration
-      )
-    )
-  ) throw new Error('manager-runtime-stale')
-  for (const graph of initialGraphs) {
-    const plugin = plugins.get(graph.pluginId)
-    const configuredPlugin = configuredById.get(graph.pluginId)
-    if (plugin === undefined) {
-      if (configuredPlugin?.moduleGeneration !== graph.moduleGeneration) throw new Error('manager-runtime-stale')
-    } else if (!plugin.enabled || plugin.moduleGeneration !== graph.moduleGeneration) {
-      throw new Error('manager-runtime-stale')
-    }
-  }
-}
-
 /**
  * Start one owner-authorized Manager document. The bearer token stays in
  * memory. A tab-local non-secret handle and an HttpOnly cookie permit a fresh
@@ -176,7 +95,12 @@ function verifyInitialGraphs(
 export function startStandaloneManager(input: {
   readonly window: Window
   readonly freshBundleGeneration?: boolean
+  /** Enable non-destructive background auto-reconnect & seamless in-place session recovery. */
+  readonly autoReconnect?: boolean
   readonly onShellProjection?: (projection: ShellProjection) => void
+  readonly onConnectionStateChange?: (state: 'connected' | 'reconnecting' | 'reconnected' | 'upgrading') => void
+  readonly onTerminalDisconnect?: (reason: TerminalDisconnectReason) => void
+  readonly onUpgradeReloadRequired?: () => void
   readonly onUnavailable?: (
     reason?:
       | 'result-unknown'
@@ -192,7 +116,7 @@ export function startStandaloneManager(input: {
   /** Test seams. The application uses the fixed service worker and native ESM import. */
   readonly createResourceAuth?: ResourceFactory
   readonly importBundle?: (url: string) => Promise<Composition>
-}): { readonly ready: Promise<boolean>; close(): Promise<void> } {
+}): { readonly ready: Promise<boolean>; close(): Promise<void>; retryNow(): void } {
   const browser = input.window as Browser
   const lifetime = new AbortController()
   let settleRendererAdmission!: (admitted: boolean) => void
@@ -222,117 +146,14 @@ export function startStandaloneManager(input: {
   let resumeRetrySafe = false
   let navigating = false
   let navigationTimer: ReturnType<typeof setTimeout> | undefined
+  let reconnectController: StandaloneReconnectController | undefined
 
-  const post = async (
-    path: string,
-    body: unknown,
-    token?: string,
-    withCookies = false,
-    allowPending = false,
-  ): Promise<Record<string, unknown>> => {
-    if (closed) throw new Error('manager-session-revoked')
-    const timeout = new AbortController()
-    // The owner builds and compresses the initial renderer bundle on demand.
-    // Give that one operation the same bounded startup budget as bundle import.
-    const deadline = path === '/api/renderer/bootstrap'
-        || (path === '/api/renderer/open' && typeof body === 'object' && body !== null && 'bootstrap' in body)
-      ? bootMilliseconds
-      : requestMilliseconds
-    const timer = setTimeout(() => timeout.abort(), deadline)
-    try {
-      const transportFailure = (error: unknown): never => {
-        if (!closed && !lifetime.signal.aborted) {
-          if (path === '/api/renderer/session') {
-            throw new ManagerSessionTransportError('manager-session-transport', { cause: error })
-          }
-          if (path === '/api/session') {
-            throw new ManagerEntryTransportError('manager-entry-transport', { cause: error })
-          }
-          if (path === '/api/renderer/open') {
-            throw new ManagerOpenTransportError('manager-open-transport', { cause: error })
-          }
-          if (path === '/api/renderer/bootstrap') {
-            throw new ManagerBootstrapTransportError('manager-bootstrap-transport', { cause: error })
-          }
-          if (path.startsWith('/api/session/resume/')) {
-            throw new ManagerResumeTransportError('manager-resume-transport', { cause: error })
-          }
-        }
-        throw error
-      }
-      const response = await browser.fetch(path, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
-          ...(path === '/api/renderer/session' && resumeId !== undefined
-            ? { 'x-cordisx-resume-id': resumeId }
-            : {}),
-        },
-        body: JSON.stringify(body),
-        cache: 'no-store',
-        credentials: withCookies ? 'same-origin' : 'omit',
-        redirect: 'error',
-        referrerPolicy: 'no-referrer',
-        signal: AbortSignal.any([lifetime.signal, timeout.signal]),
-      }).catch(transportFailure)
-      // A proxy can report an unavailable upstream without dropping the
-      // connection. Only read-only checks and the bounded resume exchange
-      // may treat those gateway responses as interrupted transport.
-      if (
-        [502, 503, 504].includes(response.status)
-        && (path === '/api/renderer/session' || path.startsWith('/api/session/resume/'))
-      ) transportFailure(new Error('manager-upstream-unavailable'))
-      const openUnavailable = path === '/api/renderer/open' && response.status === 503
-      const reconnectRequired = path === '/api/renderer/session' && response.status === 409
-      if (path === '/api/session' && response.status === 401) throw new ManagerEntryDeniedError()
-      if (path === '/api/session' && response.status === 403) {
-        const detail: unknown = await response.clone().json().catch(() => undefined)
-        if (
-          detail && typeof detail === 'object' && !Array.isArray(detail)
-          && Object.keys(detail).length === 1
-          && (detail as Record<string, unknown>).error === 'DIRECT_SESSION_FORBIDDEN'
-        ) throw new ManagerEntryDeniedError()
-      }
-      if (path.startsWith('/api/session/resume/') && response.status === 401) {
-        const detail: unknown = await response.clone().json().catch(() => undefined)
-        if (
-          detail && typeof detail === 'object' && !Array.isArray(detail)
-          && Object.keys(detail).length === 1 && (detail as Record<string, unknown>).error === 'RESUME_EXPIRED'
-        ) throw new ManagerResumeExpiredError()
-      }
-      if (
-        (!response.ok && !(allowPending && response.status === 409) && !openUnavailable && !reconnectRequired)
-        || closed || timeout.signal.aborted
-      ) {
-        throw new Error('manager-session-unavailable')
-      }
-      const text = await response.text().catch(error => {
-        // Do not treat an unreadable error reply as an accepted open. The
-        // explicit 503 path is retryable only after its body is validated.
-        if (path === '/api/renderer/open' && !response.ok) throw error
-        return transportFailure(error)
-      })
-      if (text.length > 1_048_576 || closed || timeout.signal.aborted) throw new Error('manager-response-invalid')
-      const value: unknown = JSON.parse(text)
-      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('manager-response-invalid')
-      if (openUnavailable) {
-        if (Object.keys(value).length === 1 && (value as Record<string, unknown>).error === 'RENDERER_UNAVAILABLE') {
-          throw new ManagerOpenUnavailableError('manager-open-unavailable')
-        }
-        throw new Error('manager-session-unavailable')
-      }
-      if (reconnectRequired) {
-        if (Object.keys(value).length === 1 && (value as Record<string, unknown>).error === 'RECONNECT_REQUIRED') {
-          throw new ManagerReconnectRequiredError('manager-reconnect-required')
-        }
-        throw new Error('manager-session-unavailable')
-      }
-      return value as Record<string, unknown>
-    } finally {
-      clearTimeout(timer)
-    }
-  }
+  const post = createStandalonePostClient({
+    fetch: (resource, init) => browser.fetch(resource, init),
+    lifetimeSignal: lifetime.signal,
+    isClosed: () => closed,
+    getResumeId: () => resumeId,
+  })
   const sessionStorage = createStandaloneSessionStorage(browser)
   const { entryAttempt, forgetEntryAttempt, readResumeId, resumeAttempt, forgetResumeAttempt, saveResumeId } =
     sessionStorage
@@ -418,6 +239,8 @@ export function startStandaloneManager(input: {
     permissionSigner = undefined
     if (heartbeat !== undefined) clearInterval(heartbeat)
     if (navigationTimer !== undefined) clearTimeout(navigationTimer)
+    reconnectController?.stop()
+    reconnectController = undefined
     stopShellCacheSync?.()
     stopShellCacheSync = undefined
     browser.removeEventListener('beforeunload', onBeforeUnload)
@@ -508,8 +331,28 @@ export function startStandaloneManager(input: {
   const onPageHide = (event: PageTransitionEvent) => {
     void close(event.isTrusted && canPreserveResume())
   }
+  const handleTerminalDisconnect = (reason: TerminalDisconnectReason) => {
+    if (closed) return
+    reconnectController?.stop()
+    if (!notified) {
+      notified = true
+      try {
+        if (input.onTerminalDisconnect) {
+          input.onTerminalDisconnect(reason)
+        } else {
+          input.onUnavailable?.(undefined)
+        }
+      } catch { /* presentation cannot keep a terminated session alive */ }
+    }
+    void close(false)
+  }
   const onControllerChange = () => {
-    if (watchWorker) fail(undefined, true)
+    if (!watchWorker) return
+    if (input.autoReconnect && admissionConfirmed) {
+      reconnectController?.enter(false)
+      return
+    }
+    fail(undefined, true)
   }
   browser.addEventListener('beforeunload', onBeforeUnload)
   browser.addEventListener('pagehide', onPageHide, { once: true })
@@ -636,7 +479,7 @@ export function startStandaloneManager(input: {
         )
         || new Set(opened.channels).size !== opened.channels.length
       ) throw new Error('manager-owner-unavailable')
-      const scope = { rendererId: opened.rendererId, generation: opened.generation, profileId: opened.profileId }
+      let currentScope = { rendererId: opened.rendererId, generation: opened.generation, profileId: opened.profileId }
       if (opened.shellProjection !== undefined) {
         const projected = parseShellProjection(opened.shellProjection)
         if (projected) {
@@ -644,24 +487,28 @@ export function startStandaloneManager(input: {
             input.onShellProjection?.(projected)
           } catch { /* Starting shell hydration cannot disrupt session bootstrap. */ }
           try {
-            writeSessionShellProjection(browser.sessionStorage, url.origin, scope.profileId, projected)
+            writeSessionShellProjection(browser.sessionStorage, url.origin, currentScope.profileId, projected)
           } catch { /* sessionStorage may be unavailable */ }
         }
       }
-      const token = sessionToken
-      const checkSession = async (): Promise<'current' | 'transport' | 'reconnect' | 'unavailable'> => {
+      let currentToken = sessionToken
+      const checkSession = async (): Promise<'current' | 'transport' | 'reconnect' | 'unavailable' | 'terminal'> => {
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
-            const state = record(await post('/api/renderer/session', {}, token), [
+            const state = record(await post('/api/renderer/session', {}, currentToken), [
               'current',
               'rendererId',
               'generation',
             ])
-            return state.current === true && state.rendererId === scope.rendererId
-                && state.generation === scope.generation
+            return state.current === true && state.rendererId === currentScope.rendererId
+                && state.generation === currentScope.generation
               ? 'current'
               : 'unavailable'
           } catch (error) {
+            if (error instanceof ManagerTerminalDisconnectError && !closed) {
+              handleTerminalDisconnect(error.reason)
+              return 'terminal'
+            }
             if (error instanceof ManagerReconnectRequiredError && !closed) return 'reconnect'
             // Only this read-only check may be retried. An explicit rejection,
             // invalid response, or mismatched owner remains immediately fatal.
@@ -678,29 +525,37 @@ export function startStandaloneManager(input: {
       }
       const isSessionCurrent = async (): Promise<boolean> => {
         const current = await checkSession()
-        if (current === 'reconnect') fail(undefined, true)
+        if (current === 'terminal') return false
+        if (current === 'reconnect') {
+          if (input.autoReconnect && admissionConfirmed) reconnectController?.enter(false)
+          else fail(undefined, true)
+        }
         return current === 'current'
       }
       const verifyReviewSession = Object.assign(async (): Promise<boolean> => {
         if (!await rendererAdmission || closed || !resourceAuth || lifecycle?.canResume() !== true) return false
         if (await resourceAuth.isBound() !== true) {
-          fail()
+          if (input.autoReconnect && admissionConfirmed) reconnectController?.enter(false)
+          else fail()
           return false
         }
         const current = await isSessionCurrent()
-        if (!current) fail()
+        if (!current) {
+          if (input.autoReconnect && admissionConfirmed) reconnectController?.enter(false)
+          else fail()
+        }
         return current && !closed && lifecycle?.canResume() === true
       }, { isAdmitted: () => admissionConfirmed && !closed })
       resourceAuth = useCookieLanTransport
         ? createCookieBackedResourceAuth()
         : (input.createResourceAuth ?? createManagerResourceAuthClient)({
           window: browser,
-          sessionToken: token,
+          sessionToken: currentToken,
           isSessionCurrent,
         })
       const signerPending = opened.channels.includes('permission-policy') && hasWebCryptoKeygen
         ? (() => {
-          const creating = createStandalonePermissionSigner(scope, {
+          const creating = createStandalonePermissionSigner(currentScope, {
             crypto: browser.crypto,
             ...(preparedPermissionKey === undefined ? {} : { preparedKey: preparedPermissionKey }),
           })
@@ -719,34 +574,50 @@ export function startStandaloneManager(input: {
         if (!await resourceAuth.upgradeController() || closed) throw new Error('manager-resource-unavailable')
       }
       watchWorker = true
-      heartbeat = setInterval(() => {
-        if (closed || heartbeatRunning || !resourceAuth) return
-        heartbeatRunning = true
-        void (async () => {
-          const bound = await resourceAuth!.isBound()
-          if (bound === true) {
-            const current = await checkSession()
-            // A lost read-only check can use the existing idle recovery path.
-            // Explicit owner rejection must still revoke the session.
-            if (current !== 'current') fail(undefined, current === 'transport' || current === 'reconnect')
-            return
-          }
-          if (bound !== false) {
-            fail()
-            return
-          }
-          // A worker may lose its in-memory state without its controller
-          // changing. Rebind only while the lifecycle is idle and the owner
-          // still recognizes this exact renderer; never replay a command.
-          const recovered = await lifecycle?.recoverResources(async () =>
-            await isSessionCurrent() && await resourceAuth!.recover()
-            && await resourceAuth!.isBound() === true && await isSessionCurrent()
-          )
-          if (!recovered) fail()
-        })().catch(fail).finally(() => {
-          heartbeatRunning = false
-        })
-      }, heartbeatMilliseconds)
+      const startHeartbeat = () => {
+        if (heartbeat !== undefined) clearInterval(heartbeat)
+        heartbeat = setInterval(() => {
+          if (closed || reconnectController?.active || heartbeatRunning || !resourceAuth) return
+          heartbeatRunning = true
+          void (async () => {
+            const bound = await resourceAuth!.isBound()
+            if (bound === true) {
+              const current = await checkSession()
+              if (current === 'terminal') return
+              if (current !== 'current') {
+                if (input.autoReconnect && admissionConfirmed) {
+                  reconnectController?.enter(false)
+                } else {
+                  fail(undefined, current === 'transport' || current === 'reconnect')
+                }
+              }
+              return
+            }
+            if (bound !== false) {
+              if (input.autoReconnect && admissionConfirmed) reconnectController?.enter(false)
+              else fail()
+              return
+            }
+            // A worker may lose its in-memory state without its controller
+            // changing. Rebind only while the lifecycle is idle and the owner
+            // still recognizes this exact renderer; never replay a command.
+            const recovered = await lifecycle?.recoverResources(async () =>
+              await isSessionCurrent() && await resourceAuth!.recover()
+              && await resourceAuth!.isBound() === true && await isSessionCurrent()
+            )
+            if (!recovered) {
+              if (input.autoReconnect && admissionConfirmed) reconnectController?.enter(false)
+              else fail()
+            }
+          })().catch(() => {
+            if (input.autoReconnect && admissionConfirmed) reconnectController?.enter(false)
+            else fail()
+          }).finally(() => {
+            heartbeatRunning = false
+          })
+        }, heartbeatMilliseconds)
+      }
+      startHeartbeat()
       if (signerPending !== undefined) {
         permissionSigner = await bounded(signerPending, lifetime.signal, bootMilliseconds)
       }
@@ -756,7 +627,7 @@ export function startStandaloneManager(input: {
           : await post(
             '/api/renderer/bootstrap',
             permissionSigner === undefined ? {} : { permissionPublicKey: permissionSigner.publicKey },
-            token,
+            currentToken,
           ),
         [
           'status',
@@ -774,6 +645,11 @@ export function startStandaloneManager(input: {
         initialGraphs.length > 256 || new Set(initialGraphs.map(graph => graph.leaseId)).size !== initialGraphs.length
         || new Set(initialGraphs.map(graph => graph.pluginId)).size !== initialGraphs.length
       ) throw new Error('manager-bootstrap-invalid')
+      const initialBundleFingerprint = typeof bootstrap.immutableBundleUrl === 'string'
+        ? bootstrap.immutableBundleUrl
+        : undefined
+      const initialProfileId = currentScope.profileId
+      const initialGraphFingerprint = computeGraphFingerprint(initialGraphs)
       const useImmutableBundle = typeof bootstrap.immutableBundleUrl === 'string'
         && immutableBundleUrlPattern.test(bootstrap.immutableBundleUrl)
         && bootstrap.bootstrapConfig !== null
@@ -786,11 +662,20 @@ export function startStandaloneManager(input: {
         : undefined
       removeBindings = installIndependentHostBindings({
         window: browser,
-        sessionToken: token,
+        sessionToken: currentToken,
         channels: opened.channels as IndependentHostChannel[],
         rendererAdmission,
         isNavigating: () => navigating,
         onSessionLost: fail,
+        onTerminalDisconnect: handleTerminalDisconnect,
+        ...(input.autoReconnect
+          ? {
+            onRecoverableDisconnect: () => {
+              if (admissionConfirmed) reconnectController?.enter(false)
+              else fail(undefined, true)
+            },
+          }
+          : {}),
       })
       const importBundle = input.importBundle ?? (async (path: string) => await import(/* @vite-ignore */ path))
       const bundleTarget = input.freshBundleGeneration && resourceAuth.supportsBundleGeneration?.() === true
@@ -810,12 +695,16 @@ export function startStandaloneManager(input: {
         certifiedSync = await createStandaloneCertifiedSync({
           window: browser,
           publicKey: certifiedWebPublicKey,
-          scope: { rendererId: scope.rendererId, profileId: scope.profileId, ownerGeneration: scope.generation },
+          scope: {
+            rendererId: currentScope.rendererId,
+            profileId: currentScope.profileId,
+            ownerGeneration: currentScope.generation,
+          },
           requestBinding: async requestId =>
             await post('/api/renderer/binding', {
               channel: 'certified-trust',
               payload: JSON.stringify({ requestId }),
-            }, token),
+            }, currentToken),
         })
       }
       const starting = Promise.resolve().then(() =>
@@ -864,7 +753,7 @@ export function startStandaloneManager(input: {
       verifyInitialGraphs(
         initialGraphs,
         startedRuntime,
-        scope,
+        currentScope,
         browser.__cordisxSessionPrincipalV1?.mode === 'guest-readonly',
       )
       const registry = browser.__cordisxPluginGenerationResourcesV1
@@ -875,7 +764,7 @@ export function startStandaloneManager(input: {
       graphLoader = createManagerRendererGraphLoader({ origin: url.origin, registry, initialGraphs })
       lifecycle = createManagerRendererLifecycleClient({
         runtime: startedRuntime,
-        scope,
+        scope: currentScope,
         loader: graphLoader,
         onCertifiedCandidate: async () => await (certifiedSync?.refresh() ?? Promise.resolve(false)),
         signal: lifetime.signal,
@@ -903,33 +792,125 @@ export function startStandaloneManager(input: {
           return await resourceAuth.revokeLocal()
         },
       })
-      pump = startManagerRendererLifecyclePump({
-        window: browser,
-        sessionToken: token,
-        ...(resumeId === undefined ? {} : { resumeId }),
-        client: lifecycle,
-        canRecoverPoll: () =>
-          admissionConfirmed && lifecycle?.canResume() === true
-          && removeBindings?.canRecoverAfterTransport() === true,
-        onFailure: reason => {
-          if (navigating && canPreserveResume()) void close(true)
-          else fail(undefined, reason === 'poll-transport')
-        },
-        onQuiesced: () => {
-          if (closed) return
-          // The owner accepted the quiescence receipt only after the runtime,
-          // bindings and resources were retired. They are intentionally closed,
-          // so querying canQuiesce() here would incorrectly report an unknown write.
-          const canResume = resumeId !== undefined
-          if (!notified) {
-            notified = true
-            try {
-              input.onUnavailable?.(canResume ? 'owner-quiesced' : undefined)
-            } catch { /* presentation cannot keep a retired session alive */ }
-          }
-          void close(canResume)
-        },
-      })
+      const startPump = (activeToken: string, activeResumeId: string | undefined) =>
+        startManagerRendererLifecyclePump({
+          window: browser,
+          sessionToken: activeToken,
+          ...(activeResumeId === undefined ? {} : { resumeId: activeResumeId }),
+          client: lifecycle!,
+          preserveClientOnFailure: input.autoReconnect === true,
+          canRecoverPoll: () =>
+            admissionConfirmed && lifecycle?.canResume() === true
+            && removeBindings?.canRecoverAfterTransport() === true,
+          onFailure: (reason, terminalReason) => {
+            if (reason === 'terminal' && terminalReason !== undefined) {
+              handleTerminalDisconnect(terminalReason)
+              return
+            }
+            if (navigating && canPreserveResume()) {
+              void close(true)
+              return
+            }
+            if (input.autoReconnect && admissionConfirmed) {
+              reconnectController?.enter(false)
+              return
+            }
+            fail(undefined, reason === 'poll-transport')
+          },
+          onQuiesced: () => {
+            if (closed) return
+            // The owner accepted the quiescence receipt only after the runtime,
+            // bindings and resources were retired. They are intentionally closed,
+            // so querying canQuiesce() here would incorrectly report an unknown write.
+            const canResume = resumeId !== undefined
+            if (!notified) {
+              notified = true
+              try {
+                input.onUnavailable?.(canResume ? 'owner-quiesced' : undefined)
+              } catch { /* presentation cannot keep a retired session alive */ }
+            }
+            void close(canResume)
+          },
+        })
+
+      if (input.autoReconnect) {
+        reconnectController = createStandaloneReconnectController({
+          browser,
+          origin: url.origin,
+          isShareDocument,
+          useCookieLanTransport,
+          initialBundleFingerprint,
+          initialProfileId,
+          initialGraphFingerprint,
+          isClosed: () => closed,
+          isAdmitted: () => admissionConfirmed,
+          getResumeId: () => resumeId,
+          setResumeId: next => {
+            resumeId = next
+          },
+          saveResumeId,
+          forgetResumeId,
+          getPermissionPublicKey: () => permissionSigner?.publicKey,
+          post,
+          record,
+          exchangeCookieSession,
+          revokeServer,
+          isTerminalError: error => error instanceof ManagerTerminalDisconnectError ? error.reason : undefined,
+          isEntryDeniedError: error => error instanceof ManagerEntryDeniedError,
+          isResumeExpiredError: error => error instanceof ManagerResumeExpiredError,
+          pauseTransport: () => {
+            if (heartbeat !== undefined) {
+              clearInterval(heartbeat)
+              heartbeat = undefined
+            }
+            pump?.stopTransport()
+            certifiedSync?.pause()
+          },
+          applyHotSwap: async ({ token: nextToken, resumeId: nextResume, scope: nextScope }) => {
+            const reboundResource = resourceAuth?.rebind ? await resourceAuth.rebind(nextToken) : true
+            if (!reboundResource || closed) return 'retry'
+            if (!lifecycle?.rebindScope(nextScope)) return 'upgrade'
+            sessionToken = nextToken
+            currentToken = nextToken
+            currentScope = nextScope
+            removeBindings?.rebindSession(nextToken)
+            permissionSigner?.updateScope(nextScope)
+            if (certifiedSync) {
+              void certifiedSync.rebind(
+                {
+                  rendererId: nextScope.rendererId,
+                  profileId: nextScope.profileId,
+                  ownerGeneration: nextScope.generation,
+                },
+                async requestId =>
+                  await post('/api/renderer/binding', {
+                    channel: 'certified-trust',
+                    payload: JSON.stringify({ requestId }),
+                  }, nextToken),
+              ).catch(() => false)
+            }
+            const nextPump = startPump(nextToken, nextResume)
+            pump = nextPump
+            const nextAdmitted = await nextPump.admitted
+            if (!nextAdmitted || closed) {
+              nextPump.stopTransport()
+              return 'retry'
+            }
+            startHeartbeat()
+            return 'ok'
+          },
+          ...(input.onConnectionStateChange === undefined
+            ? {}
+            : { onConnectionStateChange: input.onConnectionStateChange }),
+          onTerminalDisconnect: handleTerminalDisconnect,
+          ...(input.onUpgradeReloadRequired === undefined
+            ? {}
+            : { onUpgradeReloadRequired: input.onUpgradeReloadRequired }),
+          closeForUpgrade: () => void close(false),
+        })
+      }
+
+      pump = startPump(currentToken, resumeId)
       const admitted = await pump.admitted
       if (admitted && !closed && certifiedSync) {
         await certifiedSync.startAfterAdmission()
@@ -947,7 +928,7 @@ export function startStandaloneManager(input: {
           }
         })(),
         origin: url.origin,
-        profileId: scope.profileId,
+        profileId: currentScope.profileId,
         postUpdates: async updates => {
           if (closed || !sessionToken || browser.__cordisxSessionPrincipalV1?.mode === 'guest-readonly') return
           await post('/api/renderer/shell-cache', { updates }, sessionToken)
@@ -976,7 +957,12 @@ export function startStandaloneManager(input: {
       // Navigation can abort a startup request after beforeunload but before
       // pagehide. Preserve only the same idle session that pagehide could
       // preserve; the owner still has to confirm its retirement.
-      if (navigating && canPreserveResume()) {
+      if (error instanceof ManagerTerminalDisconnectError) {
+        handleTerminalDisconnect(error.reason)
+      } else if (input.autoReconnect && error instanceof ManagerEntryDeniedError) {
+        const isSharePath = /^\/share\/[A-Za-z0-9_-]{16,32}$/u.test(browser.location.pathname)
+        handleTerminalDisconnect(isSharePath ? 'share-revoked' : 'auth-required')
+      } else if (navigating && canPreserveResume()) {
         void close(true)
       } else {
         fail(
@@ -995,5 +981,11 @@ export function startStandaloneManager(input: {
       return false
     }
   })()
-  return { ready, close: () => close(false) }
+  return {
+    ready,
+    close: () => close(false),
+    retryNow: () => {
+      if (!closed) reconnectController?.retryNow()
+    },
+  }
 }

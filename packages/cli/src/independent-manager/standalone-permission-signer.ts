@@ -846,6 +846,18 @@ export async function createStandalonePermissionSigner(
       if (closed) throw new Error('standalone-permission-decision-unavailable')
       return { payload, signature: base64url(new Uint8Array(signature)) }
     },
+    updateScope(
+      nextScope: { readonly rendererId: string; readonly profileId: string; readonly generation: string },
+    ): void {
+      if (
+        closed || !/^[a-f0-9]{64}$/u.test(nextScope.rendererId)
+        || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(nextScope.profileId)
+        || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(nextScope.generation)
+      ) return
+      scope = Object.freeze({ ...nextScope })
+      approvals.clear()
+      runtimeApprovals.clear()
+    },
     close(): void {
       closed = true
       approvals.clear()

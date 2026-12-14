@@ -1,5 +1,6 @@
 import { withLifecyclePollWindow } from './lifecycle-poll-window.js'
 import type { ManagerRendererLifecycleReceipt } from './lifecycle-client.js'
+import { classifyHttpDisconnect, readHttpErrorCode, type TerminalDisconnectReason } from './reconnect-classifier.js'
 
 interface Client {
   readonly closed: boolean
@@ -10,6 +11,11 @@ interface Client {
 
 class PollTransportError extends Error {}
 class PollReconnectRequiredError extends PollTransportError {}
+class PollTerminalDisconnectError extends Error {
+  constructor(readonly reason: TerminalDisconnectReason) {
+    super(`renderer-poll-terminal:${reason}`)
+  }
+}
 
 /** A failure retires this renderer; the owner decides whether reconciliation is required. */
 export function startManagerRendererLifecyclePump(input: {
@@ -17,7 +23,9 @@ export function startManagerRendererLifecyclePump(input: {
   readonly sessionToken: string
   readonly resumeId?: string
   readonly client: Client
-  readonly onFailure?: (reason?: 'poll-transport') => void
+  readonly onFailure?: (reason?: 'poll-transport' | 'terminal', terminalReason?: TerminalDisconnectReason) => void
+  /** When true, transport/session failure stops only the poll loop without disposing `client`. */
+  readonly preserveClientOnFailure?: boolean
   /** Only an idle, admitted renderer may attempt owner-confirmed poll recovery. */
   readonly canRecoverPoll?: () => boolean
   /** Called only after the owner has accepted a successful quiescence receipt. */
@@ -26,6 +34,7 @@ export function startManagerRendererLifecyclePump(input: {
   readonly admitted: Promise<boolean>
   readonly stopped: Promise<void>
   close(): Promise<void>
+  stopTransport(): void
 } {
   if (!/^[a-f0-9]{64}$/u.test(input.sessionToken)) throw new Error('renderer-pump-session-invalid')
   if (input.resumeId !== undefined && !/^[a-f0-9]{64}$/u.test(input.resumeId)) {
@@ -37,19 +46,30 @@ export function startManagerRendererLifecyclePump(input: {
   let closing: Promise<void> | undefined
   let hasAdmitted = false
   let nextSequence = 1
+  let preserveClient = false
+  const stopTransport = (): void => {
+    if (closed) return
+    preserveClient = true
+    closed = true
+    controller.abort()
+  }
   const close = (): Promise<void> => {
     if (closing !== undefined) return closing
     closed = true
     controller.abort()
-    closing = input.client.close()
+    closing = preserveClient ? Promise.resolve() : input.client.close()
     return closing
   }
-  const fail = (reason?: 'poll-transport') => {
+  const fail = (reason?: 'poll-transport' | 'terminal', terminalReason?: TerminalDisconnectReason) => {
     if (closed) return
+    if (input.preserveClientOnFailure && reason !== 'terminal') {
+      preserveClient = true
+    }
     if (!failureReported) {
       failureReported = true
       try {
-        input.onFailure?.(reason)
+        if (terminalReason === undefined) input.onFailure?.(reason)
+        else input.onFailure?.(reason, terminalReason)
       } catch { /* one renderer notification cannot keep a broken session alive */ }
     }
     void close()
@@ -103,6 +123,18 @@ export function startManagerRendererLifecyclePump(input: {
           } catch (error) {
             if (error instanceof PollTransportError) throw error
           }
+        }
+      }
+      if (
+        path === '/api/renderer/poll' && (response.status === 401 || response.status === 410 || response.status === 403)
+      ) {
+        const errorCode = await readHttpErrorCode(response)
+        const classified = classifyHttpDisconnect(response.status, errorCode)
+        if (classified.kind === 'terminal') {
+          throw new PollTerminalDisconnectError(classified.reason)
+        }
+        if (response.status === 401 && input.preserveClientOnFailure) {
+          throw new PollReconnectRequiredError('renderer-session-expired')
         }
       }
       if (!response.ok || closed) throw new Error('renderer-pump-unavailable')
@@ -196,10 +228,14 @@ export function startManagerRendererLifecyclePump(input: {
         if (!closed) polling = poll()
       }
     } catch (error) {
-      fail(error instanceof PollTransportError ? 'poll-transport' : undefined)
+      if (error instanceof PollTerminalDisconnectError) {
+        fail('terminal', error.reason)
+      } else {
+        fail(error instanceof PollTransportError ? 'poll-transport' : undefined)
+      }
     } finally {
       await close()
     }
   })()
-  return { admitted, stopped, close }
+  return { admitted, stopped, close, stopTransport }
 }

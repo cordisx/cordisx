@@ -43,7 +43,12 @@ import type { ManagerLifecyclePolls } from './manager-lifecycle-polls.js'
 import { handleManagerRendererLifecycleHttp } from './manager-renderer-lifecycle-http.js'
 import { handleManagerWebAttachmentHttp } from './manager-web-attachments.js'
 import { handleManagerWebChannelAvatarHttp } from './manager-web-channel-avatars.js'
-import { attachManagerWebStream, type ManagerWebStreamAuthorizer } from './manager-web-stream.js'
+import {
+  attachManagerWebStream,
+  type ManagerSessionTerminationReason,
+  type ManagerWebStreamAuthorizer,
+} from './manager-web-stream.js'
+import { createManagerWebSessionRetirer } from './manager-web-session-retire.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import { canonicalManagedConsoleBrowserOrigins } from '../launcher/managed-console-browser-gateway.js'
 import { canonicalManagerBrowserOrigin, isManagerBrowserOrigin } from '../independent-manager/manager-browser-origin.js'
@@ -69,7 +74,6 @@ import {
 
 const assets = new URL('../../assets/manager/', import.meta.url)
 const distAssets = new URL('../../dist/assets/manager/', import.meta.url)
-const retirementTimeoutMs = 15_000
 
 /** A browser-only adapter over the existing local owner; it has no profile authority of its own. */
 export async function startManagerWeb(owner: ManagerOwner, options: {
@@ -143,7 +147,6 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     publicOrigin?.startsWith('https://') ?? false,
     options.recovery,
   )
-  const closedSessions = new Map<string, { deadline: number; retired: Promise<boolean> }>()
   let authority = ''
   let managerOrigin = ''
   let publicListenerOrigin: string | undefined
@@ -165,75 +168,14 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     : createManagerPublicConsoleMapping(publicOrigin!, ownerConsoleOrigins, options.publicConsoleOriginTemplates)
   const consoleOrigins = publicOrigin === undefined ? ownerConsoleOrigins : publicConsoles?.origins
   let bootstraps!: ManagerBootstrapEntries
-  const retireSession = async (
-    token: string,
-    preserveResume = false,
-    preserveBootstrap = false,
-    preserveResumeExchange = false,
-  ) => {
-    if (!preserveResumeExchange) resumes.finalizeSession(token)
-    const session = sessions.get(token)
-    if (!session) return await closedSessions.get(token)?.retired ?? false
-    if (!preserveBootstrap) bootstraps.finalizeSession(token)
-    sessions.delete(token)
-    clearTimeout(session.timer)
-    session.controller.abort()
-    session.observations?.close()
-    session.lifecyclePolls?.close()
-    session.graphs?.close()
-    streamController?.closeSession(token)
-    publicStreamController?.closeSession(token)
-    for (const response of session.resources ?? []) response.destroy()
-    void session.rendererBundle?.then(result => {
-      result.bundle.fill(0)
-      result.brotli.fill(0)
-    }).catch(() => undefined)
-    const retireKinds = [
-      ...(session.managedServicesUsed
-        ? [{
-          kind: 'manager-service-auth',
-          stateful: session.managedServicesStateful,
-          absent: 'OWNER_UNAVAILABLE',
-        }]
-        : []),
-      ...(session.channelCredentialsUsed
-        ? [{
-          kind: 'manager-channel-credentials',
-          stateful: session.channelCredentialsStateful,
-          absent: 'CHANNEL_OWNER_UNAVAILABLE',
-        }]
-        : []),
-    ]
-    const retireOperations = retireKinds.map(({ kind, stateful, absent }) => {
-      const operation = { kind, action: 'retire', sessionId: session.id }
-      return owner.request(operation as unknown as PluginManagementRpcOperation, { timeoutMs: retirementTimeoutMs })
-        .then(result => {
-          const value = object(result)
-          return value?.status === 'retired'
-            || !stateful && value?.status === 'unavailable' && value.code === absent
-        })
-    })
-    // Revoke even if opening is still in flight: the owner tombstones the
-    // browser session before admitting a late result.
-    if (session.rendererOpenAttempted && options.rendererGateway !== undefined) {
-      retireOperations.push(
-        owner.request({
-          kind: 'manager-renderer',
-          action: 'revoke',
-          gateway: options.rendererGateway,
-          browserSessionId: session.id,
-        }, { timeoutMs: retirementTimeoutMs }).then(result => object(result)?.status === 'ok'),
-      )
-    }
-    const retired = Promise.allSettled(retireOperations).then(results =>
-      results.every(result => result.status === 'fulfilled' && result.value)
-    )
-    if (preserveResume) resumes.park(token, retired)
-    else resumes.revoke(token)
-    closedSessions.set(token, { deadline: Date.now() + 60_000, retired })
-    while (closedSessions.size > 128) closedSessions.delete(closedSessions.keys().next().value!)
-    return await retired
-  }
+  const { closedSessions, retireSession, getActiveTerminalReason } = createManagerWebSessionRetirer({
+    owner,
+    rendererGateway: options.rendererGateway,
+    sessions,
+    resumes,
+    getBootstraps: () => bootstraps,
+    getStreamControllers: () => [streamController, publicStreamController],
+  })
   bootstraps = new ManagerBootstrapEntries(async token => await retireSession(token, false, true))
   const directAttempts = new ManagerDirectSessionAttempts(bootstraps)
   const issueUrl = (onRetire?: () => Promise<void>) => `${managerOrigin}/#${bootstraps.issue(onRetire)}`
@@ -280,12 +222,17 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     touchSession(token, browserSessionId(), false, principal)
     return { token }
   }
-  const retireSessionsWhere = async (predicate: (principal: ManagerPrincipal) => boolean): Promise<void> => {
+  const retireSessionsWhere = async (
+    predicate: (principal: ManagerPrincipal) => boolean,
+    terminationReason?: ManagerSessionTerminationReason,
+  ): Promise<void> => {
     const tokens: string[] = []
     for (const [token, session] of sessions.entries()) {
       if (predicate(session.principal)) tokens.push(token)
     }
-    await Promise.allSettled(tokens.map(token => retireSession(token, false)))
+    await Promise.allSettled(
+      tokens.map(token => retireSession(token, false, false, false, terminationReason)),
+    )
   }
   const getSessionByToken = (token: string) => {
     const s = sessions.get(token)
@@ -321,14 +268,17 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
       if (targetSession) targetSession.authGrantToken = authGrantToken
     },
     getSessionAuthGrant: sessionToken => sessions.get(sessionToken)?.authGrantToken,
-    retireSessionsByAuthGrant: async authGrantToken => {
+    retireSessionsByAuthGrant: async (authGrantToken, terminationReason) => {
       const matchingTokens: string[] = []
       for (const [sToken, session] of sessions.entries()) {
         if (sToken === authGrantToken || session.authGrantToken === authGrantToken) matchingTokens.push(sToken)
       }
-      await Promise.allSettled(matchingTokens.map(sToken => retireSession(sToken, false)))
+      await Promise.allSettled(
+        matchingTokens.map(sToken => retireSession(sToken, false, false, false, terminationReason)),
+      )
     },
-    retireSession: async token => await retireSession(token, false),
+    retireSession: async (token, terminationReason) =>
+      await retireSession(token, false, false, false, terminationReason),
     retireSessionsWhere,
   })
   const issueResumedSession = async () => {
@@ -533,6 +483,11 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
         token,
         previousSession !== undefined && options.recovery !== undefined && !isGuestPrincipal(previousSession.principal),
       )
+      const terminalReason = getActiveTerminalReason(token)
+      if (terminalReason) {
+        const status = terminalReason === 'SHARE_REVOKED' || terminalReason === 'SHARE_EXPIRED' ? 410 : 401
+        return json(response, status, { error: terminalReason })
+      }
       if (managerResume.mayHintManagerReconnect(request, effectiveOrigin, url.pathname, resumes)) {
         return json(response, 409, { error: 'RECONNECT_REQUIRED' })
       }

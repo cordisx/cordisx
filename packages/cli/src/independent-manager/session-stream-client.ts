@@ -10,6 +10,7 @@ import {
   type CordisXTaskStreamSubscribeResult,
   isValidTaskStreamTarget,
 } from '../platform-task-stream.js'
+import { classifyWsClose, type TerminalDisconnectReason } from './reconnect-classifier.js'
 
 export const TASK_STREAM_SUBSCRIBE_BINDING = '__cordisxPlatformTaskStreamSubscribeV1' as const
 
@@ -46,6 +47,9 @@ export interface SessionStreamClientOptions {
   readonly rendererAdmission?: Promise<boolean>
   readonly isClosed?: () => boolean
   readonly onUnauthorized?: () => void
+  readonly onTerminalDisconnect?: (reason: TerminalDisconnectReason) => void
+  /** When true, recoverable 4001 close frames do not dispose the client so rebindSession can seamlessly resume. */
+  readonly preserveOnSessionLost?: boolean
 }
 
 interface PendingConfirm {
@@ -96,6 +100,7 @@ export class SessionStreamClient {
   private readonly delays: readonly number[]
   private readonly pingIntervalMs: number
   private readonly subscribeTimeoutMs: number
+  private sessionToken: string
   private ws: WebSocketLike | undefined
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined
   private pingTimer: ReturnType<typeof setInterval> | undefined
@@ -104,11 +109,23 @@ export class SessionStreamClient {
   private disposed = false
 
   constructor(private readonly options: SessionStreamClientOptions) {
+    this.sessionToken = options.sessionToken
     this.delays = options.reconnectDelaysMs && options.reconnectDelaysMs.length > 0
       ? options.reconnectDelaysMs
       : DEFAULT_RECONNECT_DELAYS_MS
     this.pingIntervalMs = Math.max(100, options.pingIntervalMs ?? DEFAULT_PING_INTERVAL_MS)
     this.subscribeTimeoutMs = Math.max(200, options.subscribeTimeoutMs ?? DEFAULT_SUBSCRIBE_TIMEOUT_MS)
+  }
+
+  /** Hot-swap to a freshly established renderer session token and immediately re-attach active subscriptions. */
+  rebindSession(nextToken: string): void {
+    if (this.isClosed() || !/^[a-f0-9]{64}$/u.test(nextToken)) return
+    this.sessionToken = nextToken
+    this.reconnectAttempt = 0
+    this.teardownSocket(1000, 'session-rebound')
+    if (this.subscriptions.size > 0) {
+      this.ensureSocket()
+    }
   }
 
   private isClosed(): boolean {
@@ -293,7 +310,7 @@ export class SessionStreamClient {
     try {
       socket = new Ctor(this.options.url, [
         CORDISX_STREAM_SUBPROTOCOL,
-        `${CORDISX_STREAM_AUTH_PREFIX}${this.options.sessionToken}`,
+        `${CORDISX_STREAM_AUTH_PREFIX}${this.sessionToken}`,
       ])
     } catch {
       return false
@@ -346,8 +363,26 @@ export class SessionStreamClient {
       this.ws = undefined
       this.stopPing()
 
-      const code = typeof asObject(event)?.code === 'number' ? asObject(event)!.code as number : 1006
+      const eventObj = asObject(event)
+      const code = typeof eventObj?.code === 'number' ? eventObj.code as number : 1006
+      const reason = typeof eventObj?.reason === 'string' ? eventObj.reason : undefined
+      const classified = classifyWsClose(code, reason)
+      if (classified.kind === 'terminal') {
+        this.failAllPending(classified.reason, 'Manager session was terminated by server')
+        this.dispose()
+        if (this.options.onTerminalDisconnect) {
+          this.options.onTerminalDisconnect(classified.reason)
+        } else {
+          this.options.onUnauthorized?.()
+        }
+        return
+      }
       if (code === SESSION_REVOKED_CLOSE_CODE) {
+        if (this.options.preserveOnSessionLost) {
+          this.clearReconnectTimer()
+          this.options.onUnauthorized?.()
+          return
+        }
         this.failAllPending('session-revoked', 'Manager session was revoked')
         this.dispose()
         this.options.onUnauthorized?.()
@@ -484,10 +519,12 @@ export function installIndependentTaskStreamBinding(input: {
   readonly rendererAdmission?: Promise<boolean>
   readonly isClosed: () => boolean
   readonly onUnauthorized: () => void
-}): () => void {
+  readonly onTerminalDisconnect?: (reason: TerminalDisconnectReason) => void
+  readonly preserveOnSessionLost?: boolean
+}): (() => void) & { rebindSession(nextToken: string): void } {
   const url = buildStreamUrl(input.window)
   const host = input.window as Window & Record<string, unknown>
-  if (!url) return () => {}
+  if (!url) return Object.assign(() => {}, { rebindSession: () => {} })
 
   const wsCtor = (input.window as unknown as { WebSocket?: WebSocketConstructorLike }).WebSocket
   const client = new SessionStreamClient({
@@ -497,14 +534,19 @@ export function installIndependentTaskStreamBinding(input: {
     ...(input.rendererAdmission === undefined ? {} : { rendererAdmission: input.rendererAdmission }),
     isClosed: input.isClosed,
     onUnauthorized: input.onUnauthorized,
+    ...(input.onTerminalDisconnect === undefined ? {} : { onTerminalDisconnect: input.onTerminalDisconnect }),
+    ...(input.preserveOnSessionLost === undefined ? {} : { preserveOnSessionLost: input.preserveOnSessionLost }),
   })
   const subscribeFn = (request: IndependentTaskStreamSubscribeInput) => client.subscribe(request)
   host[TASK_STREAM_SUBSCRIBE_BINDING] = subscribeFn
 
-  return () => {
+  const dispose = () => {
     client.dispose()
     if (host[TASK_STREAM_SUBSCRIBE_BINDING] === subscribeFn) {
       delete host[TASK_STREAM_SUBSCRIBE_BINDING]
     }
   }
+  return Object.assign(dispose, {
+    rebindSession: (nextToken: string) => client.rebindSession(nextToken),
+  })
 }
