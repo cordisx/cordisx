@@ -325,10 +325,9 @@ export async function handlePublicAuthRoutes(input: {
   if (request.method === 'GET' && url.pathname === '/api/auth/continue') {
     const next = sanitizeAuthNextPath(url.searchParams.get('next'))
     const secure = isSecureRequest(request, auth.getPublicOrigin() ?? auth.requestOrigin)
-    const clearCookies = [
-      buildClearShareSessionCookie(secure),
-      buildClearRendererSessionCookie(secure),
-    ]
+    // Clear only the temporary renderer cookie; keep cordisx_share_session so
+    // Browser Back to /share/:shareId stays authorized without losing access.
+    const clearCookies = [buildClearRendererSessionCookie(secure)]
     const interactive = await auth.hasInteractiveSession?.(request)
     if (interactive) {
       redirect303(response, next, clearCookies)
@@ -488,7 +487,6 @@ export async function handlePublicAuthRoutes(input: {
       clearNextCookie,
       sessionCookie,
       ...(keyringId ? [buildAuthKeyringCookie(keyringId, ctx.secure, AUTH_GRANT_MAX_AGE_SECONDS)] : []),
-      buildClearShareSessionCookie(ctx.secure),
       buildClearRendererSessionCookie(ctx.secure),
     ]
     redirect303(response, nextTarget, responseCookies)

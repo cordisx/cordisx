@@ -564,10 +564,29 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     input.response.end(input.request.method === 'HEAD' ? undefined : embedded)
   }
 
-  const shareContext = (requestOrigin: string) => ({
+  const hasInteractiveSessionFor = (isPublicListener: boolean) => async (request: IncomingMessage) => {
+    const cookies = parseCookies(request.headers.cookie)
+    const authToken = cookies.get(AUTH_SESSION_COOKIE_NAME) ?? ''
+    if (authToken) {
+      const grant = getValidAuthGrant(authToken)
+      const principal = grant?.principal ?? options.getSessionByToken(authToken)?.principal
+      if (principal && !isGuestPrincipal(principal) && !isPrincipalExpired(principal)) {
+        if (accountStore && principal.accountId !== 'local-owner') {
+          const stored = await accountStore.getAccount(principal.accountId)
+          if (stored && stored.status === 'active') return true
+        } else {
+          return true
+        }
+      }
+    }
+    return !isPublicListener && isLoopbackAddress(request.socket?.remoteAddress)
+  }
+
+  const shareContext = (requestOrigin: string, isPublicListener = false) => ({
     shareStore,
     getPublicOrigin: resolvePublicOrigin,
     requestOrigin,
+    hasInteractiveSession: hasInteractiveSessionFor(isPublicListener),
     ...(options.readSharedSession ? { readSharedSession: options.readSharedSession } : {}),
     mintGuestSession: async (share: ShareRecordPublic) => {
       const expiresAt = share.expiresAt ? Date.parse(share.expiresAt) : undefined
@@ -616,23 +635,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       await persistAuthSessions()
       return minted
     },
-    hasInteractiveSession: async (request: IncomingMessage) => {
-      const cookies = parseCookies(request.headers.cookie)
-      const authToken = cookies.get(AUTH_SESSION_COOKIE_NAME) ?? ''
-      if (authToken) {
-        const grant = getValidAuthGrant(authToken)
-        const principal = grant?.principal ?? options.getSessionByToken(authToken)?.principal
-        if (principal && !isGuestPrincipal(principal) && !isPrincipalExpired(principal)) {
-          if (accountStore && principal.accountId !== 'local-owner') {
-            const stored = await accountStore.getAccount(principal.accountId)
-            if (stored && stored.status === 'active') return true
-          } else {
-            return true
-          }
-        }
-      }
-      return !isPublicListener && isLoopbackAddress(request.socket?.remoteAddress)
-    },
+    hasInteractiveSession: hasInteractiveSessionFor(isPublicListener),
     evictAccountSessions: async (accountId: string) => {
       const match = (principal: ManagerPrincipal) => !isGuestPrincipal(principal) && principal.accountId === accountId
       purgeAuthGrantsWhere(match, 'ACCOUNT_DISABLED')
@@ -771,7 +774,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
           request: input.request,
           response: input.response,
           url: input.url,
-          ctx: shareContext(input.requestOrigin),
+          ctx: shareContext(input.requestOrigin, input.isPublicListener === true),
         })
       ) return true
       if (

@@ -548,7 +548,7 @@ describe('guest share seamless loading & host routing', () => {
         return { handled, status, location: headers.get('location') as string | undefined, setCookies, body }
       }
 
-      // 1. Logged-in user clicking /api/auth/continue?next=... goes directly to next & clears guest cookie only.
+      // 1. Logged-in user clicking /api/auth/continue?next=... goes directly to next, clears renderer cookie, and preserves cordisx_share_session for Browser Back.
       const loggedInContinue = await callPublic(
         `/api/auth/continue?next=${encodeURIComponent(safeTarget)}`,
         `${AUTH_SESSION_COOKIE_NAME}=${ownerToken}; ${SHARE_SESSION_COOKIE_NAME}=${guestToken}`,
@@ -556,11 +556,7 @@ describe('guest share seamless loading & host routing', () => {
       expect(loggedInContinue.handled).toBe(true)
       expect(loggedInContinue.status).toBe(303)
       expect(loggedInContinue.location).toBe(safeTarget)
-      expect(
-        loggedInContinue.setCookies.some(c =>
-          c.startsWith(`${SHARE_SESSION_COOKIE_NAME}=;`) && c.includes('Max-Age=0')
-        ),
-      ).toBe(true)
+      expect(loggedInContinue.setCookies.some(c => c.startsWith(`${SHARE_SESSION_COOKIE_NAME}=`))).toBe(false)
       expect(
         loggedInContinue.setCookies.some(c =>
           c.startsWith(`${RENDERER_SESSION_COOKIE_NAME}=;`) && c.includes('Max-Age=0')
@@ -577,16 +573,14 @@ describe('guest share seamless loading & host routing', () => {
       expect(evilLoggedIn.status).toBe(303)
       expect(evilLoggedIn.location).toBe('/')
 
-      // 3. Anonymous guest on LAN clicking /api/auth/continue?next=... -> /login?next=... with guest cookie cleared.
+      // 3. Anonymous guest on LAN clicking /api/auth/continue?next=... -> /login?next=... preserving share cookie for Browser Back.
       const anonContinue = await callPublic(
         `/api/auth/continue?next=${encodeURIComponent(safeTarget)}`,
         `${SHARE_SESSION_COOKIE_NAME}=${guestToken}`,
       )
       expect(anonContinue.status).toBe(303)
       expect(anonContinue.location).toBe(`/login?next=${encodeURIComponent(safeTarget)}`)
-      expect(
-        anonContinue.setCookies.some(c => c.startsWith(`${SHARE_SESSION_COOKIE_NAME}=;`) && c.includes('Max-Age=0')),
-      ).toBe(true)
+      expect(anonContinue.setCookies.some(c => c.startsWith(`${SHARE_SESSION_COOKIE_NAME}=`))).toBe(false)
 
       // 4. Anonymous guest with open-redirect //evil.com -> /login (no next).
       const anonEvil = await callPublic(
@@ -755,8 +749,30 @@ describe('guest share seamless loading & host routing', () => {
       expect(continueLoggedIn.status).toBe(303)
       expect(continueLoggedIn.headers.get('location')).toBe(targetAppPath)
       mergeCookies(loggedInJar, continueLoggedIn.headers.getSetCookie())
-      expect(loggedInJar.has(SHARE_SESSION_COOKIE_NAME)).toBe(false)
+      expect(loggedInJar.has(SHARE_SESSION_COOKIE_NAME)).toBe(true)
       expect(loggedInJar.has(AUTH_SESSION_COOKIE_NAME)).toBe(true)
+
+      // Browser Back from /manager/app/... -> /share/:shareId still returns 200 HTML (NOT 401!)
+      const backToShareLoggedIn = await fetch(`${publicBase}${shareViewPath}`, {
+        redirect: 'manual',
+        headers: { cookie: formatJar(loggedInJar) },
+      })
+      expect(backToShareLoggedIn.status).toBe(200)
+      expect(await backToShareLoggedIn.text()).toContain('"mode":"guest-readonly"')
+
+      // Logged-in user visiting active /share/:shareId WITHOUT cordisx_share_session auto-rehydrates cleanly (200)
+      const authOnlyHeader = `${AUTH_SESSION_COOKIE_NAME}=${loggedInJar.get(AUTH_SESSION_COOKIE_NAME)}`
+      const rehydratedShare = await fetch(`${publicBase}${shareViewPath}`, {
+        redirect: 'manual',
+        headers: { cookie: authOnlyHeader },
+      })
+      expect(rehydratedShare.status).toBe(200)
+      expect(rehydratedShare.headers.getSetCookie().some(c => c.startsWith(`${SHARE_SESSION_COOKIE_NAME}=`))).toBe(true)
+      expect(await rehydratedShare.text()).toContain('"mode":"guest-readonly"')
+
+      // Unauthenticated anonymous request WITHOUT cordisx_share_session STILL gets 401
+      const anonNoCookieShare = await fetch(`${publicBase}${shareViewPath}`, { redirect: 'manual' })
+      expect(anonNoCookieShare.status).toBe(401)
 
       const appDocLoggedIn = await fetch(`${publicBase}${targetAppPath}`, {
         redirect: 'manual',
@@ -797,7 +813,7 @@ describe('guest share seamless loading & host routing', () => {
       expect(continueAnon.status).toBe(303)
       expect(continueAnon.headers.get('location')).toBe(`/login?next=${encodeURIComponent(targetAppPath)}`)
       mergeCookies(anonJar, continueAnon.headers.getSetCookie())
-      expect(anonJar.has(SHARE_SESSION_COOKIE_NAME)).toBe(false)
+      expect(anonJar.has(SHARE_SESSION_COOKIE_NAME)).toBe(true)
 
       const startAnon = await fetch(
         `${publicBase}/api/auth/providers/mock-sso/start?next=${encodeURIComponent(targetAppPath)}`,
@@ -827,6 +843,19 @@ describe('guest share seamless loading & host routing', () => {
       })
       expect(appDocAfterOAuth.status).toBe(200)
       expect(appDocAfterOAuth.headers.get('content-type')).toContain('text/html')
+
+      // Revoked share STILL returns 410 even for logged-in owner
+      const shareId = shareViewPath.slice('/share/'.length)
+      const revokeRes = await fetch(`${publicBase}/api/shares/${shareId}`, {
+        method: 'DELETE',
+        headers: { origin: publicBase, cookie: formatJar(loggedInJar) },
+      })
+      expect(revokeRes.status).toBe(200)
+      const revokedShareView = await fetch(`${publicBase}${shareViewPath}`, {
+        redirect: 'manual',
+        headers: { cookie: authOnlyHeader },
+      })
+      expect(revokedShareView.status).toBe(410)
 
       // Loopback owner listener skips /login while public listener requires auth
       const loopbackContinue = await fetch(

@@ -720,7 +720,7 @@ describe('CordisX Mesh Phase 1 — 3-Node Loopback Cluster Integration Harness',
     expect(redeemRes.status).toBe(303)
     const guestCookie = redeemRes.headers
       .getSetCookie()
-      .find(c => c.startsWith('cordisx_auth_session='))!
+      .find(c => c.startsWith('cordisx_share_session='))!
       .split(';')[0]!
       .split('=')[1]!
 
