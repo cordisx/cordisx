@@ -225,6 +225,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
       file: files['/'],
       shared: undefined,
     }),
+    getModulePreloadUrls: () => resolveManagerModulePreloadUrls(hostCode.current),
     mintSessionWithPrincipal,
     getSessionByToken,
     hasActiveRendererSession: token => getSessionByToken(token) !== undefined,
@@ -322,6 +323,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
         response,
         url,
         requestOrigin: effectiveOrigin,
+        isPublicListener,
       })
     ) return
     if (await devChannel.read(request, response, url, publicOrigin, sessions)) return
@@ -379,7 +381,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
             touchSession(token, browserSessionId(), false)
             return { token, ...(resume ? { resumeId: resume.id, cookie: resume.cookie } : {}) }
           }),
-        exchangeCookie: async () => await authController.exchangeCookieSession(request),
+        exchangeCookie: async preferShare => await authController.exchangeCookieSession(request, { preferShare }),
         deleteCookie: id => resumes.deleteCookie(id),
       })
     }

@@ -14,6 +14,7 @@ export type PluginBundleDetailPage = 'readme' | 'members' | 'permissions' | 'rel
 
 export type ManagerRoute =
   | { readonly kind: 'unavailable' }
+  | { readonly kind: 'guest-share'; readonly shareId: string }
   | { readonly kind: 'primary'; readonly page: ManagerPrimaryPage }
   | { readonly kind: 'plugin'; readonly pluginId: string; readonly page: PluginDetailPage }
   | { readonly kind: 'plugin-bundle'; readonly bundleId: string; readonly page: PluginBundleDetailPage }

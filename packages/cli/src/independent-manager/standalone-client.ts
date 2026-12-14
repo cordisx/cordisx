@@ -325,7 +325,8 @@ export function startStandaloneManager(input: {
       const recoveryAttempt = !isEntry && previousResume ? resumeAttempt(previousResume) : undefined
       resumeRetrySafe = recoveryAttempt !== undefined
       let usedDirect = false
-      const exchangeCookieSession = async () => await post('/api/session', { cookie: true }, undefined, true)
+      const exchangeCookieSession = async () =>
+        await post('/api/session', isShareDocument ? { cookie: true, share: true } : { cookie: true }, undefined, true)
       const direct = async () => {
         usedDirect = true
         const attempt = entryAttempt()
@@ -625,8 +626,13 @@ export function startStandaloneManager(input: {
           Array.from(browser.crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
         }`
         : targetBundleBase
+      const isGuestReadOnly = browser.__cordisxSessionPrincipalV1?.mode === 'guest-readonly'
       const composition = await bounded(importBundle(bundleTarget), lifetime.signal, bootMilliseconds)
-      if (typeof composition?.startStandaloneManagerComposition !== 'function' || !await isSessionCurrent() || closed) {
+      if (
+        typeof composition?.startStandaloneManagerComposition !== 'function'
+        || (!isGuestReadOnly && !await isSessionCurrent())
+        || closed
+      ) {
         throw new Error('manager-owner-unavailable')
       }
       const certifiedWebPublicKey = useImmutableBundle
@@ -740,6 +746,7 @@ export function startStandaloneManager(input: {
           sessionToken: activeToken,
           ...(activeResumeId === undefined ? {} : { resumeId: activeResumeId }),
           client: lifecycle!,
+          ...(isGuestReadOnly ? { skipPoll: true } : {}),
           shouldPreserveClientOnFailure: canAutoReconnect,
           canRecoverPoll: () =>
             admissionConfirmed && lifecycle?.canResume() === true
@@ -889,24 +896,26 @@ export function startStandaloneManager(input: {
           await post('/api/renderer/shell-cache', { updates }, sessionToken)
         },
       })
-      startStandaloneDevReload({
-        window: browser,
-        signal: lifetime.signal,
-        canReload: () =>
-          resumeId !== undefined && lifecycle?.canResume() === true
-          && removeBindings?.canReloadForDevelopment() === true,
-        reportSafety: async safe => {
-          await browser.fetch('/api/dev/safety', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken}` },
-            body: JSON.stringify({ safe }),
-            cache: 'no-store',
-            credentials: 'omit',
-            signal: lifetime.signal,
-          })
-        },
-        reload: () => fail(resourceAuth?.supportsBundleGeneration?.() === true ? 'dev-reload' : undefined, true),
-      })
+      if (!isGuestReadOnly) {
+        startStandaloneDevReload({
+          window: browser,
+          signal: lifetime.signal,
+          canReload: () =>
+            resumeId !== undefined && lifecycle?.canResume() === true
+            && removeBindings?.canReloadForDevelopment() === true,
+          reportSafety: async safe => {
+            await browser.fetch('/api/dev/safety', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken}` },
+              body: JSON.stringify({ safe }),
+              cache: 'no-store',
+              credentials: 'omit',
+              signal: lifetime.signal,
+            })
+          },
+          reload: () => fail(resourceAuth?.supportsBundleGeneration?.() === true ? 'dev-reload' : undefined, true),
+        })
+      }
       return true
     } catch (error) {
       // Navigation can abort a startup request after beforeunload but before

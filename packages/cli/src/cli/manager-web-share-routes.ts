@@ -15,9 +15,10 @@ import {
 } from './manager-share-store.js'
 import {
   AUTH_SESSION_COOKIE_NAME,
-  buildAuthSessionCookie,
+  buildShareSessionCookie,
   isSecureRequest,
   parseCookies,
+  SHARE_SESSION_COOKIE_NAME,
 } from './manager-web-auth-routes.js'
 import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-http.js'
 import { renderShareErrorPageHtml, sendHtmlPage } from './manager-web-login-page.js'
@@ -40,6 +41,7 @@ export interface ManagerWebShareRouteContext {
   readonly requestOrigin: string
   readonly mintGuestSession: (share: ShareRecordPublic) => Promise<{ readonly token: string }>
   readonly getSessionPrincipalByToken: (token: string) => ManagerPrincipal | undefined
+  readonly hasInteractiveSession?: (request: IncomingMessage) => Promise<boolean> | boolean
   readonly evictShareSessions: (shareId: string) => Promise<void>
   readonly readSharedSession?: ReadSharedSessionFn | undefined
   readonly serveGuestShareDocument: (input: {
@@ -178,7 +180,7 @@ export async function handlePublicShareRoutes(input: {
       : 8 * 60 * 60
     response.writeHead(303, {
       location: `${SHARE_VIEW_PREFIX}${encodeURIComponent(redeemed.share.shareId)}`,
-      'set-cookie': buildAuthSessionCookie(minted.token, secure, maxAge),
+      'set-cookie': buildShareSessionCookie(minted.token, secure, maxAge),
       'cache-control': 'no-store',
       'referrer-policy': 'no-referrer',
     })
@@ -201,18 +203,61 @@ export async function handlePublicShareRoutes(input: {
       return true
     }
     const cookies = parseCookies(request.headers.cookie)
-    const sessionToken = cookies.get(AUTH_SESSION_COOKIE_NAME) ?? ''
-    const principal = sessionToken ? ctx.getSessionPrincipalByToken(sessionToken) : undefined
+    const sessionToken = cookies.get(SHARE_SESSION_COOKIE_NAME) ?? cookies.get(AUTH_SESSION_COOKIE_NAME) ?? ''
+    let principal = sessionToken ? ctx.getSessionPrincipalByToken(sessionToken) : undefined
     if (!principal || !isGuestPrincipal(principal) || principal.shareId !== shareId) {
-      sendHtmlPage(
+      const interactive = await ctx.hasInteractiveSession?.(request)
+      if (!interactive) {
+        sendHtmlPage(
+          response,
+          401,
+          renderShareErrorPageHtml({
+            status: 401,
+            title: '需要通过分享链接访问',
+            message: '当前访问未获得有效授权，请重新打开原始分享链接。',
+          }),
+        )
+        return true
+      }
+      const activeShare = await ctx.shareStore.getActiveShareById(shareId)
+      if (!activeShare) {
+        await ctx.evictShareSessions(shareId)
+        sendHtmlPage(
+          response,
+          410,
+          renderShareErrorPageHtml({
+            status: 410,
+            title: '分享链接已失效',
+            message: '分享链接已失效或已撤销。',
+          }),
+        )
+        return true
+      }
+      const minted = await ctx.mintGuestSession(activeShare)
+      const secure = isSecureRequest(request, ctx.getPublicOrigin())
+      const maxAge = activeShare.expiresAt
+        ? Math.max(1, Math.floor((Date.parse(activeShare.expiresAt) - Date.now()) / 1000))
+        : 8 * 60 * 60
+      response.setHeader('set-cookie', buildShareSessionCookie(minted.token, secure, maxAge))
+      principal = ctx.getSessionPrincipalByToken(minted.token)
+      if (!principal || !isGuestPrincipal(principal)) {
+        sendHtmlPage(
+          response,
+          401,
+          renderShareErrorPageHtml({
+            status: 401,
+            title: '需要通过分享链接访问',
+            message: '当前访问未获得有效授权，请重新打开原始分享链接。',
+          }),
+        )
+        return true
+      }
+      await ctx.serveGuestShareDocument({
+        request,
         response,
-        401,
-        renderShareErrorPageHtml({
-          status: 401,
-          title: '需要通过分享链接访问',
-          message: '当前访问未获得有效授权，请重新打开原始分享链接。',
-        }),
-      )
+        share: activeShare,
+        principal,
+      })
       return true
     }
     const activeShare = await ctx.shareStore.getActiveShareById(shareId)

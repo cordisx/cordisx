@@ -60,6 +60,7 @@ function title(route: ManagerRoute, snapshot: ManagerSnapshot, unresolvedTitle?:
       ? '界面与导航'
       : 'Interface & Navigation'
   }
+  if (route.kind === 'guest-share') return ''
   if (route.kind === 'unavailable') return managerCopy(locale, 'manager.content.failed')
   if (route.kind === 'manager-content') {
     return snapshot.settingsNavigationItems?.find(item => item.id === route.id)?.pageTitle ?? unresolvedTitle

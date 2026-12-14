@@ -336,11 +336,11 @@ describe('Host Account System, Feishu OAuth, LAN Security & Anonymous Share Link
       expect(redeemRes.headers.get('referrer-policy')).toBe('no-referrer')
       expect(redeemRes.headers.get('cache-control')).toBe('no-store')
       const setCookies = redeemRes.headers.getSetCookie()
-      const guestCookieHeader = setCookies.find(item => item.startsWith('cordisx_auth_session=')) ?? ''
+      const guestCookieHeader = setCookies.find(item => item.startsWith('cordisx_share_session=')) ?? ''
       expect(guestCookieHeader).toContain('HttpOnly')
       expect(guestCookieHeader).toContain('SameSite=Lax')
       expect(guestCookieHeader).toContain('Secure')
-      const guestToken = extractCookieValue(setCookies, 'cordisx_auth_session')!
+      const guestToken = extractCookieValue(setCookies, 'cordisx_share_session')!
       expect(guestToken).toMatch(/^[a-f0-9]{64}$/u)
 
       // 5. GET /share/:shareId without cookie -> 401; with cookie -> 200 HTML with embedded principal
@@ -348,7 +348,7 @@ describe('Host Account System, Feishu OAuth, LAN Security & Anonymous Share Link
       expect(noCookieSharePage.status).toBe(401)
 
       const guestSharePage = await fetch(`${web.publicListenerOrigin}/share/${created.share.shareId}`, {
-        headers: { cookie: `cordisx_auth_session=${guestToken}` },
+        headers: { cookie: `cordisx_share_session=${guestToken}` },
       })
       expect(guestSharePage.status).toBe(200)
       const html = await guestSharePage.text()
@@ -360,7 +360,7 @@ describe('Host Account System, Feishu OAuth, LAN Security & Anonymous Share Link
         method: 'POST',
         headers: {
           origin: web.publicListenerOrigin!,
-          cookie: `cordisx_auth_session=${guestToken}`,
+          cookie: `cordisx_share_session=${guestToken}`,
           'content-type': 'application/json',
         },
         body: JSON.stringify({ cookie: true }),

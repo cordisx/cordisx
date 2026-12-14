@@ -176,6 +176,7 @@ export interface LoginPageProviderItem {
 export function renderLoginPageHtml(input: {
   readonly providers: readonly LoginPageProviderItem[]
   readonly mode?: 'login' | 'add'
+  readonly next?: string
   readonly status?: string
   readonly error?: string
 }): string {
@@ -198,7 +199,10 @@ export function renderLoginPageHtml(input: {
         : '登录失败，请稍后重试。'
     }</div>`
     : ''
-  const startQuery = isAddMode ? '?mode=add' : ''
+  const startParams = new URLSearchParams()
+  if (isAddMode) startParams.set('mode', 'add')
+  if (input.next && input.next !== '/') startParams.set('next', input.next)
+  const startQuery = startParams.size > 0 ? `?${startParams.toString()}` : ''
   const providerSection = input.providers.length > 0
     ? `<div class="provider-list" data-auth-provider-list="true">${
       input.providers

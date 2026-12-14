@@ -2,6 +2,7 @@ import type { CordisXJsonScalar, CordisXRouteReference } from '../contracts.js'
 import type { ManagerRoute } from '../renderer/manager/model/routes.js'
 
 export const managerPathPrefix = '/manager/'
+const sharePathPattern = /^\/share\/([A-Za-z0-9_-]{16,32})$/u
 const unavailable = { kind: 'unavailable' } as const
 const primary = ['plugins', 'model-services', 'marketplace', 'about', 'extension-points', 'routes'] as const
 const single = [
@@ -25,6 +26,8 @@ export const field = /^[a-zA-Z][a-zA-Z\d_]{0,63}$/u
 
 export function readManagerAddress(address: string): ManagerRoute | undefined {
   if (!address || address === '/' || address === '/?host=1') return undefined
+  const shareMatch = sharePathPattern.exec(address)
+  if (shareMatch) return { kind: 'guest-share', shareId: shareMatch[1]! }
   if (!address.startsWith(managerPathPrefix) || address.length > 8192) return unavailable
   try {
     const rest = address.slice(managerPathPrefix.length)
@@ -32,10 +35,16 @@ export function readManagerAddress(address: string): ManagerRoute | undefined {
     const parts = (mark < 0 ? rest : rest.slice(0, mark)).split('/').map(decodeURIComponent)
     const [kind, id, leaf] = parts
     if (kind === 'app') {
-      if (parts.length !== 3 || !id || !safeId(id) || !leaf || !safeId(leaf) || mark < 0) return unavailable
-      const values = new URLSearchParams(rest.slice(mark + 1))
-      const sourceKey = values.get('source')
-      if (!sourceKey || !/^[a-f0-9]{64}$/u.test(sourceKey) || values.getAll('source').length !== 1) return unavailable
+      if (parts.length !== 3 || !id || !safeId(id) || !leaf || !safeId(leaf)) return unavailable
+      const values = mark < 0 ? new URLSearchParams() : new URLSearchParams(rest.slice(mark + 1))
+      const sources = values.getAll('source')
+      let sourceKey: string | undefined
+      if (sources.length > 1) return unavailable
+      if (sources.length === 1) {
+        const candidate = sources[0]!
+        if (!/^[a-f0-9]{64}$/u.test(candidate)) return unavailable
+        sourceKey = candidate
+      }
       const params: Record<string, CordisXJsonScalar> = Object.create(null)
       for (const [key, raw] of values) {
         if (key === 'source') continue
@@ -47,7 +56,9 @@ export function readManagerAddress(address: string): ManagerRoute | undefined {
       }
       if (Object.keys(params).length > 20) return unavailable
       const reference: CordisXRouteReference = Object.keys(params).length ? { id: leaf, params } : { id: leaf }
-      return { kind: 'manager-content', id, sourceKey, reference }
+      return sourceKey === undefined
+        ? { kind: 'manager-content', id, reference }
+        : { kind: 'manager-content', id, sourceKey, reference }
     }
     if (mark >= 0) return unavailable
     if (parts.length === 1) {
@@ -72,7 +83,7 @@ export function readManagerAddress(address: string): ManagerRoute | undefined {
 /** A closed GET/HEAD document namespace; API and static files use their own handlers. */
 export function isManagerDocumentAddress(address: string): boolean {
   if (address === '/' || address === '/?host=1' || address === '/manager/unavailable') return true
-  if (/^\/share\/[A-Za-z0-9_-]{16,32}$/u.test(address)) return true
+  if (sharePathPattern.test(address)) return true
   const route = readManagerAddress(address)
   return route !== undefined && route.kind !== 'unavailable'
 }

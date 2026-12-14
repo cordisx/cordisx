@@ -25,8 +25,10 @@ import { renderLoginPageHtml, sendHtmlPage } from './manager-web-login-page.js'
 
 export const AUTH_SESSION_COOKIE_NAME = 'cordisx_auth_session'
 export const AUTH_KEYRING_COOKIE_NAME = 'cordisx_auth_keyring'
+export const SHARE_SESSION_COOKIE_NAME = 'cordisx_share_session'
 export const RENDERER_SESSION_COOKIE_NAME = 'cordisx_renderer_session'
 const AUTH_MODE_COOKIE_NAME = 'cordisx_auth_mode'
+const AUTH_NEXT_COOKIE_NAME = 'cordisx_auth_next'
 
 export function parseCookies(cookieHeader: string | string[] | undefined): ReadonlyMap<string, string> {
   const map = new Map<string, string>()
@@ -79,6 +81,67 @@ export function buildAuthKeyringCookie(keyringId: string, secure: boolean, maxAg
 
 export function buildClearAuthKeyringCookie(secure: boolean): string {
   return buildAuthKeyringCookie('', secure, 0)
+}
+
+export function buildShareSessionCookie(token: string, secure: boolean, maxAgeSeconds?: number): string {
+  const parts = [
+    `${SHARE_SESSION_COOKIE_NAME}=${token}`,
+    'HttpOnly',
+    'SameSite=Lax',
+    'Path=/',
+  ]
+  if (maxAgeSeconds !== undefined) parts.push(`Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`)
+  if (secure) parts.push('Secure')
+  return parts.join('; ')
+}
+
+export function buildClearShareSessionCookie(secure: boolean): string {
+  return buildShareSessionCookie('', secure, 0)
+}
+
+/** Validate a post-auth redirect target as a strict same-origin relative path. */
+export function sanitizeAuthNextPath(raw: string | null | undefined): string {
+  if (typeof raw !== 'string') return '/'
+  const value = raw.trim()
+  if (
+    value.length === 0
+    || value.length > 2048
+    || !value.startsWith('/')
+    || value.startsWith('//')
+    || /[\r\n\u0000-\u001f\u007f\\]/u.test(value)
+  ) {
+    return '/'
+  }
+  try {
+    const parsed = new URL(value, 'http://cordisx.invalid')
+    if (parsed.origin !== 'http://cordisx.invalid') return '/'
+    if (!parsed.pathname.startsWith('/') || parsed.pathname.startsWith('//')) return '/'
+    return parsed.pathname + parsed.search + parsed.hash
+  } catch {
+    return '/'
+  }
+}
+
+function buildAuthNextCookie(providerId: string, next: string, secure: boolean, maxAgeSeconds = 600): string {
+  const parts = [
+    `${AUTH_NEXT_COOKIE_NAME}=${next ? encodeURIComponent(next) : ''}`,
+    'HttpOnly',
+    'SameSite=Lax',
+    `Path=/api/auth/providers/${encodeURIComponent(providerId)}`,
+    `Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`,
+  ]
+  if (secure) parts.push('Secure')
+  return parts.join('; ')
+}
+
+function readAuthNextCookie(request: IncomingMessage): string {
+  const raw = parseCookies(request.headers.cookie).get(AUTH_NEXT_COOKIE_NAME)
+  if (!raw) return '/'
+  try {
+    return sanitizeAuthNextPath(decodeURIComponent(raw))
+  } catch {
+    return '/'
+  }
 }
 
 function buildAuthModeCookie(providerId: string, mode: string, secure: boolean, maxAgeSeconds = 600): string {
@@ -147,6 +210,7 @@ export interface ManagerWebAuthOptions {
     principal: ManagerPrincipal,
     meta?: { readonly providerId?: string; readonly subject?: string },
   ) => Promise<{ readonly token: string }>
+  readonly hasInteractiveSession?: (request: IncomingMessage) => Promise<boolean> | boolean
   readonly evictAccountSessions: (accountId: string) => Promise<void>
   readonly addGrantToBrowserKeyring?: (
     request: IncomingMessage,
@@ -258,6 +322,22 @@ export async function handlePublicAuthRoutes(input: {
 }): Promise<boolean> {
   const { request, response, url, auth } = input
 
+  if (request.method === 'GET' && url.pathname === '/api/auth/continue') {
+    const next = sanitizeAuthNextPath(url.searchParams.get('next'))
+    const secure = isSecureRequest(request, auth.getPublicOrigin() ?? auth.requestOrigin)
+    // Clear only the temporary renderer cookie; keep cordisx_share_session so
+    // Browser Back to /share/:shareId stays authorized without losing access.
+    const clearCookies = [buildClearRendererSessionCookie(secure)]
+    const interactive = await auth.hasInteractiveSession?.(request)
+    if (interactive) {
+      redirect303(response, next, clearCookies)
+    } else {
+      const loginTarget = next === '/' ? '/login' : `/login?next=${encodeURIComponent(next)}`
+      redirect303(response, loginTarget, clearCookies)
+    }
+    return true
+  }
+
   if (request.method === 'GET' && url.pathname === '/api/auth/providers') {
     const cfg = await loadWebAuthHomeConfig(auth.homeDir, auth.env)
     const providers = await describeRegisteredProviders({ request, auth, cfg, includeConfig: false })
@@ -272,12 +352,14 @@ export async function handlePublicAuthRoutes(input: {
       .filter(p => p.enabled && p.configured)
       .map(p => ({ id: p.id, label: p.label, kind: p.kind }))
     const mode = url.searchParams.get('mode') === 'add' ? 'add' : 'login'
+    const next = sanitizeAuthNextPath(url.searchParams.get('next'))
     sendHtmlPage(
       response,
       200,
       renderLoginPageHtml({
         providers: enabledProviders,
         mode,
+        ...(next !== '/' ? { next } : {}),
         ...(url.searchParams.get('status') ? { status: url.searchParams.get('status')! } : {}),
         ...(url.searchParams.get('error') ? { error: url.searchParams.get('error')! } : {}),
       }),
@@ -317,6 +399,10 @@ export async function handlePublicAuthRoutes(input: {
         if (url.searchParams.get('mode') === 'add') {
           cookies.push(buildAuthModeCookie(providerId, 'add', ctx.secure, 600))
         }
+        const next = sanitizeAuthNextPath(url.searchParams.get('next'))
+        if (next !== '/') {
+          cookies.push(buildAuthNextCookie(providerId, next, ctx.secure, 600))
+        }
         redirect303(response, started.redirectUrl, cookies.length > 0 ? cookies : undefined)
       } catch {
         redirect303(response, '/login?error=provider_not_configured')
@@ -326,8 +412,10 @@ export async function handlePublicAuthRoutes(input: {
 
     // action === 'callback'
     const clearModeCookie = buildAuthModeCookie(providerId, '', ctx.secure, 0)
+    const clearNextCookie = buildAuthNextCookie(providerId, '', ctx.secure, 0)
+    const nextTarget = readAuthNextCookie(request)
     if (!auth.accountStore) {
-      redirect303(response, '/login?error=provider_not_configured', [clearModeCookie])
+      redirect303(response, '/login?error=provider_not_configured', [clearModeCookie, clearNextCookie])
       return true
     }
     const cb = await provider.handleCallback(request, url, ctx)
@@ -335,6 +423,7 @@ export async function handlePublicAuthRoutes(input: {
       redirect303(response, `/login?error=${encodeURIComponent(cb.errorCode)}`, [
         ...(cb.clearCookies ?? []),
         clearModeCookie,
+        clearNextCookie,
       ])
       return true
     }
@@ -355,11 +444,19 @@ export async function handlePublicAuthRoutes(input: {
       allowSelfRegistration,
     })
     if (result.rejected || result.account.status === 'disabled') {
-      redirect303(response, '/login?status=disabled', [...(cb.clearCookies ?? []), clearModeCookie])
+      redirect303(response, '/login?status=disabled', [
+        ...(cb.clearCookies ?? []),
+        clearModeCookie,
+        clearNextCookie,
+      ])
       return true
     }
     if (result.account.status === 'pending') {
-      redirect303(response, '/login?status=pending', [...(cb.clearCookies ?? []), clearModeCookie])
+      redirect303(response, '/login?status=pending', [
+        ...(cb.clearCookies ?? []),
+        clearModeCookie,
+        clearNextCookie,
+      ])
       return true
     }
     const account = result.account
@@ -387,11 +484,12 @@ export async function handlePublicAuthRoutes(input: {
     const responseCookies = [
       ...(cb.clearCookies ?? []),
       clearModeCookie,
+      clearNextCookie,
       sessionCookie,
       ...(keyringId ? [buildAuthKeyringCookie(keyringId, ctx.secure, AUTH_GRANT_MAX_AGE_SECONDS)] : []),
       buildClearRendererSessionCookie(ctx.secure),
     ]
-    redirect303(response, '/', responseCookies)
+    redirect303(response, nextTarget, responseCookies)
     return true
   }
 

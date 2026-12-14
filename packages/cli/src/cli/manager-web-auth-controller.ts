@@ -25,6 +25,7 @@ import {
 import { createFeishuAuthProvider } from './auth-providers/feishu-auth-provider.js'
 import { type AuthProviderRegistry, defaultAuthProviderRegistry } from './manager-auth-providers.js'
 import { ManagerShareStore, type ShareRecordPublic } from './manager-share-store.js'
+import { embedModulePreloadLinksInHtml } from './manager-web-static-cache.js'
 import {
   AUTH_KEYRING_COOKIE_NAME,
   AUTH_SESSION_COOKIE_NAME,
@@ -36,6 +37,8 @@ import {
   isSecureRequest,
   parseCookies,
   RENDERER_SESSION_COOKIE_NAME,
+  sanitizeAuthNextPath,
+  SHARE_SESSION_COOKIE_NAME,
 } from './manager-web-auth-routes.js'
 import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-http.js'
 import { handleMeshLocalManagerApiRoutes } from '../mesh/http-routes.js'
@@ -62,6 +65,7 @@ export interface ManagerWebAuthControllerOptions {
   readonly authProviderApiBaseUrl?: string
   readonly env?: NodeJS.ProcessEnv
   readonly htmlUrls: readonly URL[]
+  readonly getModulePreloadUrls?: () => readonly string[] | undefined
   readonly mintSessionWithPrincipal: (principal: ManagerPrincipal) => Promise<{ readonly token: string }>
   readonly getSessionByToken: (token: string) => { readonly principal: ManagerPrincipal } | undefined
   readonly hasActiveRendererSession?: (token: string) => boolean
@@ -549,7 +553,10 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       managerWebJson(input.response, 503, { error: 'MANAGER_ASSETS_UNAVAILABLE' })
       return
     }
-    const embedded = embedSessionPrincipalInHtml(contents, input.principal)
+    const embedded = embedModulePreloadLinksInHtml(
+      embedSessionPrincipalInHtml(contents, input.principal),
+      options.getModulePreloadUrls?.(),
+    )
     input.response.setHeader('x-cordisx-manager-document', '1')
     input.response.setHeader('cache-control', 'no-store')
     input.response.setHeader('referrer-policy', 'no-referrer')
@@ -557,10 +564,29 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     input.response.end(input.request.method === 'HEAD' ? undefined : embedded)
   }
 
-  const shareContext = (requestOrigin: string) => ({
+  const hasInteractiveSessionFor = (isPublicListener: boolean) => async (request: IncomingMessage) => {
+    const cookies = parseCookies(request.headers.cookie)
+    const authToken = cookies.get(AUTH_SESSION_COOKIE_NAME) ?? ''
+    if (authToken) {
+      const grant = getValidAuthGrant(authToken)
+      const principal = grant?.principal ?? options.getSessionByToken(authToken)?.principal
+      if (principal && !isGuestPrincipal(principal) && !isPrincipalExpired(principal)) {
+        if (accountStore && principal.accountId !== 'local-owner') {
+          const stored = await accountStore.getAccount(principal.accountId)
+          if (stored && stored.status === 'active') return true
+        } else {
+          return true
+        }
+      }
+    }
+    return !isPublicListener && isLoopbackAddress(request.socket?.remoteAddress)
+  }
+
+  const shareContext = (requestOrigin: string, isPublicListener = false) => ({
     shareStore,
     getPublicOrigin: resolvePublicOrigin,
     requestOrigin,
+    hasInteractiveSession: hasInteractiveSessionFor(isPublicListener),
     ...(options.readSharedSession ? { readSharedSession: options.readSharedSession } : {}),
     mintGuestSession: async (share: ShareRecordPublic) => {
       const expiresAt = share.expiresAt ? Date.parse(share.expiresAt) : undefined
@@ -590,7 +616,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     serveGuestShareDocument,
   })
 
-  const authOptions = (requestOrigin: string) => ({
+  const authOptions = (requestOrigin: string, isPublicListener = false) => ({
     homeDir: options.homeDir,
     profileId: options.profileId,
     accountStore,
@@ -609,6 +635,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       await persistAuthSessions()
       return minted
     },
+    hasInteractiveSession: hasInteractiveSessionFor(isPublicListener),
     evictAccountSessions: async (accountId: string) => {
       const match = (principal: ManagerPrincipal) => !isGuestPrincipal(principal) && principal.accountId === accountId
       purgeAuthGrantsWhere(match, 'ACCOUNT_DISABLED')
@@ -654,16 +681,20 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
           return rendererToken
         }
       }
-      return cookies.get(AUTH_SESSION_COOKIE_NAME) ?? ''
+      return cookies.get(AUTH_SESSION_COOKIE_NAME) ?? cookies.get(SHARE_SESSION_COOKIE_NAME) ?? ''
     },
     async exchangeCookieSession(
       request: IncomingMessage,
+      opts?: { readonly preferShare?: boolean },
     ): Promise<
       | { readonly token: string }
       | { readonly error: ManagerSessionTerminationReason; readonly status: number }
       | undefined
     > {
-      const cookieToken = parseCookies(request.headers.cookie).get(AUTH_SESSION_COOKIE_NAME) ?? ''
+      const cookies = parseCookies(request.headers.cookie)
+      const cookieToken = opts?.preferShare
+        ? (cookies.get(SHARE_SESSION_COOKIE_NAME) ?? cookies.get(AUTH_SESSION_COOKIE_NAME) ?? '')
+        : (cookies.get(AUTH_SESSION_COOKIE_NAME) ?? cookies.get(SHARE_SESSION_COOKIE_NAME) ?? '')
       if (!cookieToken) return undefined
       if (options.claimInitialCookieSession?.(cookieToken) === true) {
         return { token: cookieToken }
@@ -690,11 +721,14 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     },
     redirectUnauthenticatedPublicDocument(request: IncomingMessage, response: ServerResponse): boolean {
       const cookieToken = parseCookies(request.headers.cookie).get(AUTH_SESSION_COOKIE_NAME) ?? ''
-      if (getValidAuthGrant(cookieToken)) return false
+      const grant = getValidAuthGrant(cookieToken)
+      if (grant && !isGuestPrincipal(grant.principal)) return false
       const existing = cookieToken ? options.getSessionByToken(cookieToken) : undefined
-      if (existing && !isPrincipalExpired(existing.principal)) return false
+      if (existing && !isGuestPrincipal(existing.principal) && !isPrincipalExpired(existing.principal)) return false
+      const next = sanitizeAuthNextPath(request.url)
+      const preserveNext = next !== '/' && next !== '/manager' && next !== '/manager/'
       response.writeHead(303, {
-        location: '/login',
+        location: preserveNext ? `/login?next=${encodeURIComponent(next)}` : '/login',
         'cache-control': 'no-store',
         'referrer-policy': 'no-referrer',
       })
@@ -733,13 +767,14 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       readonly response: ServerResponse
       readonly url: URL
       readonly requestOrigin: string
+      readonly isPublicListener?: boolean
     }): Promise<boolean> {
       if (
         await handlePublicShareRoutes({
           request: input.request,
           response: input.response,
           url: input.url,
-          ctx: shareContext(input.requestOrigin),
+          ctx: shareContext(input.requestOrigin, input.isPublicListener === true),
         })
       ) return true
       if (
@@ -747,7 +782,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
           request: input.request,
           response: input.response,
           url: input.url,
-          auth: authOptions(input.requestOrigin),
+          auth: authOptions(input.requestOrigin, input.isPublicListener === true),
         })
       ) return true
       return false

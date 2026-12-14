@@ -332,7 +332,7 @@ describe('Owner-only share link re-copy (sealedToken + GET /api/shares url)', ()
 
       // Guest session obtained from redeeming share still gets 403 on GET /api/shares and never sees url
       const setCookies = redeemRes.headers.getSetCookie()
-      const guestCookie = setCookies.find(h => h.startsWith('cordisx_auth_session='))?.split(';')[0] ?? ''
+      const guestCookie = setCookies.find(h => h.startsWith('cordisx_share_session='))?.split(';')[0] ?? ''
       const guestListRes = await fetch(`${web2.publicListenerOrigin}/api/shares`, {
         headers: { cookie: guestCookie },
       })

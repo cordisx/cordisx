@@ -44,9 +44,10 @@ export function applyManagerWebAssetHeaders(pathname: string, response: ServerRe
     pathname === '/manifest.webmanifest'
     || pathname === '/manager-resource-worker.js'
     || pathname === '/manager/manager-resource-worker.js'
-    || Object.hasOwn(MANAGER_WEB_PWA_FILES, pathname)
   ) {
     response.setHeader('cache-control', 'no-cache')
+  } else if (Object.hasOwn(MANAGER_WEB_PWA_FILES, pathname)) {
+    response.setHeader('cache-control', 'private, max-age=3600')
   }
   if (pathname === '/manager-resource-worker.js') {
     response.setHeader('service-worker-allowed', '/')

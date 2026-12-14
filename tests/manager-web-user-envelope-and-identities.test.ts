@@ -501,7 +501,7 @@ describe('Manager Web cordisx-user Envelope Stamping & Account Identity Binding'
       const redeemRes = await fetch(`${web.publicListenerOrigin!}/s/${shareToken}`, { redirect: 'manual' })
       expect(redeemRes.status).toBe(303)
       mergeCookies(guestJar, redeemRes.headers.getSetCookie())
-      const guestToken = guestJar.get('cordisx_auth_session')!
+      const guestToken = guestJar.get('cordisx_share_session')!
       expect(guestToken).toBeTruthy()
 
       const guestPost = await fetch(`${baseUrl}/api/accounts/${memberAccount.accountId}/identities`, {

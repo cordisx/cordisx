@@ -13,6 +13,15 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="/pwa-icon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <style>
+    :root { color-scheme: light dark; background-color: #f8fafc; color: #18212f; }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) { color-scheme: dark; background-color: #17191d; color: #eef0f3; }
+    }
+    :root[data-theme="dark"] { color-scheme: dark; background-color: #17191d; color: #eef0f3; }
+    :root[data-theme="light"] { color-scheme: light; background-color: #f8fafc; color: #18212f; }
+    html, body { margin: 0; min-height: 100%; background-color: inherit; color: inherit; }
+  </style>
   <link id="cordisx-manager-startup-style" rel="stylesheet" href="/manager-host.css">
   <script defer src="/manager-standalone.js"></script>
 </head>
