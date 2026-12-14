@@ -15,6 +15,24 @@ import type { ManagerRendererChannelContext } from './manager-renderer-sessions.
 import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
 import type { ServiceRendererDocuments } from './service-renderer-documents.js'
 
+function raceReadAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new Error('CONTINUATION_UNAVAILABLE'))
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error('CONTINUATION_UNAVAILABLE'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    work.then(
+      value => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      error => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
 type ContinuationChannelInput = {
   readonly homeDir: string
   readonly profileId: string
@@ -50,7 +68,7 @@ export function prepareContinuationObservation(
     requiresIdleMutationFence: true as const,
     channelConfigurationIndependent: true as const,
     dispatch: async () => {
-      try {
+      const runObservation = async () => {
         const service = input.platform.webContinuation
         const person = webContinuationPrincipal(input, context, principal.identity.id)
         if (
@@ -87,6 +105,9 @@ export function prepareContinuationObservation(
           )
         }
         return { requestId, ok: true, value: result }
+      }
+      try {
+        return await raceReadAbort(runObservation(), context.signal)
       } catch (error) {
         const safeReasons = new Set([
           'CONTINUATION_PLUGIN_UNAVAILABLE',

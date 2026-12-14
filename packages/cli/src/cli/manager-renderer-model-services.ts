@@ -8,6 +8,24 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
     ? value as Record<string, unknown>
     : undefined
 
+function raceReadAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new Error('MODEL_SERVICES_ABORTED'))
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error('MODEL_SERVICES_ABORTED'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    work.then(
+      value => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      error => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
 /** The authenticated owner is the only source of model-service data and writes. */
 export function createManagerRendererModelServicesChannel(input: {
   readonly profileId: string
@@ -61,7 +79,7 @@ export function createManagerRendererModelServicesChannel(input: {
           requests.add(requestId)
           seen.set(context.signal, requests)
           if (op === 'preferences-read') {
-            const raw = record(await input.call('model-preferences:read', {}))
+            const raw = record(await raceReadAbort(input.call('model-preferences:read', {}), context.signal))
             if (!current(context)) throw new Error('MODEL_SERVICES_UNAVAILABLE')
             if (
               (raw?.status === 'ok' || raw?.status === 'unavailable')
@@ -79,7 +97,9 @@ export function createManagerRendererModelServicesChannel(input: {
             }
             return { requestId, ok: true, value: { status: 'unavailable' } }
           }
-          const raw = await input.call('model-services:read', {})
+          const raw = isWrite
+            ? await input.call('model-services:read', {})
+            : await raceReadAbort(input.call('model-services:read', {}), context.signal)
           if (!current(context)) throw new Error('MODEL_SERVICES_UNAVAILABLE')
           const capability = record(raw)
           if (

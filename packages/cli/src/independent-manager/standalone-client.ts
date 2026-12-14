@@ -700,7 +700,7 @@ export function startStandaloneManager(input: {
       if (!await resourceAuth.start() || closed) throw new Error('manager-resource-unavailable')
       if (!await resourceAuth.isBound() || closed) throw new Error('manager-resource-unavailable')
       if (
-        resourceAuth.supportsHostChunks?.() === false
+        (resourceAuth.supportsHostChunks?.() === false || resourceAuth.supportsGraphCaching?.() === false)
         && typeof resourceAuth.upgradeController === 'function'
       ) {
         if (!await resourceAuth.upgradeController() || closed) throw new Error('manager-resource-unavailable')

@@ -1,6 +1,7 @@
 import {
   type DecodedManagerBundle,
   managerBundleContains,
+  type ManagerHostCode,
   type ManagerHostCodeReader,
 } from './manager-shared-renderer-code.js'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -9,6 +10,173 @@ import { isManagerBrowserOrigin } from '../independent-manager/manager-browser-o
 import type { ManagerOwner } from './manager-owner.js'
 import type { ManagerRendererInvocation } from './manager-renderer-sessions.js'
 import { decodeManagerRendererBundleForTransport } from './manager-renderer-bundle-codec.js'
+
+const MAX_BOOTSTRAP_CACHE_ENTRIES = 16
+
+interface CachedDecodedBootstrap {
+  readonly lifecycleGeneration: string
+  readonly rawBundle: unknown
+  readonly bundle: Buffer
+  readonly brotli: Buffer
+  readonly shared?: ManagerHostCode
+  readonly verifiedPrivateBases: ReadonlySet<string>
+}
+
+function sameEnvelopeField(a: Record<string, unknown>, b: Record<string, unknown>, keys: readonly string[]): boolean {
+  if (Object.keys(a).length !== keys.length || Object.keys(b).length !== keys.length) return false
+  return keys.every(key => Object.hasOwn(a, key) && Object.hasOwn(b, key) && a[key] === b[key])
+}
+
+function sameAuthenticatedBundleEnvelope(left: unknown, right: unknown): boolean {
+  const a = record(left)
+  const b = record(right)
+  if (!a || !b) return false
+  const envelopeKeys = ['contract', 'encoding', 'byteLength', 'sha256', 'payload'] as const
+  if (a.contract === 'cordisx.manager-renderer-bundle/v1' && b.contract === 'cordisx.manager-renderer-bundle/v1') {
+    return sameEnvelopeField(a, b, envelopeKeys)
+  }
+  if (
+    (a.contract === 'cordisx.manager-renderer-esm-host/v1' || a.contract === 'cordisx.manager-renderer-composition/v1')
+    && a.contract === b.contract
+    && typeof a.digest === 'string'
+    && a.digest === b.digest
+  ) {
+    const coreMatch = b.core === undefined
+      || (record(a.core) !== undefined && record(b.core) !== undefined
+        && sameEnvelopeField(record(a.core)!, record(b.core)!, envelopeKeys))
+    if (!coreMatch) return false
+    const launchA = record(a.launch)
+    const launchB = record(b.launch)
+    return Boolean(launchA && launchB && sameEnvelopeField(launchA, launchB, envelopeKeys))
+  }
+  return false
+}
+
+/**
+ * In-memory generation-scoped cache of decoded & secret-scanned bootstrap bundles,
+ * keyed by `(lifecycleGeneration, filteredSetKey, securityMode)`. Automatically
+ * invalidates prior generations whenever any plugin updates/reloads or config changes.
+ */
+export class ManagerRendererBootstrapCache {
+  private readonly entries = new Map<string, CachedDecodedBootstrap>()
+  private activeLifecycleGeneration: string | undefined
+  private hits = 0
+  private misses = 0
+  private invalidations = 0
+
+  lookup(input: {
+    readonly lifecycleGeneration: string
+    readonly filteredSetKey: string
+    readonly securityMode: string
+    readonly rawBundle: unknown
+    readonly offeredShared: ManagerHostCode | undefined
+    readonly privateBases: readonly string[]
+  }): DecodedManagerBundle | undefined {
+    if (
+      this.activeLifecycleGeneration !== undefined
+      && this.activeLifecycleGeneration !== input.lifecycleGeneration
+    ) {
+      this.invalidateGeneration()
+    }
+    this.activeLifecycleGeneration = input.lifecycleGeneration
+    const key = `${input.lifecycleGeneration}\0${input.filteredSetKey}\0${input.securityMode}`
+    const cached = this.entries.get(key)
+    if (
+      !cached
+      || !sameAuthenticatedBundleEnvelope(cached.rawBundle, input.rawBundle)
+      || (cached.shared !== undefined && (cached.shared !== input.offeredShared
+        || (record(input.rawBundle)?.core === undefined && cached.shared.digest !== record(input.rawBundle)?.digest)))
+    ) {
+      this.misses++
+      return undefined
+    }
+    this.entries.delete(key)
+    this.entries.set(key, cached)
+    const cloned: DecodedManagerBundle = {
+      bundle: Buffer.from(cached.bundle),
+      brotli: Buffer.from(cached.brotli),
+      ...(cached.shared === undefined ? {} : { shared: cached.shared }),
+    }
+    for (const base of input.privateBases) {
+      if (!cached.verifiedPrivateBases.has(base)) {
+        if (managerBundleContains(cloned, base)) {
+          cloned.bundle.fill(0)
+          cloned.brotli.fill(0)
+          return undefined
+        }
+      }
+    }
+    this.hits++
+    return cloned
+  }
+
+  store(input: {
+    readonly lifecycleGeneration: string
+    readonly filteredSetKey: string
+    readonly securityMode: string
+    readonly rawBundle: unknown
+    readonly decoded: DecodedManagerBundle
+    readonly privateBases: readonly string[]
+  }): void {
+    if (
+      this.activeLifecycleGeneration !== undefined
+      && this.activeLifecycleGeneration !== input.lifecycleGeneration
+    ) {
+      this.invalidateGeneration()
+    }
+    this.activeLifecycleGeneration = input.lifecycleGeneration
+    const key = `${input.lifecycleGeneration}\0${input.filteredSetKey}\0${input.securityMode}`
+    const previous = this.entries.get(key)
+    if (previous) {
+      previous.bundle.fill(0)
+      previous.brotli.fill(0)
+      this.entries.delete(key)
+    }
+    this.entries.set(key, {
+      lifecycleGeneration: input.lifecycleGeneration,
+      rawBundle: input.rawBundle,
+      bundle: Buffer.from(input.decoded.bundle),
+      brotli: Buffer.from(input.decoded.brotli),
+      ...(input.decoded.shared === undefined ? {} : { shared: input.decoded.shared }),
+      verifiedPrivateBases: new Set(input.privateBases),
+    })
+    while (this.entries.size > MAX_BOOTSTRAP_CACHE_ENTRIES) {
+      const oldestKey = this.entries.keys().next().value
+      if (oldestKey === undefined) break
+      const oldest = this.entries.get(oldestKey)
+      this.entries.delete(oldestKey)
+      oldest?.bundle.fill(0)
+      oldest?.brotli.fill(0)
+    }
+  }
+
+  invalidateGeneration(): void {
+    if (this.entries.size > 0) this.invalidations++
+    this.clearEntries()
+  }
+
+  clear(): void {
+    this.activeLifecycleGeneration = undefined
+    this.clearEntries()
+  }
+
+  stats(): { readonly hits: number; readonly misses: number; readonly invalidations: number; readonly size: number } {
+    return {
+      hits: this.hits,
+      misses: this.misses,
+      invalidations: this.invalidations,
+      size: this.entries.size,
+    }
+  }
+
+  private clearEntries(): void {
+    for (const entry of this.entries.values()) {
+      entry.bundle.fill(0)
+      entry.brotli.fill(0)
+    }
+    this.entries.clear()
+  }
+}
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -33,6 +201,8 @@ export function createManagerRendererBootstrap(input: {
   readonly isCurrent: () => boolean | Promise<boolean>
   readonly signal: AbortSignal
   readonly hostCode?: ManagerHostCodeReader
+  readonly bootstrapCache?: ManagerRendererBootstrapCache
+  readonly filteredSetKey?: string
   readonly forbiddenSecrets: readonly string[]
   readonly allowFilteredGraphs?: boolean
   readonly allowOptionalPermissionKey?: boolean
@@ -132,6 +302,35 @@ export function createManagerRendererBootstrap(input: {
           parseManagerRendererGraph(graph, input.managerOrigin)
         )
         if (JSON.stringify(initialGraphs) !== JSON.stringify(graphs)) throw new Error('MANAGER_BOOTSTRAP_UNAVAILABLE')
+        const lifecycleGeneration = `${input.invocation.handle.ownerGeneration}:${JSON.stringify(prepared.snapshot)}`
+        const filteredSetKey = input.filteredSetKey ?? (input.allowFilteredGraphs === true ? 'filtered' : '*')
+        const securityMode = `${input.managerOrigin}|optKey:${Boolean(input.allowOptionalPermissionKey)}|hasKey:${
+          permissionPublicKey !== undefined
+        }`
+        const validatedBases = privateBases as string[]
+        const cachedDecoded = input.bootstrapCache?.lookup({
+          lifecycleGeneration,
+          filteredSetKey,
+          securityMode,
+          rawBundle: completed.bundle,
+          offeredShared: offered,
+          privateBases: validatedBases,
+        })
+        if (cachedDecoded !== undefined) {
+          bundle = cachedDecoded.bundle
+          brotli = cachedDecoded.brotli
+          if (
+            input.forbiddenSecrets.some(secret =>
+              typeof secret !== 'string' || secret.length < 1 || managerBundleContains(cachedDecoded, secret)
+            )
+            || !await current()
+          ) {
+            throw new Error('MANAGER_BOOTSTRAP_UNAVAILABLE')
+          }
+          return cachedDecoded.shared !== undefined
+            ? { initialGraphs, bundle, brotli, shared: cachedDecoded.shared }
+            : { initialGraphs, bundle, brotli }
+        }
         const decoded: DecodedManagerBundle = reader
           ? await reader.decode(completed.bundle, offered)
           : await decodeManagerRendererBundleForTransport(completed.bundle)
@@ -148,9 +347,21 @@ export function createManagerRendererBootstrap(input: {
           // Concurrent cold opens may each verify the same digest. Share only after
           // this session has checked its own secrets and current owner generation.
           if (reader.current?.digest !== decoded.shared.digest) reader.current = decoded.shared
-          return { initialGraphs, bundle, brotli, shared: reader.current }
         }
-        return { initialGraphs, bundle, brotli }
+        const resolvedDecoded: DecodedManagerBundle = reader && decoded.shared && reader.current
+          ? { bundle, brotli, shared: reader.current }
+          : { bundle, brotli }
+        input.bootstrapCache?.store({
+          lifecycleGeneration,
+          filteredSetKey,
+          securityMode,
+          rawBundle: completed.bundle,
+          decoded: resolvedDecoded,
+          privateBases: validatedBases,
+        })
+        return resolvedDecoded.shared !== undefined
+          ? { initialGraphs, bundle, brotli, shared: resolvedDecoded.shared }
+          : { initialGraphs, bundle, brotli }
       } catch {
         bundle?.fill(0)
         brotli?.fill(0)

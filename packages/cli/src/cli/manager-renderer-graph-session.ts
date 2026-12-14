@@ -10,6 +10,7 @@ import { parseManagedServiceAccountAdoption } from '../managed-service-account-a
 import { validManagerDocumentBindings } from './manager-document-write.js'
 import {
   createSessionPluginGraphProjection,
+  deterministicPluginGraphId,
   type ProjectedGraphResponse,
   type ProjectedPluginGraph,
   type SessionPluginGraphProjection,
@@ -161,6 +162,7 @@ export function createManagerRendererGraphSession(input: {
   const entries = new Map<string, Entry>()
   const aliases = new Set<string>()
   const active = new Map<string, Entry>()
+  const excludedGraphIds = new Set<string>()
   let transaction: Transaction | undefined
   let pending: { id: string; sequence: number; method: string; transactionId?: string } | undefined
 
@@ -234,6 +236,7 @@ export function createManagerRendererGraphSession(input: {
     projection?.close()
     entries.clear()
     active.clear()
+    excludedGraphIds.clear()
     transaction = undefined
     pending = undefined
   }
@@ -252,6 +255,17 @@ export function createManagerRendererGraphSession(input: {
           if (input.allowedPluginIds !== undefined) {
             const candidate = object(raw)
             if (typeof candidate.pluginId !== 'string' || !input.allowedPluginIds.has(candidate.pluginId)) {
+              const parsed = privateGraph(raw, input.managerOrigin)
+              const d = parsed.descriptor
+              const parts = new URL(d.baseUrl).pathname.split('/')
+              secrets.add(d.leaseId)
+              secrets.add(parts[2]!)
+              excludedGraphIds.add(deterministicPluginGraphId({
+                pluginId: d.pluginId,
+                moduleGeneration: d.moduleGeneration,
+                relativeEntry: d.entryUrl.slice(d.baseUrl.length),
+                relativeInitialStyles: d.initialStyleUrls.map(url => url.slice(d.baseUrl.length)),
+              }))
               continue
             }
           }
@@ -528,9 +542,22 @@ export function createManagerRendererGraphSession(input: {
       }
     },
     async resolve(
-      request: { readonly method: string; readonly target: string; readonly signal?: AbortSignal },
+      request: {
+        readonly method: string
+        readonly target: string
+        readonly ifNoneMatch?: string | readonly string[]
+        readonly signal?: AbortSignal
+      },
     ): Promise<ProjectedGraphResponse> {
-      if (!live() || !projection) return { status: 404, headers: { 'cache-control': 'no-store' } }
+      if (!live()) return { status: 404, headers: { 'cache-control': 'no-store' } }
+      if (excludedGraphIds.size > 0 && request.target.startsWith('/api/renderer/graphs/')) {
+        const rest = request.target.slice('/api/renderer/graphs/'.length)
+        const graphId = rest.slice(0, 64)
+        if (/^[a-f0-9]{64}$/u.test(graphId) && rest[64] === '/' && excludedGraphIds.has(graphId)) {
+          return { status: 403, headers: { 'cache-control': 'no-store' } }
+        }
+      }
+      if (!projection) return { status: 404, headers: { 'cache-control': 'no-store' } }
       return await projection.resolve(request)
     },
     close,

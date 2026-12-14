@@ -2,12 +2,13 @@ import { createServer, request as httpRequest } from 'node:http'
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
-import { brotliDecompressSync } from 'node:zlib'
+import { brotliDecompressSync, gunzipSync } from 'node:zlib'
 import { expect, it } from 'vitest'
 import {
   compressBrotliFlushedPrefix,
   encodeBrotliUncompressedTail,
   getManagerHostChunkBrotli,
+  getManagerHostChunkGzip,
   sendManagerBundle,
   useBrotliManagerBundle,
   writeManagerHostChunk,
@@ -135,11 +136,15 @@ it('serves Brotli-compressed shared-core bundles to br-v1 clients and uncompress
     expect(compressedTwo.headers['x-cordisx-decoded-length']).toBe(String(expectedTwo.byteLength))
     expect(brotliDecompressSync(compressedTwo.body).equals(expectedTwo)).toBe(true)
 
-    const noWorkerHeader = await rawRequest(base + '/two', { 'accept-encoding': 'br' })
-    expect(noWorkerHeader.headers['content-encoding']).toBeUndefined()
-    expect(noWorkerHeader.headers['x-cordisx-decoded-length']).toBeUndefined()
-    expect(noWorkerHeader.headers['content-length']).toBe(String(expectedTwo.byteLength))
-    expect(noWorkerHeader.body.equals(expectedTwo)).toBe(true)
+    const standardBrowserBr = await rawRequest(base + '/two', { 'accept-encoding': 'gzip, deflate, br' })
+    expect(standardBrowserBr.headers['content-encoding']).toBe('br')
+    expect(standardBrowserBr.headers['x-cordisx-decoded-length']).toBe(String(expectedTwo.byteLength))
+    expect(brotliDecompressSync(standardBrowserBr.body).equals(expectedTwo)).toBe(true)
+
+    const standardBrowserGzip = await rawRequest(base + '/two', { 'accept-encoding': 'gzip' })
+    expect(standardBrowserGzip.headers['content-encoding']).toBe('gzip')
+    expect(standardBrowserGzip.headers['x-cordisx-decoded-length']).toBe(String(expectedTwo.byteLength))
+    expect(gunzipSync(standardBrowserGzip.body).equals(expectedTwo)).toBe(true)
 
     const rejectedBr = await rawRequest(base + '/two', {
       'accept-encoding': 'br;q=0',
@@ -293,8 +298,14 @@ it('serves immutable Brotli Host ESM chunks and standalone launch glue with expe
         sendManagerBundle(request, response, decoded)
         return
       }
-      const brotli = useBrotliManagerBundle(request.headers) ? await getManagerHostChunkBrotli(chunk) : undefined
-      writeManagerHostChunk(request, response, chunk.raw, brotli)
+      const wantBr = useBrotliManagerBundle(request.headers, chunk.raw.byteLength)
+      const wantGzip = !wantBr && request.headers['accept-encoding'] === 'gzip'
+      const compressed = wantBr
+        ? await getManagerHostChunkBrotli(chunk)
+        : wantGzip
+        ? await getManagerHostChunkGzip(chunk)
+        : undefined
+      writeManagerHostChunk(request, response, chunk.raw, compressed, wantGzip ? 'gzip' : 'br')
     })()
   })
   server.listen(0, '127.0.0.1')
@@ -325,9 +336,17 @@ it('serves immutable Brotli Host ESM chunks and standalone launch glue with expe
     expect(Number(chunkHead.headers['content-length'])).toBe(chunkBr.body.byteLength)
     expect(chunkHead.body.byteLength).toBe(0)
 
-    const chunkRaw = await rawRequest(base + '/chunk', { 'accept-encoding': 'br' })
-    expect(chunkRaw.headers['content-encoding']).toBeUndefined()
-    expect(chunkRaw.body.equals(chunk.raw)).toBe(true)
+    const chunkDefaultBr = await rawRequest(base + '/chunk', { 'accept-encoding': 'br' })
+    expect(chunkDefaultBr.headers['content-encoding']).toBe('br')
+    expect(brotliDecompressSync(chunkDefaultBr.body).equals(chunk.raw)).toBe(true)
+
+    const chunkDefaultGzip = await rawRequest(base + '/chunk', { 'accept-encoding': 'gzip' })
+    expect(chunkDefaultGzip.headers['content-encoding']).toBe('gzip')
+    expect(gunzipSync(chunkDefaultGzip.body).equals(chunk.raw)).toBe(true)
+
+    const chunkIdentity = await rawRequest(base + '/chunk', { 'accept-encoding': 'identity' })
+    expect(chunkIdentity.headers['content-encoding']).toBeUndefined()
+    expect(chunkIdentity.body.equals(chunk.raw)).toBe(true)
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
   }

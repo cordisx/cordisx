@@ -141,23 +141,25 @@ export function planStandaloneStartupActivation(
     }
   }
 
-  const eagerSeeds: string[] = []
-  for (const controller of active) {
-    if (effectiveActivationMode(controller, true) === 'on-startup') {
-      eagerSeeds.push(controller.item.id)
-    }
-  }
-
   const routeOwnerId = resolveInitialManagerRouteOwner(initialRoute, active)
   const routeOwner = routeOwnerId === undefined
     ? undefined
     : active.find(controller => controller.item.id === routeOwnerId)
+  const eagerSeeds: string[] = []
   const routePrefetchSeeds: string[] = []
-  if (routeOwner !== undefined && !eagerSeeds.includes(routeOwner.item.id)) {
-    if (controllerHasStaticRouteCoverage(routeOwner, initialRoute)) {
+  if (routeOwner !== undefined) {
+    if (
+      effectiveActivationMode(routeOwner, true) !== 'on-startup'
+      && controllerHasStaticRouteCoverage(routeOwner, initialRoute)
+    ) {
       routePrefetchSeeds.push(routeOwner.item.id)
     } else {
       eagerSeeds.push(routeOwner.item.id)
+    }
+  }
+  for (const controller of active) {
+    if (effectiveActivationMode(controller, true) === 'on-startup' && !eagerSeeds.includes(controller.item.id)) {
+      eagerSeeds.push(controller.item.id)
     }
   }
 
@@ -297,6 +299,33 @@ export function createEnsurePluginActivated(
   }
 }
 
+const ROUTE_PRIORITY_SAFETY_TIMEOUT_MS = 10_000
+
+function scheduleAfterNextPaint(callback: () => void): () => void {
+  const host = globalThis as typeof globalThis & {
+    requestAnimationFrame?: (cb: () => void) => number
+    cancelAnimationFrame?: (id: number) => void
+  }
+  let fired = false
+  let rafId: number | undefined
+  const run = (): void => {
+    if (fired) return
+    fired = true
+    clearTimeout(fallbackTimer)
+    if (rafId !== undefined) host.cancelAnimationFrame?.(rafId)
+    callback()
+  }
+  const fallbackTimer = setTimeout(run, 64)
+  if (typeof host.requestAnimationFrame === 'function') {
+    rafId = host.requestAnimationFrame(run)
+  }
+  return () => {
+    fired = true
+    clearTimeout(fallbackTimer)
+    if (rafId !== undefined) host.cancelAnimationFrame?.(rafId)
+  }
+}
+
 export async function runStartupPluginActivation(
   runtimeScope: RuntimeClosureScope,
   mountManagerUi: () => Promise<void>,
@@ -315,20 +344,65 @@ export async function runStartupPluginActivation(
     : readManagerAddress(`${window.location.pathname}${window.location.search}`)
   const plan = planStandaloneStartupActivation(runtimeScope.controllers()!, initialRoute)
   await mountStartupPlugins(plan.eagerControllers, controller => ensure(controller.item.id), signal)
-  for (const controller of plan.routePrefetchControllers) {
-    void ensure(controller.item.id).catch(error => {
-      if (!(error instanceof PluginActivationFailure) && !runtimeScope.disposed && !signal?.aborted) {
-        console.error(`[cordisx] route-first activation failed for plugin ${controller.item.id}`, error)
-      }
-    })
-  }
+  const routePrefetchSettled = plan.routePrefetchControllers.length === 0
+    ? undefined
+    : Promise.allSettled(
+      plan.routePrefetchControllers.map(controller =>
+        ensure(controller.item.id).catch(error => {
+          if (!(error instanceof PluginActivationFailure) && !runtimeScope.disposed && !signal?.aborted) {
+            console.error(`[cordisx] route-first activation failed for plugin ${controller.item.id}`, error)
+          }
+        })
+      ),
+    )
   await mountManagerUi()
   if (!runtimeScope.disposed && !signal?.aborted && plan.idleControllers.length > 0) {
-    runtimeScope.cancelIdleActivations = scheduleIdlePluginActivations(
-      plan.idleControllers,
-      controller => ensure(controller.item.id),
-      () => runtimeScope.disposed,
-      signal,
-    )
+    let cancelled = false
+    let cancelPaint: (() => void) | undefined
+    let cancelQueue: (() => void) | undefined
+    let safetyTimer: ReturnType<typeof setTimeout> | undefined
+
+    const startBackgroundQueue = (): void => {
+      if (cancelled || runtimeScope.disposed || signal?.aborted) return
+      cancelPaint = scheduleAfterNextPaint(() => {
+        cancelPaint = undefined
+        if (cancelled || runtimeScope.disposed || signal?.aborted) return
+        cancelQueue = scheduleIdlePluginActivations(
+          plan.idleControllers,
+          controller => ensure(controller.item.id),
+          () => cancelled || runtimeScope.disposed,
+          signal,
+        )
+      })
+    }
+
+    if (routePrefetchSettled === undefined) {
+      startBackgroundQueue()
+    } else {
+      let gateResolved = false
+      const releaseGate = (): void => {
+        if (gateResolved) return
+        gateResolved = true
+        if (safetyTimer !== undefined) {
+          clearTimeout(safetyTimer)
+          safetyTimer = undefined
+        }
+        startBackgroundQueue()
+      }
+      safetyTimer = setTimeout(releaseGate, ROUTE_PRIORITY_SAFETY_TIMEOUT_MS)
+      void routePrefetchSettled.then(releaseGate)
+    }
+
+    runtimeScope.cancelIdleActivations = () => {
+      cancelled = true
+      if (safetyTimer !== undefined) {
+        clearTimeout(safetyTimer)
+        safetyTimer = undefined
+      }
+      cancelPaint?.()
+      cancelPaint = undefined
+      cancelQueue?.()
+      cancelQueue = undefined
+    }
   }
 }

@@ -11,6 +11,7 @@ import {
 } from '../launcher/latest-runtime-manifest.js'
 import type {
   PluginGenerationArtifactServer,
+  PluginGenerationArtifactV1,
   PluginGenerationGraphLease,
 } from '../launcher/plugin-generation-artifact-server.js'
 import { stagedPluginBrowserArtifactDirectory } from '../launcher/plugin-package.js'
@@ -44,21 +45,25 @@ export function composeServiceRendererPlugins(
   }
 }
 
-/** Classify and lease only owner-verified installed graphs for one Manager session. */
-export async function prepareServiceRendererInstalledGraphs(input: {
+export interface ClassifiedServiceRendererInstalledGraphs {
+  readonly unavailable: ReadonlySet<string>
+  readonly managedOwners: ReadonlyMap<string, string>
+  readonly needsIdentityProjection: boolean
+  readonly activeEntries: readonly {
+    readonly item: CordisXPluginActivationItemV1
+    readonly manifest: PluginGenerationArtifactV1
+  }[]
+}
+
+/** Classify owner-verified installed packages without creating session leases yet. */
+export async function classifyServiceRendererInstalledGraphs(input: {
   readonly homeDir: string
   readonly plugins: readonly CordisXPluginActivationItemV1[]
   readonly unprojectedConfigIds: ReadonlySet<string>
   readonly managedServiceUIAvailable: boolean
   readonly ownerChannel?: (item: CordisXPluginActivationItemV1) => boolean
-  readonly leases: PluginGenerationGraphLease[]
-  readonly server: () => Promise<PluginGenerationArtifactServer>
   readonly current: () => boolean
-}): Promise<{
-  readonly unavailable: ReadonlySet<string>
-  readonly managedOwners: ReadonlyMap<string, string>
-  readonly needsIdentityProjection: boolean
-}> {
+}): Promise<ClassifiedServiceRendererInstalledGraphs> {
   const inspected = new Map<string, Awaited<ReturnType<typeof inspectServiceRendererInitialPackage>>>()
   const unavailable = new Set<string>()
   const inspectedEntries = await Promise.all(
@@ -121,26 +126,84 @@ export async function prepareServiceRendererInstalledGraphs(input: {
     }
   }
 
-  const active = input.plugins.filter(item => item.enabled && !unavailable.has(item.id))
-  if (active.length > 0) {
-    const server = await input.server()
-    for (const item of active) {
+  const activeEntries = input.plugins
+    .filter(item => item.enabled && !unavailable.has(item.id))
+    .map(item => {
       const staged = inspected.get(item.id)!.staged
       if (!staged.browserArtifact) throw new Error('renderer-bootstrap-plugin-unsupported')
-      const lease = await server.lease(
-        {
-          packageIdentity: { pluginId: item.id, version: item.version, integrity: item.digest },
-          artifactDirectory: stagedPluginBrowserArtifactDirectory(input.homeDir, item.digest),
-          runtimeEntry: staged.browserArtifact.manifest.entry,
-        },
-        item.moduleGeneration,
-        staged.browserArtifact.manifest,
-      )
-      input.leases.push(lease)
-      if (!input.current()) throw new Error('renderer-bootstrap-stale')
+      return { item, manifest: staged.browserArtifact.manifest }
+    })
+
+  return { unavailable, managedOwners, needsIdentityProjection, activeEntries }
+}
+
+/** Issue artifact-server leases in parallel for already-classified active installed plugins. */
+export async function leaseServiceRendererInstalledGraphs(input: {
+  readonly homeDir: string
+  readonly activeEntries: ClassifiedServiceRendererInstalledGraphs['activeEntries']
+  readonly leases: PluginGenerationGraphLease[]
+  readonly server: () => Promise<PluginGenerationArtifactServer>
+  readonly current: () => boolean
+}): Promise<void> {
+  if (input.activeEntries.length === 0) return
+  const server = await input.server()
+  if (!input.current()) throw new Error('renderer-bootstrap-stale')
+  const issued: PluginGenerationGraphLease[] = []
+  try {
+    const results = await Promise.all(
+      input.activeEntries.map(async ({ item, manifest }) =>
+        await server.lease(
+          {
+            packageIdentity: { pluginId: item.id, version: item.version, integrity: item.digest },
+            artifactDirectory: stagedPluginBrowserArtifactDirectory(input.homeDir, item.digest),
+            runtimeEntry: manifest.entry,
+          },
+          item.moduleGeneration,
+          manifest,
+        )
+      ),
+    )
+    for (const lease of results) issued.push(lease)
+    if (!input.current()) throw new Error('renderer-bootstrap-stale')
+    input.leases.push(...issued)
+  } catch (error) {
+    for (const lease of issued) {
+      try {
+        lease.retire()
+      } catch { /* best-effort cleanup */ }
     }
+    throw error
   }
-  return { unavailable, managedOwners, needsIdentityProjection }
+}
+
+/** Classify and lease only owner-verified installed graphs for one Manager session. */
+export async function prepareServiceRendererInstalledGraphs(input: {
+  readonly homeDir: string
+  readonly plugins: readonly CordisXPluginActivationItemV1[]
+  readonly unprojectedConfigIds: ReadonlySet<string>
+  readonly managedServiceUIAvailable: boolean
+  readonly ownerChannel?: (item: CordisXPluginActivationItemV1) => boolean
+  readonly leases: PluginGenerationGraphLease[]
+  readonly server: () => Promise<PluginGenerationArtifactServer>
+  readonly current: () => boolean
+}): Promise<{
+  readonly unavailable: ReadonlySet<string>
+  readonly managedOwners: ReadonlyMap<string, string>
+  readonly needsIdentityProjection: boolean
+}> {
+  const classified = await classifyServiceRendererInstalledGraphs(input)
+  await leaseServiceRendererInstalledGraphs({
+    homeDir: input.homeDir,
+    activeEntries: classified.activeEntries,
+    leases: input.leases,
+    server: input.server,
+    current: input.current,
+  })
+  return {
+    unavailable: classified.unavailable,
+    managedOwners: classified.managedOwners,
+    needsIdentityProjection: classified.needsIdentityProjection,
+  }
 }
 
 /** Keep verified metadata without exposing code, config or service declarations. */

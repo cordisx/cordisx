@@ -568,6 +568,8 @@ describe('route-first activation, static seeding, single-flight mount & Desktop 
     // Dependency started & finished BEFORE conversations's loadModule!
     await vi.waitFor(() => expect(convLoaded).toHaveBeenCalledTimes(1))
     expect(order.slice(0, 3)).toEqual(['shared-dep:load', 'shared-dep:apply', 'conversations:load'])
+    // Background idle plugin (`cli-proxy`) defers until active-route plugin (`conversations`) mounts!
+    expect(idleLoaded).not.toHaveBeenCalled()
 
     // Release conversations module -> mounts cleanly & reconciles static nav without duplicates!
     convGate.resolve(managerAppModule('conversations', 'open-web', 'web-chat', () => order.push('conversations:apply')))

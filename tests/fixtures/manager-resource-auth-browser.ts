@@ -135,11 +135,16 @@ export async function startManagerResourceFixture() {
     )
     const artifactServer = await startPluginGenerationArtifactServer()
     cleanup.push(async () => await artifactServer.close())
-    const lease = await artifactServer.lease({
+    const leaseA = await artifactServer.lease({
       packageIdentity: { pluginId: 'auth-fixture', version: '1', integrity: `sha256:${'a'.repeat(64)}` },
       artifactDirectory: directory,
       runtimeEntry: './module.js',
-    }, 'generation')
+    }, 'generation-a')
+    const leaseB = await artifactServer.lease({
+      packageIdentity: { pluginId: 'auth-fixture', version: '1', integrity: `sha256:${'a'.repeat(64)}` },
+      artifactDirectory: directory,
+      runtimeEntry: './module.js',
+    }, 'generation-b')
     const clientBundle = await build({
       entryPoints: ['packages/cli/src/independent-manager/resource-auth-client.ts'],
       bundle: true,
@@ -314,8 +319,8 @@ self.addEventListener('fetch', event => {
     for (const label of ['A', 'B']) {
       projections.set(label, createSessionPluginGraphProjection({ managerOrigin: origin, artifactServer }))
     }
-    const graphA = projections.get('A')!.project(lease, () => active.has('A'))
-    const graphB = projections.get('B')!.project(lease, () => active.has('B'))
+    const graphA = projections.get('A')!.project(leaseA, () => active.has('A'))
+    const graphB = projections.get('B')!.project(leaseB, () => active.has('B'))
     return {
       origin,
       graphA,

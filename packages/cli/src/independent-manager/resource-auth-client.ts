@@ -19,6 +19,8 @@ export interface ManagerResourceAuthClient {
   supportsBundleGeneration?(): boolean
   /** True only when the active controlling worker confirmed authenticated /api/renderer/host/* chunk support. */
   supportsHostChunks?(): boolean
+  /** True only when the active controlling worker confirmed compressed & immutable /api/renderer/graphs/* support. */
+  supportsGraphCaching?(): boolean
   /** Promote a newer waiting worker when the active controller lacks required capabilities, then rebind. */
   upgradeController?(): Promise<boolean>
   /** Rebind after worker memory is lost, only after rechecking the server session. */
@@ -134,7 +136,12 @@ async function send(
     readonly sequence: number
     readonly kind: 'unbind'
   } | { readonly version: 1; readonly kind: 'check' },
-): Promise<{ readonly ok: boolean; readonly bundleGeneration: boolean; readonly hostChunks: boolean }> {
+): Promise<{
+  readonly ok: boolean
+  readonly bundleGeneration: boolean
+  readonly hostChunks: boolean
+  readonly graphCaching: boolean
+}> {
   const worker = await currentController(container, expectedUrl)
   const channel = new MessageChannel()
   return await new Promise((resolve, reject) => {
@@ -153,6 +160,7 @@ async function send(
         ok: event.data.ok,
         bundleGeneration: event.data.bundleGeneration === true,
         hostChunks: event.data.hostChunks === true,
+        graphCaching: event.data.graphCaching === true,
       })
     }
     try {
@@ -191,6 +199,7 @@ export function createManagerResourceAuthClient(input: {
   let disposed = false
   let bundleGenerationSupported = false
   let hostChunksSupported = false
+  let graphCachingSupported = false
   const nextSequence = () => {
     const sequence = documentSequences.get(input.window) ?? 0
     if (sequence >= Number.MAX_SAFE_INTEGER) throw new Error('manager-resource-session-exhausted')
@@ -234,6 +243,7 @@ export function createManagerResourceAuthClient(input: {
         const reply = await send(container, expectedUrl, { version: 1, kind: 'check' })
         if (reply.bundleGeneration) bundleGenerationSupported = true
         hostChunksSupported = reply.hostChunks
+        graphCachingSupported = reply.graphCaching
         return disposed ? undefined : reply.ok
       } catch {
         return undefined
@@ -245,9 +255,12 @@ export function createManagerResourceAuthClient(input: {
     supportsHostChunks(): boolean {
       return !disposed && hostChunksSupported
     },
+    supportsGraphCaching(): boolean {
+      return !disposed && graphCachingSupported
+    },
     async upgradeController(): Promise<boolean> {
       if (disposed || !container) return false
-      if (hostChunksSupported) return true
+      if (hostChunksSupported && graphCachingSupported) return true
       try {
         invalidateManagerServiceWorkerRegistration(input.window, script, scope)
         const registration = await withTimeout(
@@ -278,6 +291,7 @@ export function createManagerResourceAuthClient(input: {
         const reply = await send(container, expectedUrl, { version: 1, kind: 'check' })
         if (reply.bundleGeneration) bundleGenerationSupported = true
         hostChunksSupported = reply.hostChunks
+        graphCachingSupported = reply.graphCaching
         return !disposed && reply.ok && hostChunksSupported
       } catch {
         return false

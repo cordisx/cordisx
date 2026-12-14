@@ -3,6 +3,11 @@ import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:
 import { brotliCompress, constants as zlibConstants, createBrotliCompress } from 'node:zlib'
 import type { ManagerOwner } from './manager-owner.js'
 import type { createManagerRendererBootstrap } from './manager-renderer-bootstrap.js'
+import {
+  compressHttpBuffer,
+  DEFAULT_HTTP_COMPRESS_MIN_BYTES,
+  negotiateHttpEncoding,
+} from './manager-web-compression.js'
 import { managerWebJson as json } from './manager-web-http.js'
 
 const SHARED_CORE_BROTLI_QUALITY = 6
@@ -35,6 +40,17 @@ export function getManagerHostChunkBrotli(chunk: ManagerHostChunk): Promise<Buff
   chunk.brotli = pending
   void pending.catch(() => {
     if (chunk.brotli === pending) delete chunk.brotli
+  })
+  return pending
+}
+
+/** Lazily compute and cache the Gzip representation of an immutable Host ESM chunk. */
+export function getManagerHostChunkGzip(chunk: ManagerHostChunk): Promise<Buffer> {
+  if (chunk.gzip) return chunk.gzip
+  const pending = compressHttpBuffer(chunk.raw, 'gzip', true)
+  chunk.gzip = pending
+  void pending.catch(() => {
+    if (chunk.gzip === pending) delete chunk.gzip
   })
   return pending
 }
@@ -124,11 +140,8 @@ export function encodeBrotliUncompressedTail(tail: Buffer): Buffer {
   return output
 }
 
-/** Compress only when this resource worker and the browser both support Brotli. */
-export function useBrotliManagerBundle(headers: IncomingHttpHeaders): boolean {
-  if (headers['x-cordisx-resource-encoding'] !== 'br-v1' || typeof headers['accept-encoding'] !== 'string') {
-    return false
-  }
+function strictBrotliAccepted(headers: IncomingHttpHeaders): boolean {
+  if (typeof headers['accept-encoding'] !== 'string') return false
   let accepted = false
   let seen = false
   for (const part of headers['accept-encoding'].split(',')) {
@@ -148,6 +161,26 @@ export function useBrotliManagerBundle(headers: IncomingHttpHeaders): boolean {
   return accepted
 }
 
+/**
+ * Determine whether to serve precomputed Brotli for `bundle.js` or `host-*.js`.
+ * Explicit `x-cordisx-resource-encoding: br-v1` negotiates Brotli at any size;
+ * standard browser/HTTP clients without the worker header negotiate Brotli by default
+ * whenever `decodedByteLength >= DEFAULT_HTTP_COMPRESS_MIN_BYTES` (1024 bytes).
+ */
+export function useBrotliManagerBundle(headers: IncomingHttpHeaders, decodedByteLength = 0): boolean {
+  const workerHeader = headers['x-cordisx-resource-encoding']
+  if (workerHeader === 'br-v1') return strictBrotliAccepted(headers)
+  if (workerHeader !== undefined) return false
+  if (decodedByteLength < DEFAULT_HTTP_COMPRESS_MIN_BYTES) return false
+  return strictBrotliAccepted(headers) && negotiateHttpEncoding(headers) === 'br'
+}
+
+function useGzipManagerAsset(headers: IncomingHttpHeaders, decodedByteLength: number): boolean {
+  if (headers['x-cordisx-resource-encoding'] !== undefined) return false
+  if (decodedByteLength < DEFAULT_HTTP_COMPRESS_MIN_BYTES) return false
+  return negotiateHttpEncoding(headers) === 'gzip'
+}
+
 /** The owner-authenticated bootstrap has already checked both representations. */
 export function sendManagerBundle(
   request: IncomingMessage,
@@ -156,7 +189,38 @@ export function sendManagerBundle(
 ): void {
   if (built.shared?.esm !== undefined) {
     const decodedLength = built.bundle.byteLength
-    const compressed = built.brotli.byteLength > 0 && useBrotliManagerBundle(request.headers)
+    const compressed = built.brotli.byteLength > 0 && useBrotliManagerBundle(request.headers, decodedLength)
+    if (!compressed && useGzipManagerAsset(request.headers, decodedLength)) {
+      const snapshot = Buffer.from(built.bundle)
+      void compressHttpBuffer(snapshot, 'gzip', true).then(
+        gzipped => {
+          if (response.destroyed || response.writableEnded) return
+          const useGz = gzipped.byteLength < decodedLength
+          const out = useGz ? gzipped : snapshot
+          response.writeHead(200, {
+            'content-type': 'text/javascript; charset=utf-8',
+            'content-length': out.byteLength,
+            'cache-control': 'private, no-store, max-age=0',
+            'cross-origin-resource-policy': 'same-origin',
+            vary: 'Accept-Encoding, X-Cordisx-Resource-Encoding',
+            ...(useGz ? { 'content-encoding': 'gzip', 'x-cordisx-decoded-length': String(decodedLength) } : {}),
+          })
+          response.end(request.method === 'HEAD' ? undefined : out)
+        },
+        () => {
+          if (response.destroyed || response.writableEnded) return
+          response.writeHead(200, {
+            'content-type': 'text/javascript; charset=utf-8',
+            'content-length': snapshot.byteLength,
+            'cache-control': 'private, no-store, max-age=0',
+            'cross-origin-resource-policy': 'same-origin',
+            vary: 'Accept-Encoding, X-Cordisx-Resource-Encoding',
+          })
+          response.end(request.method === 'HEAD' ? undefined : snapshot)
+        },
+      )
+      return
+    }
     const bytes = compressed ? built.brotli : built.bundle
     response.writeHead(200, {
       'content-type': 'text/javascript; charset=utf-8',
@@ -174,7 +238,38 @@ export function sendManagerBundle(
   const decodedLength = built.bundle.byteLength + (core?.byteLength ?? 0)
   const canCompress = built.brotli.byteLength > 0
     && (core === undefined || (coreBrotli !== undefined && coreBrotli.byteLength > 0))
-  const compressed = canCompress && useBrotliManagerBundle(request.headers)
+  const compressed = canCompress && useBrotliManagerBundle(request.headers, decodedLength)
+  if (!compressed && useGzipManagerAsset(request.headers, decodedLength)) {
+    const combined = core ? Buffer.concat([core, built.bundle]) : Buffer.from(built.bundle)
+    void compressHttpBuffer(combined, 'gzip', true).then(
+      gzipped => {
+        if (response.destroyed || response.writableEnded) return
+        const useGz = gzipped.byteLength < decodedLength
+        const out = useGz ? gzipped : combined
+        response.writeHead(200, {
+          'content-type': 'text/javascript; charset=utf-8',
+          'content-length': out.byteLength,
+          'cache-control': 'private, no-store, max-age=0',
+          'cross-origin-resource-policy': 'same-origin',
+          vary: 'Accept-Encoding, X-Cordisx-Resource-Encoding',
+          ...(useGz ? { 'content-encoding': 'gzip', 'x-cordisx-decoded-length': String(decodedLength) } : {}),
+        })
+        response.end(request.method === 'HEAD' ? undefined : out)
+      },
+      () => {
+        if (response.destroyed || response.writableEnded) return
+        response.writeHead(200, {
+          'content-type': 'text/javascript; charset=utf-8',
+          'content-length': combined.byteLength,
+          'cache-control': 'private, no-store, max-age=0',
+          'cross-origin-resource-policy': 'same-origin',
+          vary: 'Accept-Encoding, X-Cordisx-Resource-Encoding',
+        })
+        response.end(request.method === 'HEAD' ? undefined : combined)
+      },
+    )
+    return
+  }
   const prefix = compressed ? coreBrotli : core
   const bytes = compressed ? built.brotli : built.bundle
   response.writeHead(200, {
@@ -194,10 +289,11 @@ export function writeManagerHostChunk(
   request: IncomingMessage,
   response: ServerResponse,
   raw: Buffer,
-  brotli?: Buffer,
+  compressedBytes?: Buffer,
+  encoding: 'br' | 'gzip' = 'br',
 ): void {
-  const compressed = brotli !== undefined && brotli.byteLength > 0
-  const bytes = compressed ? brotli : raw
+  const compressed = compressedBytes !== undefined && compressedBytes.byteLength > 0
+  const bytes = compressed ? compressedBytes : raw
   response.writeHead(200, {
     'content-type': 'text/javascript; charset=utf-8',
     'content-length': bytes.byteLength,
@@ -208,7 +304,7 @@ export function writeManagerHostChunk(
     'x-content-type-options': 'nosniff',
     'x-frame-options': 'DENY',
     vary: 'Accept-Encoding, X-Cordisx-Resource-Encoding',
-    ...(compressed ? { 'content-encoding': 'br', 'x-cordisx-decoded-length': String(raw.byteLength) } : {}),
+    ...(compressed ? { 'content-encoding': encoding, 'x-cordisx-decoded-length': String(raw.byteLength) } : {}),
   })
   response.end(request.method === 'HEAD' ? undefined : bytes)
 }
@@ -281,14 +377,19 @@ export async function handleManagerRendererBundleHttp(input: {
   session.resources ??= new Set()
   session.resources.add(response)
   response.once('close', () => session.resources?.delete(response))
-  const brotli = useBrotliManagerBundle(request.headers)
+  const wantBrotli = useBrotliManagerBundle(request.headers, chunk.raw.byteLength)
+  const wantGzip = !wantBrotli && useGzipManagerAsset(request.headers, chunk.raw.byteLength)
+  const encoding: 'br' | 'gzip' = wantGzip ? 'gzip' : 'br'
+  const compressedBytes = wantBrotli
     ? await getManagerHostChunkBrotli(chunk)
+    : wantGzip
+    ? await getManagerHostChunkGzip(chunk)
     : undefined
   if (!activeSession() || !await owner.isCurrent().catch(() => false) || !activeSession()) {
     await retireSession()
     json(response, 401, { error: 'UNAUTHORIZED' })
     return true
   }
-  writeManagerHostChunk(request, response, chunk.raw, brotli)
+  writeManagerHostChunk(request, response, chunk.raw, compressedBytes, encoding)
   return true
 }

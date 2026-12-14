@@ -125,9 +125,9 @@ it('projects owner stage graphs into isolated authenticated sessions and revokes
     const second = commands[1]!.body.command.payload.graphs[0]
     expect(first.leaseId).not.toBe(lease.leaseId)
     expect(first.leaseId).not.toBe(second.leaseId)
-    expect(first.baseUrl).not.toBe(second.baseUrl)
+    expect(first.baseUrl).toBe(second.baseUrl)
     expect(await (await get(tokens[0]!, first.entryUrl)).text()).toBe(fixture.source)
-    expect((await get(tokens[1]!, first.entryUrl)).status).toBe(404)
+    expect(await (await get(tokens[1]!, first.entryUrl)).text()).toBe(fixture.source)
     expect((await fetch(first.entryUrl)).status).toBe(401)
     const head = await get(tokens[0]!, first.entryUrl, 'HEAD')
     expect(head.status).toBe(200)
