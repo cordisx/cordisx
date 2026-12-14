@@ -66,14 +66,6 @@ const awaitNonStandaloneLazyUiPlugin = {
         )
       }`
     }
-    if (cleanId.endsWith('/packages/cli/src/renderer/manager-content-config-form.tsx')) {
-      return `import { HostForm as __vitestHostForm } from './host-ui/HostForm.js'\n${
-        code.replace(
-          /const LazyHostForm = lazy\([\s\S]*?\n\}\)\)/u,
-          'const LazyHostForm = __vitestHostForm',
-        )
-      }`
-    }
     return undefined
   },
 }

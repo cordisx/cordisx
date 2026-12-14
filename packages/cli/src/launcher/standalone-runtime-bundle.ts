@@ -222,7 +222,11 @@ async function compileStandaloneHostGraph(
       }))
       // `/manager-host.css` already serves TDesign styles externally in standalone Web Manager;
       // strip side-effectful per-component `style/css.js` and `dist/tdesign.css` text imports
-      // so code-splitting never emits a shared CSS string chunk.
+      // so code-splitting never emits a shared CSS string or empty 0-byte chunk.
+      pluginBuild.onResolve({ filter: /(?:^|\/)style\/css\.js$/ }, args => {
+        if (!args.importer.includes('tdesign-react')) return undefined
+        return { path: path.resolve(args.resolveDir, args.path), sideEffects: false }
+      })
       pluginBuild.onLoad(
         { filter: /node_modules[\\/]tdesign-react[\\/](?:dist[\\/]tdesign\.css|es[\\/].*[\\/]style[\\/]css\.js)$/ },
         args => ({

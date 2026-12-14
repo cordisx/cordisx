@@ -292,7 +292,9 @@ export function writeManagerHostChunk(
   compressedBytes?: Buffer,
   encoding: 'br' | 'gzip' = 'br',
 ): void {
-  const compressed = compressedBytes !== undefined && compressedBytes.byteLength > 0
+  const compressed = compressedBytes !== undefined
+    && compressedBytes.byteLength > 0
+    && compressedBytes.byteLength < raw.byteLength
   const bytes = compressed ? compressedBytes : raw
   response.writeHead(200, {
     'content-type': 'text/javascript; charset=utf-8',

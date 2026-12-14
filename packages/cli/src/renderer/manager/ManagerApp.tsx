@@ -277,8 +277,9 @@ function Content(
       </div>
     )
   }
+  const suspenseKey = current.kind === 'primary' ? `primary:${current.page}` : current.kind
   return (
-    <ManagerPageSuspense>
+    <ManagerPageSuspense key={suspenseKey}>
       {current.kind === 'plugin'
         ? <PluginDetailPage model={model} snapshot={snapshot} router={route} />
         : current.kind === 'plugin-bundle'

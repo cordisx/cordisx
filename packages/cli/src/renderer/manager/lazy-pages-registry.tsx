@@ -1,6 +1,7 @@
 import { type ComponentType, createElement, lazy, type ReactNode, Suspense } from 'react'
 
 declare const __CX_STANDALONE__: boolean | undefined
+declare const __CX_NO_PREWARM_PAGES__: boolean | undefined
 
 export interface LazyManagerPageDefinition<Props extends object> {
   /** Exact filename inside `packages/cli/src/renderer/manager/pages/` for automated CI governance. */
@@ -31,10 +32,10 @@ export function defineLazyManagerPage<Props extends object>(
     })
     return pending
   }
-  // In standalone `host-*.js` builds (`__CX_STANDALONE__ === true`), esbuild folds
-  // this branch out so pages remain 100% lazy on-demand ESM chunks; in unsplit IIFE
-  // bundles (`bundle.integration.test.ts`), prewarming avoids Suspense scheduler ticks.
-  if (typeof __CX_STANDALONE__ === 'undefined') {
+  // Prewarm only inside unsplit single-file IIFE bundles where all page modules
+  // are already inlined in memory. Standalone `host-*.js` (`__CX_STANDALONE__`)
+  // and Vite Playground (`__CX_NO_PREWARM_PAGES__`) keep 100% lazy on-demand loading.
+  if (typeof __CX_STANDALONE__ === 'undefined' && typeof __CX_NO_PREWARM_PAGES__ === 'undefined') {
     void load()
   }
   const LazyPage = lazy(load)

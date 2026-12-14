@@ -159,6 +159,9 @@ describe('standalone Web Manager host-*.js bundle budget & lazy-page governance'
         }.\nTop contributors in initial sync graph:\n${syncCulprits}`,
       ).toBeLessThanOrEqual(MAX_INITIAL_SYNC_GRAPH_BROTLI_BYTES)
 
+      // Keep synchronous chunk fanout well below manager-resource-worker's 256 concurrent request ceiling.
+      expect(syncMetaKeys.size).toBeLessThan(128)
+
       // Structural Lazy-Only Settings Pages Governance:
       // 1. Every file registered in `MANAGER_LAZY_PAGES` must exist on disk and emit ONLY into lazy chunks.
       const diskPageFiles = new Set(
