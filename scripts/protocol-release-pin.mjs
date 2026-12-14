@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 
-export const protocolVersion = '1.0.0'
+export const protocolVersion = '1.1.0'
 export const protocolRange = `^${protocolVersion}`
 export const protocolTarballUrl = `https://registry.npmjs.org/@cordisx/protocol/-/protocol-${protocolVersion}.tgz`
 export const protocolIntegrity =
-  'sha512-raJDIa0xQ1NhLX/0Z2mBcI4sFB4i/P1gFGTYRVwFNyE/EGheSLvf+qwvQmnhY0/go/uV2hMaWhSEw88wWM9bkg=='
+  'sha512-cK6fJAgQ6nSBfze4zOstIGYisuHQtpmCtr9JpchpmWOT1d98MCe86FchDT5naKVAR84E0tv0AmO31VHWhDCwAQ=='
 
 export function verifyProtocolLock(lock) {
   for (const location of ['', 'packages/cli', 'packages/channel-runtime']) {
