@@ -282,12 +282,13 @@ describe('AppearancePage, App Rail reordering/folding, overflow popover, and gue
       expect(activeTrigger.getAttribute('aria-current')).toBe('page')
       expect(activeTrigger.dataset.containsActive).toBe('true')
 
-      // Theme switching updates documentElement data-theme
-      await fixture.click('[data-theme-option="dark"]')
+      // Theme switching via unified SchemaForm updates documentElement data-theme
+      expect(fixture.document.querySelector('[data-schema-form="manager-appearance"] .cxf-form-grid')).not.toBeNull()
+      await fixture.click('[data-config-path="theme"] [data-choice-value="dark"]')
       expect(fixture.document.documentElement.getAttribute('data-theme')).toBe('dark')
-      await fixture.click('[data-theme-option="light"]')
+      await fixture.click('[data-config-path="theme"] [data-choice-value="light"]')
       expect(fixture.document.documentElement.getAttribute('data-theme')).toBe('light')
-      await fixture.click('[data-theme-option="system"]')
+      await fixture.click('[data-config-path="theme"] [data-choice-value="system"]')
       expect(fixture.document.documentElement.getAttribute('data-theme')).toBeNull()
 
       // Reset to default restores order and unfolds all items

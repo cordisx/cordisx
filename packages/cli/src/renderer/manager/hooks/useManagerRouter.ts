@@ -13,7 +13,15 @@ const PLAYGROUND_ROUTE_KEY = 'cordisx.playground.manager.history.v1'
 function initialHistory(storage?: Storage, standaloneStorage?: Storage): readonly ManagerRoute[] {
   if (standaloneStorage !== undefined) {
     const restored = readStandaloneManagerRoute(standaloneStorage) ?? { kind: 'primary', page: 'plugins' }
-    return restored.kind === 'primary' ? [restored] : [{ kind: 'primary', page: primaryFor(restored) }, restored]
+    if (
+      restored.kind === 'primary'
+      || restored.kind === 'appearance'
+      || restored.kind === 'accounts'
+      || restored.kind === 'notification-rules'
+    ) {
+      return [restored]
+    }
+    return [{ kind: 'primary', page: primaryFor(restored) }, restored]
   }
   if (storage === undefined) return [{ kind: 'primary', page: 'plugins' }]
   try {

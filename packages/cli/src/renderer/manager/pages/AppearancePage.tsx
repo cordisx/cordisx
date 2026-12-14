@@ -1,8 +1,10 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
 import { Switch } from 'tdesign-react/es/switch/index.js'
+import type { SchemaFormFieldV1 } from '../../../ui.js'
 import { HostBrandIcon } from '../../host-ui/HostBrandIcon.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
+import { SchemaForm } from '../../host-ui/SchemaForm.js'
 import type { ManagerSnapshot } from '../../manager.js'
 import { sortManagerSettingsNavigationItems } from '../../manager-settings-navigation.js'
 import {
@@ -14,7 +16,11 @@ import {
   useManagerUiPreferences,
 } from '../model/ui-preferences.js'
 
-/** Host-owned settings page for App Rail ordering/folding, theme mode, and general Web Manager UI preferences. */
+function isThemePreference(value: unknown): value is ManagerThemePreference {
+  return value === 'system' || value === 'light' || value === 'dark'
+}
+
+/** Host-owned settings page for Web Manager appearance preferences and App Rail ordering/folding. */
 export function AppearancePage({
   snapshot,
 }: {
@@ -87,6 +93,76 @@ export function AppearancePage({
       sidebarDesc: 'Start with the middle Settings column collapsed on desktop viewports.',
     }
 
+  const landingOptions = useMemo(() => [
+    { value: 'last-visited', label: copy.landingLast },
+    { value: 'settings', label: copy.landingSettings },
+    ...ordered.map(item => ({ value: item.id, label: item.title })),
+  ], [copy.landingLast, copy.landingSettings, ordered])
+
+  const fields = useMemo<readonly SchemaFormFieldV1[]>(() => {
+    const group = {
+      id: 'appearance',
+      title: copy.appearanceTitle,
+      description: copy.appearanceDesc,
+    } as const
+    return [
+      {
+        key: 'theme',
+        type: 'radio',
+        label: copy.themeLabel,
+        description: copy.themeDesc,
+        defaultValue: 'system',
+        required: true,
+        icon: 'host:palette',
+        group,
+        options: [
+          { value: 'system', label: copy.themeSystem },
+          { value: 'light', label: copy.themeLight },
+          { value: 'dark', label: copy.themeDark },
+        ],
+      },
+      {
+        key: 'defaultLanding',
+        type: 'select',
+        label: copy.landingLabel,
+        description: copy.landingDesc,
+        defaultValue: 'last-visited',
+        required: true,
+        icon: 'host:folder',
+        group,
+        options: landingOptions,
+      },
+      {
+        key: 'compactSidebarDefault',
+        type: 'boolean',
+        label: copy.sidebarLabel,
+        description: copy.sidebarDesc,
+        defaultValue: false,
+        icon: 'host:settings',
+        group,
+      },
+    ]
+  }, [
+    copy.appearanceDesc,
+    copy.appearanceTitle,
+    copy.landingDesc,
+    copy.landingLabel,
+    copy.sidebarDesc,
+    copy.sidebarLabel,
+    copy.themeDark,
+    copy.themeDesc,
+    copy.themeLabel,
+    copy.themeLight,
+    copy.themeSystem,
+    landingOptions,
+  ])
+
+  const formValue = useMemo<Readonly<Record<string, unknown>>>(() => ({
+    theme: preferences.theme,
+    defaultLanding: preferences.defaultLanding,
+    compactSidebarDefault: preferences.compactSidebarDefault,
+  }), [preferences.compactSidebarDefault, preferences.defaultLanding, preferences.theme])
+
   const commitOrder = (nextOrder: readonly string[]) => {
     updatePreferences(current => ({
       ...current,
@@ -106,24 +182,38 @@ export function AppearancePage({
     })
   }
 
-  const selectTheme = (mode: ManagerThemePreference) => {
-    updatePreferences({ theme: mode })
-    applyManagerThemePreference(containerRef.current?.ownerDocument ?? document, mode)
-  }
-
-  const themeOptions: readonly { readonly value: ManagerThemePreference; readonly label: string }[] = [
-    { value: 'system', label: copy.themeSystem },
-    { value: 'light', label: copy.themeLight },
-    { value: 'dark', label: copy.themeDark },
-  ]
-
   return (
     <div ref={containerRef} className="cxap-page" data-manager-appearance-page="true">
-      <section className="cxap-section" aria-labelledby="cxap-rail-heading">
-        <div className="cxap-section-header">
+      <SchemaForm
+        identity="manager-appearance"
+        fields={fields}
+        value={formValue}
+        locale={locale}
+        hideFooter
+        onChange={({ value }) => {
+          const nextTheme = isThemePreference(value.theme) ? value.theme : preferences.theme
+          const nextLanding = typeof value.defaultLanding === 'string' && value.defaultLanding !== ''
+            ? value.defaultLanding
+            : preferences.defaultLanding
+          const nextCompact = typeof value.compactSidebarDefault === 'boolean'
+            ? value.compactSidebarDefault
+            : preferences.compactSidebarDefault
+          updatePreferences({
+            theme: nextTheme,
+            defaultLanding: nextLanding,
+            compactSidebarDefault: nextCompact,
+          })
+          if (nextTheme !== preferences.theme) {
+            applyManagerThemePreference(containerRef.current?.ownerDocument ?? document, nextTheme)
+          }
+        }}
+      />
+
+      <section className="cxf-section cxap-rail-section" aria-labelledby="cxap-rail-heading">
+        <header className="cxf-section-heading cxap-rail-heading">
           <div>
-            <h3 id="cxap-rail-heading" className="cxap-section-title">{copy.railTitle}</h3>
-            <p className="cxap-section-desc">{copy.railDesc}</p>
+            <h3 id="cxap-rail-heading">{copy.railTitle}</h3>
+            <p>{copy.railDesc}</p>
           </div>
           <Button
             size="small"
@@ -134,12 +224,16 @@ export function AppearancePage({
           >
             {copy.resetDefault}
           </Button>
-        </div>
+        </header>
 
         {ordered.length === 0
-          ? <div className="cxap-empty">{copy.railEmpty}</div>
+          ? (
+            <div className="cxf-form-grid">
+              <div className="cxap-empty">{copy.railEmpty}</div>
+            </div>
+          )
           : (
-            <div className="cxap-rail-list" role="list" aria-label={copy.railTitle}>
+            <div className="cxf-form-grid cxap-rail-list" role="list" aria-label={copy.railTitle}>
               {ordered.map((item, index) => {
                 const isFolded = foldedSet.has(item.id)
                 const isDragging = draggingId === item.id
@@ -230,71 +324,6 @@ export function AppearancePage({
               })}
             </div>
           )}
-      </section>
-
-      <section className="cxap-section" aria-labelledby="cxap-appearance-heading">
-        <div className="cxap-section-header">
-          <div>
-            <h3 id="cxap-appearance-heading" className="cxap-section-title">{copy.appearanceTitle}</h3>
-            <p className="cxap-section-desc">{copy.appearanceDesc}</p>
-          </div>
-        </div>
-
-        <div className="cxap-pref-row">
-          <div className="cxap-pref-copy">
-            <span className="cxap-pref-label">{copy.themeLabel}</span>
-            <span className="cxap-pref-desc">{copy.themeDesc}</span>
-          </div>
-          <div className="cxap-segmented" role="radiogroup" aria-label={copy.themeLabel}>
-            {themeOptions.map(option => {
-              const selected = preferences.theme === option.value
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  className="cxap-segmented-option"
-                  data-theme-option={option.value}
-                  data-selected={selected ? 'true' : undefined}
-                  onClick={() => selectTheme(option.value)}
-                >
-                  {option.label}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-
-        <div className="cxap-pref-row">
-          <div className="cxap-pref-copy">
-            <label htmlFor="cxap-default-landing" className="cxap-pref-label">{copy.landingLabel}</label>
-            <span className="cxap-pref-desc">{copy.landingDesc}</span>
-          </div>
-          <select
-            id="cxap-default-landing"
-            className="cxap-select"
-            value={preferences.defaultLanding}
-            onChange={event => updatePreferences({ defaultLanding: event.target.value })}
-          >
-            <option value="last-visited">{copy.landingLast}</option>
-            <option value="settings">{copy.landingSettings}</option>
-            {ordered.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
-          </select>
-        </div>
-
-        <div className="cxap-pref-row">
-          <div className="cxap-pref-copy">
-            <span className="cxap-pref-label">{copy.sidebarLabel}</span>
-            <span className="cxap-pref-desc">{copy.sidebarDesc}</span>
-          </div>
-          <Switch
-            size="small"
-            value={preferences.compactSidebarDefault}
-            onChange={value => updatePreferences({ compactSidebarDefault: Boolean(value) })}
-            data-compact-sidebar-toggle="true"
-          />
-        </div>
       </section>
     </div>
   )

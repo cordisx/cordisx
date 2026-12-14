@@ -575,4 +575,73 @@ export function useDialog(): DialogHandleV1 {
 }
 
 export type { SchemaFormOptionsV1, SchemaFormSnapshotV1 } from '@cordisx/protocol/schema-form/v1'
-export const SchemaForm = HostComponent<SchemaFormOptionsV1>('SchemaForm')
+
+export interface SchemaFormFieldOptionV1 {
+  readonly value: string | number | boolean
+  readonly label: string
+  readonly description?: string
+  readonly disabled?: boolean
+}
+
+export interface SchemaFormFieldGroupV1 {
+  readonly id: string
+  readonly title?: string
+  readonly description?: string
+  readonly icon?: CordisXConfigFormIcon
+}
+
+export interface SchemaFormFieldV1 {
+  readonly key: string
+  readonly type: 'boolean' | 'string' | 'number' | 'integer' | 'enum' | 'select' | 'radio'
+  readonly label: string
+  readonly description?: string
+  readonly placeholder?: string
+  readonly required?: boolean
+  readonly disabled?: boolean
+  readonly readOnly?: boolean
+  readonly copyable?: boolean
+  readonly secret?: boolean
+  readonly role?: string
+  readonly defaultValue?: unknown
+  readonly min?: number
+  readonly max?: number
+  readonly step?: number
+  readonly options?: readonly SchemaFormFieldOptionV1[]
+  readonly icon?: CordisXConfigFormIcon
+  readonly group?: SchemaFormFieldGroupV1
+}
+
+export interface SchemaFormActionPropsV1 {
+  readonly baseline?: Readonly<Record<string, unknown>>
+  readonly onSubmit?: (
+    snapshot: import('@cordisx/protocol/schema-form/v1').SchemaFormSnapshotV1,
+  ) => void | Promise<void>
+  readonly onReset?: () => void
+  readonly saving?: boolean
+  readonly hideFooter?: boolean
+  readonly submitLabel?: string
+  readonly resetLabel?: string
+  readonly statusMessage?: string
+  readonly dirty?: boolean
+}
+
+export interface DeclarativeSchemaFormOptionsV1 extends SchemaFormActionPropsV1 {
+  readonly identity: string
+  readonly schema?: undefined
+  readonly fields: readonly SchemaFormFieldV1[]
+  readonly value: Readonly<Record<string, unknown>>
+  readonly disabled?: boolean
+  readonly locale?: string
+  readonly onChange: (snapshot: import('@cordisx/protocol/schema-form/v1').SchemaFormSnapshotV1) => void
+  readonly onValidationChange?: (snapshot: import('@cordisx/protocol/schema-form/v1').SchemaFormSnapshotV1) => void
+}
+
+export type SchemaFormProps =
+  | (SchemaFormOptionsV1 & SchemaFormActionPropsV1 & { readonly fields?: undefined })
+  | DeclarativeSchemaFormOptionsV1
+
+export type SchemaFormComponentType = React.ComponentType<SchemaFormProps> & {
+  readonly supportsDeclarativeFields?: true
+}
+
+export const SchemaForm: SchemaFormComponentType = HostComponent<SchemaFormProps>('SchemaForm')

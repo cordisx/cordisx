@@ -935,6 +935,7 @@ export function ManagerApp(
                   surface={standaloneMode ? 'standalone' : 'modal'}
                   snapshot={snapshot}
                   router={router}
+                  {...(standaloneMode ? { onSelect: route => router.restore([route]) } : {})}
                   filters={unifiedNav.filters}
                   onFiltersChange={unifiedNav.setFilters}
                   navigationCollapsed={unifiedNav.navCollapsed}

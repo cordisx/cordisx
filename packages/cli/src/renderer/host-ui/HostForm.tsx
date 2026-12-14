@@ -32,6 +32,7 @@ import {
   useStandaloneDraftWarning,
 } from './HostFormRevision.js'
 import { HostSurfaceIcon } from './HostSurfaceIcon.js'
+import { HostCopyableInput } from './HostCopyableInput.js'
 import { HostIcon } from './HostIcon.js'
 import {
   HOST_RADIO_CHOICE_STYLES,
@@ -170,6 +171,8 @@ function Control({
       <Textarea
         className="cxf-textarea"
         value={typeof value === 'string' ? value : ''}
+        {...(field.placeholder === undefined ? {} : { placeholder: field.placeholder })}
+        readonly={field.readOnly === true}
         autosize={{ minRows: 5, maxRows: 14 }}
         disabled={field.disabled}
         onChange={onChange}
@@ -241,6 +244,7 @@ function Control({
       <Select
         value={choiceKey(value)}
         options={choices}
+        {...(field.placeholder === undefined ? {} : { placeholder: field.placeholder })}
         disabled={field.disabled}
         clearable={!field.required}
         onChange={(next, context) => onChange(context.trigger === 'clear' ? undefined : choiceValue(next))}
@@ -300,11 +304,26 @@ function Control({
       />
     )
   }
+  if (field.copyable === true) {
+    return (
+      <HostCopyableInput
+        {...(controlId === undefined ? {} : { controlId })}
+        value={typeof value === 'string' ? value : ''}
+        {...(field.placeholder === undefined ? {} : { placeholder: field.placeholder })}
+        disabled={field.disabled}
+        readOnly={field.readOnly !== false}
+        locale={locale}
+        onChange={onChange}
+      />
+    )
+  }
   return (
     <Input
       {...(controlId === undefined ? {} : { id: controlId })}
       type={field.role === 'url' ? 'url' : field.role === 'password' ? 'password' : 'text'}
       value={typeof value === 'string' ? value : ''}
+      {...(field.placeholder === undefined ? {} : { placeholder: field.placeholder })}
+      readonly={field.readOnly === true}
       disabled={field.disabled}
       {...(field.role === 'password' ? { autocomplete: 'new-password' } : {})}
       {...(transientSecret === true ? { 'data-channel-credential-capture': 'true' } : {})}
@@ -459,13 +478,13 @@ function FieldLabel(props: FieldLabelProps) {
       value: 'default',
       content: managerCopy(locale, 'form.use-default'),
       prefixIcon: <HostSurfaceIcon token="host:reset" />,
-      disabled: field.disabled || field.hasDefault !== true,
+      disabled: field.disabled || field.readOnly === true || field.hasDefault !== true,
     },
     {
       value: 'rollback',
       content: managerCopy(locale, 'form.rollback-field'),
       prefixIcon: <HostSurfaceIcon token="host:reset" />,
-      disabled: field.disabled || !changed,
+      disabled: field.disabled || field.readOnly === true || !changed,
     },
     {
       value: 'copy',

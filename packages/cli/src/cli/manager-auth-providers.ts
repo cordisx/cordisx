@@ -11,14 +11,30 @@ export interface VerifiedExternalIdentity {
   readonly meta?: Readonly<Record<string, string>>
 }
 
+export interface AuthProviderConfigFieldOption {
+  readonly value: string | number | boolean
+  readonly label: string
+  readonly labelEn?: string
+}
+
 export interface AuthProviderConfigFieldDescriptor {
   readonly key: string
   readonly label: string
   readonly labelEn?: string
-  readonly type: 'boolean' | 'string'
+  readonly type: 'boolean' | 'string' | 'number' | 'integer' | 'enum' | 'select' | 'radio'
   readonly placeholder?: string
   readonly description?: string
   readonly descriptionEn?: string
+  readonly required?: boolean
+  readonly secret?: boolean
+  readonly readOnly?: boolean
+  readonly copyable?: boolean
+  readonly defaultValue?: unknown
+  readonly min?: number
+  readonly max?: number
+  readonly step?: number
+  readonly options?: readonly AuthProviderConfigFieldOption[]
+  readonly icon?: import('../contracts.js').CordisXConfigFormIcon
 }
 
 export interface AuthProviderConfigSummary {

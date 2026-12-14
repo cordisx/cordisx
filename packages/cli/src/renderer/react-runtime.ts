@@ -275,7 +275,7 @@ const LazySchemaFormImpl = React.lazy(async () => ({
   default: (await import('./host-ui/SchemaForm.js')).SchemaForm,
 }))
 
-function LazySchemaForm(props: HostSchemaFormOptions): React.ReactElement {
+function LazySchemaFormImplWrapper(props: HostSchemaFormOptions): React.ReactElement {
   return React.createElement(
     React.Suspense,
     {
@@ -287,6 +287,10 @@ function LazySchemaForm(props: HostSchemaFormOptions): React.ReactElement {
     React.createElement(LazySchemaFormImpl, props),
   )
 }
+
+const LazySchemaForm = Object.assign(LazySchemaFormImplWrapper, {
+  supportsDeclarativeFields: true as const,
+})
 
 const LazyMarkdownViewerImpl = React.lazy(async () => ({
   default: (await import('./host-ui/PublicMarkdownViewer.js')).PublicMarkdownViewer,

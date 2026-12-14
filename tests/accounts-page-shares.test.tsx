@@ -2,10 +2,9 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { JSDOM } from 'jsdom'
 import { describe, expect, it, vi } from 'vitest'
-import { AccountsPage } from '../packages/cli/src/renderer/manager/pages/AccountsPage.js'
 
-describe('AccountsPage active anonymous shares icon buttons', () => {
-  it('renders copy and revoke icon buttons, copies via plain-HTTP fallback, disables legacy copy, and revokes', async () => {
+describe('AccountsPage unified SchemaForm & active anonymous shares icon buttons', () => {
+  it('renders webAccess/provider via SchemaForm, renders share icon buttons, copies via fallback, and revokes', async () => {
     const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', {
       url: 'http://10.37.51.228:19646/manager/accounts',
     })
@@ -17,6 +16,9 @@ describe('AccountsPage active anonymous shares icon buttons', () => {
       'Element',
       'Node',
       'MutationObserver',
+      'getComputedStyle',
+      'requestAnimationFrame',
+      'cancelAnimationFrame',
       'fetch',
       'IS_REACT_ACT_ENVIRONMENT',
     ] as const
@@ -36,12 +38,54 @@ describe('AccountsPage active anonymous shares icon buttons', () => {
       value: execCommand,
     })
 
+    const savedPayloads: unknown[] = []
     const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input === '/api/auth/settings' && init?.method === 'PUT') {
+        const parsed = JSON.parse(String(init.body ?? '{}'))
+        savedPayloads.push(parsed)
+        return new Response(
+          JSON.stringify({
+            webAccess: parsed.webAccess,
+            providers: [
+              {
+                id: 'feishu',
+                label: '飞书',
+                labelEn: 'Feishu',
+                kind: 'oauth2',
+                enabled: Boolean(parsed.providers?.feishu?.enabled),
+                configured: true,
+                callbackUrl: 'http://10.37.51.228:19646/api/auth/providers/feishu/callback',
+                fields: [
+                  { key: 'useChannelFeishuApp', label: '复用已配置的飞书渠道应用', type: 'boolean' },
+                  { key: 'appId', label: '自定义 App ID', type: 'string', placeholder: 'cli_xxxxxxxx' },
+                ],
+                config: parsed.providers?.feishu ?? { enabled: false },
+              },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
       if (input === '/api/auth/settings') {
         return new Response(
           JSON.stringify({
-            webAccess: { enabled: true, bindHost: '0.0.0.0', port: 19646 },
-            providers: [],
+            webAccess: { enabled: true, bindHost: '0.0.0.0', port: 19646, publicOrigin: 'http://10.37.51.228:19646' },
+            providers: [
+              {
+                id: 'feishu',
+                label: '飞书',
+                labelEn: 'Feishu',
+                kind: 'oauth2',
+                enabled: true,
+                configured: true,
+                callbackUrl: 'http://10.37.51.228:19646/api/auth/providers/feishu/callback',
+                fields: [
+                  { key: 'useChannelFeishuApp', label: '复用已配置的飞书渠道应用', type: 'boolean' },
+                  { key: 'appId', label: '自定义 App ID', type: 'string', placeholder: 'cli_xxxxxxxx' },
+                ],
+                config: { enabled: true, useChannelFeishuApp: true, appId: '' },
+              },
+            ],
           }),
           { status: 200 },
         )
@@ -88,6 +132,8 @@ describe('AccountsPage active anonymous shares icon buttons', () => {
       return new Response('{}', { status: 404 })
     })
 
+    const raf = (cb: FrameRequestCallback) => dom.window.setTimeout(() => cb(Date.now()), 0)
+    const caf = (id: number) => dom.window.clearTimeout(id)
     Object.assign(globalThis, {
       window: dom.window,
       document: dom.window.document,
@@ -95,14 +141,18 @@ describe('AccountsPage active anonymous shares icon buttons', () => {
       Element: dom.window.Element,
       Node: dom.window.Node,
       MutationObserver: dom.window.MutationObserver,
+      getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+      requestAnimationFrame: raf,
+      cancelAnimationFrame: caf,
       fetch: fetchMock,
       IS_REACT_ACT_ENVIRONMENT: true,
     })
     Object.defineProperty(globalThis, 'navigator', {
       configurable: true,
-      value: { clipboard: undefined },
+      value: { clipboard: undefined, userAgent: dom.window.navigator.userAgent },
     })
 
+    const { AccountsPage } = await import('../packages/cli/src/renderer/manager/pages/AccountsPage.js')
     const container = dom.window.document.getElementById('root')!
     const root = createRoot(container)
     try {
@@ -111,6 +161,41 @@ describe('AccountsPage active anonymous shares icon buttons', () => {
       })
       await act(async () => {
         await Promise.resolve()
+      })
+
+      // Unified SchemaForm renders webAccess & Feishu provider groups with read-only copyable callbackUrl and footer
+      expect(container.querySelector('[data-schema-form-group="web-access"] .cxf-form-grid')).not.toBeNull()
+      expect(container.querySelector('[data-schema-form-group="provider-feishu"] .cxf-form-grid')).not.toBeNull()
+      const callbackRow = container.querySelector('[data-config-path="providers.feishu.__callbackUrl"]')!
+      expect(callbackRow).not.toBeNull()
+      const callbackCopyBtn = callbackRow.querySelector<HTMLButtonElement>('.cxf-copyable-input-btn')!
+      expect(callbackCopyBtn).not.toBeNull()
+      await act(async () => {
+        callbackCopyBtn.click()
+        await Promise.resolve()
+      })
+      expect(copiedText).toBe('http://10.37.51.228:19646/api/auth/providers/feishu/callback')
+
+      const submitBtn = container.querySelector<HTMLButtonElement>('[data-schema-form-submit="true"]')!
+      const resetBtn = container.querySelector<HTMLButtonElement>('[data-schema-form-reset="true"]')!
+      expect(submitBtn.disabled).toBe(true)
+      expect(resetBtn.disabled).toBe(true)
+
+      // Toggle webAccess.enabled -> footer becomes dirty and saves cleanly without leaking __callbackUrl
+      const enabledToggle = container.querySelector<HTMLElement>('[data-config-path="webAccess.enabled"] .t-switch')!
+      await act(async () => {
+        enabledToggle.click()
+      })
+      expect(submitBtn.disabled).toBe(false)
+      expect(resetBtn.disabled).toBe(false)
+      await act(async () => {
+        submitBtn.click()
+        await Promise.resolve()
+      })
+      expect(savedPayloads).toHaveLength(1)
+      expect(savedPayloads[0]).toEqual({
+        webAccess: { enabled: false, bindHost: '0.0.0.0', port: 19646, publicOrigin: 'http://10.37.51.228:19646' },
+        providers: { feishu: { enabled: true, useChannelFeishuApp: true, appId: '' } },
       })
 
       const activeCopyBtn = container.querySelector<HTMLButtonElement>(
