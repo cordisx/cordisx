@@ -322,9 +322,14 @@ it.skipIf(chrome === undefined)(
       expect(bundleTransfers[0]!.decoded).toBeLessThan(200_000)
       expect(hostTransfers.length).toBeGreaterThanOrEqual(1)
       expect(
+        hostTransfers.some(item => item.encoding === 'br' && item.wire > 0 && item.decoded > item.wire),
+      ).toBe(true)
+      expect(
         hostTransfers.every(item =>
-          item.encoding === 'br' && item.wire > 0 && item.decoded > item.wire
-          && item.cacheControl === 'private, max-age=31536000, immutable'
+          item.cacheControl === 'private, max-age=31536000, immutable'
+          && (item.encoding === 'br'
+            ? item.wire > 0 && item.decoded > item.wire
+            : item.encoding === undefined && item.wire >= 0 && item.wire < 1024)
         ),
       ).toBe(true)
       const coldHostTransferCount = hostTransfers.length

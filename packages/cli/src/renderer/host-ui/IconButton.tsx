@@ -1,5 +1,5 @@
 import { forwardRef } from 'react'
-import { Button, type ButtonProps } from 'tdesign-react'
+import { Button, type ButtonProps } from 'tdesign-react/es/button/index.js'
 import { HostIcon } from './HostIcon.js'
 import type { ManagerIconToken } from '../icons.js'
 

@@ -1,7 +1,7 @@
 import type { SchemaFormOptionsV1 } from '@cordisx/protocol/schema-form/v1'
 import Schema from '@deepseek-ai/schemastery'
 import { useMemo } from 'react'
-import { Button } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
 import type { ModelServiceInput, ModelServiceView } from '../../../../model-service-contracts.js'
 import { fields } from '../../../configuration/form-presentation.js'
 import type { SchemaNode } from '../../../configuration/model.js'

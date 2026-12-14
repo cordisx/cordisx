@@ -24,10 +24,12 @@ import type { MarketplaceModel, MarketplaceSnapshot } from '../packages/cli/src/
 import type { ManagerModel, ManagerSnapshot } from '../packages/cli/src/renderer/manager.js'
 import { reactManagerFixture } from './helpers/react-manager.js'
 
-vi.mock('tdesign-react', () => ({
+vi.mock('tdesign-react/es/button/index.js', () => ({
   Button: ({ children, loading: _loading, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
     readonly loading?: boolean
   }) => <button {...props}>{children}</button>,
+}))
+vi.mock('tdesign-react/es/input/index.js', () => ({
   Input: ({ prefixIcon, clearable: _clearable, onChange, ...props }: React.InputHTMLAttributes<HTMLInputElement> & {
     readonly prefixIcon?: React.ReactNode
     readonly clearable?: boolean

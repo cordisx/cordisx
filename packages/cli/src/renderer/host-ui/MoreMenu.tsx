@@ -1,4 +1,4 @@
-import { Dropdown, type DropdownOption } from 'tdesign-react'
+import { Dropdown, type DropdownOption } from 'tdesign-react/es/dropdown/index.js'
 import { HostIcon } from './HostIcon.js'
 import { IconButton } from './IconButton.js'
 import type { ManagerIconToken } from '../icons.js'

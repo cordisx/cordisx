@@ -1,6 +1,6 @@
 import { EmptyState } from '../../host-ui/EmptyState.js'
 import { useEffect, useState } from 'react'
-import { Select } from 'tdesign-react'
+import { Select } from 'tdesign-react/es/select/index.js'
 import type { ManagerSettingsNavigationProjectionV3 } from '@cordisx/protocol/manager-settings-navigation/v3'
 import type { ManagerModel, ManagerSnapshot } from '../../manager.js'
 import { managerCopy, productLocale } from '../../ui-copy.js'

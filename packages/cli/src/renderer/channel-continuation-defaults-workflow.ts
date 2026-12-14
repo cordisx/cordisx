@@ -4,7 +4,7 @@ import type { ChannelManagerFormOptionsV1 } from '@cordisx/protocol/channel-mana
 import type { ChannelManagerActionsApi } from './channel-manager.js'
 import { mountChannelHostForm } from './channel-form-mount.js'
 import { managedConsoleSeatFor } from './managed-console-seats.js'
-import { ChannelContinuationDefaultsForm, type ContinuationDefaults } from './channel-continuation-defaults-form.js'
+import type { ContinuationDefaults } from './channel-continuation-defaults-form.js'
 
 export async function mountContinuationDefaults(input: {
   ctx: Context
@@ -79,7 +79,10 @@ export class ChannelContinuationDefaultsWorkflow {
       authorize(): Promise<boolean>
     },
   ) {
-    const initial = await this.read()
+    const [{ ChannelContinuationDefaultsForm }, initial] = await Promise.all([
+      import('./channel-continuation-defaults-form.js'),
+      this.read(),
+    ])
     return mountChannelHostForm({
       ...input,
       lifetime: this.input.lifetime,

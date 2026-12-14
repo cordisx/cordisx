@@ -1,4 +1,9 @@
-export const PERMISSION_AUTHORIZATION_STYLES = `
+declare const __CORDISX_STANDALONE_EXTERNAL_STYLES__: boolean | undefined
+
+export const PERMISSION_AUTHORIZATION_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_STYLES__ !== 'undefined'
+    && __CORDISX_STANDALONE_EXTERNAL_STYLES__
+  ? ''
+  : `
   .cxp-overlay { position: fixed; inset: 0; z-index: 2147483647; display: grid; place-items: center; padding: 24px; box-sizing: border-box; background: var(--cx-backdrop); color: var(--cx-text); }
   .cxp-dialog { width: min(680px, 100%); max-height: min(760px, calc(100vh - 48px)); overflow: auto; box-sizing: border-box; border: 1px solid var(--cx-border); border-radius: 16px; padding: 20px; background: var(--cx-surface); color: var(--cx-text); box-shadow: 0 24px 80px var(--cx-shadow); }
   .cxp-header { display: flex; gap: 12px; align-items: flex-start; }

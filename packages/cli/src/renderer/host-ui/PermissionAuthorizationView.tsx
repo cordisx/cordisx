@@ -1,5 +1,7 @@
 import type { KeyboardEvent } from 'react'
-import { Button, ConfigProvider, Radio } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
+import { ConfigProvider } from 'tdesign-react/es/config-provider/index.js'
+import { Radio } from 'tdesign-react/es/radio/index.js'
 import type {
   PermissionAuthorizationDialogProjection,
   PermissionAuthorizationDialogResult,

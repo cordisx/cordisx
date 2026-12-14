@@ -1,10 +1,13 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ConfigProvider } from 'tdesign-react'
-import { HostDraftFields } from '../host-ui/HostDraftFields.js'
-import { HOST_FORM_REACT_STYLES } from '../host-ui/HostForm.js'
+import { ConfigProvider } from 'tdesign-react/es/config-provider/index.js'
+import { HOST_FORM_REACT_STYLES } from '../host-ui/HostForm.styles.js'
 import { hasExternalHostStyles, HOST_TDESIGN_REACT_STYLES } from '../host-ui/tdesign-styles.js'
 import { DialogCenter, type DialogEntry } from './model.js'
+
+const LazyHostDraftFields = lazy(async () => ({
+  default: (await import('../host-ui/HostDraftFields.js')).HostDraftFields,
+}))
 
 function FormBody({ entry, center, container }: { entry: DialogEntry; center: DialogCenter; container: HTMLElement }) {
   const form = entry.form!
@@ -57,27 +60,29 @@ function FormBody({ entry, center, container }: { entry: DialogEntry; center: Di
   const locale = center.copy.cancel === '取消' ? 'zh-CN' : 'en-US'
   return (
     <ConfigProvider notSet globalConfig={{ attach: () => container }}>
-      <HostDraftFields
-        locale={locale}
-        errors={errors}
-        definitions={form.fields.map(field => ({
-          id: field.id,
-          initialValue: field.initialValue ?? (field.type === 'boolean' ? false : field.type === 'number' ? 0 : ''),
-          fieldActions: 'static',
-          field: {
-            namespace: 'dialog',
-            path: [field.id],
-            type: field.type,
-            label: field.label,
-            value: values[field.id],
-            disabled: false,
-            required: field.required ?? false,
-            ...(field.min === undefined ? {} : { min: field.min }),
-            ...(field.max === undefined ? {} : { max: field.max }),
-          },
-          onChange: value => setValues(previous => ({ ...previous, [field.id]: value as string | number | boolean })),
-        }))}
-      />
+      <Suspense fallback={null}>
+        <LazyHostDraftFields
+          locale={locale}
+          errors={errors}
+          definitions={form.fields.map(field => ({
+            id: field.id,
+            initialValue: field.initialValue ?? (field.type === 'boolean' ? false : field.type === 'number' ? 0 : ''),
+            fieldActions: 'static',
+            field: {
+              namespace: 'dialog',
+              path: [field.id],
+              type: field.type,
+              label: field.label,
+              value: values[field.id],
+              disabled: false,
+              required: field.required ?? false,
+              ...(field.min === undefined ? {} : { min: field.min }),
+              ...(field.max === undefined ? {} : { max: field.max }),
+            },
+            onChange: value => setValues(previous => ({ ...previous, [field.id]: value as string | number | boolean })),
+          }))}
+        />
+      </Suspense>
     </ConfigProvider>
   )
 }

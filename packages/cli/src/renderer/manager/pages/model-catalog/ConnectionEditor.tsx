@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { HostSchemaFormPage, schemaFormSnapshot } from '../../../host-ui/SchemaForm.js'
 import { type ConnectionDraft, connectionSchema } from './connection-schema.js'
-import { Button } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
 import type {
   CatalogConnectionSettings,
   CatalogManagementResult,

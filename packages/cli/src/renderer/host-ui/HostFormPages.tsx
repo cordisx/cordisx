@@ -11,7 +11,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { Button } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
 import { HostBreadcrumbs, type HostBreadcrumbSegment } from './HostBreadcrumbs.js'
 import { HostIcon } from './HostIcon.js'
 

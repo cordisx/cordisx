@@ -1,8 +1,5 @@
 import {
-  CANONICAL_COMBINING_CLASSES,
-  CANONICAL_COMPOSITIONS,
-  CANONICAL_DECOMPOSITIONS,
-  NFKC_CASEFOLD_MAPPINGS,
+  getManagerCollectionUnicodeTables,
   UNICODE_MANAGER_COLLECTION_VERSION,
 } from './manager-collection-unicode-17.generated.js'
 
@@ -75,7 +72,7 @@ function decomposeHangul(value: number, output: number[]): boolean {
 
 function decompose(value: number, output: number[]): void {
   if (decomposeHangul(value, output)) return
-  const mapping = CANONICAL_DECOMPOSITIONS.get(value)
+  const mapping = getManagerCollectionUnicodeTables().canonicalDecompositions.get(value)
   if (mapping === undefined) {
     output.push(value)
     return
@@ -84,14 +81,15 @@ function decompose(value: number, output: number[]): void {
 }
 
 function canonicalOrder(input: readonly number[]): number[] {
+  const { canonicalCombiningClasses } = getManagerCollectionUnicodeTables()
   const output: number[] = []
   for (const value of input) {
-    const combining = CANONICAL_COMBINING_CLASSES.get(value) ?? 0
+    const combining = canonicalCombiningClasses.get(value) ?? 0
     output.push(value)
     if (combining === 0) continue
     let index = output.length - 1
     while (index > 0) {
-      const previous = CANONICAL_COMBINING_CLASSES.get(output[index - 1]!) ?? 0
+      const previous = canonicalCombiningClasses.get(output[index - 1]!) ?? 0
       if (previous === 0 || previous <= combining) break
       ;[output[index - 1], output[index]] = [output[index]!, output[index - 1]!]
       index -= 1
@@ -116,13 +114,14 @@ function composeHangul(left: number, right: number): number | undefined {
 
 function canonicalCompose(input: readonly number[]): number[] {
   if (input.length === 0) return []
+  const { canonicalCombiningClasses, canonicalCompositions } = getManagerCollectionUnicodeTables()
   const output = [input[0]!]
   let starterIndex = 0
   let starter = output[0]!
   let previousCombining = 0
   for (const value of input.slice(1)) {
-    const combining = CANONICAL_COMBINING_CLASSES.get(value) ?? 0
-    const composed = composeHangul(starter, value) ?? CANONICAL_COMPOSITIONS.get(`${starter}:${value}`)
+    const combining = canonicalCombiningClasses.get(value) ?? 0
+    const composed = composeHangul(starter, value) ?? canonicalCompositions.get(`${starter}:${value}`)
     if (composed !== undefined && (previousCombining === 0 || previousCombining < combining)) {
       output[starterIndex] = composed
       starter = composed
@@ -158,9 +157,10 @@ export function normalizeManagerCollectionSearch(
   if (bounds.maximumInputCodePoints !== undefined && input.length > bounds.maximumInputCodePoints) {
     throw new Error('manager collection search input exceeds its code-point bound')
   }
+  const { nfkcCasefoldMappings } = getManagerCollectionUnicodeTables()
   const mapped: number[] = []
   for (const scalar of input) {
-    const replacement = NFKC_CASEFOLD_MAPPINGS.get(scalar)
+    const replacement = nfkcCasefoldMappings.get(scalar)
     if (replacement === undefined) mapped.push(scalar)
     else mapped.push(...scalars(replacement))
   }

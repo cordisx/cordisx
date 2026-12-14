@@ -1,7 +1,7 @@
 import { EmptyState } from '../../host-ui/EmptyState.js'
 import { managerCopy } from '../../ui-copy.js'
 import { useSyncExternalStore } from 'react'
-import { Button } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
 import type { NotificationCenter } from '../../notifications/model.js'
 
 export function NotificationRulesPage({ center, locale }: { center: NotificationCenter; locale: string }) {

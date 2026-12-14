@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Schema from '@deepseek-ai/schemastery'
 import type { SchemaFormOptionsV1 } from '@cordisx/protocol/schema-form/v1'
-import { Button } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
 import type { PluginManagementSnapshot } from '../../../management/contracts.js'
 import { normalizeMarketplaceSource } from '../../marketplace.js'
 import { HostSchemaFormPage, schemaFormSnapshot } from '../../host-ui/SchemaForm.js'

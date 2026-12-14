@@ -3,7 +3,6 @@ import type { ChatExecutionReadbackV1, ChatExecutionSettingsV1 } from '@cordisx/
 import type { ChannelManagerFormOptionsV1 } from '@cordisx/protocol/channel-manager/v7'
 import type { ChannelManagerActionsApi } from './channel-manager.js'
 import { parseChatExecutionSettings } from '../chat-execution-settings.js'
-import { ChatExecutionForm } from './chat-execution-form.js'
 import { mountChannelHostForm } from './channel-form-mount.js'
 import type { ChannelSettingsDraft } from './channel-settings-draft.js'
 
@@ -123,7 +122,10 @@ export class ChannelExecutionWorkflow {
       authorize: () => Promise<boolean>
     },
   ) {
-    const initial = await this.read(input.sessionId, input.options.signal)
+    const [{ ChatExecutionForm }, initial] = await Promise.all([
+      import('./chat-execution-form.js'),
+      this.read(input.sessionId, input.options.signal),
+    ])
     return mountChannelHostForm({
       target: input.target,
       owner: input.owner,

@@ -29,44 +29,32 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 // See the renderer suite: this test installs JSDOM after module evaluation,
 // while TDesign's textarea records useInsertionEffect at evaluation time.
-vi.mock('tdesign-react', async () => {
-  const actual = await vi.importActual<Record<string, unknown>>('tdesign-react')
-  const react = await import('react')
-  return {
-    ...actual,
-    Button: (
-      { children, disabled, onClick, loading: _loading, theme: _theme, variant: _variant, ...props }:
-        & Record<string, unknown>
-        & { readonly children?: unknown; readonly disabled?: boolean; readonly onClick?: () => void },
-    ) =>
-      react.createElement('button', {
-        ...props,
-        type: 'button',
-        disabled,
-        onClick,
-      }, children),
-    Input: ({ onChange, ...props }: Record<string, unknown> & { readonly onChange?: (value: string) => void }) =>
-      react.createElement('input', {
-        ...props,
-        onChange: (event: { readonly currentTarget: { readonly value: string } }) =>
-          onChange?.(event.currentTarget.value),
-        onInput: (event: { readonly currentTarget: { readonly value: string } }) =>
-          onChange?.(event.currentTarget.value),
-      }),
-    Textarea: (
-      { onChange, autosize: _autosize, ...props }: Record<string, unknown> & {
-        readonly onChange?: (value: string) => void
-      },
-    ) =>
-      react.createElement('textarea', {
-        ...props,
-        onChange: (event: { readonly currentTarget: { readonly value: string } }) =>
-          onChange?.(event.currentTarget.value),
-        onInput: (event: { readonly currentTarget: { readonly value: string } }) =>
-          onChange?.(event.currentTarget.value),
-      }),
-  }
-})
+const { createElement: mockEl } = await vi.hoisted(async () => await import('react'))
+vi.mock('tdesign-react/es/button/index.js', () => ({
+  Button: ({ children, disabled, onClick, loading: _l, theme: _t, variant: _v, ...props }: Record<string, unknown> & {
+    readonly children?: unknown
+    readonly disabled?: boolean
+    readonly onClick?: () => void
+  }) => mockEl('button', { ...props, type: 'button', disabled, onClick }, children),
+}))
+vi.mock('tdesign-react/es/input/index.js', () => ({
+  Input: ({ onChange, ...props }: Record<string, unknown> & { readonly onChange?: (value: string) => void }) =>
+    mockEl('input', {
+      ...props,
+      onChange: (e: { readonly currentTarget: { readonly value: string } }) => onChange?.(e.currentTarget.value),
+      onInput: (e: { readonly currentTarget: { readonly value: string } }) => onChange?.(e.currentTarget.value),
+    }),
+}))
+vi.mock('tdesign-react/es/textarea/index.js', () => ({
+  Textarea: ({ onChange, autosize: _a, ...props }: Record<string, unknown> & {
+    readonly onChange?: (value: string) => void
+  }) =>
+    mockEl('textarea', {
+      ...props,
+      onChange: (e: { readonly currentTarget: { readonly value: string } }) => onChange?.(e.currentTarget.value),
+      onInput: (e: { readonly currentTarget: { readonly value: string } }) => onChange?.(e.currentTarget.value),
+    }),
+}))
 import {
   CORDISX_PAGE_SCHEMA_V3,
   type CordisXCommandContext,

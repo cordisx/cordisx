@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Button } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
 import type { CordisXPermissionCapabilityV5, CordisXPermissionPolicyV2 } from '../../../permission-contracts.js'
 import type { ManagerModel, ManagerPermissionSnapshot } from '../../manager.js'
 import { registerStandaloneRuntimePolicyButton } from '../../standalone-runtime-policy-review.js'

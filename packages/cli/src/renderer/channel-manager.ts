@@ -51,7 +51,6 @@ import type {
 } from '../launcher/service-config.js'
 import type { ChannelManagerActionResult } from '../launcher/channel-manager-api.js'
 import { ChannelCredentialWorkflow } from './channel-credential-workflow.js'
-import { captureChannelCredential } from './channel-credential-prompt.js'
 import type { ChannelCredentialDraftResult, ChannelCredentialRef } from '../launcher/channel-credential-drafts.js'
 import type { PermissionBroker } from './platform.js'
 import type { RequestedScope } from './platform/platform-permission-store.js'
@@ -169,6 +168,7 @@ export class CordisXChannelManagerService extends Service implements ChannelMana
     })
     const state = stateFor(this)
     if (wrapped.credentialRequest !== undefined && wrapped.document !== undefined) {
+      const loadPrompt = () => import('./channel-credential-prompt.js')
       state.credentials = new ChannelCredentialWorkflow({
         available: () => !state.disposed && state.isCurrent() && state.projection.service.writable,
         revision: () => state.publicController!.currentRevision(),
@@ -180,7 +180,7 @@ export class CordisXChannelManagerService extends Service implements ChannelMana
         target: token => state.publicController!.target(token),
         connectionToken: ref => state.publicController!.tokenFor(ref),
         rekeyConnection: (pending, resolved) => state.publicController!.resolvePendingToken(pending, resolved),
-        prompt: input => captureChannelCredential({ ...input, document: wrapped.document! }),
+        prompt: async i => (await loadPrompt()).captureChannelCredential({ ...i, document: wrapped.document! }),
         request: wrapped.credentialRequest,
         adopt: projection => {
           state.projection = normalizeProjection(projection as ChannelManagerProjectionV1)

@@ -6,9 +6,9 @@ import {
 import { createRoot } from 'react-dom/client'
 import { dialogCenterForDocument } from './dialogs/host.js'
 import { HostDraftFields } from './host-ui/HostDraftFields.js'
-import { HOST_FORM_REACT_STYLES } from './host-ui/HostForm.js'
+import { HOST_FORM_REACT_STYLES } from './host-ui/HostForm.styles.js'
 import { hasExternalHostStyles, HOST_TDESIGN_REACT_STYLES } from './host-ui/tdesign-styles.js'
-import { ConfigProvider } from 'tdesign-react'
+import { ConfigProvider } from 'tdesign-react/es/config-provider/index.js'
 import type { ChannelCredentialRef } from '../launcher/channel-credential-drafts.js'
 
 /** Only the Host owns these transient inputs. Plugins receive no fields or credential values. */

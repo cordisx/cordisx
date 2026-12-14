@@ -1,5 +1,6 @@
 import * as React from 'react'
-import { Button, Form } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
+import { Form } from 'tdesign-react/es/form/index.js'
 import type { CordisXConfigFieldSnapshot } from '../../../contracts.js'
 import { HostSurfaceIcon } from '../HostSurfaceIcon.js'
 import { useAutoFollow } from '../useAutoFollow.js'

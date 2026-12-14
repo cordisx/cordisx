@@ -1,6 +1,7 @@
 import { EmptyStateIllustrationStyles } from '../../host-ui/EmptyStateIllustration.js'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Button, Checkbox } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
+import { Checkbox } from 'tdesign-react/es/checkbox/index.js'
 import type { ModelProviderRegistry, ModelProviderSnapshot } from '../../model-providers.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
 import { IconButton } from '../../host-ui/IconButton.js'

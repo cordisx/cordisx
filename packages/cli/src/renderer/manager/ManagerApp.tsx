@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { flushSync } from 'react-dom'
-import { Button, ConfigProvider } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
+import { ConfigProvider } from 'tdesign-react/es/config-provider/index.js'
 import type { MarketplaceModel } from '../marketplace.js'
 import type { ManagerModel, ManagerSnapshot } from '../manager.js'
 import { BrandMark } from '../host-ui/BrandMark.js'
@@ -30,29 +31,9 @@ import { StandalonePluginLifecycleContext } from './model/standalone-plugin-life
 import type { ManagerRoute } from './model/routes.js'
 import type { HostManagerNavigationController } from './navigation-controller.js'
 import { nativeRouteIdentity, type NativeRouteSource, observeNativeRouteTransition } from './native-route-transition.js'
-import { AboutPage } from './pages/AboutPage.js'
-import { AcknowledgementsPage } from './pages/AcknowledgementsPage.js'
-import { ExtensionPointDetailPage } from './pages/ExtensionPointDetailPage.js'
-import { ExtensionPointsPage } from './pages/ExtensionPointsPage.js'
-import { ManagerContentPage } from './pages/ManagerContentPage.js'
-import { MarketplacePluginPage } from './pages/MarketplacePluginPage.js'
-import { MarketplacePage } from './pages/MarketplacePage.js'
-import { MarketplaceSourceEditPage } from './pages/MarketplaceSourceEditPage.js'
-import { MarketplaceSourcesPage } from './pages/MarketplaceSourcesPage.js'
-import { NavigationDetailPage } from './pages/NavigationDetailPage.js'
-import { NotificationRulesPage } from './pages/NotificationRulesPage.js'
-import { ChatExecutionPage } from './pages/ChatExecutionPage.js'
-import { AccountsPage } from './pages/AccountsPage.js'
-import { AppearancePage } from './pages/AppearancePage.js'
+import { MANAGER_LAZY_PAGES, ManagerPageSuspense } from './lazy-pages-registry.js'
 import { applyManagerThemePreference, useManagerUiPreferences } from './model/ui-preferences.js'
-import { PermissionDetailPage } from './pages/PermissionDetailPage.js'
-import { PluginDetailPage } from './pages/PluginDetailPage.js'
-import { PluginBundleDetailPage } from './pages/PluginBundleDetailPage.js'
-import { PluginsPage } from './pages/PluginsPage.js'
-import { RoutesPage } from './pages/RoutesPage.js'
-
-import { ModelConnectionCreatePage } from './pages/ModelConnectionCreatePage.js'
-import { ModelServicesPage } from './pages/ModelServicesPage.js'
+import { ManagerContentPage } from './pages/ManagerContentPage.js'
 import type { ModelServicesSecondaryPage } from './pages/model-catalog/ModelTransferPages.js'
 
 export const LOCAL_DEV_CONTENT_SETTLE_GRACE_MS = 2_000
@@ -230,6 +211,28 @@ function Content(
     } | undefined
   },
 ) {
+  const {
+    AboutPage,
+    AccountsPage,
+    AcknowledgementsPage,
+    AppearancePage,
+    ChatExecutionPage,
+    ExtensionPointDetailPage,
+    ExtensionPointsPage,
+    MarketplacePage,
+    MarketplacePluginPage,
+    MarketplaceSourceEditPage,
+    MarketplaceSourcesPage,
+    ModelConnectionCreatePage,
+    ModelServicesPage,
+    NavigationDetailPage,
+    NotificationRulesPage,
+    PermissionDetailPage,
+    PluginBundleDetailPage,
+    PluginDetailPage,
+    PluginsPage,
+    RoutesPage,
+  } = MANAGER_LAZY_PAGES
   const current = route.route
   if (
     current.kind === 'unavailable' || (current.kind === 'manager-content' && current.sourceKey !== undefined
@@ -240,92 +243,6 @@ function Content(
         {managerCopy(snapshot.localization.locale, 'manager.route.unavailable')}
       </div>
     )
-  }
-  if (current.kind === 'plugin') return <PluginDetailPage model={model} snapshot={snapshot} router={route} />
-  if (current.kind === 'plugin-bundle') {
-    return <PluginBundleDetailPage model={model} snapshot={snapshot} router={route} />
-  }
-  if (current.kind === 'permission') return <PermissionDetailPage model={model} snapshot={snapshot} router={route} />
-  if (current.kind === 'extension-point') {
-    return <ExtensionPointDetailPage model={model} snapshot={snapshot} router={route} />
-  }
-  if (current.kind === 'route' || current.kind === 'page') {
-    return <NavigationDetailPage snapshot={snapshot} router={route} />
-  }
-  if (current.kind === 'marketplace-plugin') {
-    return (
-      <MarketplacePluginPage
-        manager={model}
-        marketplace={marketplace}
-        snapshot={snapshot}
-        router={route}
-        pluginManagement={pluginManagement}
-        pluginManagementSnapshot={pluginManagementSnapshot}
-      />
-    )
-  }
-  if (current.kind === 'marketplace-source-edit') {
-    return (
-      <MarketplaceSourceEditPage
-        locale={snapshot.localization.locale}
-        currentUrl={current.url}
-        pluginManagement={pluginManagement}
-        managementSnapshot={pluginManagementSnapshot}
-        close={route.back}
-      />
-    )
-  }
-  if (current.kind === 'marketplace-sources') {
-    return (
-      <MarketplaceSourcesPage
-        marketplace={marketplace}
-        locale={snapshot.localization.locale}
-        pluginManagement={pluginManagement}
-        managementSnapshot={pluginManagementSnapshot}
-        managementError={pluginManagementError}
-        onEdit={source => route.navigate({ kind: 'marketplace-source-edit', ...(source ? { url: source.url } : {}) })}
-      />
-    )
-  }
-  if (current.kind === 'model-connection-create') {
-    return (
-      <ModelConnectionCreatePage
-        registry={model.modelProviders}
-        locale={snapshot.localization.locale}
-        close={route.back}
-        responsesOnly={snapshot.platform.hostId === 'codex-desktop'}
-      />
-    )
-  }
-  if (current.kind === 'about-acknowledgements') return <AcknowledgementsPage locale={snapshot.localization.locale} />
-  if (current.kind === 'notification-rules') {
-    return notificationCenter === undefined
-      ? (
-        <div className="cxr-empty">
-          {productLocale(snapshot.localization.locale) === 'zh-CN' ? '通知不可用' : 'Notifications unavailable'}
-        </div>
-      )
-      : <NotificationRulesPage center={notificationCenter} locale={snapshot.localization.locale} />
-  }
-  if (current.kind === 'chat-execution') {
-    return (
-      <ChatExecutionPage
-        model={model}
-        locale={snapshot.localization.locale}
-        {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
-      />
-    )
-  }
-  if (current.kind === 'accounts') {
-    return (
-      <AccountsPage
-        locale={snapshot.localization.locale}
-        {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
-      />
-    )
-  }
-  if (current.kind === 'appearance') {
-    return <AppearancePage snapshot={snapshot} />
   }
   if (current.kind === 'manager-content') {
     const item = snapshot.settingsNavigationItems?.find(candidate => candidate.id === current.id)
@@ -353,36 +270,120 @@ function Content(
       />
     )
   }
-  if (current.page === 'plugins' || current.page === 'plugin-bundles') {
-    return <PluginsPage model={model} snapshot={snapshot} router={route} />
-  }
-  if (current.page === 'marketplace') {
+  if (current.kind === 'notification-rules' && notificationCenter === undefined) {
     return (
-      <MarketplacePage
-        marketplace={marketplace}
-        manager={model}
-        snapshot={snapshot}
-        router={route}
-        pluginManagement={pluginManagement}
-        pluginManagementSnapshot={pluginManagementSnapshot}
-        standaloneFilters={standaloneFilters}
-      />
+      <div className="cxr-empty">
+        {productLocale(snapshot.localization.locale) === 'zh-CN' ? '通知不可用' : 'Notifications unavailable'}
+      </div>
     )
   }
-  if (current.page === 'model-services') {
-    return (
-      <ModelServicesPage
-        registry={model.modelProviders}
-        locale={snapshot.localization.locale}
-        onCreate={() => route.navigate({ kind: 'model-connection-create' })}
-        onOpenExecution={() => route.navigate({ kind: 'chat-execution' })}
-        onSecondaryPageChange={onModelServicesSecondaryPageChange}
-      />
-    )
-  }
-  if (current.page === 'extension-points') return <ExtensionPointsPage snapshot={snapshot} router={route} />
-  if (current.page === 'routes') return <RoutesPage snapshot={snapshot} router={route} />
-  return <AboutPage model={model} snapshot={snapshot} router={route} />
+  const suspenseKey = current.kind === 'primary' ? `primary:${current.page}` : current.kind
+  return (
+    <ManagerPageSuspense key={suspenseKey}>
+      {current.kind === 'plugin'
+        ? <PluginDetailPage model={model} snapshot={snapshot} router={route} />
+        : current.kind === 'plugin-bundle'
+        ? <PluginBundleDetailPage model={model} snapshot={snapshot} router={route} />
+        : current.kind === 'permission'
+        ? <PermissionDetailPage model={model} snapshot={snapshot} router={route} />
+        : current.kind === 'extension-point'
+        ? <ExtensionPointDetailPage model={model} snapshot={snapshot} router={route} />
+        : current.kind === 'route' || current.kind === 'page'
+        ? <NavigationDetailPage snapshot={snapshot} router={route} />
+        : current.kind === 'marketplace-plugin'
+        ? (
+          <MarketplacePluginPage
+            manager={model}
+            marketplace={marketplace}
+            snapshot={snapshot}
+            router={route}
+            pluginManagement={pluginManagement}
+            pluginManagementSnapshot={pluginManagementSnapshot}
+          />
+        )
+        : current.kind === 'marketplace-source-edit'
+        ? (
+          <MarketplaceSourceEditPage
+            locale={snapshot.localization.locale}
+            currentUrl={current.url}
+            pluginManagement={pluginManagement}
+            managementSnapshot={pluginManagementSnapshot}
+            close={route.back}
+          />
+        )
+        : current.kind === 'marketplace-sources'
+        ? (
+          <MarketplaceSourcesPage
+            marketplace={marketplace}
+            locale={snapshot.localization.locale}
+            pluginManagement={pluginManagement}
+            managementSnapshot={pluginManagementSnapshot}
+            managementError={pluginManagementError}
+            onEdit={source =>
+              route.navigate({ kind: 'marketplace-source-edit', ...(source ? { url: source.url } : {}) })}
+          />
+        )
+        : current.kind === 'model-connection-create'
+        ? (
+          <ModelConnectionCreatePage
+            registry={model.modelProviders}
+            locale={snapshot.localization.locale}
+            close={route.back}
+            responsesOnly={snapshot.platform.hostId === 'codex-desktop'}
+          />
+        )
+        : current.kind === 'about-acknowledgements'
+        ? <AcknowledgementsPage locale={snapshot.localization.locale} />
+        : current.kind === 'notification-rules'
+        ? <NotificationRulesPage center={notificationCenter!} locale={snapshot.localization.locale} />
+        : current.kind === 'chat-execution'
+        ? (
+          <ChatExecutionPage
+            model={model}
+            locale={snapshot.localization.locale}
+            {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
+          />
+        )
+        : current.kind === 'accounts'
+        ? (
+          <AccountsPage
+            locale={snapshot.localization.locale}
+            {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
+          />
+        )
+        : current.kind === 'appearance'
+        ? <AppearancePage snapshot={snapshot} />
+        : current.page === 'plugins' || current.page === 'plugin-bundles'
+        ? <PluginsPage model={model} snapshot={snapshot} router={route} />
+        : current.page === 'marketplace'
+        ? (
+          <MarketplacePage
+            marketplace={marketplace}
+            manager={model}
+            snapshot={snapshot}
+            router={route}
+            pluginManagement={pluginManagement}
+            pluginManagementSnapshot={pluginManagementSnapshot}
+            standaloneFilters={standaloneFilters}
+          />
+        )
+        : current.page === 'model-services'
+        ? (
+          <ModelServicesPage
+            registry={model.modelProviders}
+            locale={snapshot.localization.locale}
+            onCreate={() => route.navigate({ kind: 'model-connection-create' })}
+            onOpenExecution={() => route.navigate({ kind: 'chat-execution' })}
+            onSecondaryPageChange={onModelServicesSecondaryPageChange}
+          />
+        )
+        : current.page === 'extension-points'
+        ? <ExtensionPointsPage snapshot={snapshot} router={route} />
+        : current.page === 'routes'
+        ? <RoutesPage snapshot={snapshot} router={route} />
+        : <AboutPage model={model} snapshot={snapshot} router={route} />}
+    </ManagerPageSuspense>
+  )
 }
 
 export interface ManagerAppProps {

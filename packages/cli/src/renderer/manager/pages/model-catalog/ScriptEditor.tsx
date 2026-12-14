@@ -1,5 +1,7 @@
 import { useState } from 'react'
-import { Button, InputNumber, Switch } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
+import { InputNumber } from 'tdesign-react/es/input-number/index.js'
+import { Switch } from 'tdesign-react/es/switch/index.js'
 import type { ScriptSourceConfig } from '../../../../launcher/model-catalog/script-types.js'
 import type { CatalogManagementResult, CatalogManagementView } from '../../../../model-catalog-management.js'
 import { IconButton } from '../../../host-ui/IconButton.js'

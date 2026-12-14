@@ -294,7 +294,9 @@ export function writeManagerHostChunk(
   encoding: 'br' | 'gzip' = 'br',
   etagBase?: string,
 ): void {
-  const compressed = compressedBytes !== undefined && compressedBytes.byteLength > 0
+  const compressed = compressedBytes !== undefined
+    && compressedBytes.byteLength > 0
+    && compressedBytes.byteLength < raw.byteLength
   const bytes = compressed ? compressedBytes : raw
   const etag = etagBase === undefined
     ? undefined

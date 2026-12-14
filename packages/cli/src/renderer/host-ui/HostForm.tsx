@@ -1,22 +1,19 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import {
-  Button,
-  Checkbox,
-  ColorPicker,
-  DatePicker,
-  Dropdown,
-  type DropdownOption,
-  Form,
-  Input,
-  InputNumber,
-  Select,
-  Slider,
-  Switch,
-  TagInput,
-  Textarea,
-  TimePicker,
-} from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
+import { Checkbox } from 'tdesign-react/es/checkbox/index.js'
+import { ColorPicker } from 'tdesign-react/es/color-picker/index.js'
+import { DatePicker } from 'tdesign-react/es/date-picker/index.js'
+import { Dropdown, type DropdownOption } from 'tdesign-react/es/dropdown/index.js'
+import { Form } from 'tdesign-react/es/form/index.js'
+import { Input } from 'tdesign-react/es/input/index.js'
+import { InputNumber } from 'tdesign-react/es/input-number/index.js'
+import { Select } from 'tdesign-react/es/select/index.js'
+import { Slider } from 'tdesign-react/es/slider/index.js'
+import { Switch } from 'tdesign-react/es/switch/index.js'
+import { TagInput } from 'tdesign-react/es/tag-input/index.js'
+import { Textarea } from 'tdesign-react/es/textarea/index.js'
+import { TimePicker } from 'tdesign-react/es/time-picker/index.js'
 import { type FormDescriptor, FormDraft, type FormPrimitive, resolveFormPresenter } from '@cordisx/schemastery-ui'
 import type { CordisXConfigFieldSnapshot, CordisXJsonValue } from '../../contracts.js'
 import type { ManagerModel, ManagerPluginSnapshot } from '../manager.js'
@@ -46,11 +43,7 @@ import type { SemanticIconKey } from '../../icon-theme-contracts.js'
 import { hostFormTagValues, hostFormValidationIssueText } from './HostFormValidation.js'
 
 export { hostFormValidationIssueText } from './HostFormValidation.js'
-
-import { HOST_FORM_PAGE_STYLES } from './HostFormPages.styles.js'
-import hostFormCss from './host-form.css?inline'
-
-export const HOST_FORM_REACT_STYLES = HOST_FORM_PAGE_STYLES + HOST_RADIO_CHOICE_STYLES + hostFormCss
+export { HOST_FORM_REACT_STYLES } from './HostForm.styles.js'
 
 function pathKey(field: CordisXConfigFieldSnapshot): string {
   return field.path.join('.')

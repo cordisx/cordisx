@@ -8,9 +8,7 @@ import {
   mergeLegacyChannelPolicy,
   parseChannelConversationPolicy,
 } from '../launcher/channel-conversation-policy.js'
-import { configureChannelPolicyPrompt } from './channel-policy-prompt.js'
 import type { ChannelManagerFormOptionsV1, ChannelManagerFormOutcomeV1 } from '@cordisx/protocol/channel-manager/v7'
-import { ChannelPolicyForm } from './channel-policy-form.js'
 import {
   channelPolicyFormValue,
   channelPolicySectionChanged,
@@ -85,7 +83,10 @@ export class ChannelPolicyWorkflow {
     if (this.busy) return { status: 'conflict' as const, code: 'OPERATION_IN_PROGRESS' }
     this.busy = true
     try {
-      const readback = await this.readWorkflow(signal)
+      const [{ configureChannelPolicyPrompt }, readback] = await Promise.all([
+        import('./channel-policy-prompt.js'),
+        this.readWorkflow(signal),
+      ])
       if (!callerLive()) return { status: 'unavailable' as const, code: 'STALE_GENERATION' }
       return await configureChannelPolicyPrompt({
         document: this.input.document,
@@ -123,7 +124,10 @@ export class ChannelPolicyWorkflow {
       readonly section: Exclude<ChannelSettingsFormSectionV1, 'new-chats'>
     },
   ) {
-    const readback = await this.readWorkflow(options.signal)
+    const [{ ChannelPolicyForm }, readback] = await Promise.all([
+      import('./channel-policy-form.js'),
+      this.readWorkflow(options.signal),
+    ])
     let revision = readback.revision
     const live = () => this.live(options.signal) && callerLive()
     return mountChannelHostForm({

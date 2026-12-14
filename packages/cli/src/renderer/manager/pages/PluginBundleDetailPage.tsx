@@ -1,6 +1,6 @@
 import { EmptyState } from '../../host-ui/EmptyState.js'
 import { useEffect, useMemo, useState } from 'react'
-import { Button } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
 import type {
   CordisXPluginBundleLifecycleOperationV1,
   CordisXPluginBundlePolicy,

@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Button, Checkbox } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
+import { Checkbox } from 'tdesign-react/es/checkbox/index.js'
 import { CatalogInput } from './CatalogInput.js'
 import type {
   CatalogEditableModel,

@@ -32,7 +32,46 @@ const groups = [
   { name: 'core', include: configDefaults.include, exclude: [...browser, ...integration, ...renderer] },
 ]
 
+const awaitNonStandaloneLazyUiPlugin = {
+  name: 'cordisx-vitest-eager-lazy-ui',
+  enforce: 'pre',
+  transform(code, id) {
+    const cleanId = id.split('?')[0].replaceAll('\\', '/')
+    if (cleanId.endsWith('/packages/cli/src/renderer/manager/lazy-pages-registry.tsx')) {
+      const imports = []
+      let index = 0
+      const transformed = code.replace(
+        /loader:\s*async\s*\(\)\s*=>\s*\(await\s+import\((['"][^'"]+['"])\)\)\.([A-Za-z0-9_$]+)/gu,
+        (_match, specifier, exportName) => {
+          const alias = `__vitestLazyPage_${index++}`
+          imports.push(`import { ${exportName} as ${alias} } from ${specifier}`)
+          return `__vitestEager: ${alias}, loader: async () => ${alias}`
+        },
+      )
+      return imports.length > 0 ? `${imports.join('\n')}\n${transformed}` : undefined
+    }
+    if (cleanId.endsWith('/packages/cli/src/renderer/host-ui/avatar/AgentAvatar.tsx')) {
+      return `import { OneWorksAvatar as __vitestOneWorksAvatar } from './OneWorksAvatarCanvas.js'\n${
+        code.replace(
+          'let cachedOneWorksAvatar: typeof OneWorksAvatarType | undefined',
+          'let cachedOneWorksAvatar: typeof OneWorksAvatarType | undefined = __vitestOneWorksAvatar',
+        )
+      }`
+    }
+    if (cleanId.endsWith('/packages/cli/src/renderer/dialogs/form.tsx')) {
+      return `import { HostDraftFields as __vitestHostDraftFields } from '../host-ui/HostDraftFields.js'\n${
+        code.replace(
+          /const LazyHostDraftFields = lazy\([\s\S]*?\n\}\)\)/u,
+          'const LazyHostDraftFields = __vitestHostDraftFields',
+        )
+      }`
+    }
+    return undefined
+  },
+}
+
 export default {
+  plugins: [awaitNonStandaloneLazyUiPlugin],
   test: {
     maxWorkers: 1,
     fileParallelism: false,

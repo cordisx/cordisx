@@ -20,6 +20,54 @@ export default defineConfig([
   },
   { files: ['**/*.{ts,mts,cts,tsx}'], languageOptions: { parser }, extends: [sourcePolicy] },
   {
+    files: ['packages/cli/src/**/*.{ts,mts,cts,tsx}'],
+    // Prevent bundle bloat in the standalone Web Manager `host-*.js` entry graph:
+    // full-library barrel imports defeat tree-shaking because of hoisted side-effect imports.
+    rules: {
+      'no-restricted-imports': ['error', {
+        paths: [
+          {
+            name: 'tdesign-react',
+            message:
+              'Do not import from the root `tdesign-react` barrel; import the exact component subpath `tdesign-react/es/<component>/index.js`.',
+          },
+          {
+            name: 'tdesign-icons-react',
+            message:
+              'Do not import from the root `tdesign-icons-react` barrel; import exact icon subpaths or Reicon SVGs.',
+          },
+          {
+            name: 'reicon',
+            message: 'Do not import from the root `reicon` barrel; import exact icon subpaths `reicon/icons/<Icon>`.',
+          },
+          {
+            name: 'shiki',
+            message:
+              'Do not import the full `shiki` bundle in CLI/renderer code; use `@shikijs/core` with explicit lazy grammars.',
+          },
+        ],
+      }],
+    },
+  },
+  {
+    files: ['packages/cli/src/renderer/manager/**/*.{ts,tsx}'],
+    ignores: [
+      'packages/cli/src/renderer/manager/lazy-pages-registry.tsx',
+      'packages/cli/src/renderer/manager/pages/**',
+    ],
+    // Every built-in Settings, Marketplace, and detail page (other than `ManagerContentPage`,
+    // which hosts `/manager/app/...` surfaces) must be registered via `defineLazyManagerPage`
+    // in `lazy-pages-registry.tsx` so initial `/manager/app/...` cold start never downloads Settings JS.
+    rules: {
+      'no-restricted-syntax': ['error', {
+        selector:
+          'ImportDeclaration[importKind!="type"][source.value=/^(?:\\.\\.?\\/)+pages\\/(?!ManagerContentPage(?:\\.[jt]sx?)?$)/]',
+        message:
+          'Do not statically import Manager Settings/detail pages into the eager shell; register them via `defineLazyManagerPage` in `lazy-pages-registry.tsx`.',
+      }],
+    },
+  },
+  {
     files: ['packages/cli/src/renderer/model-provider-selector.tsx'],
     // Model-menu feedback belongs to the common notification boundary, including
     // readiness. Block the previous render paths before they can reach a preview.

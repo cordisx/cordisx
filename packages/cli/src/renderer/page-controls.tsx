@@ -1,5 +1,6 @@
 import { createRoot, type Root } from 'react-dom/client'
-import { ConfigProvider, Select } from 'tdesign-react'
+import { ConfigProvider } from 'tdesign-react/es/config-provider/index.js'
+import { Select } from 'tdesign-react/es/select/index.js'
 import type {
   CordisXJsonScalar,
   CordisXLocalizedText,

@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import Schema from '@deepseek-ai/schemastery'
-import { Button, Tooltip } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
+import { Tooltip } from 'tdesign-react/es/tooltip/index.js'
 import type { SchemaFormSourceV1 } from '@cordisx/protocol/schema-form/v1'
 import type { ChannelManagerFormOutcomeV1 } from '@cordisx/protocol/channel-manager/v7'
 import { HostSchemaFormPage } from './host-ui/SchemaForm.js'

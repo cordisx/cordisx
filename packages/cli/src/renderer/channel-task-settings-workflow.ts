@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import type { ChannelManagerFormOptionsV1 } from '@cordisx/protocol/channel-manager/v7'
 import type { ChannelManagerActionsApi } from './channel-manager.js'
-import { type ChannelTaskFormReadback, ChannelTaskSettingsForm } from './channel-task-settings-form.js'
+import type { ChannelTaskFormReadback } from './channel-task-settings-form.js'
 import { mountChannelHostForm } from './channel-form-mount.js'
 import type { ChannelSettingsDraft } from './channel-settings-draft.js'
 import type { ChannelTaskConfig, ChannelTaskPatch } from '../launcher/channel-task-config.js'
@@ -62,7 +62,10 @@ export class ChannelTaskSettingsWorkflow {
       authorize(): Promise<boolean>
     },
   ) {
-    const initial = await this.read(input.sessionId)
+    const [{ ChannelTaskSettingsForm }, initial] = await Promise.all([
+      import('./channel-task-settings-form.js'),
+      this.read(input.sessionId),
+    ])
     return mountChannelHostForm({
       ...input,
       lifetime: this.input.lifetime,

@@ -2,14 +2,14 @@ import type { LocalWorkSettlementV1 } from '@cordisx/protocol/local-work-settlem
 import type { HttpClientV4, HttpSessionScopeV2, LocalWalletHttpResultV4 } from '@cordisx/protocol/plugin-http/v4'
 import type { HttpClientV1, HttpConnectionV1, HttpRequestV1, HttpResultV1 } from '@cordisx/protocol/plugin-http/v1'
 import type { BrowserOwnerDocumentBridge, OwnerDocumentPrincipalBinding } from './owner-documents.js'
-import { captureHttpConsent } from './plugin-http-consent.js'
+import type { captureHttpConsent as CaptureHttpConsent } from './plugin-http-consent.js'
 
 export interface PluginHttpClientOptions {
   readonly bridge: BrowserOwnerDocumentBridge | undefined
   readonly principal: OwnerDocumentPrincipalBinding | undefined
   readonly active: () => boolean
   readonly development?: () => boolean
-  readonly consent?: typeof captureHttpConsent
+  readonly consent?: typeof CaptureHttpConsent
   readonly configuredOrigins?: () => readonly string[]
   readonly authorizeWork?: () => Promise<boolean>
   readonly workPermissionFence?: () => () => boolean
@@ -214,7 +214,7 @@ export function createPluginHttpClients(options: PluginHttpClientOptions): {
       }
       const consent = configured || (input.credential === 'none' && options.development?.() === true)
         ? { approved: true as const }
-        : await (options.consent ?? captureHttpConsent)({
+        : await (options.consent ?? (await import('./plugin-http-consent.js')).captureHttpConsent)({
           pluginId: options.principal.pluginId,
           origin,
           credential: input.credential,

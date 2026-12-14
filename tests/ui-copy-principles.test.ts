@@ -92,6 +92,11 @@ describe('Host UI catalog and production React composition', () => {
         )
       ),
     ).toBe(true)
+    expectRenderedImport('manager/ManagerApp.tsx', './pages/ManagerContentPage.js', 'ManagerContentPage')
+    expectRenderedImport('manager/ManagerApp.tsx', './lazy-pages-registry.js', 'ManagerPageSuspense')
+    const managerApp = tree('manager/ManagerApp.tsx')
+    const lazyRegistryBinding = importedBinding(managerApp, './lazy-pages-registry.js', 'MANAGER_LAZY_PAGES')
+    const lazyRegistry = tree('manager/lazy-pages-registry.tsx')
     for (
       const page of [
         'PluginDetailPage',
@@ -102,34 +107,44 @@ describe('Host UI catalog and production React composition', () => {
         'MarketplaceSourcesPage',
         'RoutesPage',
         'ExtensionPointsPage',
-        'ManagerContentPage',
       ]
     ) {
-      expectRenderedImport('manager/ManagerApp.tsx', `./pages/${page}.js`, page)
+      const renderedInApp = descendants(managerApp).some(node =>
+        (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node))
+        && ts.isIdentifier(node.tagName) && node.tagName.text === page
+      )
+      expect(renderedInApp, `manager/ManagerApp.tsx renders lazy ${page} from ${lazyRegistryBinding}`).toBe(true)
+      const registeredInLazyRegistry = descendants(lazyRegistry).some(node =>
+        ts.isCallExpression(node)
+        && node.expression.kind === ts.SyntaxKind.ImportKeyword
+        && node.arguments.length === 1
+        && ts.isStringLiteral(node.arguments[0]!) && node.arguments[0]!.text === `./pages/${page}.js`
+      )
+      expect(registeredInLazyRegistry, `manager/lazy-pages-registry.tsx lazy-imports ./pages/${page}.js`).toBe(true)
     }
     expectRenderedImport('manager/pages/PluginDetailPage.tsx', '../../host-ui/HostForm.js', 'HostForm')
     expectRenderedImport('manager-content-config-form.tsx', './host-ui/HostForm.js', 'HostForm')
     for (
-      const control of [
-        'Form',
-        'Input',
-        'Select',
-        'Checkbox',
-        'Switch',
-        'InputNumber',
-        'Slider',
-        'DatePicker',
-        'TimePicker',
-        'ColorPicker',
-        'TagInput',
-        'Textarea',
-      ]
+      const [control, subpath] of [
+        ['Form', 'form'],
+        ['Input', 'input'],
+        ['Select', 'select'],
+        ['Checkbox', 'checkbox'],
+        ['Switch', 'switch'],
+        ['InputNumber', 'input-number'],
+        ['Slider', 'slider'],
+        ['DatePicker', 'date-picker'],
+        ['TimePicker', 'time-picker'],
+        ['ColorPicker', 'color-picker'],
+        ['TagInput', 'tag-input'],
+        ['Textarea', 'textarea'],
+      ] as const
     ) {
-      expectRenderedImport('host-ui/HostForm.tsx', 'tdesign-react', control)
+      expectRenderedImport('host-ui/HostForm.tsx', `tdesign-react/es/${subpath}/index.js`, control)
     }
     expectRenderedImport('host-ui/HostForm.tsx', './HostRadioChoices.js', 'HostRadioChoices')
-    expectRenderedImport('host-ui/HostRadioChoices.tsx', 'tdesign-react', 'RadioGroup')
-    expectRenderedImport('manager/pages/PermissionDetailPage.tsx', 'tdesign-react', 'Select')
+    expectRenderedImport('host-ui/HostRadioChoices.tsx', 'tdesign-react/es/radio/index.js', 'RadioGroup')
+    expectRenderedImport('manager/pages/PermissionDetailPage.tsx', 'tdesign-react/es/select/index.js', 'Select')
     expectRenderedImport(
       'manager/pages/MarketplaceSourcesPage.tsx',
       '../components/MarketplaceSourceManager.js',
@@ -145,7 +160,11 @@ describe('Host UI catalog and production React composition', () => {
       '../../host-ui/IconButton.js',
       'IconButton',
     )
-    expectRenderedImport('manager/components/MarketplaceSourceManager.tsx', 'tdesign-react', 'Switch')
+    expectRenderedImport(
+      'manager/components/MarketplaceSourceManager.tsx',
+      'tdesign-react/es/switch/index.js',
+      'Switch',
+    )
     expectRenderedImport(
       'manager/components/MarketplaceSourceManager.tsx',
       '../../host-ui/SearchToolbar.js',

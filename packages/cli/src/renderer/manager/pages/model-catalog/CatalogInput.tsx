@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
-import { Input, type InputProps } from 'tdesign-react'
+import { Input, type InputProps } from 'tdesign-react/es/input/index.js'
 
 /** TDesign's root receives arbitrary attributes; name its actual editable element. */
 export function CatalogInput({ label, ...props }: InputProps & { readonly label: string }) {

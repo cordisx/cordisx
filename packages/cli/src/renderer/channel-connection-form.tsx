@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, ConfigProvider } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
+import { ConfigProvider } from 'tdesign-react/es/config-provider/index.js'
 import type { ChannelManagerFormOutcomeV1 } from '@cordisx/protocol/channel-manager/v7'
 import type { ChannelCredentialRef } from '../launcher/channel-credential-drafts.js'
 import { HostDraftFields } from './host-ui/HostDraftFields.js'

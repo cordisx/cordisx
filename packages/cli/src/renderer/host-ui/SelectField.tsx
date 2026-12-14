@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
-import { Select } from 'tdesign-react'
+import { Select } from 'tdesign-react/es/select/index.js'
 import { HostIcon } from './HostIcon.js'
 import type { ManagerIconToken } from '../icons.js'
 

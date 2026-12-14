@@ -1,6 +1,6 @@
 import { HostEditorDialog } from '../dialogs/internal.js'
 import { Fragment, type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
-import { Button } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
 import type { CordisXConfigFieldSnapshot, CordisXConfigFormSchemaNode, CordisXJsonValue } from '../../contracts.js'
 import { formSchemaDefaultValue } from '../form-schema-defaults.js'
 import { managerCopy } from '../ui-copy.js'

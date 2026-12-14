@@ -6,9 +6,9 @@ import type {
   ManagerContentConfigResultV1,
 } from '@cordisx/protocol/manager-content-navigation/v4'
 import type { ConfigMutationOperation } from './configuration.js'
+import { HostForm } from './host-ui/HostForm.js'
 import type { ManagerContentConfigBindingHandle } from './manager-content-config.js'
 import type { ManagerModel, ManagerPluginSnapshot, ManagerSnapshot } from './manager.js'
-import { HostForm } from './host-ui/HostForm.js'
 
 const COMMAND_SCHEMA =
   'https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/manager-content-config-command.v1.schema.json' as const

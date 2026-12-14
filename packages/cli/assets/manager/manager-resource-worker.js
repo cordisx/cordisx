@@ -11,7 +11,7 @@ const graphPath =
 const allowedDestinations = new Set(['', 'script', 'style', 'image', 'font'])
 const maxFileBytes = 64 * 1024 * 1024
 const maxReservedBytes = 128 * 1024 * 1024
-const maxClientRequests = 64
+const maxClientRequests = 256
 let reservedBytes = 0
 
 // An updated worker waits for old clients to leave. Replacing their controller

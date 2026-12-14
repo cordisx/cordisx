@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Button } from 'tdesign-react'
+import { Button } from 'tdesign-react/es/button/index.js'
 import type { ChannelManagerFormOutcomeV1 } from '@cordisx/protocol/channel-manager/v7'
 import type { ChannelConversationPolicyV3 } from '@cordisx/protocol/channel-conversation-policy/v3'
 import { HostSchemaFormPage } from './host-ui/SchemaForm.js'

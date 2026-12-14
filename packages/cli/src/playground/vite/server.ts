@@ -175,7 +175,13 @@ export async function startVitePlayground(options: VitePlaygroundOptions): Promi
       configFile: false,
       root: clientRoot,
       appType: 'spa',
+      define: {
+        __CX_NO_PREWARM_PAGES__: 'true',
+      },
       plugins: [rendererAssetPlugin, react(), compositionPlugin],
+      optimizeDeps: {
+        entries: [fileURLToPath(new URL('../client/index.html', import.meta.url)), runtimePath],
+      },
       server: {
         host,
         port: options.port ?? 0,

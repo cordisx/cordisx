@@ -1,4 +1,4 @@
-import { SchemaForm } from './host-ui/SchemaForm.js'
+import type { HostSchemaFormOptions, SchemaForm as SchemaFormComponent } from './host-ui/SchemaForm.js'
 import { defineDialog, Dialog, DialogProvider, useDialog } from './dialogs/react.js'
 import { defineReactVisual } from '../react.js'
 import * as React from 'react'
@@ -30,8 +30,11 @@ import searchCss from './host-ui/search.css?inline'
 import actionGroupCss from './host-ui/action-group.css?inline'
 import identityCss from './host-ui/account-identity.css?inline'
 import { IdentityVisual } from './host-ui/PublicIdentityVisual.js'
-import { PublicMarkdownEditor } from './host-ui/PublicMarkdownEditor.js'
-import { PublicMarkdownViewer } from './host-ui/PublicMarkdownViewer.js'
+import type { PublicMarkdownEditor as PublicMarkdownEditorComponent } from './host-ui/PublicMarkdownEditor.js'
+import type {
+  PublicMarkdownViewer as PublicMarkdownViewerComponent,
+  PublicMarkdownViewerProps,
+} from './host-ui/PublicMarkdownViewer.js'
 import { PublicSelectionRail } from './host-ui/PublicSelectionRail.js'
 import { PUBLIC_REASONING_SLIDER_STYLES, PublicReasoningSlider } from './host-ui/PublicReasoningSlider.js'
 import {
@@ -41,9 +44,18 @@ import {
 import { HostAgentAvatar } from './host-ui/avatar/AgentAvatar.js'
 import { HOST_DIALOG_STYLES } from './host-ui/HostDialog.js'
 import { HostIcon } from './host-ui/HostIcon.js'
-import { PublicBrandIcon } from './host-ui/PublicBrandIcon.js'
+import type { PublicBrandIcon as PublicBrandIconComponent } from './host-ui/PublicBrandIcon.js'
 import { Disclosure, FieldList, PUBLIC_INFORMATION_STYLES, StatusBadge } from './host-ui/PublicInformation.js'
-import type { DisclosureProps, FieldListProps, StatusBadgeProps } from '../ui.js'
+import type {
+  BrandIconProps,
+  DisclosureProps,
+  FieldListProps,
+  MarkdownEditorHandle,
+  MarkdownEditorProps,
+  StatusBadgeProps,
+} from '../ui.js'
+
+declare const __CORDISX_STANDALONE_EXTERNAL_STYLES__: boolean | undefined
 
 type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'ghost'
 type StackDirection = 'row' | 'column'
@@ -135,7 +147,10 @@ interface AgentAvatarProps extends Omit<React.HTMLAttributes<HTMLSpanElement>, '
   readonly fallback?: 'initials' | 'neutral'
 }
 
-export const SHARED_REACT_STYLES = `${searchCss}
+export const SHARED_REACT_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_STYLES__ !== 'undefined'
+    && __CORDISX_STANDALONE_EXTERNAL_STYLES__
+  ? ''
+  : `${searchCss}
 ${actionGroupCss}
 ${identityCss}
 .cxr-ui-identity-visual{display:inline-flex;width:40px;height:40px;flex:0 0 40px}
@@ -236,6 +251,123 @@ ${searchableMenuCss}
 
 function joinClassName(...values: (string | undefined)[]): string {
   return values.filter((value): value is string => value !== undefined && value !== '').join(' ')
+}
+
+const LazyBrandIconImpl = React.lazy(async () => ({
+  default: (await import('./host-ui/PublicBrandIcon.js')).PublicBrandIcon,
+}))
+
+function LazyPublicBrandIcon(props: BrandIconProps): React.ReactElement {
+  return React.createElement(
+    React.Suspense,
+    {
+      fallback: React.createElement('span', {
+        className: joinClassName('cxr-ui-brand-icon', props.className),
+        'data-size': props.size ?? 16,
+        'aria-hidden': props['aria-label'] === undefined,
+      }),
+    },
+    React.createElement(LazyBrandIconImpl, props),
+  )
+}
+
+const LazySchemaFormImpl = React.lazy(async () => ({
+  default: (await import('./host-ui/SchemaForm.js')).SchemaForm,
+}))
+
+function LazySchemaForm(props: HostSchemaFormOptions): React.ReactElement {
+  return React.createElement(
+    React.Suspense,
+    {
+      fallback: React.createElement('div', {
+        className: 'cxh-tdesign-root cxf-react-form',
+        'data-schema-form': props.identity,
+      }),
+    },
+    React.createElement(LazySchemaFormImpl, props),
+  )
+}
+
+const LazyMarkdownViewerImpl = React.lazy(async () => ({
+  default: (await import('./host-ui/PublicMarkdownViewer.js')).PublicMarkdownViewer,
+}))
+
+function LazyPublicMarkdownViewer(props: PublicMarkdownViewerProps): React.ReactElement {
+  return React.createElement(
+    React.Suspense,
+    {
+      fallback: React.createElement('article', {
+        className: joinClassName('cxr-ui-markdown', 'cxm-readme', props.className),
+        'aria-label': props['aria-label'],
+      }),
+    },
+    React.createElement(LazyMarkdownViewerImpl, props),
+  )
+}
+
+const LazyMarkdownEditorImpl = React.lazy(async () => ({
+  default: (await import('./host-ui/PublicMarkdownEditor.js')).PublicMarkdownEditor,
+}))
+
+function LazyPublicMarkdownEditor({ ref, ...props }: MarkdownEditorProps): React.ReactElement {
+  const innerRef = React.useRef<MarkdownEditorHandle | null>(null)
+  const pendingFocus = React.useRef<FocusOptions | undefined | null>(null)
+  const pendingSelection = React.useRef<readonly [number, number] | null>(null)
+  const attachInnerRef = React.useCallback((handle: MarkdownEditorHandle | null) => {
+    innerRef.current = handle
+    if (handle === null) return
+    if (pendingSelection.current !== null) {
+      const [start, end] = pendingSelection.current
+      pendingSelection.current = null
+      handle.setSelection(start, end)
+    }
+    if (pendingFocus.current !== null) {
+      const focusOpts = pendingFocus.current
+      pendingFocus.current = null
+      handle.focus(focusOpts)
+    }
+  }, [])
+  React.useImperativeHandle(ref, (): MarkdownEditorHandle => ({
+    focus(options) {
+      if (innerRef.current !== null) innerRef.current.focus(options)
+      else pendingFocus.current = options
+    },
+    getSelection() {
+      if (innerRef.current !== null) return innerRef.current.getSelection()
+      if (pendingSelection.current !== null) {
+        return { start: pendingSelection.current[0], end: pendingSelection.current[1] }
+      }
+      return { start: 0, end: 0 }
+    },
+    setSelection(start, end) {
+      if (innerRef.current !== null) innerRef.current.setSelection(start, end)
+      else pendingSelection.current = [start, end]
+    },
+  }), [])
+  return React.createElement(
+    React.Suspense,
+    {
+      fallback: React.createElement(
+        'div',
+        {
+          className: ['cxr-markdown-editor', props.className].filter(Boolean).join(' '),
+          'data-embedded': props.embedded ? 'true' : undefined,
+          style: props.style,
+        },
+        React.createElement('textarea', {
+          className: 'cxr-markdown-editor__input',
+          value: props.value,
+          rows: 1,
+          disabled: props.disabled,
+          maxLength: props.maxLength,
+          placeholder: props.placeholder,
+          'aria-label': props['aria-label'],
+          readOnly: true,
+        }),
+      ),
+    },
+    React.createElement(LazyMarkdownEditorImpl, { ...props, ref: attachInnerRef }),
+  )
 }
 
 function gapValue(gap: StackProps['gap']): string {
@@ -553,13 +685,13 @@ export interface SharedReactRuntime {
     Popover: typeof Popover
     SearchableMenu: typeof PublicSearchableMenu
     PanZoomCanvas: typeof PanZoomCanvas
-    BrandIcon: typeof PublicBrandIcon
+    BrandIcon: typeof PublicBrandIconComponent
     Icon: typeof Icon
-    MarkdownEditor: typeof PublicMarkdownEditor
-    MarkdownViewer: typeof PublicMarkdownViewer
+    MarkdownEditor: typeof PublicMarkdownEditorComponent
+    MarkdownViewer: typeof PublicMarkdownViewerComponent
     SearchField: typeof SearchField
     Select: typeof Select
-    SchemaForm: typeof SchemaForm
+    SchemaForm: typeof SchemaFormComponent
     SelectionRail: typeof PublicSelectionRail
     ReasoningSlider: typeof PublicReasoningSlider
     SessionExecutionPolicyControl: typeof SessionExecutionPolicyControl
@@ -678,13 +810,13 @@ export function installSharedReactRuntime(
       Popover,
       SearchableMenu: PublicSearchableMenu,
       PanZoomCanvas,
-      BrandIcon: PublicBrandIcon,
+      BrandIcon: LazyPublicBrandIcon,
       Icon,
-      MarkdownEditor: PublicMarkdownEditor,
-      MarkdownViewer: PublicMarkdownViewer,
+      MarkdownEditor: LazyPublicMarkdownEditor,
+      MarkdownViewer: LazyPublicMarkdownViewer,
       SearchField,
       Select,
-      SchemaForm,
+      SchemaForm: LazySchemaForm,
       SelectionRail: PublicSelectionRail,
       ReasoningSlider: PublicReasoningSlider,
       SessionExecutionPolicyControl,

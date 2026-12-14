@@ -1,4 +1,5 @@
-import { Radio, RadioGroup, Tooltip } from 'tdesign-react'
+import { Radio, RadioGroup } from 'tdesign-react/es/radio/index.js'
+import { Tooltip } from 'tdesign-react/es/tooltip/index.js'
 import type { CordisXConfigFieldSnapshot } from '../../contracts.js'
 import type { SemanticIconKey } from '../../icon-theme-contracts.js'
 import { HostIcon } from './HostIcon.js'
@@ -6,12 +7,7 @@ import { HostIcon } from './HostIcon.js'
 export type HostFormChoiceIcons = Readonly<Record<string, SemanticIconKey>>
 export type HostFormChoiceLabels = Readonly<Record<string, string>>
 
-/** Shared Host controls retain native radio behavior; icons are decorative. */
-export const HOST_RADIO_CHOICE_STYLES = String.raw`
-  .cxf-choice-label { display: inline-flex; min-width: 0; align-items: center; gap: 6px; line-height: 20px; }
-  .cxf-choice-label .cordisx-host-icon { flex: none; }
-  .cxf-choice-text { min-width: 0; overflow-wrap: anywhere; }
-`
+export { HOST_RADIO_CHOICE_STYLES } from './HostRadioChoices.styles.js'
 
 export function HostRadioChoices({ field, value, onChange, icons, labels }: {
   readonly field: CordisXConfigFieldSnapshot

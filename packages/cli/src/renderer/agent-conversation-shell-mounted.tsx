@@ -22,10 +22,15 @@ import type {
 import type { AgentConversationShellCommandContext as AgentConversationShellCommandContextV9 } from '@cordisx/protocol/agent-conversation-shell/v9'
 import type { AgentBootstrapCommandOrigin } from '@cordisx/protocol/agent-admission/v4'
 import * as React from 'react'
-import { AgentConversationRenderer } from './host-ui/conversation/AgentConversationRenderer.js'
 import { AgentConversationCommandController } from './host-ui/conversation/commands.js'
-import { AGENT_CONVERSATION_STYLES } from './host-ui/conversation/styles.js'
+import { AgentConversationRenderer } from './host-ui/conversation/AgentConversationRenderer.js'
 import { immutableSnapshot } from './validation.js'
+
+const AGENT_CONVERSATION_STATUS_STYLES = `
+.cxa-root{position:relative;display:grid;min-width:0;min-height:0;height:100%;overflow:hidden;background:var(--cx-surface);color:var(--cx-text);font:14px/1.5 ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-sizing:border-box}
+.cxa-runtime-status{display:grid;min-height:100%;place-items:center;padding:32px;color:var(--cx-muted);font-size:12px;text-align:center}.cxa-runtime-status p{margin:0}
+.cxa-live-region{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+`
 import {
   type AgentConversationShellSnapshot,
   assertRoomSettingsPatch,
@@ -293,19 +298,38 @@ export class MountedConversation extends MountedConversationUpdates {
           id: this.mountContext.routeDefinitionId,
           params: this.mountContext.params,
         })?.actions
+      const locale = this.i18n.getSnapshot().locale
+      const chinese = locale.toLowerCase().startsWith('zh')
+      const loadingLabel = chinese ? '正在加载对话…' : 'Loading conversation…'
       this.root.render(
-        <AgentConversationRenderer
-          model={model}
-          commands={controller}
-          copy={rendererCopy(this.i18n.getSnapshot().locale)}
-          {...(navigationActions === undefined ? {} : { navigationActions })}
-          {...(typeof this.source?.updateRoomSettings !== 'function' || model.selection.kind !== 'room' ? {} : {
-            roomSettings: {
-              update: async (patch: AgentConversationRoomSettingsPatch) => await this.updateRoomSettings(patch),
-            },
-          })}
-          {...(this.identity === undefined ? {} : { identity: this.identity })}
-        />,
+        <React.Suspense
+          fallback={
+            <section
+              className="cxa-root"
+              data-agent-conversation-runtime-state="loading"
+              role="status"
+              aria-live="polite"
+            >
+              <style data-agent-conversation-styles="production">{AGENT_CONVERSATION_STATUS_STYLES}</style>
+              <div className="cxa-runtime-status">
+                <p>{loadingLabel}</p>
+              </div>
+            </section>
+          }
+        >
+          <AgentConversationRenderer
+            model={model}
+            commands={controller}
+            copy={rendererCopy(locale)}
+            {...(navigationActions === undefined ? {} : { navigationActions })}
+            {...(typeof this.source?.updateRoomSettings !== 'function' || model.selection.kind !== 'room' ? {} : {
+              roomSettings: {
+                update: async (patch: AgentConversationRoomSettingsPatch) => await this.updateRoomSettings(patch),
+              },
+            })}
+            {...(this.identity === undefined ? {} : { identity: this.identity })}
+          />
+        </React.Suspense>,
       )
     } catch (error) {
       this.fail(error)
@@ -406,7 +430,7 @@ export class MountedConversation extends MountedConversationUpdates {
       : 'Could not load conversation.'
     this.root.render(
       <section className="cxa-root" data-agent-conversation-runtime-state={state} role="status" aria-live="polite">
-        <style data-agent-conversation-styles="production">{AGENT_CONVERSATION_STYLES}</style>
+        <style data-agent-conversation-styles="production">{AGENT_CONVERSATION_STATUS_STYLES}</style>
         <div className="cxa-runtime-status">
           <p>{label}</p>
           {detail === undefined ? null : <p className="cxa-live-region">{detail}</p>}

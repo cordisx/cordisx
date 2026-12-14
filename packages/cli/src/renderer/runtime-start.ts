@@ -3,18 +3,18 @@ import { completeRuntimeStart } from './runtime-start-completion.js'
 import { installNotificationHost } from './notifications/host.js'
 import { NativeAgentSessionPersistence } from './native-agent-session-recovery.js'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
-import { CORDISX_PLUGIN_ACTIVATION_SCHEMA_V1 } from '../contracts.js'
-import type {
-  CordisXExtensionPointControlMode,
-  CordisXPermissionAuthorizationDecisionV1,
-  CordisXPermissionAuthorizationPlanV1,
-  CordisXPermissionPolicy,
-  CordisXPluginActivationRecordV1,
-  CordisXPluginBundleManagerSnapshotV1,
-  CordisXPluginConsoleFacade,
-  CordisXPluginIdentity,
-  CordisXPluginModule,
-  CordisXPointPolicy,
+import {
+  CORDISX_PLUGIN_ACTIVATION_SCHEMA_V1,
+  type CordisXExtensionPointControlMode,
+  type CordisXPermissionAuthorizationDecisionV1,
+  type CordisXPermissionAuthorizationPlanV1,
+  type CordisXPermissionPolicy,
+  type CordisXPluginActivationRecordV1,
+  type CordisXPluginBundleManagerSnapshotV1,
+  type CordisXPluginConsoleFacade,
+  type CordisXPluginIdentity,
+  type CordisXPluginModule,
+  type CordisXPointPolicy,
 } from '../contracts.js'
 import type { CordisXLocalDevelopmentSnapshot } from '../local-development-contracts.js'
 import type {
@@ -115,6 +115,8 @@ import * as runtimeClosures4 from './runtime-authorization-mutations.js'
 import * as runtimeClosures5 from './runtime-lifecycle-handle.js'
 import { createEnsurePluginActivated } from './runtime-startup-plugins.js'
 import * as runtimeClosures6 from './runtime-agent-composition.js'
+declare const __CX_STANDALONE__: boolean | undefined
+
 export async function start(
   plugins: readonly RuntimeBrowserPlugin[],
   metadata: CordisXRuntimeMetadata,
@@ -522,10 +524,7 @@ export async function start(
     }
     for (const plugin of plugins) {
       if (plugin.package === undefined) {
-        generationVisibility.bindStable(
-          plugin.id,
-          plugin.artifactGeneration ?? `${generation}:${plugin.id}:bundled`,
-        )
+        generationVisibility.bindStable(plugin.id, plugin.artifactGeneration ?? `${generation}:${plugin.id}:bundled`)
       }
     }
     ctx = ctx.extend({ [CORDISX_GENERATION_VISIBILITY_COORDINATOR]: generationVisibility })
@@ -541,39 +540,36 @@ export async function start(
       plugins.map(plugin => `${plugin.id}@${plugin.source}`).join('|')
     }`
     const simulatorPersistence = runtimeClosures1.createRuntimeSimulatorPersistence(closureScope)
-    const playgroundMockAgentLoop = metadata.agentLoopBackend === 'mock'
+    const playgroundMockAgentLoop = typeof __CX_STANDALONE__ === 'undefined' && metadata.agentLoopBackend === 'mock'
       ? new PlaygroundMockAgentLoopHost(undefined, simulatorPersistence, simulatorSessionKey)
       : undefined
     const simulatorV4Persistence = runtimeClosures1.createRuntimeSimulatorV4Persistence(closureScope)
     const agentLoopHost = runtimeClosures1.createRuntimeAgentLoopHost(closureScope)
     const agentLoopBroker = new CordisXAgentLoopBroker(agentLoopHost)
     const agentLoopBrokerV2 = runtimeClosures1.createRuntimeAgentLoopBrokerV2(closureScope)
-    const playgroundMockAgentLoopV4Transport = playgroundMockAgentLoop === undefined
-      ? undefined
-      : new PlaygroundMockAgentLoopV4Transport(playgroundMockAgentLoop, simulatorV4Persistence)
+    const playgroundMockAgentLoopV4Transport = playgroundMockAgentLoop && typeof __CX_STANDALONE__ === 'undefined'
+      ? new PlaygroundMockAgentLoopV4Transport(playgroundMockAgentLoop, simulatorV4Persistence)
+      : undefined
     const agentLoopBrokerV4 = runtimeClosures1.createRuntimeAgentLoopBrokerV4(closureScope)
     // One Host-private authority backs all public Agent/Session services; the environment selects its transport.
-    const desktopAgentSessionTransport = metadata.hostKind === 'playground' || metadata.hostKind === 'standalone'
+    const desktopAgentSessionTransport = typeof __CX_STANDALONE__ !== 'undefined' || metadata.hostKind === 'playground'
+        || metadata.hostKind === 'standalone'
       ? undefined
       : await CodexDesktopAgentSessionTransport.connect()
     const playgroundAgentSessionPersistence = runtimeClosures1.createRuntimePlaygroundAgentSessionPersistence(
       closureScope,
     )
-    const nativeAgentSessionPersistence =
-      desktopAgentSessionTransport !== undefined && ownerDocumentBridge !== undefined
+    const nativeAgentSessionPersistence = typeof __CX_STANDALONE__ === 'undefined'
+        && desktopAgentSessionTransport !== undefined && ownerDocumentBridge !== undefined
         && metadata.nativeSessionBridgeToken !== undefined
-        ? new NativeAgentSessionPersistence(
-          ownerDocumentBridge,
-          metadata.ownerDocumentBindings ?? [],
-          metadata.nativeSessionBridgeToken,
-        )
-        : undefined
-    const recoveredNativeSessions = nativeAgentSessionPersistence === undefined
-      ? []
-      : await nativeAgentSessionPersistence.load()
-    const recoveredPlaygroundSessions = playgroundAgentSessionPersistence === undefined
-      ? []
-      : await playgroundAgentSessionPersistence.load()
+      ? new NativeAgentSessionPersistence(
+        ownerDocumentBridge,
+        metadata.ownerDocumentBindings ?? [],
+        metadata.nativeSessionBridgeToken,
+      )
+      : undefined
+    const recoveredNativeSessions = (await nativeAgentSessionPersistence?.load()) ?? []
+    const recoveredPlaygroundSessions = (await playgroundAgentSessionPersistence?.load()) ?? []
     const agentRuntimeConnection: AgentRuntimeConnection = runtimeClosures1.createRuntimeAgentRuntimeConnection(
       closureScope,
     )
