@@ -152,13 +152,14 @@ export class MeshPeerHttpClient {
     readonly pathAndQuery: string
     readonly body?: unknown
     readonly principalAssertion?: MeshPrincipalAssertion
+    readonly authOverride?: MeshAuth
     readonly timeoutMs?: number
     readonly customHeaders?: Readonly<Record<string, string>>
   }): Promise<MeshHttpResponse<T>> {
     if (this.closed) {
       return { ok: false, status: 503, errorCode: 'CLIENT_CLOSED', errorMessage: 'Mesh HTTP client is closed' }
     }
-    const auth = this.getAuth()
+    const auth = input.authOverride ?? this.getAuth()
     if (!auth) {
       return { ok: false, status: 503, errorCode: 'MESH_UNINITIALIZED', errorMessage: 'Mesh auth is not initialized' }
     }
@@ -235,6 +236,7 @@ export class MeshPeerHttpClient {
     readonly peer: Pick<MeshNodeDescriptor, 'nodeId' | 'endpoints'>
     readonly pathAndQuery: string
     readonly principalAssertion: MeshPrincipalAssertion
+    readonly authOverride?: MeshAuth
     readonly connectTimeoutMs?: number
     readonly onFrame: (frame: MeshSseFrame) => void
     readonly onError?: (error: Error) => void
@@ -245,7 +247,7 @@ export class MeshPeerHttpClient {
     if (this.closed) {
       return { ok: false, status: 503, errorCode: 'CLIENT_CLOSED', errorMessage: 'Mesh HTTP client is closed' }
     }
-    const auth = this.getAuth()
+    const auth = input.authOverride ?? this.getAuth()
     if (!auth) {
       return { ok: false, status: 503, errorCode: 'MESH_UNINITIALIZED', errorMessage: 'Mesh auth is not initialized' }
     }

@@ -1,0 +1,283 @@
+import type { ManagerAccountStore } from '../cli/manager-account-store.js'
+import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
+import type { ProviderFleet } from '../providers/fleet.js'
+import type { ProviderFleetPublication } from '../providers/fleet-publication.js'
+import {
+  MeshPeerProviderConnection,
+  type MeshRemoteProviderCatalogEntry,
+  type MeshTasksModelsWireResponse,
+} from '../providers/mesh-peer-provider.js'
+import type { MeshAuth, MeshAuthVerifyRequestResult } from './auth.js'
+import type { MeshGossipEngine } from './gossip-engine.js'
+import type { FetchLike, MeshPeerHttpClient } from './http-client.js'
+import type { MeshLocalTaskBridge } from './http-routes.js'
+import type { MeshPeerRegistry } from './peer-registry.js'
+import type {
+  MeshEndpoint,
+  MeshNodeCapabilities,
+  MeshNodeDescriptor,
+  MeshNodeHealth,
+  MeshZoneId,
+} from './protocol-v1.js'
+
+export interface MeshNodeServiceOptions {
+  readonly homeDir: string
+  readonly cordisxVersion?: string
+  readonly capabilities?: MeshNodeCapabilities
+  readonly getEndpoints?: () => readonly MeshEndpoint[]
+  readonly getActiveSessionCount?: () => number
+  readonly getHealth?: () => MeshNodeHealth
+  readonly getLocalTaskBridge?: () => MeshLocalTaskBridge | undefined
+  readonly getFleet?: () => ProviderFleet | undefined
+  readonly getRealtimeHub?: () => SessionRealtimeHub | undefined
+  readonly resolveSessionZones?: (session: {
+    readonly providerId?: string
+    readonly remoteSessionId?: string
+    readonly cwd?: string
+    readonly title?: string
+    readonly groupName?: string
+  }) => readonly string[]
+  readonly accountStore?: ManagerAccountStore
+  readonly heartbeatIntervalMs?: number
+  readonly maxMissedHeartbeats?: number
+  readonly requestTimeoutMs?: number
+  readonly now?: () => number
+  readonly fetch?: FetchLike
+  readonly autoInitIfPresent?: boolean
+}
+
+export interface MeshZoneRuntime {
+  readonly zoneId: MeshZoneId
+  readonly meshId: string
+  readonly isLegacyDefault: boolean
+  readonly registry: MeshPeerRegistry
+  readonly auth: MeshAuth
+  readonly gossip: MeshGossipEngine
+}
+
+export interface VerifiedInboundMeshRequest extends MeshAuthVerifyRequestResult {
+  readonly zoneId: MeshZoneId | undefined
+  readonly auth: MeshAuth
+  readonly registry: MeshPeerRegistry
+}
+
+interface PublishedPeerProviders {
+  readonly connections: Map<string, MeshPeerProviderConnection>
+  publication?: ProviderFleetPublication
+  suspended: boolean
+}
+
+export interface MeshFleetCoordinatorHost {
+  readonly peerRegistry: MeshPeerRegistry
+  readonly httpClient: MeshPeerHttpClient
+  readonly getSelfNodeId: () => string | undefined
+  readonly getDefaultAuth: () => MeshAuth | undefined
+  readonly getZoneRuntimes: () => Iterable<MeshZoneRuntime>
+  readonly getFleet: () => ProviderFleet | undefined
+  readonly getRealtimeHub: () => SessionRealtimeHub | undefined
+  readonly isClosed: () => boolean
+}
+
+/**
+ * Synchronizes paired Mesh peers across all joined zones into `ProviderFleet`
+ * as `MeshPeerProviderConnection` instances and tracks cached offline summaries.
+ */
+export class MeshPeerFleetCoordinator {
+  private readonly publishedByPeer = new Map<string, PublishedPeerProviders>()
+  private fleetSyncQueue: Promise<void> = Promise.resolve()
+
+  constructor(private readonly host: MeshFleetCoordinatorHost) {}
+
+  listActivePeerConnections(): readonly MeshPeerProviderConnection[] {
+    const out: MeshPeerProviderConnection[] = []
+    for (const state of this.publishedByPeer.values()) {
+      if (state.suspended) continue
+      out.push(...state.connections.values())
+    }
+    return out
+  }
+
+  listCachedRemoteSessions(): readonly {
+    readonly peer: MeshNodeDescriptor
+    readonly offline: boolean
+    readonly sessions: ReturnType<MeshPeerProviderConnection['cachedSessionSummaries']['slice']>
+  }[] {
+    const out: {
+      readonly peer: MeshNodeDescriptor
+      readonly offline: boolean
+      readonly sessions: ReturnType<MeshPeerProviderConnection['cachedSessionSummaries']['slice']>
+    }[] = []
+    for (const [nodeId, pub] of this.publishedByPeer) {
+      let peer = this.host.peerRegistry.getPeerSync(nodeId)?.descriptor
+      if (!peer) {
+        for (const rt of this.host.getZoneRuntimes()) {
+          peer = rt.registry.getPeerSync(nodeId)?.descriptor
+          if (peer) break
+        }
+      }
+      if (!peer) continue
+      const sessions = [...pub.connections.values()].flatMap(c => c.cachedSessionSummaries)
+      out.push({
+        peer,
+        offline: peer.health === 'offline' || pub.suspended,
+        sessions,
+      })
+    }
+    return out
+  }
+
+  private async discoverPeerProviders(
+    peer: MeshNodeDescriptor,
+    zoneRt?: MeshZoneRuntime,
+  ): Promise<readonly MeshRemoteProviderCatalogEntry[]> {
+    const zoneAuth = zoneRt?.auth ?? this.host.getDefaultAuth()
+    if (!zoneAuth || peer.health === 'offline') return []
+    const zoneId = zoneRt && !zoneRt.isLegacyDefault ? zoneRt.zoneId : undefined
+    const assertion = zoneAuth.signPrincipalAssertion(
+      {
+        kind: 'owner',
+        accountId: 'local-owner',
+        role: 'admin',
+        displayName: 'Mesh Sync',
+      },
+      { ...(zoneId ? { zoneId } : {}) },
+    )
+    const query = zoneId ? `/mesh/v1/tasks/models?zoneId=${encodeURIComponent(zoneId)}` : '/mesh/v1/tasks/models'
+    const res = await this.host.httpClient.requestPeerJson<MeshTasksModelsWireResponse>({
+      peer,
+      method: 'GET',
+      pathAndQuery: query,
+      principalAssertion: assertion,
+      authOverride: zoneAuth,
+      timeoutMs: 3_000,
+    })
+    if (res.ok && res.data) {
+      if (Array.isArray(res.data.providers) && res.data.providers.length > 0) {
+        return res.data.providers
+      }
+      if (Array.isArray(res.data.models) && res.data.models.length > 0) {
+        const ids = [...new Set(res.data.models.map(m => m.ref.providerId))]
+        return ids.map(providerId => ({ providerId, displayName: providerId }))
+      }
+    }
+    const advertised = peer.capabilities.installedRuntimes.filter(rt => rt.available)
+    if (advertised.length > 0) {
+      return advertised.map(rt => ({
+        providerId: rt.runtime,
+        displayName: rt.runtime,
+        runtimeId: rt.runtime,
+      }))
+    }
+    return []
+  }
+
+  async syncFleetProviders(explicitFleet?: ProviderFleet): Promise<void> {
+    const next = this.fleetSyncQueue.then(async () => {
+      if (this.host.isClosed()) return
+      const fleet = explicitFleet ?? this.host.getFleet()
+      const selfNodeId = this.host.getSelfNodeId()
+      if (!fleet || !selfNodeId) return
+
+      const activePeerMap = new Map<string, { readonly peer: MeshNodeDescriptor; readonly rt: MeshZoneRuntime }>()
+      for (const rt of this.host.getZoneRuntimes()) {
+        const zonePeers = await rt.registry.listPeers({ excludeNodeId: selfNodeId })
+        for (const peer of zonePeers) {
+          if (!activePeerMap.has(peer.nodeId)) {
+            activePeerMap.set(peer.nodeId, { peer, rt })
+          }
+        }
+      }
+
+      for (const [nodeId, pub] of [...this.publishedByPeer]) {
+        const active = activePeerMap.get(nodeId)
+        if (!active || active.rt.registry.isRevokedSync(nodeId)) {
+          this.publishedByPeer.delete(nodeId)
+          for (const conn of pub.connections.values()) {
+            await pub.publication?.disposeProvider(conn.providerId).catch(() => false)
+            await conn.close().catch(() => undefined)
+          }
+          await pub.publication?.dispose().catch(() => undefined)
+        }
+      }
+
+      for (const { peer, rt } of activePeerMap.values()) {
+        const existing = this.publishedByPeer.get(peer.nodeId)
+        if (peer.health === 'offline') {
+          if (existing && !existing.suspended) {
+            existing.suspended = true
+            for (const conn of existing.connections.values()) {
+              conn.updatePeerState(peer)
+              await existing.publication?.suspendProvider(conn.providerId).catch(() => false)
+            }
+          }
+          continue
+        }
+
+        if (existing && !existing.suspended && existing.connections.size > 0) {
+          for (const conn of existing.connections.values()) {
+            conn.updatePeerState(peer)
+          }
+          continue
+        }
+
+        const remoteProviders = await this.discoverPeerProviders(peer, rt)
+        if (remoteProviders.length === 0) continue
+
+        if (existing?.publication) {
+          await existing.publication.dispose().catch(() => undefined)
+          for (const conn of existing.connections.values()) {
+            await conn.close().catch(() => undefined)
+          }
+        }
+
+        const connections = new Map<string, MeshPeerProviderConnection>()
+        const entries: { readonly connection: MeshPeerProviderConnection; readonly displayName: string }[] = []
+        const hub = this.host.getRealtimeHub()
+        const zoneId = rt.isLegacyDefault ? undefined : rt.zoneId
+        for (const remote of remoteProviders) {
+          const conn = new MeshPeerProviderConnection({
+            peer,
+            remoteProviderId: remote.providerId,
+            remoteDisplayName: remote.displayName,
+            ...(remote.runtimeId ? { runtimeId: remote.runtimeId } : {}),
+            ...(remote.serviceId ? { serviceId: remote.serviceId } : {}),
+            ...(remote.serviceLabel ? { serviceLabel: remote.serviceLabel } : {}),
+            ...(zoneId ? { zoneId } : {}),
+            getPeerDescriptor: () => rt.registry.getPeerSync(peer.nodeId)?.descriptor,
+            getLinkPolicy: () => rt.registry.getLinkPolicySync(peer.nodeId),
+            getAuth: () => rt.auth,
+            httpClient: this.host.httpClient,
+            ...(hub ? { realtimeHub: hub } : {}),
+          })
+          connections.set(remote.providerId, conn)
+          entries.push({ connection: conn, displayName: conn.displayName })
+        }
+
+        try {
+          const publication = await fleet.publishConnections(entries)
+          this.publishedByPeer.set(peer.nodeId, {
+            connections,
+            publication,
+            suspended: false,
+          })
+        } catch {
+          for (const conn of connections.values()) {
+            await conn.close().catch(() => undefined)
+          }
+        }
+      }
+    })
+    this.fleetSyncQueue = next.catch(() => undefined)
+    await next
+  }
+
+  async close(): Promise<void> {
+    for (const [, pub] of this.publishedByPeer) {
+      await pub.publication?.dispose().catch(() => undefined)
+      for (const conn of pub.connections.values()) {
+        await conn.close().catch(() => undefined)
+      }
+    }
+    this.publishedByPeer.clear()
+  }
+}

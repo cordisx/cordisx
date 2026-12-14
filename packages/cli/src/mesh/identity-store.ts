@@ -16,6 +16,8 @@ import {
   isValidMeshId,
   isValidMeshNodeDescriptor,
   isValidMeshNodeId,
+  isValidMeshZoneId,
+  MESH_DEFAULT_ZONE_ID,
   MESH_SCHEMA_VERSION,
   type MeshArch,
   type MeshEndpoint,
@@ -25,6 +27,7 @@ import {
   type MeshNodeHealth,
   type MeshOs,
   type MeshTransport,
+  type MeshZoneId,
 } from './protocol-v1.js'
 
 const GROUP_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/u
@@ -38,6 +41,12 @@ interface StoredIdentityKeyDocument {
   readonly createdAt: string
 }
 
+export interface StoredMeshZoneMembership {
+  readonly zoneId: MeshZoneId
+  readonly meshId: string
+  readonly displayName?: string
+}
+
 export interface StoredMeshNodeMetadata {
   readonly schemaVersion: 'mesh/v1'
   readonly meshId: string
@@ -46,6 +55,8 @@ export interface StoredMeshNodeMetadata {
   readonly publicKey: string
   readonly groups: readonly string[]
   readonly tags: Readonly<Record<string, string>>
+  readonly zoneIds: readonly MeshZoneId[]
+  readonly zones: Readonly<Record<string, StoredMeshZoneMembership>>
   readonly createdAt: string
   readonly updatedAt: string
 }
@@ -57,6 +68,8 @@ export interface LoadedMeshIdentity {
   readonly publicKey: string
   readonly groups: readonly string[]
   readonly tags: Readonly<Record<string, string>>
+  readonly zoneIds: readonly MeshZoneId[]
+  readonly zones: Readonly<Record<string, StoredMeshZoneMembership>>
   readonly keypair: GeneratedMeshKeypair
   readonly createdAt: string
   readonly updatedAt: string
@@ -67,6 +80,8 @@ export interface MeshInitOptions {
   readonly displayName?: string
   readonly groups?: readonly string[]
   readonly tags?: Readonly<Record<string, string>>
+  readonly zoneId?: MeshZoneId
+  readonly zoneDisplayName?: string
 }
 
 export function normalizeMeshGroups(groups: readonly string[] | undefined): readonly string[] {
@@ -228,6 +243,46 @@ export class MeshIdentityStore {
           if (typeof v === 'string' && v.length <= 256) tags[k] = v
         }
       }
+      const zones: Record<string, StoredMeshZoneMembership> = {}
+      const zoneIds: MeshZoneId[] = []
+      const seenZones = new Set<string>()
+      if (parsed.zones && typeof parsed.zones === 'object' && !Array.isArray(parsed.zones)) {
+        for (const [key, entry] of Object.entries(parsed.zones)) {
+          if (
+            entry
+            && isValidMeshZoneId(key)
+            && entry.zoneId === key
+            && isValidMeshId(entry.meshId)
+          ) {
+            zones[key] = {
+              zoneId: key,
+              meshId: entry.meshId,
+              ...(typeof entry.displayName === 'string' && entry.displayName.trim()
+                ? { displayName: entry.displayName.trim() }
+                : {}),
+            }
+            if (!seenZones.has(key)) {
+              seenZones.add(key)
+              zoneIds.push(key)
+            }
+          }
+        }
+      }
+      if (Array.isArray(parsed.zoneIds)) {
+        for (const z of parsed.zoneIds) {
+          if (isValidMeshZoneId(z) && !seenZones.has(z)) {
+            seenZones.add(z)
+            zoneIds.push(z)
+            if (!zones[z]) {
+              zones[z] = { zoneId: z, meshId: parsed.meshId }
+            }
+          }
+        }
+      }
+      if (zoneIds.length === 0) {
+        zoneIds.push(MESH_DEFAULT_ZONE_ID)
+        zones[MESH_DEFAULT_ZONE_ID] = { zoneId: MESH_DEFAULT_ZONE_ID, meshId: parsed.meshId }
+      }
       return {
         schemaVersion: MESH_SCHEMA_VERSION,
         meshId: parsed.meshId,
@@ -236,6 +291,8 @@ export class MeshIdentityStore {
         publicKey: parsed.publicKey,
         groups: normalizeMeshGroups(parsed.groups),
         tags,
+        zoneIds,
+        zones,
         createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : new Date().toISOString(),
         updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
       }
@@ -269,6 +326,8 @@ export class MeshIdentityStore {
         publicKey: keypair.publicKey,
         groups: meta.groups,
         tags: meta.tags,
+        zoneIds: meta.zoneIds,
+        zones: meta.zones,
         keypair,
         createdAt: meta.createdAt,
         updatedAt: meta.updatedAt,
@@ -284,10 +343,48 @@ export class MeshIdentityStore {
       if (existing && (existing.nodeId !== keypair.nodeId || existing.publicKey !== keypair.publicKey)) {
         throw new Error('Existing node.json does not match identity.key')
       }
-      const meshId = options.meshId ?? existing?.meshId ?? generateMeshId()
-      if (!isValidMeshId(meshId)) {
-        throw new Error(`Invalid meshId "${meshId}"`)
+      if (options.zoneId !== undefined && !isValidMeshZoneId(options.zoneId)) {
+        throw new Error(`Invalid zoneId "${String(options.zoneId)}"`)
       }
+      const zones: Record<string, StoredMeshZoneMembership> = { ...(existing?.zones ?? {}) }
+      const zoneIds: MeshZoneId[] = [...(existing?.zoneIds ?? [])]
+      let primaryMeshId: string
+
+      if (options.zoneId) {
+        const existingZone = zones[options.zoneId]
+        const zoneMeshId = options.meshId ?? existingZone?.meshId ?? generateMeshId()
+        if (!isValidMeshId(zoneMeshId)) {
+          throw new Error(`Invalid meshId "${zoneMeshId}"`)
+        }
+        zones[options.zoneId] = {
+          zoneId: options.zoneId,
+          meshId: zoneMeshId,
+          ...(options.zoneDisplayName !== undefined
+            ? { displayName: options.zoneDisplayName }
+            : existingZone?.displayName
+            ? { displayName: existingZone.displayName }
+            : {}),
+        }
+        if (!zoneIds.includes(options.zoneId)) {
+          zoneIds.push(options.zoneId)
+        }
+        primaryMeshId = existing?.meshId ?? zoneMeshId
+      } else {
+        primaryMeshId = options.meshId ?? existing?.meshId ?? generateMeshId()
+        if (!isValidMeshId(primaryMeshId)) {
+          throw new Error(`Invalid meshId "${primaryMeshId}"`)
+        }
+        if (zoneIds.length === 0) {
+          zoneIds.push(MESH_DEFAULT_ZONE_ID)
+          zones[MESH_DEFAULT_ZONE_ID] = { zoneId: MESH_DEFAULT_ZONE_ID, meshId: primaryMeshId }
+        } else if (options.meshId && zones[MESH_DEFAULT_ZONE_ID]) {
+          zones[MESH_DEFAULT_ZONE_ID] = {
+            ...zones[MESH_DEFAULT_ZONE_ID]!,
+            meshId: primaryMeshId,
+          }
+        }
+      }
+
       const displayName = normalizeMeshDisplayName(options.displayName, existing?.displayName)
       const groups = options.groups !== undefined
         ? normalizeMeshGroups(options.groups)
@@ -297,12 +394,14 @@ export class MeshIdentityStore {
         : { ...(existing?.tags ?? {}) }
       const doc: StoredMeshNodeMetadata = {
         schemaVersion: MESH_SCHEMA_VERSION,
-        meshId,
+        meshId: primaryMeshId,
         nodeId: keypair.nodeId,
         displayName,
         publicKey: keypair.publicKey,
         groups,
         tags,
+        zoneIds,
+        zones,
         createdAt: existing?.createdAt ?? nowIso,
         updatedAt: nowIso,
       }
@@ -314,6 +413,8 @@ export class MeshIdentityStore {
         publicKey: doc.publicKey,
         groups: doc.groups,
         tags: doc.tags,
+        zoneIds: doc.zoneIds,
+        zones: doc.zones,
         keypair,
         createdAt: doc.createdAt,
         updatedAt: doc.updatedAt,
@@ -328,6 +429,9 @@ export class MeshIdentityStore {
 
 export function buildMeshNodeDescriptor(input: {
   readonly identity: Pick<LoadedMeshIdentity, 'meshId' | 'nodeId' | 'displayName' | 'publicKey' | 'groups' | 'tags'>
+  readonly meshIdOverride?: string
+  readonly zoneId?: MeshZoneId
+  readonly zoneIds?: readonly MeshZoneId[]
   readonly cordisxVersion?: string
   readonly capabilities?: MeshNodeCapabilities
   readonly endpoints?: readonly MeshEndpoint[]
@@ -337,6 +441,7 @@ export function buildMeshNodeDescriptor(input: {
   readonly lastSeenHlc?: string
   readonly hlcClock?: MeshHlcClock
 }): MeshNodeDescriptor {
+  const effectiveMeshId = input.meshIdOverride ?? input.identity.meshId
   const capabilities = input.capabilities ?? detectLocalMeshCapabilities()
   const endpoints = input.endpoints ? [...input.endpoints] : []
   const activeSessionCount = Math.max(0, Math.trunc(input.activeSessionCount ?? 0))
@@ -347,17 +452,18 @@ export function buildMeshNodeDescriptor(input: {
   const observedStateHash = input.observedStateHash
     ?? sha256Hex(
       canonicalJson({
-        meshId: input.identity.meshId,
+        meshId: effectiveMeshId,
         nodeId: input.identity.nodeId,
         groups: input.identity.groups,
         tags: input.identity.tags,
+        ...(input.zoneId ? { zoneId: input.zoneId } : {}),
         cordisxVersion: input.cordisxVersion ?? '1.1.1',
         capabilities,
       }),
     )
   const descriptor: MeshNodeDescriptor = {
     schemaVersion: MESH_SCHEMA_VERSION,
-    meshId: input.identity.meshId,
+    meshId: effectiveMeshId,
     nodeId: input.identity.nodeId,
     displayName: input.identity.displayName,
     publicKey: input.identity.publicKey,
@@ -370,6 +476,8 @@ export function buildMeshNodeDescriptor(input: {
     health,
     observedStateHash,
     lastSeenHlc,
+    ...(input.zoneId ? { zoneId: input.zoneId } : {}),
+    ...(input.zoneIds ? { zoneIds: [...input.zoneIds] } : {}),
   }
   if (!isValidMeshNodeDescriptor(descriptor)) {
     throw new Error(`Constructed invalid MeshNodeDescriptor for ${input.identity.nodeId}`)

@@ -2,16 +2,20 @@ import type { MeshAuth } from './auth.js'
 import type { MeshPeerHttpClient } from './http-client.js'
 import type { MeshPeerRegistry, StoredMeshPeerEntry } from './peer-registry.js'
 import {
+  canMeshEdgeRelayMembership,
   MESH_SCHEMA_VERSION,
   type MeshHeartbeatRequest,
   type MeshHeartbeatResponse,
   type MeshNodeDescriptor,
+  type MeshPeerLinkPolicy,
   type MeshVersionVector,
+  type MeshZoneId,
   type PeerMembershipPatch,
   type PeerRevocationRecord,
 } from './protocol-v1.js'
 
 export interface MeshGossipEngineOptions {
+  readonly zoneId?: MeshZoneId
   readonly heartbeatIntervalMs?: number
   readonly requestTimeoutMs?: number
   readonly maxMissedHeartbeats?: number
@@ -150,6 +154,43 @@ export class MeshGossipEngine {
     return [...activeSample, ...offlineDueForProbe]
   }
 
+  private canRelayAcrossEdge(linkPolicy: MeshPeerLinkPolicy | undefined, itemZoneId?: MeshZoneId): boolean {
+    const engineZone = this.options.zoneId
+    if (engineZone && itemZoneId && itemZoneId !== engineZone) {
+      return false
+    }
+    if (!linkPolicy) {
+      // Legacy Phase 1 single-zone edge without explicit linkPolicy allows intra-zone gossip.
+      return true
+    }
+    const sourceZone = itemZoneId ?? engineZone ?? linkPolicy.zoneId
+    const targetZone = engineZone ?? linkPolicy.zoneId
+    return canMeshEdgeRelayMembership(sourceZone, linkPolicy, targetZone)
+  }
+
+  private buildOutboundHeartbeatPayload(
+    self: MeshNodeDescriptor,
+    peerEntry: StoredMeshPeerEntry,
+    membershipPatches: readonly PeerMembershipPatch[],
+    revocations: readonly PeerRevocationRecord[],
+  ): MeshHeartbeatRequest {
+    const filteredPatches = membershipPatches.filter(patch =>
+      this.canRelayAcrossEdge(peerEntry.linkPolicy, patch.zoneId ?? patch.node.zoneId ?? this.options.zoneId)
+    )
+    const filteredRevocations = revocations.filter(rev =>
+      this.canRelayAcrossEdge(peerEntry.linkPolicy, rev.zoneId ?? this.options.zoneId)
+    )
+    return {
+      schemaVersion: MESH_SCHEMA_VERSION,
+      sender: self,
+      versionVector: this.options.getVersionVector?.() ?? {},
+      stateMerkleRoot: this.options.getStateMerkleRoot?.() ?? self.observedStateHash,
+      ...(this.options.zoneId ? { zoneId: this.options.zoneId } : {}),
+      ...(filteredPatches.length > 0 ? { membershipPatches: filteredPatches } : {}),
+      ...(filteredRevocations.length > 0 ? { revocations: filteredRevocations } : {}),
+    }
+  }
+
   private async executeTick(): Promise<void> {
     const auth = this.options.auth()
     if (!auth) return
@@ -166,24 +207,21 @@ export class MeshGossipEngine {
       this.options.registry.listRevocations(),
     ])
 
-    const payload: MeshHeartbeatRequest = {
-      schemaVersion: MESH_SCHEMA_VERSION,
-      sender: self,
-      versionVector: this.options.getVersionVector?.() ?? {},
-      stateMerkleRoot: this.options.getStateMerkleRoot?.() ?? self.observedStateHash,
-      ...(membershipPatches.length > 0 ? { membershipPatches } : {}),
-      ...(revocations.length > 0 ? { revocations } : {}),
-    }
-
-    await Promise.allSettled(targets.map(entry => this.sendHeartbeatToPeer(entry.descriptor, payload, self.nodeId)))
+    await Promise.allSettled(
+      targets.map(entry => {
+        const payload = this.buildOutboundHeartbeatPayload(self, entry, membershipPatches, revocations)
+        return this.sendHeartbeatToPeer(entry, payload, self.nodeId)
+      }),
+    )
     await this.options.onTopologyChanged?.()
   }
 
   private async sendHeartbeatToPeer(
-    peer: MeshNodeDescriptor,
+    peerEntry: StoredMeshPeerEntry,
     payload: MeshHeartbeatRequest,
     selfNodeId: string,
   ): Promise<boolean> {
+    const peer = peerEntry.descriptor
     const auth = this.options.auth()
     if (!auth || this.options.registry.isRevokedSync(peer.nodeId)) return false
 
@@ -210,13 +248,23 @@ export class MeshGossipEngine {
       return false
     }
 
+    if (this.options.zoneId && res.data.zoneId && res.data.zoneId !== this.options.zoneId) {
+      return false
+    }
+
     this.backoffs.delete(peer.nodeId)
     let topologyChanged = peer.health === 'offline'
+    const allowRelay = this.canRelayAcrossEdge(peerEntry.linkPolicy, res.data.zoneId ?? this.options.zoneId)
 
     // Apply revocations first so revoked peers cannot be resurrected by knownPeers.
-    if (Array.isArray(res.data.revocations)) {
+    if (allowRelay && Array.isArray(res.data.revocations)) {
       for (const revocation of res.data.revocations) {
-        if (auth.verifyRevocationRecord(revocation)) {
+        if (
+          this.canRelayAcrossEdge(peerEntry.linkPolicy, revocation.zoneId ?? this.options.zoneId)
+          && auth.verifyRevocationRecord(revocation, {
+            ...(this.options.zoneId ? { expectedZoneId: this.options.zoneId } : {}),
+          })
+        ) {
           const added = await this.options.registry.recordRevocation(revocation)
           if (added) {
             topologyChanged = true
@@ -227,7 +275,11 @@ export class MeshGossipEngine {
       }
     }
 
-    if (res.data.responder && res.data.responder.nodeId === peer.nodeId) {
+    if (
+      res.data.responder
+      && res.data.responder.nodeId === peer.nodeId
+      && (!this.options.zoneId || !res.data.responder.zoneId || res.data.responder.zoneId === this.options.zoneId)
+    ) {
       await this.options.registry.upsertPeer(res.data.responder, {
         nowMs,
         selfNodeId,
@@ -235,9 +287,10 @@ export class MeshGossipEngine {
       })
     }
 
-    if (Array.isArray(res.data.knownPeers)) {
+    if (allowRelay && Array.isArray(res.data.knownPeers)) {
       for (const candidate of res.data.knownPeers) {
         if (candidate.nodeId === selfNodeId) continue
+        if (!this.canRelayAcrossEdge(peerEntry.linkPolicy, candidate.zoneId ?? this.options.zoneId)) continue
         if (await this.options.registry.isRevoked(candidate.nodeId)) continue
         const existing = await this.options.registry.getPeer(candidate.nodeId)
         if (!existing) {
@@ -265,8 +318,8 @@ export class MeshGossipEngine {
     const auth = this.options.auth()
     if (!auth) return
     const self = await this.options.getSelfDescriptor()
-    const peers = await this.options.registry.listPeers({ excludeNodeId: self.nodeId })
-    if (peers.length === 0) return
+    const entries = await this.options.registry.listPeerEntries({ excludeNodeId: self.nodeId })
+    if (entries.length === 0) return
 
     const [storedPatches, storedRevocations] = await Promise.all([
       this.options.registry.listMembershipPatches(),
@@ -277,19 +330,16 @@ export class MeshGossipEngine {
     const revMap = new Map<string, PeerRevocationRecord>()
     for (const r of [...storedRevocations, ...(options.extraRevocations ?? [])]) revMap.set(r.revokedNodeId, r)
 
-    const payload: MeshHeartbeatRequest = {
-      schemaVersion: MESH_SCHEMA_VERSION,
-      sender: self,
-      versionVector: this.options.getVersionVector?.() ?? {},
-      stateMerkleRoot: this.options.getStateMerkleRoot?.() ?? self.observedStateHash,
-      membershipPatches: [...patchMap.values()],
-      revocations: [...revMap.values()],
-    }
+    const allPatches = [...patchMap.values()]
+    const allRevocations = [...revMap.values()]
 
     await Promise.allSettled(
-      peers
-        .filter(p => p.health !== 'offline')
-        .map(peer => this.sendHeartbeatToPeer(peer, payload, self.nodeId)),
+      entries
+        .filter(entry => entry.descriptor.health !== 'offline')
+        .map(entry => {
+          const payload = this.buildOutboundHeartbeatPayload(self, entry, allPatches, allRevocations)
+          return this.sendHeartbeatToPeer(entry, payload, self.nodeId)
+        }),
     )
   }
 
@@ -300,12 +350,29 @@ export class MeshGossipEngine {
   ): Promise<MeshHeartbeatResponse> {
     const auth = this.options.auth()
     if (!auth) throw new Error('Mesh auth is not initialized')
+    if (this.options.zoneId) {
+      if (body.zoneId !== undefined && body.zoneId !== this.options.zoneId) {
+        throw new Error(`Cross-zone heartbeat rejected (expected ${this.options.zoneId}, got ${body.zoneId})`)
+      }
+      if (body.sender?.zoneId !== undefined && body.sender.zoneId !== this.options.zoneId) {
+        throw new Error(
+          `Cross-zone sender descriptor rejected (expected ${this.options.zoneId}, got ${body.sender.zoneId})`,
+        )
+      }
+    }
     const nowMs = this.now()
     const self = await this.options.getSelfDescriptor()
+    const senderLinkPolicy = this.options.registry.getLinkPolicySync(senderNodeId)
+    const allowRelay = this.canRelayAcrossEdge(senderLinkPolicy, body.zoneId ?? this.options.zoneId)
 
-    if (Array.isArray(body.revocations)) {
+    if (allowRelay && Array.isArray(body.revocations)) {
       for (const revocation of body.revocations) {
-        if (auth.verifyRevocationRecord(revocation)) {
+        if (
+          this.canRelayAcrossEdge(senderLinkPolicy, revocation.zoneId ?? this.options.zoneId)
+          && auth.verifyRevocationRecord(revocation, {
+            ...(this.options.zoneId ? { expectedZoneId: this.options.zoneId } : {}),
+          })
+        ) {
           const added = await this.options.registry.recordRevocation(revocation)
           if (added) {
             this.options.httpClient.dropPeerConnections(revocation.revokedNodeId)
@@ -324,9 +391,14 @@ export class MeshGossipEngine {
       })
     }
 
-    if (Array.isArray(body.membershipPatches)) {
+    if (allowRelay && Array.isArray(body.membershipPatches)) {
       for (const patch of body.membershipPatches) {
-        if (auth.verifyMembershipPatch(patch)) {
+        if (
+          this.canRelayAcrossEdge(senderLinkPolicy, patch.zoneId ?? patch.node.zoneId ?? this.options.zoneId)
+          && auth.verifyMembershipPatch(patch, {
+            ...(this.options.zoneId ? { expectedZoneId: this.options.zoneId } : {}),
+          })
+        ) {
           await this.options.registry.upsertPeer(patch.node, {
             nowMs,
             membershipPatch: patch,
@@ -339,6 +411,19 @@ export class MeshGossipEngine {
 
     await this.options.onTopologyChanged?.()
 
+    if (!allowRelay) {
+      return {
+        schemaVersion: MESH_SCHEMA_VERSION,
+        ok: true,
+        responder: self,
+        versionVector: this.options.getVersionVector?.() ?? {},
+        stateMerkleRoot: this.options.getStateMerkleRoot?.() ?? self.observedStateHash,
+        ...(this.options.zoneId ? { zoneId: this.options.zoneId } : {}),
+        knownPeers: [self],
+        revocations: [],
+      }
+    }
+
     const [knownPeers, revocations] = await Promise.all([
       this.options.registry.listPeers(),
       this.options.registry.listRevocations(),
@@ -350,6 +435,7 @@ export class MeshGossipEngine {
       responder: self,
       versionVector: this.options.getVersionVector?.() ?? {},
       stateMerkleRoot: this.options.getStateMerkleRoot?.() ?? self.observedStateHash,
+      ...(this.options.zoneId ? { zoneId: this.options.zoneId } : {}),
       knownPeers: [self, ...knownPeers],
       revocations,
     }

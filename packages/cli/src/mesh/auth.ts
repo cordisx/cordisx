@@ -20,23 +20,30 @@ import {
   isValidMeshId,
   isValidMeshNodeDescriptor,
   isValidMeshNodeId,
+  isValidMeshPeerLinkPolicy,
   isValidMeshPublicKey,
+  isValidMeshZoneId,
+  MESH_DEFAULT_MAX_DELEGATED_HOPS,
   MESH_HTTP_HEADERS,
   MESH_PRINCIPAL_ASSERTION_TTL_MS,
   MESH_REPLAY_WINDOW_MS,
   MESH_SCHEMA_VERSION,
+  type MeshDelegatedRouteHop,
   type MeshEndpoint,
   type MeshHttpMethod,
   type MeshInvitePayload,
   type MeshNodeDescriptor,
+  type MeshPeerLinkPolicy,
   type MeshPrincipalAssertion,
   type MeshPrincipalRole,
   type MeshRbacAction,
   type MeshRbacTarget,
+  type MeshZoneId,
   parseMeshHlc,
   parseMeshProviderId,
   type PeerMembershipPatch,
   type PeerRevocationRecord,
+  validateMeshDelegatedRoute,
   validateMeshPrincipalAssertion,
 } from './protocol-v1.js'
 
@@ -157,6 +164,27 @@ function principalAssertionSigningPayload(assertion: Omit<MeshPrincipalAssertion
   return `cordisx.mesh/v1/principal-assertion\n${canonicalJson(assertion)}`
 }
 
+export function buildDelegatedRouteHopSigningPayload(input: {
+  readonly assertion: MeshPrincipalAssertion
+  readonly targetNodeId: string
+  readonly zoneId: MeshZoneId
+  readonly hopNodeId: string
+  readonly forwardedAtMs: number
+  readonly previousHops: readonly MeshDelegatedRouteHop[]
+}): string {
+  return `cordisx.mesh/v1/delegated-hop\n${
+    canonicalJson({
+      originNodeId: input.assertion.originNodeId,
+      originSignature: input.assertion.originSignature,
+      targetNodeId: input.targetNodeId,
+      zoneId: input.zoneId,
+      hopNodeId: input.hopNodeId,
+      forwardedAtMs: input.forwardedAtMs,
+      previousHops: input.previousHops,
+    })
+  }`
+}
+
 function readSingleHeader(headers: IncomingHttpHeaders, lowerName: string): string | undefined {
   const val = headers[lowerName]
   if (typeof val === 'string') return val.trim()
@@ -183,9 +211,11 @@ export interface MeshAuthOptions {
   readonly nodeId: string
   readonly publicKey: string
   readonly privateKey: KeyObject
+  readonly zoneId?: MeshZoneId
   readonly hlcClock?: MeshHlcClock
   readonly now?: () => number
   readonly replayWindowMs?: number
+  readonly replayCache?: MeshNonceReplayCache
   readonly resolvePeerPublicKey: (nodeId: string) => string | undefined
   readonly isNodeRevoked: (nodeId: string) => boolean
   readonly accountStore?: ManagerAccountStore
@@ -206,7 +236,7 @@ export class MeshAuth {
     this.now = options.now ?? Date.now
     this.hlcClock = options.hlcClock ?? new MeshHlcClock(options.nodeId, this.now)
     this.replayWindowMs = options.replayWindowMs ?? MESH_REPLAY_WINDOW_MS
-    this.replayCache = new MeshNonceReplayCache(this.replayWindowMs * 2)
+    this.replayCache = options.replayCache ?? new MeshNonceReplayCache(this.replayWindowMs * 2)
   }
 
   get meshId(): string {
@@ -215,6 +245,10 @@ export class MeshAuth {
 
   get nodeId(): string {
     return this.options.nodeId
+  }
+
+  get zoneId(): MeshZoneId | undefined {
+    return this.options.zoneId
   }
 
   signHttpRequest(input: {
@@ -317,9 +351,23 @@ export class MeshAuth {
     readonly inviterEndpoints: readonly MeshEndpoint[]
     readonly ttlMs?: number
     readonly defaultGroups?: readonly string[]
+    readonly zoneId?: MeshZoneId
+    readonly linkPolicy?: MeshPeerLinkPolicy
   }): { readonly invite: MeshInvitePayload; readonly token: string } {
     if (input.inviterEndpoints.length === 0) {
       throw new Error('Cannot mint Mesh invite without at least one reachable inviter endpoint')
+    }
+    const effectiveZoneId = input.zoneId ?? input.linkPolicy?.zoneId ?? this.options.zoneId
+    if (effectiveZoneId !== undefined && !isValidMeshZoneId(effectiveZoneId)) {
+      throw new Error(`Invalid zoneId "${String(effectiveZoneId)}"`)
+    }
+    if (input.linkPolicy !== undefined) {
+      if (!isValidMeshPeerLinkPolicy(input.linkPolicy)) {
+        throw new Error('Invalid MeshPeerLinkPolicy in invite')
+      }
+      if (effectiveZoneId !== undefined && input.linkPolicy.zoneId !== effectiveZoneId) {
+        throw new Error('Invite linkPolicy.zoneId does not match invite zoneId')
+      }
     }
     const ttlMs = Math.max(1_000, Math.min(input.ttlMs ?? 10 * 60_000, 7 * 24 * 60 * 60_000))
     const unsigned: Omit<MeshInvitePayload, 'signature'> = {
@@ -331,6 +379,8 @@ export class MeshAuth {
       nonce: `inv_${generateMeshNonce(16)}`,
       exp: this.now() + ttlMs,
       defaultGroups: input.defaultGroups ? [...input.defaultGroups] : [],
+      ...(effectiveZoneId ? { zoneId: effectiveZoneId } : {}),
+      ...(input.linkPolicy ? { linkPolicy: input.linkPolicy } : {}),
     }
     const signature = signEd25519(inviteSigningPayload(unsigned), this.options.privateKey)
     const invite: MeshInvitePayload = { ...unsigned, signature }
@@ -339,7 +389,11 @@ export class MeshAuth {
 
   verifyInvite(
     invite: unknown,
-    options: { readonly requireLocalMeshMatch?: boolean; readonly consumeNonce?: boolean } = {},
+    options: {
+      readonly requireLocalMeshMatch?: boolean
+      readonly consumeNonce?: boolean
+      readonly expectedZoneId?: MeshZoneId
+    } = {},
   ): { readonly ok: true; readonly invite: MeshInvitePayload } | MeshAuthFailure {
     if (!invite || typeof invite !== 'object' || Array.isArray(invite)) {
       return { ok: false, status: 401, code: 'UNAUTHORIZED', reason: 'invalid-invite-structure' }
@@ -361,6 +415,23 @@ export class MeshAuth {
       || typeof candidate.signature !== 'string'
     ) {
       return { ok: false, status: 401, code: 'UNAUTHORIZED', reason: 'malformed-invite-payload' }
+    }
+    if (candidate.zoneId !== undefined && !isValidMeshZoneId(candidate.zoneId)) {
+      return { ok: false, status: 401, code: 'UNAUTHORIZED', reason: 'invalid-invite-zone' }
+    }
+    if (candidate.linkPolicy !== undefined) {
+      if (!isValidMeshPeerLinkPolicy(candidate.linkPolicy)) {
+        return { ok: false, status: 401, code: 'UNAUTHORIZED', reason: 'invalid-invite-link-policy' }
+      }
+      if (candidate.zoneId !== undefined && candidate.linkPolicy.zoneId !== candidate.zoneId) {
+        return { ok: false, status: 401, code: 'UNAUTHORIZED', reason: 'invite-policy-zone-mismatch' }
+      }
+    }
+    const expectedZoneId = options.expectedZoneId ?? this.options.zoneId
+    if (options.requireLocalMeshMatch !== false && expectedZoneId !== undefined) {
+      if (candidate.zoneId !== undefined && candidate.zoneId !== expectedZoneId) {
+        return { ok: false, status: 403, code: 'FORBIDDEN', reason: 'invite-zone-mismatch' }
+      }
     }
 
     if (options.requireLocalMeshMatch !== false) {
@@ -450,8 +521,11 @@ export class MeshAuth {
     readonly node: MeshNodeDescriptor
     readonly inviteNonce?: string
     readonly signerPrincipalId?: string
+    readonly zoneId?: MeshZoneId
+    readonly linkPolicy?: MeshPeerLinkPolicy
   }): PeerMembershipPatch {
     const hlc = this.hlcClock.now()
+    const effectiveZoneId = input.zoneId ?? input.node.zoneId ?? this.options.zoneId
     const base = {
       schemaVersion: MESH_SCHEMA_VERSION,
       meshId: this.options.meshId,
@@ -461,6 +535,8 @@ export class MeshAuth {
       hlc,
       signerNodeId: this.options.nodeId,
       signerPrincipalId: input.signerPrincipalId ?? 'owner',
+      ...(effectiveZoneId ? { zoneId: effectiveZoneId } : {}),
+      ...(input.linkPolicy ? { linkPolicy: input.linkPolicy } : {}),
     }
     const patchId = sha256Hex(canonicalJson(base))
     const unsigned: Omit<PeerMembershipPatch, 'signature'> = {
@@ -471,7 +547,7 @@ export class MeshAuth {
     return { ...unsigned, signature }
   }
 
-  verifyMembershipPatch(patch: unknown): boolean {
+  verifyMembershipPatch(patch: unknown, options: { readonly expectedZoneId?: MeshZoneId } = {}): boolean {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return false
     const candidate = patch as Partial<PeerMembershipPatch>
     if (
@@ -490,6 +566,13 @@ export class MeshAuth {
     ) {
       return false
     }
+    if (candidate.zoneId !== undefined && !isValidMeshZoneId(candidate.zoneId)) return false
+    if (candidate.linkPolicy !== undefined && !isValidMeshPeerLinkPolicy(candidate.linkPolicy)) return false
+    const expectedZoneId = options.expectedZoneId ?? this.options.zoneId
+    if (expectedZoneId !== undefined) {
+      if (candidate.zoneId !== undefined && candidate.zoneId !== expectedZoneId) return false
+      if (candidate.node.zoneId !== undefined && candidate.node.zoneId !== expectedZoneId) return false
+    }
     if (this.options.isNodeRevoked(candidate.signerNodeId) || this.options.isNodeRevoked(candidate.node.nodeId)) {
       return false
     }
@@ -506,9 +589,11 @@ export class MeshAuth {
     readonly revokedPublicKey: string
     readonly reason: string
     readonly signerPrincipalId?: string
+    readonly zoneId?: MeshZoneId
   }): PeerRevocationRecord {
     const nowMs = this.now()
     const hlc = this.hlcClock.now(nowMs)
+    const effectiveZoneId = input.zoneId ?? this.options.zoneId
     const base = {
       schemaVersion: MESH_SCHEMA_VERSION,
       meshId: this.options.meshId,
@@ -519,6 +604,7 @@ export class MeshAuth {
       revokedAtMs: nowMs,
       signerNodeId: this.options.nodeId,
       signerPrincipalId: input.signerPrincipalId ?? 'owner',
+      ...(effectiveZoneId ? { zoneId: effectiveZoneId } : {}),
     }
     const revocationId = sha256Hex(canonicalJson(base))
     const unsigned: Omit<PeerRevocationRecord, 'signature'> = {
@@ -529,7 +615,7 @@ export class MeshAuth {
     return { ...unsigned, signature }
   }
 
-  verifyRevocationRecord(record: unknown): boolean {
+  verifyRevocationRecord(record: unknown, options: { readonly expectedZoneId?: MeshZoneId } = {}): boolean {
     if (!record || typeof record !== 'object' || Array.isArray(record)) return false
     const candidate = record as Partial<PeerRevocationRecord>
     if (
@@ -548,6 +634,11 @@ export class MeshAuth {
     ) {
       return false
     }
+    if (candidate.zoneId !== undefined && !isValidMeshZoneId(candidate.zoneId)) return false
+    const expectedZoneId = options.expectedZoneId ?? this.options.zoneId
+    if (expectedZoneId !== undefined && candidate.zoneId !== undefined && candidate.zoneId !== expectedZoneId) {
+      return false
+    }
     if (this.options.isNodeRevoked(candidate.signerNodeId)) return false
     const signerPublicKey = candidate.signerNodeId === this.options.nodeId
       ? this.options.publicKey
@@ -559,7 +650,10 @@ export class MeshAuth {
 
   signPrincipalAssertion(
     principal: ManagerPrincipal,
-    options: { readonly ttlMs?: number } = {},
+    options: {
+      readonly ttlMs?: number
+      readonly zoneId?: MeshZoneId
+    } = {},
   ): MeshPrincipalAssertion {
     const issuedAtMs = this.now()
     const ttlMs = Math.max(
@@ -567,6 +661,7 @@ export class MeshAuth {
       Math.min(options.ttlMs ?? MESH_PRINCIPAL_ASSERTION_TTL_MS, MESH_PRINCIPAL_ASSERTION_TTL_MS),
     )
     const expiresAtMs = issuedAtMs + ttlMs
+    const effectiveZoneId = options.zoneId ?? this.options.zoneId
 
     let unsigned: Omit<MeshPrincipalAssertion, 'originSignature'>
     if (principal.kind === 'owner') {
@@ -579,6 +674,7 @@ export class MeshAuth {
         role: 'admin',
         issuedAtMs,
         expiresAtMs,
+        ...(effectiveZoneId ? { zoneId: effectiveZoneId } : {}),
       }
     } else if (principal.kind === 'member') {
       unsigned = {
@@ -590,6 +686,7 @@ export class MeshAuth {
         role: principal.role,
         issuedAtMs,
         expiresAtMs,
+        ...(effectiveZoneId ? { zoneId: effectiveZoneId } : {}),
       }
     } else {
       unsigned = {
@@ -606,6 +703,7 @@ export class MeshAuth {
         },
         issuedAtMs,
         expiresAtMs,
+        ...(effectiveZoneId ? { zoneId: effectiveZoneId } : {}),
       }
     }
 
@@ -613,20 +711,112 @@ export class MeshAuth {
     return { ...unsigned, originSignature }
   }
 
+  signDelegatedRouteHop(input: {
+    readonly assertion: MeshPrincipalAssertion
+    readonly targetNodeId: string
+    readonly zoneId: MeshZoneId
+    readonly previousHops?: readonly MeshDelegatedRouteHop[]
+  }): MeshDelegatedRouteHop {
+    const forwardedAtMs = this.now()
+    const previousHops = input.previousHops ?? []
+    const payload = buildDelegatedRouteHopSigningPayload({
+      assertion: input.assertion,
+      targetNodeId: input.targetNodeId,
+      zoneId: input.zoneId,
+      hopNodeId: this.options.nodeId,
+      forwardedAtMs,
+      previousHops,
+    })
+    const signature = signEd25519(payload, this.options.privateKey)
+    return {
+      nodeId: this.options.nodeId,
+      zoneId: input.zoneId,
+      forwardedAtMs,
+      signature,
+    }
+  }
+
+  verifyDelegatedRoute(input: {
+    readonly hops: readonly MeshDelegatedRouteHop[]
+    readonly assertion: MeshPrincipalAssertion
+    readonly targetNodeId: string
+    readonly expectedZoneId: MeshZoneId
+    readonly immediateSenderNodeId: string
+    readonly maxHops?: number
+  }): { readonly ok: true } | MeshAuthFailure {
+    const maxHops = input.maxHops ?? MESH_DEFAULT_MAX_DELEGATED_HOPS
+    const structural = validateMeshDelegatedRoute(input.hops, input.expectedZoneId, maxHops)
+    if (!structural.ok) {
+      return { ok: false, status: 403, code: 'FORBIDDEN', reason: `delegated-route:${structural.reason}` }
+    }
+    if (input.hops.some(hop => hop.nodeId === input.assertion.originNodeId)) {
+      return { ok: false, status: 403, code: 'FORBIDDEN', reason: 'delegated-route:origin-loop' }
+    }
+    if (input.hops.some(hop => hop.nodeId === input.targetNodeId)) {
+      return { ok: false, status: 403, code: 'FORBIDDEN', reason: 'delegated-route:target-loop' }
+    }
+    const lastHop = input.hops[input.hops.length - 1]
+    if (!lastHop || lastHop.nodeId !== input.immediateSenderNodeId) {
+      return { ok: false, status: 403, code: 'FORBIDDEN', reason: 'delegated-route:sender-mismatch' }
+    }
+    for (let i = 0; i < input.hops.length; i += 1) {
+      const hop = input.hops[i]!
+      if (this.options.isNodeRevoked(hop.nodeId)) {
+        return { ok: false, status: 403, code: 'FORBIDDEN', reason: 'delegated-route:hop-revoked' }
+      }
+      const hopPubKey = hop.nodeId === this.options.nodeId
+        ? this.options.publicKey
+        : this.options.resolvePeerPublicKey(hop.nodeId)
+      if (!hopPubKey) {
+        return { ok: false, status: 403, code: 'FORBIDDEN', reason: 'delegated-route:unknown-hop-node' }
+      }
+      const payload = buildDelegatedRouteHopSigningPayload({
+        assertion: input.assertion,
+        targetNodeId: input.targetNodeId,
+        zoneId: input.expectedZoneId,
+        hopNodeId: hop.nodeId,
+        forwardedAtMs: hop.forwardedAtMs,
+        previousHops: input.hops.slice(0, i),
+      })
+      if (!verifyEd25519(payload, hop.signature, hopPubKey)) {
+        return { ok: false, status: 403, code: 'FORBIDDEN', reason: 'delegated-route:invalid-hop-signature' }
+      }
+    }
+    return { ok: true }
+  }
+
   async verifyPrincipalAssertion(
     assertionInput: unknown,
     expectedOriginNodeId: string,
+    options: {
+      readonly expectedZoneId?: MeshZoneId
+      readonly allowDelegatedOrigin?: boolean
+    } = {},
   ): Promise<{ readonly ok: true; readonly assertion: MeshPrincipalAssertion } | MeshAuthFailure> {
     const nowMs = this.now()
+    const expectedZoneId = options.expectedZoneId ?? this.options.zoneId
     const validated = validateMeshPrincipalAssertion(assertionInput, {
       nowMs,
       expectedMeshId: this.options.meshId,
+      ...(expectedZoneId !== undefined
+          && (assertionInput as Partial<MeshPrincipalAssertion> | null)?.zoneId !== undefined
+        ? { expectedZoneId }
+        : {}),
     })
     if (!validated.ok) {
-      return { ok: false, status: 401, code: 'UNAUTHORIZED', reason: `invalid-principal:${validated.reason}` }
+      const isZoneOrRouteError = validated.reason === 'zone-mismatch'
+        || validated.reason === 'cross-zone-hop'
+        || validated.reason === 'route-loop'
+        || validated.reason === 'max-hops-exceeded'
+      return {
+        ok: false,
+        status: isZoneOrRouteError ? 403 : 401,
+        code: isZoneOrRouteError ? 'FORBIDDEN' : 'UNAUTHORIZED',
+        reason: `invalid-principal:${validated.reason}`,
+      }
     }
     const assertion = validated.value
-    if (assertion.originNodeId !== expectedOriginNodeId) {
+    if (!options.allowDelegatedOrigin && assertion.originNodeId !== expectedOriginNodeId) {
       return { ok: false, status: 401, code: 'UNAUTHORIZED', reason: 'principal-origin-mismatch' }
     }
     if (this.options.isNodeRevoked(assertion.originNodeId)) {

@@ -1,5 +1,4 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { isAdminPrincipal, isGuestPrincipal, type ManagerPrincipal } from '../cli/manager-auth-principal.js'
 import type {
   CordisXModelDescriptor,
   CordisXPlatformResult,
@@ -17,10 +16,20 @@ import type {
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import type { MeshRemoteProviderCatalogEntry, MeshTasksModelsWireResponse } from '../providers/mesh-peer-provider.js'
 import { decodePrincipalAssertionHeader } from './auth.js'
-import { normalizeMeshGroups } from './identity-store.js'
+import {
+  checkInboundEdgeControl,
+  decodeDelegatedRouteQueryParam,
+  extractZoneHint,
+  handleMeshLocalManagerApiRoutes,
+  maybeForwardDelegatedRequest,
+  parseDurationToMs,
+  verifyTaskPrincipalAndDelegation,
+  writeMeshJson as writeJson,
+} from './http-routes-support.js'
 import type { MeshNodeService } from './node-service.js'
 import {
-  isValidMeshNodeId,
+  canMeshEdgeExportScope,
+  isValidMeshZoneId,
   MESH_HTTP_HEADERS,
   MESH_SCHEMA_VERSION,
   type MeshHeartbeatRequest,
@@ -36,8 +45,11 @@ import {
   type MeshTaskSummary,
   type MeshTaskTurnRequest,
   type MeshTaskTurnResponse,
+  type MeshZoneId,
   parseMeshProviderId,
 } from './protocol-v1.js'
+
+export { handleMeshLocalManagerApiRoutes, parseDurationToMs }
 
 const MAX_MESH_BODY_BYTES = 2 * 1024 * 1024
 
@@ -79,17 +91,6 @@ export interface MeshLocalTaskBridge {
   readonly realtimeHub?: SessionRealtimeHub
 }
 
-function writeJson(res: ServerResponse, status: number, payload: unknown): void {
-  if (res.headersSent || res.writableEnded) return
-  const body = JSON.stringify(payload)
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'x-content-type-options': 'nosniff',
-  })
-  res.end(body)
-}
-
 async function readRawBody(req: IncomingMessage, maxBytes = MAX_MESH_BODY_BYTES): Promise<Buffer | null> {
   const chunks: Buffer[] = []
   let total = 0
@@ -112,25 +113,6 @@ function parseJsonObject(raw: Buffer): Record<string, unknown> | null {
   } catch {
     return null
   }
-}
-
-export function parseDurationToMs(raw: unknown, fallbackMs = 10 * 60_000): number {
-  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.trunc(raw)
-  if (typeof raw !== 'string' || !raw.trim()) return fallbackMs
-  const match = /^(\d+)\s*(ms|s|m|h|d)?$/iu.exec(raw.trim())
-  if (!match) throw new Error(`Invalid TTL duration "${raw}" (examples: 10m, 300s, 1h)`)
-  const amount = Number.parseInt(match[1]!, 10)
-  const unit = (match[2] ?? 's').toLowerCase()
-  const multiplier = unit === 'ms'
-    ? 1
-    : unit === 's'
-    ? 1_000
-    : unit === 'm'
-    ? 60_000
-    : unit === 'h'
-    ? 3_600_000
-    : 86_400_000
-  return amount * multiplier
 }
 
 function extractHeaderAssertion(req: IncomingMessage): MeshPrincipalAssertion | null {
@@ -215,25 +197,30 @@ export async function handleMeshPeerHttpRoutes(input: {
     return true
   }
 
-  // All remaining `/mesh/v1/*` routes require Mutual Ed25519 request signature verification.
   const rawBody = method === 'GET' || method === 'HEAD' ? Buffer.alloc(0) : await readRawBody(request)
   if (!rawBody) {
     writeJson(response, 413, { ok: false, error: 'PAYLOAD_TOO_LARGE' })
     return true
   }
 
-  const auth = service.getAuth()
-  if (!auth) {
+  const parsedBodyForZone = method === 'POST' ? parseJsonObject(rawBody) : null
+  const headerAssertionForZone = extractHeaderAssertion(request)
+  const zoneHint = extractZoneHint(url, parsedBodyForZone, headerAssertionForZone)
+
+  if (!service.getAuth()) {
     writeJson(response, 503, { ok: false, error: 'MESH_UNINITIALIZED', message: 'Mesh node is not initialized' })
     return true
   }
 
-  const verified = auth.verifyHttpRequest({
-    method,
-    pathAndQuery,
-    headers: request.headers,
-    rawBody,
-  })
+  const verified = service.verifyInboundHttpRequest(
+    {
+      method,
+      pathAndQuery,
+      headers: request.headers,
+      rawBody,
+    },
+    zoneHint,
+  )
   if (!verified.ok) {
     writeJson(response, verified.status, {
       ok: false,
@@ -243,15 +230,28 @@ export async function handleMeshPeerHttpRoutes(input: {
     })
     return true
   }
+  const auth = verified.auth
 
   if (url.pathname === '/mesh/v1/gossip/heartbeat' && method === 'POST') {
-    const body = parseJsonObject(rawBody)
-    if (!body) {
+    if (!parsedBodyForZone) {
       writeJson(response, 400, { ok: false, error: 'INVALID_JSON' })
       return true
     }
-    const reply = await service.handleIncomingHeartbeat(verified.senderNodeId, body as unknown as MeshHeartbeatRequest)
-    writeJson(response, 200, reply)
+    try {
+      const reply = await service.handleIncomingHeartbeat(
+        verified.senderNodeId,
+        parsedBodyForZone as unknown as MeshHeartbeatRequest,
+        verified.zoneId,
+      )
+      writeJson(response, 200, reply)
+    } catch (error) {
+      writeJson(response, 403, {
+        ok: false,
+        error: 'FORBIDDEN',
+        reason: error instanceof Error ? error.message : String(error),
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
     return true
   }
 
@@ -262,8 +262,36 @@ export async function handleMeshPeerHttpRoutes(input: {
   }
 
   if (url.pathname === '/mesh/v1/tasks/models' && method === 'GET') {
-    const headerAssertion = extractHeaderAssertion(request)
-    const verifiedPrincipal = await auth.verifyPrincipalAssertion(headerAssertion, verified.senderNodeId)
+    const edgeCheck = checkInboundEdgeControl(verified, false)
+    if (!edgeCheck.ok) {
+      writeJson(response, edgeCheck.status, { ok: false, error: edgeCheck.code, reason: edgeCheck.reason })
+      return true
+    }
+    const headerAssertion = headerAssertionForZone
+    const targetNodeId = url.searchParams.get('targetNodeId')?.trim() || undefined
+    const delegatedRoute = decodeDelegatedRouteQueryParam(url.searchParams.get('delegatedRoute'))
+    if (targetNodeId && targetNodeId !== auth.nodeId) {
+      return await maybeForwardDelegatedRequest({
+        service,
+        verified,
+        ...(edgeCheck.linkPolicy ? { senderLinkPolicy: edgeCheck.linkPolicy } : {}),
+        method: 'GET',
+        pathname: url.pathname,
+        url,
+        body: null,
+        assertionInput: headerAssertion,
+        targetNodeId,
+        incomingRoute: delegatedRoute,
+        isWrite: false,
+        response,
+      })
+    }
+    const verifiedPrincipal = await verifyTaskPrincipalAndDelegation({
+      verified,
+      ...(edgeCheck.linkPolicy ? { senderLinkPolicy: edgeCheck.linkPolicy } : {}),
+      assertionInput: headerAssertion,
+      ...(delegatedRoute !== undefined ? { delegatedRoute } : {}),
+    })
     if (!verifiedPrincipal.ok) {
       writeJson(response, verifiedPrincipal.status, {
         ok: false,
@@ -276,6 +304,23 @@ export async function handleMeshPeerHttpRoutes(input: {
     const authz = auth.authorizeAction(verifiedPrincipal.assertion, 'mesh.view')
     if (!authz.ok) {
       writeJson(response, authz.status, { ok: false, error: authz.code, reason: authz.reason })
+      return true
+    }
+
+    if (
+      edgeCheck.linkPolicy?.exportCategories !== undefined
+      && !edgeCheck.linkPolicy.exportCategories.includes('models')
+    ) {
+      const self = await service.getSelfDescriptor(undefined, verified.zoneId)
+      const emptyPayload: MeshTasksModelsWireResponse = {
+        schemaVersion: MESH_SCHEMA_VERSION,
+        ok: true,
+        nodeId: self.nodeId,
+        displayName: self.displayName,
+        providers: [],
+        models: [],
+      }
+      writeJson(response, 200, emptyPayload)
       return true
     }
 
@@ -340,6 +385,11 @@ export async function handleMeshPeerHttpRoutes(input: {
   }
 
   if (url.pathname === '/mesh/v1/tasks/events' && method === 'GET') {
+    const edgeCheck = checkInboundEdgeControl(verified, false)
+    if (!edgeCheck.ok) {
+      writeJson(response, edgeCheck.status, { ok: false, error: edgeCheck.code, reason: edgeCheck.reason })
+      return true
+    }
     const providerId = url.searchParams.get('providerId')?.trim() ?? ''
     const sessionId = url.searchParams.get('sessionId')?.trim() ?? ''
     if (!providerId || !sessionId || parseMeshProviderId(providerId) !== null) {
@@ -350,8 +400,14 @@ export async function handleMeshPeerHttpRoutes(input: {
       })
       return true
     }
-    const headerAssertion = extractHeaderAssertion(request)
-    const verifiedPrincipal = await auth.verifyPrincipalAssertion(headerAssertion, verified.senderNodeId)
+    const headerAssertion = headerAssertionForZone
+    const delegatedRoute = decodeDelegatedRouteQueryParam(url.searchParams.get('delegatedRoute'))
+    const verifiedPrincipal = await verifyTaskPrincipalAndDelegation({
+      verified,
+      ...(edgeCheck.linkPolicy ? { senderLinkPolicy: edgeCheck.linkPolicy } : {}),
+      assertionInput: headerAssertion,
+      ...(delegatedRoute !== undefined ? { delegatedRoute } : {}),
+    })
     if (!verifiedPrincipal.ok) {
       writeJson(response, verifiedPrincipal.status, {
         ok: false,
@@ -368,6 +424,20 @@ export async function handleMeshPeerHttpRoutes(input: {
     if (!authz.ok) {
       writeJson(response, authz.status, { ok: false, error: authz.code, reason: authz.reason, message: authz.reason })
       return true
+    }
+    if (edgeCheck.linkPolicy) {
+      if (
+        edgeCheck.linkPolicy.exportCategories !== undefined
+        && !edgeCheck.linkPolicy.exportCategories.includes('sessions')
+      ) {
+        writeJson(response, 403, { ok: false, error: 'FORBIDDEN', reason: 'export-category-denied:sessions' })
+        return true
+      }
+      const itemZones = service.resolveItemZones({ providerId, remoteSessionId: sessionId })
+      if (!canMeshEdgeExportScope(itemZones, edgeCheck.linkPolicy)) {
+        writeJson(response, 403, { ok: false, error: 'FORBIDDEN', reason: 'export-scope-denied' })
+        return true
+      }
     }
 
     response.writeHead(200, {
@@ -439,18 +509,41 @@ export async function handleMeshPeerHttpRoutes(input: {
     return true
   }
 
-  const body = parseJsonObject(rawBody)
+  const body = parsedBodyForZone
   if (!body) {
     writeJson(response, 400, { ok: false, error: 'INVALID_JSON' })
     return true
   }
 
   if (url.pathname === '/mesh/v1/tasks/list') {
+    const edgeCheck = checkInboundEdgeControl(verified, false)
+    if (!edgeCheck.ok) {
+      writeJson(response, edgeCheck.status, { ok: false, error: edgeCheck.code, reason: edgeCheck.reason })
+      return true
+    }
     const reqBody = body as unknown as MeshTaskListRequest
-    const verifiedPrincipal = await auth.verifyPrincipalAssertion(
-      reqBody.assertion ?? extractHeaderAssertion(request),
-      verified.senderNodeId,
-    )
+    if (reqBody.targetNodeId && reqBody.targetNodeId !== auth.nodeId) {
+      return await maybeForwardDelegatedRequest({
+        service,
+        verified,
+        ...(edgeCheck.linkPolicy ? { senderLinkPolicy: edgeCheck.linkPolicy } : {}),
+        method: 'POST',
+        pathname: url.pathname,
+        url,
+        body,
+        assertionInput: reqBody.assertion ?? headerAssertionForZone,
+        targetNodeId: reqBody.targetNodeId,
+        incomingRoute: reqBody.delegatedRoute,
+        isWrite: false,
+        response,
+      })
+    }
+    const verifiedPrincipal = await verifyTaskPrincipalAndDelegation({
+      verified,
+      ...(edgeCheck.linkPolicy ? { senderLinkPolicy: edgeCheck.linkPolicy } : {}),
+      assertionInput: reqBody.assertion ?? headerAssertionForZone,
+      ...(reqBody.delegatedRoute !== undefined ? { delegatedRoute: reqBody.delegatedRoute } : {}),
+    })
     if (!verifiedPrincipal.ok) {
       writeJson(response, verifiedPrincipal.status, {
         ok: false,
@@ -497,21 +590,48 @@ export async function handleMeshPeerHttpRoutes(input: {
     }
 
     const selfNodeId = auth.nodeId
-    const fullSessions = listed.value.sessions
-      .filter(s => parseMeshProviderId(s.ref.providerId) === null)
-      .map(s => ({ ...s, hostId: selfNodeId }))
+    const categoryAllowed = !edgeCheck.linkPolicy?.exportCategories
+      || edgeCheck.linkPolicy.exportCategories.includes('sessions')
+    const fullSessions = !categoryAllowed
+      ? []
+      : listed.value.sessions
+        .filter(s => parseMeshProviderId(s.ref.providerId) === null)
+        .filter(s => {
+          if (!edgeCheck.linkPolicy) return true
+          const itemZones = service.resolveItemZones({
+            providerId: s.ref.providerId,
+            remoteSessionId: s.ref.remoteSessionId,
+            ...(s.cwd ? { cwd: s.cwd } : {}),
+            ...(s.title ? { title: s.title } : {}),
+            ...(s.groupName ? { groupName: s.groupName } : {}),
+          })
+          return canMeshEdgeExportScope(itemZones, edgeCheck.linkPolicy)
+        })
+        .map(s => ({ ...s, hostId: selfNodeId }))
 
-    const summaries: MeshTaskSummary[] = fullSessions.map(s => ({
-      providerId: s.ref.providerId,
-      remoteSessionId: s.ref.remoteSessionId,
-      hostId: selfNodeId,
-      ...(s.title ? { title: s.title } : {}),
-      ...(s.runtimeId ? { runtimeId: s.runtimeId as MeshRuntimeId } : {}),
-      ...(s.model?.modelId ? { modelId: s.model.modelId } : {}),
-      ...(s.cwd ? { cwd: s.cwd } : {}),
-      status: 'idle',
-      updatedAt: s.updatedAt ?? new Date().toISOString(),
-    }))
+    const summaries: MeshTaskSummary[] = fullSessions.map(s => {
+      const itemZones = service.resolveItemZones({
+        providerId: s.ref.providerId,
+        remoteSessionId: s.ref.remoteSessionId,
+        ...(s.cwd ? { cwd: s.cwd } : {}),
+        ...(s.title ? { title: s.title } : {}),
+        ...(s.groupName ? { groupName: s.groupName } : {}),
+      })
+      const owningZone = itemZones.find(z => isValidMeshZoneId(z)) as MeshZoneId | undefined
+      return {
+        providerId: s.ref.providerId,
+        remoteSessionId: s.ref.remoteSessionId,
+        hostId: selfNodeId,
+        ...(s.title ? { title: s.title } : {}),
+        ...(s.runtimeId ? { runtimeId: s.runtimeId as MeshRuntimeId } : {}),
+        ...(s.model?.modelId ? { modelId: s.model.modelId } : {}),
+        ...(s.cwd ? { cwd: s.cwd } : {}),
+        status: 'idle',
+        updatedAt: s.updatedAt ?? new Date().toISOString(),
+        ...(owningZone ? { zoneId: owningZone } : {}),
+        ...(itemZones.length > 0 ? { exportScopes: itemZones } : {}),
+      }
+    })
 
     const resPayload: MeshTaskListResponse & { readonly fullSessions: readonly CordisXSessionSummary[] } = {
       schemaVersion: MESH_SCHEMA_VERSION,
@@ -526,6 +646,11 @@ export async function handleMeshPeerHttpRoutes(input: {
   }
 
   if (url.pathname === '/mesh/v1/tasks/read') {
+    const edgeCheck = checkInboundEdgeControl(verified, false)
+    if (!edgeCheck.ok) {
+      writeJson(response, edgeCheck.status, { ok: false, error: edgeCheck.code, reason: edgeCheck.reason })
+      return true
+    }
     const reqBody = body as unknown as MeshTaskReadRequest
     if (
       typeof reqBody.providerId !== 'string'
@@ -537,10 +662,28 @@ export async function handleMeshPeerHttpRoutes(input: {
       writeJson(response, 400, { ok: false, error: 'INVALID_REQUEST' })
       return true
     }
-    const verifiedPrincipal = await auth.verifyPrincipalAssertion(
-      reqBody.assertion ?? extractHeaderAssertion(request),
-      verified.senderNodeId,
-    )
+    if (reqBody.targetNodeId && reqBody.targetNodeId !== auth.nodeId) {
+      return await maybeForwardDelegatedRequest({
+        service,
+        verified,
+        ...(edgeCheck.linkPolicy ? { senderLinkPolicy: edgeCheck.linkPolicy } : {}),
+        method: 'POST',
+        pathname: url.pathname,
+        url,
+        body,
+        assertionInput: reqBody.assertion ?? headerAssertionForZone,
+        targetNodeId: reqBody.targetNodeId,
+        incomingRoute: reqBody.delegatedRoute,
+        isWrite: false,
+        response,
+      })
+    }
+    const verifiedPrincipal = await verifyTaskPrincipalAndDelegation({
+      verified,
+      ...(edgeCheck.linkPolicy ? { senderLinkPolicy: edgeCheck.linkPolicy } : {}),
+      assertionInput: reqBody.assertion ?? headerAssertionForZone,
+      ...(reqBody.delegatedRoute !== undefined ? { delegatedRoute: reqBody.delegatedRoute } : {}),
+    })
     if (!verifiedPrincipal.ok) {
       writeJson(response, verifiedPrincipal.status, {
         ok: false,
@@ -569,6 +712,26 @@ export async function handleMeshPeerHttpRoutes(input: {
       })
       return true
     }
+    if (edgeCheck.linkPolicy) {
+      if (
+        edgeCheck.linkPolicy.exportCategories !== undefined
+        && !edgeCheck.linkPolicy.exportCategories.includes('sessions')
+      ) {
+        writeJson(response, 403, { ok: false, error: 'FORBIDDEN', reason: 'export-category-denied:sessions' })
+        return true
+      }
+      const itemZones = service.resolveItemZones({
+        providerId: reqBody.providerId,
+        remoteSessionId: reqBody.remoteSessionId,
+        ...(read.value.cwd ? { cwd: read.value.cwd } : {}),
+        ...(read.value.title ? { title: read.value.title } : {}),
+        ...(read.value.groupName ? { groupName: read.value.groupName } : {}),
+      })
+      if (!canMeshEdgeExportScope(itemZones, edgeCheck.linkPolicy)) {
+        writeJson(response, 403, { ok: false, error: 'FORBIDDEN', reason: 'export-scope-denied' })
+        return true
+      }
+    }
     const resPayload: MeshTaskReadResponse = {
       schemaVersion: MESH_SCHEMA_VERSION,
       ok: true,
@@ -580,6 +743,11 @@ export async function handleMeshPeerHttpRoutes(input: {
   }
 
   if (url.pathname === '/mesh/v1/tasks/create') {
+    const edgeCheck = checkInboundEdgeControl(verified, true)
+    if (!edgeCheck.ok) {
+      writeJson(response, edgeCheck.status, { ok: false, error: edgeCheck.code, reason: edgeCheck.reason })
+      return true
+    }
     const reqBody = body as unknown as MeshTaskCreateRequest
     if (
       typeof reqBody.providerId !== 'string'
@@ -590,10 +758,28 @@ export async function handleMeshPeerHttpRoutes(input: {
       writeJson(response, 400, { ok: false, error: 'INVALID_REQUEST' })
       return true
     }
-    const verifiedPrincipal = await auth.verifyPrincipalAssertion(
-      reqBody.assertion ?? extractHeaderAssertion(request),
-      verified.senderNodeId,
-    )
+    if (reqBody.targetNodeId && reqBody.targetNodeId !== auth.nodeId) {
+      return await maybeForwardDelegatedRequest({
+        service,
+        verified,
+        ...(edgeCheck.linkPolicy ? { senderLinkPolicy: edgeCheck.linkPolicy } : {}),
+        method: 'POST',
+        pathname: url.pathname,
+        url,
+        body,
+        assertionInput: reqBody.assertion ?? headerAssertionForZone,
+        targetNodeId: reqBody.targetNodeId,
+        incomingRoute: reqBody.delegatedRoute,
+        isWrite: true,
+        response,
+      })
+    }
+    const verifiedPrincipal = await verifyTaskPrincipalAndDelegation({
+      verified,
+      ...(edgeCheck.linkPolicy ? { senderLinkPolicy: edgeCheck.linkPolicy } : {}),
+      assertionInput: reqBody.assertion ?? headerAssertionForZone,
+      ...(reqBody.delegatedRoute !== undefined ? { delegatedRoute: reqBody.delegatedRoute } : {}),
+    })
     if (!verifiedPrincipal.ok) {
       writeJson(response, verifiedPrincipal.status, {
         ok: false,
@@ -634,6 +820,9 @@ export async function handleMeshPeerHttpRoutes(input: {
       })
       return true
     }
+    if (verified.zoneId) {
+      service.setSessionZones(created.value.ref.remoteSessionId, [verified.zoneId])
+    }
 
     let turnId: string | undefined
     if (reqBody.prompt.trim().length > 0) {
@@ -666,6 +855,11 @@ export async function handleMeshPeerHttpRoutes(input: {
   }
 
   if (url.pathname === '/mesh/v1/tasks/turn') {
+    const edgeCheck = checkInboundEdgeControl(verified, true)
+    if (!edgeCheck.ok) {
+      writeJson(response, edgeCheck.status, { ok: false, error: edgeCheck.code, reason: edgeCheck.reason })
+      return true
+    }
     const reqBody = body as unknown as MeshTaskTurnRequest
     if (
       typeof reqBody.providerId !== 'string'
@@ -678,10 +872,28 @@ export async function handleMeshPeerHttpRoutes(input: {
       writeJson(response, 400, { ok: false, error: 'INVALID_REQUEST' })
       return true
     }
-    const verifiedPrincipal = await auth.verifyPrincipalAssertion(
-      reqBody.assertion ?? extractHeaderAssertion(request),
-      verified.senderNodeId,
-    )
+    if (reqBody.targetNodeId && reqBody.targetNodeId !== auth.nodeId) {
+      return await maybeForwardDelegatedRequest({
+        service,
+        verified,
+        ...(edgeCheck.linkPolicy ? { senderLinkPolicy: edgeCheck.linkPolicy } : {}),
+        method: 'POST',
+        pathname: url.pathname,
+        url,
+        body,
+        assertionInput: reqBody.assertion ?? headerAssertionForZone,
+        targetNodeId: reqBody.targetNodeId,
+        incomingRoute: reqBody.delegatedRoute,
+        isWrite: true,
+        response,
+      })
+    }
+    const verifiedPrincipal = await verifyTaskPrincipalAndDelegation({
+      verified,
+      ...(edgeCheck.linkPolicy ? { senderLinkPolicy: edgeCheck.linkPolicy } : {}),
+      assertionInput: reqBody.assertion ?? headerAssertionForZone,
+      ...(reqBody.delegatedRoute !== undefined ? { delegatedRoute: reqBody.delegatedRoute } : {}),
+    })
     if (!verifiedPrincipal.ok) {
       writeJson(response, verifiedPrincipal.status, {
         ok: false,
@@ -697,6 +909,16 @@ export async function handleMeshPeerHttpRoutes(input: {
     if (!authz.ok) {
       writeJson(response, authz.status, { ok: false, error: authz.code, reason: authz.reason })
       return true
+    }
+    if (edgeCheck.linkPolicy) {
+      const itemZones = service.resolveItemZones({
+        providerId: reqBody.providerId,
+        remoteSessionId: reqBody.remoteSessionId,
+      })
+      if (itemZones.length > 0 && !canMeshEdgeExportScope(itemZones, edgeCheck.linkPolicy)) {
+        writeJson(response, 403, { ok: false, error: 'FORBIDDEN', reason: 'export-scope-denied' })
+        return true
+      }
     }
 
     const sessionRef = { providerId: reqBody.providerId, remoteSessionId: reqBody.remoteSessionId }
@@ -767,137 +989,5 @@ export async function handleMeshPeerHttpRoutes(input: {
   }
 
   writeJson(response, 404, { ok: false, error: 'NOT_FOUND' })
-  return true
-}
-
-/**
- * Handle Local Manager API `/api/mesh/*` routes (authenticated via local `ManagerPrincipal`).
- */
-export async function handleMeshLocalManagerApiRoutes(input: {
-  readonly method: string
-  readonly pathname: string
-  readonly body?: Record<string, unknown>
-  readonly principal: ManagerPrincipal
-  readonly response: ServerResponse
-  readonly service: MeshNodeService
-}): Promise<boolean> {
-  const { method, pathname, body, principal, response, service } = input
-  if (pathname !== '/api/mesh' && !pathname.startsWith('/api/mesh/')) return false
-
-  if (isGuestPrincipal(principal)) {
-    writeJson(response, 403, { error: 'FORBIDDEN' })
-    return true
-  }
-
-  if (pathname === '/api/mesh/status' && method === 'GET') {
-    const status = await service.getStatus()
-    writeJson(response, 200, status)
-    return true
-  }
-
-  // Mutations (/api/mesh/invite, /api/mesh/join, /api/mesh/revoke) are strictly `admin` only.
-  const isAdmin = isAdminPrincipal(principal) || principal.role === 'admin'
-  if (!isAdmin) {
-    writeJson(response, 403, { error: 'FORBIDDEN' })
-    return true
-  }
-
-  if (pathname === '/api/mesh/invite' && method === 'POST') {
-    try {
-      const ttlMs = parseDurationToMs(body?.ttl ?? body?.ttlMs, 10 * 60_000)
-      const defaultGroups = Array.isArray(body?.groups)
-        ? normalizeMeshGroups(body.groups.filter((g): g is string => typeof g === 'string'))
-        : typeof body?.groups === 'string'
-        ? normalizeMeshGroups(body.groups.split(','))
-        : undefined
-      const endpointOverride = typeof body?.endpoint === 'string' && body.endpoint.trim()
-        ? body.endpoint.trim()
-        : undefined
-      const minted = await service.createInvite({
-        ttlMs,
-        ...(defaultGroups ? { defaultGroups } : {}),
-        ...(endpointOverride ? { endpointOverride } : {}),
-      })
-      writeJson(response, 200, {
-        schemaVersion: MESH_SCHEMA_VERSION,
-        ok: true,
-        token: minted.token,
-        invite: minted.invite,
-        qrPayload: minted.token,
-      })
-    } catch (error) {
-      writeJson(response, 400, {
-        ok: false,
-        error: 'INVALID_REQUEST',
-        message: error instanceof Error ? error.message : String(error),
-      })
-    }
-    return true
-  }
-
-  if (pathname === '/api/mesh/join' && method === 'POST') {
-    const token = typeof body?.token === 'string' ? body.token.trim() : ''
-    if (!token) {
-      writeJson(response, 400, { ok: false, error: 'INVALID_REQUEST', message: 'token is required' })
-      return true
-    }
-    try {
-      const displayName = typeof body?.displayName === 'string' && body.displayName.trim()
-        ? body.displayName.trim()
-        : undefined
-      const endpointOverride = typeof body?.endpoint === 'string' && body.endpoint.trim()
-        ? body.endpoint.trim()
-        : undefined
-      const groups = Array.isArray(body?.groups)
-        ? normalizeMeshGroups(body.groups.filter((g): g is string => typeof g === 'string'))
-        : undefined
-      const joined = await service.joinWithInviteToken({
-        token,
-        ...(displayName ? { displayName } : {}),
-        ...(endpointOverride ? { selfEndpointOverride: endpointOverride } : {}),
-        ...(groups ? { groups } : {}),
-      })
-      writeJson(response, 200, joined)
-    } catch (error) {
-      writeJson(response, 400, {
-        ok: false,
-        error: 'JOIN_FAILED',
-        message: error instanceof Error ? error.message : String(error),
-      })
-    }
-    return true
-  }
-
-  if (pathname === '/api/mesh/revoke' && method === 'POST') {
-    const nodeId = typeof body?.nodeId === 'string' ? body.nodeId.trim() : ''
-    if (!isValidMeshNodeId(nodeId)) {
-      writeJson(response, 400, { ok: false, error: 'INVALID_REQUEST', message: 'Valid nodeId is required' })
-      return true
-    }
-    const reason = typeof body?.reason === 'string' && body.reason.trim()
-      ? body.reason.trim()
-      : 'Revoked by administrator'
-    try {
-      const revocation = await service.revokePeer({
-        nodeId,
-        reason,
-        signerPrincipalId: 'accountId' in principal ? principal.accountId : 'owner',
-      })
-      writeJson(response, 200, {
-        schemaVersion: MESH_SCHEMA_VERSION,
-        ok: true,
-        revocation,
-      })
-    } catch (error) {
-      writeJson(response, 400, {
-        ok: false,
-        error: 'REVOKE_FAILED',
-        message: error instanceof Error ? error.message : String(error),
-      })
-    }
-    return true
-  }
-
-  writeJson(response, 404, { error: 'NOT_FOUND' })
   return true
 }

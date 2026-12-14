@@ -1,17 +1,13 @@
-import type { ServerResponse } from 'node:http'
+import type { IncomingHttpHeaders, ServerResponse } from 'node:http'
 import { ManagerAccountStore } from '../cli/manager-account-store.js'
+import type { ManagerPrincipal } from '../cli/manager-auth-principal.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import type { ProviderFleet } from '../providers/fleet.js'
-import type { ProviderFleetPublication } from '../providers/fleet-publication.js'
-import {
-  MeshPeerProviderConnection,
-  type MeshRemoteProviderCatalogEntry,
-  type MeshTasksModelsWireResponse,
-} from '../providers/mesh-peer-provider.js'
-import { decodeMeshInviteToken, MeshAuth, type MeshAuthFailure } from './auth.js'
+import type { MeshPeerProviderConnection } from '../providers/mesh-peer-provider.js'
+import { decodeMeshInviteToken, MeshAuth, type MeshAuthFailure, MeshNonceReplayCache } from './auth.js'
 import { MeshHlcClock } from './crypto.js'
 import { MeshGossipEngine } from './gossip-engine.js'
-import { type FetchLike, MeshPeerHttpClient } from './http-client.js'
+import { type MeshHttpResponse, MeshPeerHttpClient } from './http-client.js'
 import type { MeshLocalTaskBridge } from './http-routes.js'
 import {
   buildMeshNodeDescriptor,
@@ -22,44 +18,38 @@ import {
 } from './identity-store.js'
 import { MeshPeerRegistry } from './peer-registry.js'
 import {
+  canMeshEdgeControl,
+  canMeshEdgeRelayMembership,
+  invertMeshControlDirection,
+  isValidMeshNodeId,
+  isValidMeshPeerLinkPolicy,
+  isValidMeshZoneId,
+  MESH_DEFAULT_ZONE_ID,
+  MESH_HTTP_HEADERS,
+  MESH_REPLAY_WINDOW_MS,
   MESH_SCHEMA_VERSION,
   type MeshEndpoint,
   type MeshHeartbeatRequest,
   type MeshHeartbeatResponse,
+  type MeshHttpMethod,
   type MeshInvitePayload,
-  type MeshNodeCapabilities,
   type MeshNodeDescriptor,
-  type MeshNodeHealth,
   type MeshPairJoinRequest,
   type MeshPairJoinResponse,
+  type MeshPeerLinkPolicy,
   type MeshStatusResponse,
+  type MeshZoneId,
+  type MeshZoneSummary,
   type PeerRevocationRecord,
 } from './protocol-v1.js'
+import {
+  type MeshNodeServiceOptions,
+  MeshPeerFleetCoordinator,
+  type MeshZoneRuntime,
+  type VerifiedInboundMeshRequest,
+} from './node-service-fleet.js'
 
-export interface MeshNodeServiceOptions {
-  readonly homeDir: string
-  readonly cordisxVersion?: string
-  readonly capabilities?: MeshNodeCapabilities
-  readonly getEndpoints?: () => readonly MeshEndpoint[]
-  readonly getActiveSessionCount?: () => number
-  readonly getHealth?: () => MeshNodeHealth
-  readonly getLocalTaskBridge?: () => MeshLocalTaskBridge | undefined
-  readonly getFleet?: () => ProviderFleet | undefined
-  readonly getRealtimeHub?: () => SessionRealtimeHub | undefined
-  readonly accountStore?: ManagerAccountStore
-  readonly heartbeatIntervalMs?: number
-  readonly maxMissedHeartbeats?: number
-  readonly requestTimeoutMs?: number
-  readonly now?: () => number
-  readonly fetch?: FetchLike
-  readonly autoInitIfPresent?: boolean
-}
-
-interface PublishedPeerProviders {
-  readonly connections: Map<string, MeshPeerProviderConnection>
-  publication?: ProviderFleetPublication
-  suspended: boolean
-}
+export { type MeshNodeServiceOptions, type MeshZoneRuntime, type VerifiedInboundMeshRequest }
 
 /**
  * Symmetric Peer-to-Peer Mesh Node Service (`@cordisx/protocol/mesh/v1`).
@@ -75,12 +65,14 @@ export class MeshNodeService {
   readonly httpClient: MeshPeerHttpClient
   private readonly gossip: MeshGossipEngine
   private readonly now: () => number
+  private readonly replayCache = new MeshNonceReplayCache(MESH_REPLAY_WINDOW_MS * 2)
+  private readonly zoneRuntimes = new Map<MeshZoneId, MeshZoneRuntime>()
+  private readonly sessionZones = new Map<string, readonly string[]>()
   private identity: LoadedMeshIdentity | undefined
   private auth: MeshAuth | undefined
   private hlcClock: MeshHlcClock | undefined
-  private readonly publishedByPeer = new Map<string, PublishedPeerProviders>()
+  private readonly fleetCoordinator: MeshPeerFleetCoordinator
   private readonly inboundSseByPeer = new Map<string, Set<ServerResponse>>()
-  private fleetSyncQueue: Promise<void> = Promise.resolve()
   private started = false
   private closed = false
 
@@ -91,6 +83,16 @@ export class MeshNodeService {
     this.accountStore = options.accountStore ?? new ManagerAccountStore(options.homeDir)
     this.httpClient = new MeshPeerHttpClient(() => this.auth, {
       ...(options.fetch ? { fetch: options.fetch } : {}),
+    })
+    this.fleetCoordinator = new MeshPeerFleetCoordinator({
+      peerRegistry: this.peerRegistry,
+      httpClient: this.httpClient,
+      getSelfNodeId: () => this.identity?.nodeId,
+      getDefaultAuth: () => this.auth,
+      getZoneRuntimes: () => this.zoneRuntimes.values(),
+      getFleet: () => this.options.getFleet?.(),
+      getRealtimeHub: () => this.getRealtimeHub(),
+      isClosed: () => this.closed,
     })
     this.gossip = new MeshGossipEngine({
       ...(options.heartbeatIntervalMs !== undefined ? { heartbeatIntervalMs: options.heartbeatIntervalMs } : {}),
@@ -115,8 +117,54 @@ export class MeshNodeService {
     return this.identity !== undefined && this.auth !== undefined
   }
 
-  getAuth(): MeshAuth | undefined {
+  getAuth(zoneId?: MeshZoneId): MeshAuth | undefined {
+    if (zoneId) {
+      return this.zoneRuntimes.get(zoneId)?.auth
+    }
     return this.auth
+  }
+
+  getPeerRegistry(zoneId?: MeshZoneId): MeshPeerRegistry {
+    if (zoneId) {
+      const existing = this.zoneRuntimes.get(zoneId)
+      if (existing) return existing.registry
+    }
+    return this.peerRegistry
+  }
+
+  getZoneRuntime(zoneId: MeshZoneId): MeshZoneRuntime | undefined {
+    return this.zoneRuntimes.get(zoneId)
+  }
+
+  listJoinedZoneIds(): readonly MeshZoneId[] {
+    return [...this.zoneRuntimes.keys()]
+  }
+
+  setSessionZones(remoteSessionId: string, zones: readonly string[]): void {
+    const cleaned = [...new Set(zones.map(z => z.trim()).filter(Boolean))]
+    if (cleaned.length === 0) this.sessionZones.delete(remoteSessionId)
+    else this.sessionZones.set(remoteSessionId, cleaned)
+  }
+
+  getSessionZones(remoteSessionId: string): readonly string[] {
+    return this.sessionZones.get(remoteSessionId) ?? []
+  }
+
+  resolveItemZones(session: {
+    readonly providerId?: string
+    readonly remoteSessionId?: string
+    readonly cwd?: string
+    readonly title?: string
+    readonly groupName?: string
+  }): readonly string[] {
+    const out = new Set<string>(session.remoteSessionId ? (this.sessionZones.get(session.remoteSessionId) ?? []) : [])
+    if (this.options.resolveSessionZones) {
+      for (const tag of this.options.resolveSessionZones(session)) {
+        if (tag.trim()) out.add(tag.trim())
+      }
+    }
+    if (session.groupName?.startsWith('zone:') && isValidMeshZoneId(session.groupName)) out.add(session.groupName)
+    return [...out]
   }
 
   getLocalTaskBridge(): MeshLocalTaskBridge | undefined {
@@ -127,9 +175,72 @@ export class MeshNodeService {
     return this.options.getRealtimeHub?.()
   }
 
+  private ensureZoneRuntime(loaded: LoadedMeshIdentity, zoneId: MeshZoneId, meshId: string): MeshZoneRuntime {
+    const existing = this.zoneRuntimes.get(zoneId)
+    if (existing && existing.meshId === meshId && existing.auth.nodeId === loaded.nodeId) {
+      return existing
+    }
+    if (existing) {
+      existing.gossip.stop()
+    }
+    const isLegacyDefault = zoneId === MESH_DEFAULT_ZONE_ID
+    const registry = isLegacyDefault
+      ? this.peerRegistry
+      : new MeshPeerRegistry(this.options.homeDir, { zoneId })
+    const auth = new MeshAuth({
+      meshId,
+      nodeId: loaded.nodeId,
+      publicKey: loaded.publicKey,
+      privateKey: loaded.keypair.privateKeyObject,
+      ...(!isLegacyDefault ? { zoneId } : {}),
+      ...(this.hlcClock ? { hlcClock: this.hlcClock } : {}),
+      now: this.now,
+      replayCache: this.replayCache,
+      accountStore: this.accountStore,
+      resolvePeerPublicKey: nodeId => registry.getPeerSync(nodeId)?.descriptor.publicKey,
+      isNodeRevoked: nodeId => registry.isRevokedSync(nodeId),
+    })
+    const gossip = isLegacyDefault
+      ? this.gossip
+      : new MeshGossipEngine({
+        zoneId,
+        ...(this.options.heartbeatIntervalMs !== undefined
+          ? { heartbeatIntervalMs: this.options.heartbeatIntervalMs }
+          : {}),
+        ...(this.options.maxMissedHeartbeats !== undefined
+          ? { maxMissedHeartbeats: this.options.maxMissedHeartbeats }
+          : {}),
+        ...(this.options.requestTimeoutMs !== undefined ? { requestTimeoutMs: this.options.requestTimeoutMs } : {}),
+        now: this.now,
+        getSelfDescriptor: () => this.getSelfDescriptor(undefined, zoneId),
+        auth: () => auth,
+        registry,
+        httpClient: this.httpClient,
+        onPeerRevoked: async revocation => {
+          this.terminatePeerTransports(revocation.revokedNodeId)
+          await this.syncFleetProviders()
+        },
+        onTopologyChanged: async () => {
+          await this.syncFleetProviders()
+        },
+      })
+    const runtime: MeshZoneRuntime = {
+      zoneId,
+      meshId,
+      isLegacyDefault,
+      registry,
+      auth,
+      gossip,
+    }
+    this.zoneRuntimes.set(zoneId, runtime)
+    return runtime
+  }
+
   private bindLoadedIdentity(loaded: LoadedMeshIdentity): void {
     this.identity = loaded
-    this.hlcClock = new MeshHlcClock(loaded.nodeId, this.now)
+    this.hlcClock = this.hlcClock?.nodeId === loaded.nodeId
+      ? this.hlcClock
+      : new MeshHlcClock(loaded.nodeId, this.now)
     this.auth = new MeshAuth({
       meshId: loaded.meshId,
       nodeId: loaded.nodeId,
@@ -137,10 +248,35 @@ export class MeshNodeService {
       privateKey: loaded.keypair.privateKeyObject,
       hlcClock: this.hlcClock,
       now: this.now,
+      replayCache: this.replayCache,
       accountStore: this.accountStore,
       resolvePeerPublicKey: nodeId => this.peerRegistry.getPeerSync(nodeId)?.descriptor.publicKey,
       isNodeRevoked: nodeId => this.peerRegistry.isRevokedSync(nodeId),
     })
+    for (const zoneId of loaded.zoneIds) {
+      const membership = loaded.zones[zoneId]
+      const meshId = membership?.meshId ?? loaded.meshId
+      const rt = this.ensureZoneRuntime(loaded, zoneId, meshId)
+      if (zoneId === MESH_DEFAULT_ZONE_ID) {
+        this.auth = rt.auth
+      }
+    }
+    if (loaded.zoneIds.length === 1 && loaded.zoneIds[0] !== MESH_DEFAULT_ZONE_ID) {
+      const onlyRt = this.zoneRuntimes.get(loaded.zoneIds[0]!)
+      if (onlyRt) this.auth = onlyRt.auth
+    }
+  }
+
+  private async openAllZoneRegistries(): Promise<void> {
+    for (const rt of this.zoneRuntimes.values()) {
+      await rt.registry.open(rt.meshId)
+    }
+  }
+
+  private startAllZoneGossips(): void {
+    for (const rt of this.zoneRuntimes.values()) {
+      rt.gossip.start()
+    }
   }
 
   async start(): Promise<void> {
@@ -150,9 +286,9 @@ export class MeshNodeService {
       const existing = await this.identityStore.load()
       if (existing) {
         this.bindLoadedIdentity(existing)
-        await this.peerRegistry.open(existing.meshId)
+        await this.openAllZoneRegistries()
         await this.syncFleetProviders()
-        this.gossip.start()
+        this.startAllZoneGossips()
       }
     }
   }
@@ -160,9 +296,9 @@ export class MeshNodeService {
   async init(initOptions: MeshInitOptions = {}): Promise<LoadedMeshIdentity> {
     const loaded = await this.identityStore.init(initOptions)
     this.bindLoadedIdentity(loaded)
-    await this.peerRegistry.open(loaded.meshId)
+    await this.openAllZoneRegistries()
     if (this.started && !this.closed) {
-      this.gossip.start()
+      this.startAllZoneGossips()
     }
     return loaded
   }
@@ -175,14 +311,17 @@ export class MeshNodeService {
     return this.options.getEndpoints?.() ?? []
   }
 
-  async getSelfDescriptor(endpointOverride?: string): Promise<MeshNodeDescriptor> {
+  async getSelfDescriptor(endpointOverride?: string, zoneId?: MeshZoneId): Promise<MeshNodeDescriptor> {
     const loaded = this.identity ?? await this.identityStore.init()
     if (!this.identity) {
       this.bindLoadedIdentity(loaded)
-      await this.peerRegistry.open(loaded.meshId)
+      await this.openAllZoneRegistries()
     }
+    const zoneRuntime = zoneId ? this.zoneRuntimes.get(zoneId) : undefined
     return buildMeshNodeDescriptor({
       identity: loaded,
+      ...(zoneRuntime ? { meshIdOverride: zoneRuntime.meshId } : {}),
+      ...(zoneId ? { zoneId } : { zoneIds: loaded.zoneIds }),
       ...(this.options.cordisxVersion ? { cordisxVersion: this.options.cordisxVersion } : {}),
       capabilities: this.options.capabilities ?? detectLocalMeshCapabilities(),
       endpoints: this.resolveSelfEndpoints(endpointOverride),
@@ -192,20 +331,191 @@ export class MeshNodeService {
     })
   }
 
-  async getStatus(): Promise<MeshStatusResponse> {
-    const self = await this.getSelfDescriptor()
-    const [peers, revocations] = await Promise.all([
-      this.peerRegistry.listPeers({ excludeNodeId: self.nodeId }),
-      this.peerRegistry.listRevocations(),
-    ])
+  async listZones(): Promise<readonly MeshZoneSummary[]> {
+    const loaded = this.identity ?? await this.identityStore.load()
+    if (!loaded) return []
+    if (!this.identity) {
+      this.bindLoadedIdentity(loaded)
+      await this.openAllZoneRegistries()
+    }
+    const summaries: MeshZoneSummary[] = []
+    for (const zoneId of loaded.zoneIds) {
+      const rt = this.zoneRuntimes.get(zoneId)
+      if (!rt) continue
+      const membership = loaded.zones[zoneId]
+      summaries.push(
+        await rt.registry.getZoneSummary({
+          ...(membership?.displayName ? { displayName: membership.displayName } : {}),
+          fallbackMeshId: rt.meshId,
+        }),
+      )
+    }
+    return summaries
+  }
+
+  async getStatus(zoneId?: MeshZoneId): Promise<MeshStatusResponse> {
+    const self = await this.getSelfDescriptor(undefined, zoneId)
+    const zones = await this.listZones()
+
+    if (zoneId) {
+      const rt = this.zoneRuntimes.get(zoneId)
+      if (!rt) {
+        throw new Error(`Node is not joined to zone "${zoneId}"`)
+      }
+      const [peers, revocations, peerLinkPolicies] = await Promise.all([
+        rt.registry.listPeers({ excludeNodeId: self.nodeId }),
+        rt.registry.listRevocations(),
+        rt.registry.listPeerLinkPolicies(),
+      ])
+      return {
+        schemaVersion: MESH_SCHEMA_VERSION,
+        ok: true,
+        meshId: rt.meshId,
+        self,
+        peers,
+        revokedNodeIds: revocations.map(r => r.revokedNodeId),
+        versionVector: {},
+        zoneId,
+        zones,
+        peerLinkPolicies,
+      }
+    }
+
+    const peerMap = new Map<string, MeshNodeDescriptor>()
+    const revokedSet = new Set<string>()
+    const linkPolicies: Record<string, MeshPeerLinkPolicy> = {}
+
+    for (const rt of this.zoneRuntimes.values()) {
+      const [zonePeers, zoneRevocations, zonePolicies] = await Promise.all([
+        rt.registry.listPeers({ excludeNodeId: self.nodeId }),
+        rt.registry.listRevocations(),
+        rt.registry.listPeerLinkPolicies(),
+      ])
+      for (const peer of zonePeers) {
+        peerMap.set(peer.nodeId, peer)
+      }
+      for (const rev of zoneRevocations) {
+        revokedSet.add(rev.revokedNodeId)
+      }
+      for (const [nodeId, policy] of Object.entries(zonePolicies)) {
+        linkPolicies[nodeId] = policy
+      }
+    }
+
     return {
       schemaVersion: MESH_SCHEMA_VERSION,
       ok: true,
       meshId: self.meshId,
       self,
-      peers,
-      revokedNodeIds: revocations.map(r => r.revokedNodeId),
+      peers: [...peerMap.values()].sort((a, b) => a.nodeId.localeCompare(b.nodeId)),
+      revokedNodeIds: [...revokedSet],
       versionVector: {},
+      ...(zones.length > 0 ? { zones } : {}),
+      ...(Object.keys(linkPolicies).length > 0 ? { peerLinkPolicies: linkPolicies } : {}),
+    }
+  }
+
+  async getPeerLinkPolicy(nodeId: string, zoneId?: MeshZoneId): Promise<MeshPeerLinkPolicy | undefined> {
+    if (zoneId) {
+      return await this.zoneRuntimes.get(zoneId)?.registry.getLinkPolicy(nodeId)
+    }
+    for (const rt of this.zoneRuntimes.values()) {
+      const policy = await rt.registry.getLinkPolicy(nodeId)
+      if (policy) return policy
+    }
+    return undefined
+  }
+
+  async setPeerLinkPolicy(nodeId: string, policy: MeshPeerLinkPolicy): Promise<MeshPeerLinkPolicy> {
+    if (!isValidMeshPeerLinkPolicy(policy)) {
+      throw new Error('Invalid MeshPeerLinkPolicy')
+    }
+    const rt = this.zoneRuntimes.get(policy.zoneId)
+    if (!rt) {
+      throw new Error(`Node is not joined to zone "${policy.zoneId}"`)
+    }
+    await rt.registry.setLinkPolicy(nodeId, policy)
+    await this.syncFleetProviders()
+    return policy
+  }
+
+  /**
+   * Verify an inbound `/mesh/v1/*` HTTP request with strict per-zone authentication.
+   * Rejects cross-zone spoofing fail-closed (`403 FORBIDDEN`).
+   */
+  verifyInboundHttpRequest(
+    input: {
+      readonly method: string
+      readonly pathAndQuery: string
+      readonly headers: IncomingHttpHeaders
+      readonly rawBody: Uint8Array
+    },
+    zoneHint?: MeshZoneId,
+  ): VerifiedInboundMeshRequest | MeshAuthFailure {
+    if (!this.auth) {
+      return { ok: false, status: 401, code: 'UNAUTHORIZED', reason: 'mesh-uninitialized' }
+    }
+    const rawSender = input.headers[MESH_HTTP_HEADERS.node.toLowerCase()]
+    const senderNodeId = typeof rawSender === 'string'
+      ? rawSender.trim()
+      : Array.isArray(rawSender) && rawSender.length === 1
+      ? rawSender[0]?.trim()
+      : undefined
+
+    if (zoneHint !== undefined) {
+      if (!isValidMeshZoneId(zoneHint)) {
+        return { ok: false, status: 403, code: 'FORBIDDEN', reason: 'invalid-zone-id' }
+      }
+      const rt = this.zoneRuntimes.get(zoneHint)
+      if (!rt) {
+        return { ok: false, status: 403, code: 'FORBIDDEN', reason: 'unknown-zone' }
+      }
+      if (
+        senderNodeId
+        && isValidMeshNodeId(senderNodeId)
+        && senderNodeId !== rt.auth.nodeId
+        && !rt.registry.getPeerSync(senderNodeId)
+        && !rt.registry.isRevokedSync(senderNodeId)
+      ) {
+        // Check if sender is a known peer in a DIFFERENT zone -> explicit 403 cross-zone rejection.
+        for (const other of this.zoneRuntimes.values()) {
+          if (other.zoneId !== zoneHint && other.registry.getPeerSync(senderNodeId)) {
+            return { ok: false, status: 403, code: 'FORBIDDEN', reason: 'cross-zone-request-rejected' }
+          }
+        }
+      }
+      const verified = rt.auth.verifyHttpRequest(input)
+      if (!verified.ok) return verified
+      return {
+        ...verified,
+        zoneId: rt.isLegacyDefault ? undefined : rt.zoneId,
+        auth: rt.auth,
+        registry: rt.registry,
+      }
+    }
+
+    if (senderNodeId && isValidMeshNodeId(senderNodeId)) {
+      for (const rt of this.zoneRuntimes.values()) {
+        if (rt.registry.getPeerSync(senderNodeId) || rt.registry.isRevokedSync(senderNodeId)) {
+          const verified = rt.auth.verifyHttpRequest(input)
+          if (!verified.ok) return verified
+          return {
+            ...verified,
+            zoneId: rt.isLegacyDefault ? undefined : rt.zoneId,
+            auth: rt.auth,
+            registry: rt.registry,
+          }
+        }
+      }
+    }
+
+    const verified = this.auth.verifyHttpRequest(input)
+    if (!verified.ok) return verified
+    return {
+      ...verified,
+      zoneId: this.auth.zoneId,
+      auth: this.auth,
+      registry: this.peerRegistry,
     }
   }
 
@@ -213,40 +523,75 @@ export class MeshNodeService {
     readonly ttlMs?: number
     readonly defaultGroups?: readonly string[]
     readonly endpointOverride?: string
+    readonly zoneId?: MeshZoneId
+    readonly linkPolicy?: MeshPeerLinkPolicy
   } = {}): Promise<{ readonly invite: MeshInvitePayload; readonly token: string }> {
-    await this.getSelfDescriptor(input.endpointOverride)
-    if (!this.auth) throw new Error('Mesh identity is not initialized')
+    const effectiveZoneId = input.zoneId ?? input.linkPolicy?.zoneId
+    if (effectiveZoneId !== undefined) {
+      if (!isValidMeshZoneId(effectiveZoneId)) {
+        throw new Error(`Invalid zoneId "${String(effectiveZoneId)}"`)
+      }
+      if (!this.zoneRuntimes.has(effectiveZoneId)) {
+        await this.init({ zoneId: effectiveZoneId })
+      }
+    } else {
+      await this.getSelfDescriptor(input.endpointOverride)
+    }
+    const zoneAuth = effectiveZoneId ? this.zoneRuntimes.get(effectiveZoneId)?.auth : this.auth
+    if (!zoneAuth) throw new Error('Mesh identity is not initialized')
     const endpoints = this.resolveSelfEndpoints(input.endpointOverride)
-    return this.auth.mintInvite({
+    return zoneAuth.mintInvite({
       inviterEndpoints: endpoints,
       ...(input.ttlMs !== undefined ? { ttlMs: input.ttlMs } : {}),
       ...(input.defaultGroups ? { defaultGroups: input.defaultGroups } : {}),
+      ...(effectiveZoneId ? { zoneId: effectiveZoneId } : {}),
+      ...(input.linkPolicy ? { linkPolicy: input.linkPolicy } : {}),
     })
   }
 
   async acceptPairJoin(
     request: MeshPairJoinRequest,
   ): Promise<{ readonly ok: true; readonly response: MeshPairJoinResponse } | MeshAuthFailure> {
-    const self = await this.getSelfDescriptor()
-    if (!this.auth) {
-      return { ok: false, status: 401, code: 'UNAUTHORIZED', reason: 'mesh-uninitialized' }
-    }
     if (!request || request.schemaVersion !== MESH_SCHEMA_VERSION) {
       return { ok: false, status: 401, code: 'UNAUTHORIZED', reason: 'invalid-join-schema' }
     }
-    const verifiedInvite = this.auth.verifyInvite(request.invite, {
+    const requestedZoneId = request.zoneId ?? request.invite?.zoneId
+    if (requestedZoneId !== undefined && !isValidMeshZoneId(requestedZoneId)) {
+      return { ok: false, status: 403, code: 'FORBIDDEN', reason: 'invalid-join-zone' }
+    }
+    if (
+      request.zoneId !== undefined && request.invite?.zoneId !== undefined && request.zoneId !== request.invite.zoneId
+    ) {
+      return { ok: false, status: 403, code: 'FORBIDDEN', reason: 'join-zone-mismatch' }
+    }
+
+    const rt = requestedZoneId ? this.zoneRuntimes.get(requestedZoneId) : undefined
+    if (requestedZoneId && !rt) {
+      return { ok: false, status: 403, code: 'FORBIDDEN', reason: 'unknown-zone' }
+    }
+    const self = await this.getSelfDescriptor(undefined, requestedZoneId)
+    const zoneAuth = rt?.auth ?? this.auth
+    const zoneRegistry = rt?.registry ?? this.peerRegistry
+    const zoneGossip = rt?.gossip ?? this.gossip
+    if (!zoneAuth) {
+      return { ok: false, status: 401, code: 'UNAUTHORIZED', reason: 'mesh-uninitialized' }
+    }
+
+    const verifiedInvite = zoneAuth.verifyInvite(request.invite, {
       requireLocalMeshMatch: true,
       consumeNonce: true,
+      ...(requestedZoneId ? { expectedZoneId: requestedZoneId } : {}),
     })
     if (!verifiedInvite.ok) return verifiedInvite
 
-    const verifiedPop = this.auth.verifyJoinProofOfPossession({
+    const verifiedPop = zoneAuth.verifyJoinProofOfPossession({
       invite: verifiedInvite.invite,
       joiner: request.joiner,
       proofOfPossession: request.proofOfPossession,
     })
     if (!verifiedPop.ok) return verifiedPop
 
+    const inviterPolicy = verifiedInvite.invite.linkPolicy
     const mergedGroups = verifiedPop.joiner.groups.length > 0
       ? verifiedPop.joiner.groups
       : verifiedInvite.invite.defaultGroups
@@ -254,30 +599,44 @@ export class MeshNodeService {
       ...verifiedPop.joiner,
       groups: mergedGroups,
       health: 'healthy',
+      ...(requestedZoneId ? { zoneId: requestedZoneId } : {}),
     }
-    const membershipPatch = this.auth.signMembershipPatch({
+    const membershipPatch = zoneAuth.signMembershipPatch({
       action: 'admit',
       node: admittedNode,
       inviteNonce: verifiedInvite.invite.nonce,
       signerPrincipalId: 'owner',
+      ...(requestedZoneId ? { zoneId: requestedZoneId } : {}),
+      ...(inviterPolicy ? { linkPolicy: inviterPolicy } : {}),
     })
 
-    await this.peerRegistry.upsertPeer(admittedNode, {
+    await zoneRegistry.upsertPeer(admittedNode, {
       nowMs: this.now(),
       membershipPatch,
+      ...(inviterPolicy ? { linkPolicy: inviterPolicy } : {}),
       selfNodeId: self.nodeId,
       resetHeartbeat: true,
     })
 
-    const [peers, revocations] = await Promise.all([
-      this.peerRegistry.listPeers(),
-      this.peerRegistry.listRevocations(),
-    ])
+    const allowRelayToJoiner = inviterPolicy
+      ? canMeshEdgeRelayMembership(
+        requestedZoneId ?? inviterPolicy.zoneId,
+        inviterPolicy,
+        requestedZoneId ?? inviterPolicy.zoneId,
+      )
+      : true
+
+    const [peers, revocations] = allowRelayToJoiner
+      ? await Promise.all([
+        zoneRegistry.listPeers(),
+        zoneRegistry.listRevocations(),
+      ])
+      : [[], []]
 
     await this.syncFleetProviders()
     if (this.started && !this.closed) {
-      this.gossip.start()
-      void this.gossip.broadcastImmediate({ extraPatches: [membershipPatch] }).catch(() => undefined)
+      zoneGossip.start()
+      void zoneGossip.broadcastImmediate({ extraPatches: [membershipPatch] }).catch(() => undefined)
     }
 
     return {
@@ -287,8 +646,10 @@ export class MeshNodeService {
         ok: true,
         meshId: self.meshId,
         membershipPatch,
-        peers: [self, ...peers],
+        peers: allowRelayToJoiner ? [self, ...peers] : [self],
         revocations,
+        ...(requestedZoneId ? { zoneId: requestedZoneId } : {}),
+        ...(inviterPolicy ? { linkPolicy: inviterPolicy } : {}),
       },
     }
   }
@@ -298,34 +659,66 @@ export class MeshNodeService {
     readonly displayName?: string
     readonly groups?: readonly string[]
     readonly selfEndpointOverride?: string
+    readonly zoneId?: MeshZoneId
+    readonly linkPolicy?: MeshPeerLinkPolicy
   }): Promise<MeshPairJoinResponse> {
     const invite = decodeMeshInviteToken(input.token)
     if (!invite) {
       throw new Error('Malformed Mesh invite token')
     }
+    const effectiveZoneId = input.zoneId ?? invite.zoneId
+    if (effectiveZoneId !== undefined && !isValidMeshZoneId(effectiveZoneId)) {
+      throw new Error(`Invalid zoneId "${String(effectiveZoneId)}"`)
+    }
+    if (input.zoneId !== undefined && invite.zoneId !== undefined && input.zoneId !== invite.zoneId) {
+      throw new Error(`Invite zone "${invite.zoneId}" does not match requested zone "${input.zoneId}"`)
+    }
+    if (input.linkPolicy !== undefined) {
+      if (!isValidMeshPeerLinkPolicy(input.linkPolicy)) {
+        throw new Error('Invalid MeshPeerLinkPolicy')
+      }
+      if (effectiveZoneId !== undefined && input.linkPolicy.zoneId !== effectiveZoneId) {
+        throw new Error('Join linkPolicy.zoneId does not match zoneId')
+      }
+    }
 
-    // Bootstrap temporary identity under the target meshId to verify invite & sign PoP.
+    // Initialize or add zone membership without wiping other joined zones.
     const effectiveGroups = input.groups ?? (invite.defaultGroups.length > 0 ? invite.defaultGroups : undefined)
     const identity = await this.identityStore.init({
       meshId: invite.meshId,
+      ...(effectiveZoneId ? { zoneId: effectiveZoneId } : {}),
       ...(input.displayName ? { displayName: input.displayName } : {}),
       ...(effectiveGroups ? { groups: effectiveGroups } : {}),
     })
     this.bindLoadedIdentity(identity)
-    await this.peerRegistry.resetForMesh(invite.meshId)
+    const rt = effectiveZoneId ? this.zoneRuntimes.get(effectiveZoneId) : undefined
+    const zoneAuth = rt?.auth ?? this.auth!
+    const zoneRegistry = rt?.registry ?? this.peerRegistry
+    const zoneGossip = rt?.gossip ?? this.gossip
+    await zoneRegistry.resetForMesh(invite.meshId)
 
-    const verifiedInvite = this.auth!.verifyInvite(invite, { requireLocalMeshMatch: false })
+    const verifiedInvite = zoneAuth.verifyInvite(invite, { requireLocalMeshMatch: false })
     if (!verifiedInvite.ok) {
       throw new Error(`Invalid Mesh invite: ${verifiedInvite.reason}`)
     }
 
-    const joinerDescriptor = await this.getSelfDescriptor(input.selfEndpointOverride)
-    const proofOfPossession = this.auth!.signJoinProofOfPossession(invite)
+    const joinerPolicy: MeshPeerLinkPolicy | undefined = input.linkPolicy
+      ?? (invite.linkPolicy
+        ? {
+          ...invite.linkPolicy,
+          controlDirection: invertMeshControlDirection(invite.linkPolicy.controlDirection),
+        }
+        : undefined)
+
+    const joinerDescriptor = await this.getSelfDescriptor(input.selfEndpointOverride, effectiveZoneId)
+    const proofOfPossession = zoneAuth.signJoinProofOfPossession(invite)
     const joinReq: MeshPairJoinRequest = {
       schemaVersion: MESH_SCHEMA_VERSION,
       invite,
       joiner: joinerDescriptor,
       proofOfPossession,
+      ...(effectiveZoneId ? { zoneId: effectiveZoneId } : {}),
+      ...(joinerPolicy ? { linkPolicy: joinerPolicy } : {}),
     }
 
     const endpointUrls = invite.inviterEndpoints.map(ep => ep.url)
@@ -341,25 +734,42 @@ export class MeshNodeService {
     }
 
     const nowMs = this.now()
+    const allowRelayFromInviter = joinerPolicy
+      ? canMeshEdgeRelayMembership(
+        effectiveZoneId ?? joinerPolicy.zoneId,
+        joinerPolicy,
+        effectiveZoneId ?? joinerPolicy.zoneId,
+      )
+      : true
+
     for (const peer of res.data.peers) {
       if (peer.nodeId === identity.nodeId) continue
-      await this.peerRegistry.upsertPeer(peer, {
+      const isInviter = peer.nodeId === invite.inviterNodeId
+      if (!isInviter && !allowRelayFromInviter) continue
+      await zoneRegistry.upsertPeer(peer, {
         nowMs,
         ...(peer.nodeId === res.data.membershipPatch.node.nodeId ? { membershipPatch: res.data.membershipPatch } : {}),
+        ...(isInviter && joinerPolicy ? { linkPolicy: joinerPolicy } : {}),
         selfNodeId: identity.nodeId,
-        resetHeartbeat: peer.nodeId === invite.inviterNodeId,
+        resetHeartbeat: isInviter,
       })
     }
-    for (const revocation of res.data.revocations) {
-      if (this.auth!.verifyRevocationRecord(revocation)) {
-        await this.peerRegistry.recordRevocation(revocation)
+    if (allowRelayFromInviter) {
+      for (const revocation of res.data.revocations) {
+        if (
+          zoneAuth.verifyRevocationRecord(revocation, {
+            ...(effectiveZoneId ? { expectedZoneId: effectiveZoneId } : {}),
+          })
+        ) {
+          await zoneRegistry.recordRevocation(revocation)
+        }
       }
     }
 
     await this.syncFleetProviders()
     if (this.started && !this.closed) {
-      this.gossip.start()
-      void this.gossip.tick().catch(() => undefined)
+      zoneGossip.start()
+      void zoneGossip.tick().catch(() => undefined)
     }
     return res.data
   }
@@ -368,40 +778,151 @@ export class MeshNodeService {
     readonly nodeId: string
     readonly reason: string
     readonly signerPrincipalId?: string
+    readonly zoneId?: MeshZoneId
   }): Promise<PeerRevocationRecord> {
-    const self = await this.getSelfDescriptor()
-    if (!this.auth) throw new Error('Mesh identity is not initialized')
+    const self = await this.getSelfDescriptor(undefined, input.zoneId)
     if (input.nodeId === self.nodeId) {
       throw new Error('Cannot self-revoke local nodeId')
     }
-    const existingRevocation = await this.peerRegistry.getRevocation(input.nodeId)
+
+    let targetRt: MeshZoneRuntime | undefined
+    if (input.zoneId) {
+      targetRt = this.zoneRuntimes.get(input.zoneId)
+      if (!targetRt) throw new Error(`Node is not joined to zone "${input.zoneId}"`)
+    } else {
+      for (const rt of this.zoneRuntimes.values()) {
+        if (await rt.registry.getPeer(input.nodeId) || await rt.registry.getRevocation(input.nodeId)) {
+          targetRt = rt
+          break
+        }
+      }
+    }
+
+    const zoneAuth = targetRt?.auth ?? this.auth
+    const zoneRegistry = targetRt?.registry ?? this.peerRegistry
+    const zoneGossip = targetRt?.gossip ?? this.gossip
+    const effectiveZoneId = targetRt && !targetRt.isLegacyDefault ? targetRt.zoneId : undefined
+    if (!zoneAuth) throw new Error('Mesh identity is not initialized')
+
+    const existingRevocation = await zoneRegistry.getRevocation(input.nodeId)
     if (existingRevocation) return existingRevocation
 
-    const peerEntry = await this.peerRegistry.getPeer(input.nodeId)
+    const peerEntry = await zoneRegistry.getPeer(input.nodeId)
     if (!peerEntry) {
       throw new Error(`Unknown peer nodeId "${input.nodeId}"`)
     }
 
-    const revocation = this.auth.signRevocationRecord({
+    const revocation = zoneAuth.signRevocationRecord({
       revokedNodeId: input.nodeId,
       revokedPublicKey: peerEntry.descriptor.publicKey,
       reason: input.reason,
       ...(input.signerPrincipalId ? { signerPrincipalId: input.signerPrincipalId } : {}),
+      ...(effectiveZoneId ? { zoneId: effectiveZoneId } : {}),
     })
 
-    await this.peerRegistry.recordRevocation(revocation)
+    await zoneRegistry.recordRevocation(revocation)
     this.terminatePeerTransports(input.nodeId)
     await this.syncFleetProviders()
-    await this.gossip.broadcastImmediate({ extraRevocations: [revocation] })
+    await zoneGossip.broadcastImmediate({ extraRevocations: [revocation] })
     return revocation
   }
 
-  async handleIncomingHeartbeat(senderNodeId: string, body: MeshHeartbeatRequest): Promise<MeshHeartbeatResponse> {
-    return await this.gossip.handleIncomingHeartbeat(senderNodeId, body)
+  async handleIncomingHeartbeat(
+    senderNodeId: string,
+    body: MeshHeartbeatRequest,
+    zoneId?: MeshZoneId,
+  ): Promise<MeshHeartbeatResponse> {
+    const rt = zoneId ? this.zoneRuntimes.get(zoneId) : undefined
+    if (zoneId && !rt) {
+      throw new Error(`Unknown zone "${zoneId}"`)
+    }
+    const targetGossip = rt?.gossip ?? this.gossip
+    return await targetGossip.handleIncomingHeartbeat(senderNodeId, body)
   }
 
-  async triggerHeartbeatTick(): Promise<void> {
-    await this.gossip.tick()
+  async triggerHeartbeatTick(zoneId?: MeshZoneId): Promise<void> {
+    if (zoneId) {
+      await this.zoneRuntimes.get(zoneId)?.gossip.tick()
+      return
+    }
+    await Promise.all([...this.zoneRuntimes.values()].map(rt => rt.gossip.tick()))
+  }
+
+  /**
+   * Dispatch a task/control RPC to `targetNodeId` via delegated intermediate manager `viaNodeId`
+   * within a single `zoneId`, carrying this node's original signed `MeshPrincipalAssertion`.
+   */
+  async invokeDelegatedTask<T = unknown>(input: {
+    readonly viaNodeId: string
+    readonly targetNodeId: string
+    readonly zoneId: MeshZoneId
+    readonly method: MeshHttpMethod
+    readonly pathAndQuery: string
+    readonly body?: Record<string, unknown>
+    readonly principal?: ManagerPrincipal
+    readonly timeoutMs?: number
+  }): Promise<MeshHttpResponse<T>> {
+    const rt = this.zoneRuntimes.get(input.zoneId)
+    if (!rt) {
+      return {
+        ok: false,
+        status: 403,
+        errorCode: 'FORBIDDEN',
+        errorMessage: `Node is not joined to zone ${input.zoneId}`,
+      }
+    }
+    const viaEntry = rt.registry.getPeerSync(input.viaNodeId)
+    if (!viaEntry || viaEntry.descriptor.health === 'offline') {
+      return {
+        ok: false,
+        status: 503,
+        errorCode: 'PEER_UNREACHABLE',
+        errorMessage: `Delegated relay peer ${input.viaNodeId} is unavailable in ${input.zoneId}`,
+      }
+    }
+    const isWrite = input.pathAndQuery.startsWith('/mesh/v1/tasks/create')
+      || input.pathAndQuery.startsWith('/mesh/v1/tasks/turn')
+    if (viaEntry.linkPolicy) {
+      const action = isWrite ? 'outbound.manage' : 'outbound.observe'
+      if (!canMeshEdgeControl(viaEntry.linkPolicy.controlDirection, action)) {
+        return {
+          ok: false,
+          status: 403,
+          errorCode: 'FORBIDDEN',
+          errorMessage: `Edge link policy (${viaEntry.linkPolicy.controlDirection}) disallows ${action}`,
+        }
+      }
+    }
+    const principal: ManagerPrincipal = input.principal ?? {
+      kind: 'owner',
+      accountId: 'local-owner',
+      role: 'admin',
+      displayName: 'Mesh Owner',
+    }
+    const assertion = rt.auth.signPrincipalAssertion(principal, { zoneId: input.zoneId })
+    const body = input.method === 'POST'
+      ? {
+        schemaVersion: MESH_SCHEMA_VERSION,
+        ...(input.body ?? {}),
+        assertion,
+        zoneId: input.zoneId,
+        targetNodeId: input.targetNodeId,
+      }
+      : undefined
+    const pathAndQuery = input.method === 'GET'
+      ? `${input.pathAndQuery}${input.pathAndQuery.includes('?') ? '&' : '?'}zoneId=${
+        encodeURIComponent(input.zoneId)
+      }&targetNodeId=${encodeURIComponent(input.targetNodeId)}`
+      : input.pathAndQuery
+    return await this.httpClient.requestPeerJson<T>({
+      peer: viaEntry.descriptor,
+      method: input.method,
+      pathAndQuery,
+      ...(body ? { body } : {}),
+      principalAssertion: assertion,
+      authOverride: rt.auth,
+      ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+    })
   }
 
   trackInboundSseResponse(peerNodeId: string, response: ServerResponse): () => void {
@@ -438,12 +959,7 @@ export class MeshNodeService {
 
   /** Return all currently active `MeshPeerProviderConnection` instances across online peers. */
   listActivePeerConnections(): readonly MeshPeerProviderConnection[] {
-    const out: MeshPeerProviderConnection[] = []
-    for (const state of this.publishedByPeer.values()) {
-      if (state.suspended) continue
-      out.push(...state.connections.values())
-    }
-    return out
+    return this.fleetCoordinator.listActivePeerConnections()
   }
 
   /** Return cached session summaries across all paired peers (including dimmed offline peers). */
@@ -452,166 +968,25 @@ export class MeshNodeService {
     readonly offline: boolean
     readonly sessions: ReturnType<MeshPeerProviderConnection['cachedSessionSummaries']['slice']>
   }[] {
-    const out: {
-      readonly peer: MeshNodeDescriptor
-      readonly offline: boolean
-      readonly sessions: ReturnType<MeshPeerProviderConnection['cachedSessionSummaries']['slice']>
-    }[] = []
-    for (const [nodeId, pub] of this.publishedByPeer) {
-      const peer = this.peerRegistry.getPeerSync(nodeId)?.descriptor
-      if (!peer) continue
-      const sessions = [...pub.connections.values()].flatMap(c => c.cachedSessionSummaries)
-      out.push({
-        peer,
-        offline: peer.health === 'offline' || pub.suspended,
-        sessions,
-      })
-    }
-    return out
+    return this.fleetCoordinator.listCachedRemoteSessions()
   }
 
-  private async discoverPeerProviders(peer: MeshNodeDescriptor): Promise<readonly MeshRemoteProviderCatalogEntry[]> {
-    if (!this.auth || peer.health === 'offline') return []
-    const assertion = this.auth.signPrincipalAssertion({
-      kind: 'owner',
-      accountId: 'local-owner',
-      role: 'admin',
-      displayName: 'Mesh Sync',
-    })
-    const res = await this.httpClient.requestPeerJson<MeshTasksModelsWireResponse>({
-      peer,
-      method: 'GET',
-      pathAndQuery: '/mesh/v1/tasks/models',
-      principalAssertion: assertion,
-      timeoutMs: 3_000,
-    })
-    if (res.ok && res.data) {
-      if (Array.isArray(res.data.providers) && res.data.providers.length > 0) {
-        return res.data.providers
-      }
-      if (Array.isArray(res.data.models) && res.data.models.length > 0) {
-        const ids = [...new Set(res.data.models.map(m => m.ref.providerId))]
-        return ids.map(providerId => ({ providerId, displayName: providerId }))
-      }
-    }
-    // Fallback to installedRuntimes advertised in peer's MeshNodeDescriptor capabilities.
-    const advertised = peer.capabilities.installedRuntimes.filter(rt => rt.available)
-    if (advertised.length > 0) {
-      return advertised.map(rt => ({
-        providerId: rt.runtime,
-        displayName: rt.runtime,
-        runtimeId: rt.runtime,
-      }))
-    }
-    return []
-  }
-
-  /** Synchronize paired Mesh peers' providers into `ProviderFleet` cleanly. */
+  /** Synchronize paired Mesh peers' providers into `ProviderFleet` cleanly across all joined zones. */
   async syncFleetProviders(explicitFleet?: ProviderFleet): Promise<void> {
-    const next = this.fleetSyncQueue.then(async () => {
-      if (this.closed) return
-      const fleet = explicitFleet ?? this.options.getFleet?.()
-      if (!fleet || !this.identity) return
-
-      const peers = await this.peerRegistry.listPeers({ excludeNodeId: this.identity.nodeId })
-      const activePeerMap = new Map(peers.map(p => [p.nodeId, p]))
-
-      // 1. Dispose providers for revoked or removed peers completely.
-      for (const [nodeId, pub] of [...this.publishedByPeer]) {
-        if (!activePeerMap.has(nodeId) || this.peerRegistry.isRevokedSync(nodeId)) {
-          this.publishedByPeer.delete(nodeId)
-          for (const conn of pub.connections.values()) {
-            await pub.publication?.disposeProvider(conn.providerId).catch(() => false)
-            await conn.close().catch(() => undefined)
-          }
-          await pub.publication?.dispose().catch(() => undefined)
-        }
-      }
-
-      // 2. Suspend offline peers (so `providerStatuses()` reports `unavailable`) or publish online peers.
-      for (const peer of peers) {
-        const existing = this.publishedByPeer.get(peer.nodeId)
-        if (peer.health === 'offline') {
-          if (existing && !existing.suspended) {
-            existing.suspended = true
-            for (const conn of existing.connections.values()) {
-              conn.updatePeerState(peer)
-              await existing.publication?.suspendProvider(conn.providerId).catch(() => false)
-            }
-          }
-          continue
-        }
-
-        // Peer is online: if already published and not suspended, just refresh peer state unless empty.
-        if (existing && !existing.suspended && existing.connections.size > 0) {
-          for (const conn of existing.connections.values()) {
-            conn.updatePeerState(peer)
-          }
-          continue
-        }
-
-        const remoteProviders = await this.discoverPeerProviders(peer)
-        if (remoteProviders.length === 0) continue
-
-        if (existing?.publication) {
-          await existing.publication.dispose().catch(() => undefined)
-          for (const conn of existing.connections.values()) {
-            await conn.close().catch(() => undefined)
-          }
-        }
-
-        const connections = new Map<string, MeshPeerProviderConnection>()
-        const entries: { readonly connection: MeshPeerProviderConnection; readonly displayName: string }[] = []
-        const hub = this.getRealtimeHub()
-        for (const remote of remoteProviders) {
-          const conn = new MeshPeerProviderConnection({
-            peer,
-            remoteProviderId: remote.providerId,
-            remoteDisplayName: remote.displayName,
-            ...(remote.runtimeId ? { runtimeId: remote.runtimeId } : {}),
-            ...(remote.serviceId ? { serviceId: remote.serviceId } : {}),
-            ...(remote.serviceLabel ? { serviceLabel: remote.serviceLabel } : {}),
-            getPeerDescriptor: () => this.peerRegistry.getPeerSync(peer.nodeId)?.descriptor,
-            getAuth: () => this.auth,
-            httpClient: this.httpClient,
-            ...(hub ? { realtimeHub: hub } : {}),
-          })
-          connections.set(remote.providerId, conn)
-          entries.push({ connection: conn, displayName: conn.displayName })
-        }
-
-        try {
-          const publication = await fleet.publishConnections(entries)
-          this.publishedByPeer.set(peer.nodeId, {
-            connections,
-            publication,
-            suspended: false,
-          })
-        } catch {
-          for (const conn of connections.values()) {
-            await conn.close().catch(() => undefined)
-          }
-        }
-      }
-    })
-    this.fleetSyncQueue = next.catch(() => undefined)
-    await next
+    await this.fleetCoordinator.syncFleetProviders(explicitFleet)
   }
 
   async close(): Promise<void> {
     if (this.closed) return
     this.closed = true
     this.gossip.stop()
+    for (const rt of this.zoneRuntimes.values()) {
+      rt.gossip.stop()
+    }
     this.httpClient.close()
     for (const [nodeId] of [...this.inboundSseByPeer]) {
       this.terminatePeerTransports(nodeId)
     }
-    for (const [, pub] of this.publishedByPeer) {
-      await pub.publication?.dispose().catch(() => undefined)
-      for (const conn of pub.connections.values()) {
-        await conn.close().catch(() => undefined)
-      }
-    }
-    this.publishedByPeer.clear()
+    await this.fleetCoordinator.close()
   }
 }

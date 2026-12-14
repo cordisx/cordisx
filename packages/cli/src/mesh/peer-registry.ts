@@ -8,8 +8,14 @@ import {
   isValidMeshId,
   isValidMeshNodeDescriptor,
   isValidMeshNodeId,
+  isValidMeshPeerLinkPolicy,
+  isValidMeshZoneId,
+  MESH_DEFAULT_ZONE_ID,
   MESH_SCHEMA_VERSION,
   type MeshNodeDescriptor,
+  type MeshPeerLinkPolicy,
+  type MeshZoneId,
+  type MeshZoneSummary,
   type PeerMembershipPatch,
   type PeerRevocationRecord,
 } from './protocol-v1.js'
@@ -19,14 +25,24 @@ export interface StoredMeshPeerEntry {
   readonly admittedAtMs: number
   readonly lastHeartbeatAtMs: number
   readonly missedHeartbeats: number
+  readonly linkPolicy?: MeshPeerLinkPolicy
 }
 
 interface PeerRegistryDocument {
   readonly version: 1
   readonly meshId?: string
+  readonly zoneId?: MeshZoneId
   readonly peers: Readonly<Record<string, StoredMeshPeerEntry>>
   readonly membershipPatches: Readonly<Record<string, PeerMembershipPatch>>
   readonly revocations: Readonly<Record<string, PeerRevocationRecord>>
+}
+
+export interface MeshPeerRegistryOptions {
+  readonly zoneId?: MeshZoneId
+}
+
+function zoneDirectorySegment(zoneId: MeshZoneId): string {
+  return process.platform === 'win32' ? zoneId.replace(/:/gu, '_') : zoneId
 }
 
 export type MeshPeerChangeEvent =
@@ -41,12 +57,16 @@ function isValidStoredPeerDescriptor(descriptor: unknown): descriptor is MeshNod
 }
 
 /**
- * Atomic 0600 store (`<CORDISX_HOME>/mesh/peers.json`) tracking trusted Mesh peers,
- * signed `PeerMembershipPatch` records, and `PeerRevocationRecord` tombstones.
+ * Atomic 0600 store (`<CORDISX_HOME>/mesh/peers.json` or
+ * `<CORDISX_HOME>/mesh/zones/<zoneId>/peers.json`) tracking trusted Mesh peers,
+ * per-edge `MeshPeerLinkPolicy`, signed `PeerMembershipPatch` records, and
+ * `PeerRevocationRecord` tombstones.
  */
 export class MeshPeerRegistry {
   readonly meshDir: string
+  readonly storageDir: string
   readonly filePath: string
+  readonly zoneId: MeshZoneId | undefined
   private writeQueue: Promise<void> = Promise.resolve()
   private loaded = false
   private meshId: string | undefined
@@ -55,9 +75,20 @@ export class MeshPeerRegistry {
   private readonly revocations = new Map<string, PeerRevocationRecord>()
   private readonly listeners = new Set<(event: MeshPeerChangeEvent) => void>()
 
-  constructor(readonly homeDir: string) {
+  constructor(readonly homeDir: string, options: MeshPeerRegistryOptions = {}) {
+    if (options.zoneId !== undefined && !isValidMeshZoneId(options.zoneId)) {
+      throw new Error(`Invalid zoneId "${String(options.zoneId)}"`)
+    }
+    this.zoneId = options.zoneId
     this.meshDir = path.join(homeDir, 'mesh')
-    this.filePath = path.join(this.meshDir, 'peers.json')
+    this.storageDir = options.zoneId
+      ? path.join(this.meshDir, 'zones', zoneDirectorySegment(options.zoneId))
+      : this.meshDir
+    this.filePath = path.join(this.storageDir, 'peers.json')
+  }
+
+  getMeshIdSync(): string | undefined {
+    return this.meshId
   }
 
   subscribe(listener: (event: MeshPeerChangeEvent) => void): () => void {
@@ -126,6 +157,10 @@ export class MeshPeerRegistry {
               && isValidStoredPeerDescriptor(entry.descriptor)
               && entry.descriptor.nodeId === nodeId
             ) {
+              const validPolicy = entry.linkPolicy && isValidMeshPeerLinkPolicy(entry.linkPolicy)
+                  && (!this.zoneId || entry.linkPolicy.zoneId === this.zoneId)
+                ? entry.linkPolicy
+                : undefined
               this.peers.set(nodeId, {
                 descriptor: entry.descriptor,
                 admittedAtMs: Number.isFinite(entry.admittedAtMs) ? entry.admittedAtMs : Date.now(),
@@ -133,6 +168,7 @@ export class MeshPeerRegistry {
                 missedHeartbeats: Number.isSafeInteger(entry.missedHeartbeats) && entry.missedHeartbeats >= 0
                   ? entry.missedHeartbeats
                   : 0,
+                ...(validPolicy ? { linkPolicy: validPolicy } : {}),
               })
             }
           }
@@ -147,12 +183,13 @@ export class MeshPeerRegistry {
   }
 
   private async persist(): Promise<void> {
-    await mkdir(this.meshDir, { recursive: true, mode: 0o700 })
-    await chmod(this.meshDir, 0o700).catch(() => undefined)
+    await mkdir(this.storageDir, { recursive: true, mode: 0o700 })
+    await chmod(this.storageDir, 0o700).catch(() => undefined)
     const tmpPath = `${this.filePath}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`
     const doc: PeerRegistryDocument = {
       version: 1,
       ...(this.meshId ? { meshId: this.meshId } : {}),
+      ...(this.zoneId ? { zoneId: this.zoneId } : {}),
       peers: Object.fromEntries(this.peers.entries()),
       membershipPatches: Object.fromEntries(this.membershipPatches.entries()),
       revocations: Object.fromEntries(this.revocations.entries()),
@@ -254,11 +291,72 @@ export class MeshPeerRegistry {
     return this.revocations.get(nodeId)
   }
 
+  getLinkPolicySync(nodeId: string): MeshPeerLinkPolicy | undefined {
+    const entry = this.getPeerSync(nodeId)
+    return entry?.linkPolicy
+  }
+
+  async getLinkPolicy(nodeId: string): Promise<MeshPeerLinkPolicy | undefined> {
+    await this.ensureLoaded()
+    return this.getLinkPolicySync(nodeId)
+  }
+
+  async setLinkPolicy(nodeId: string, policy: MeshPeerLinkPolicy): Promise<StoredMeshPeerEntry> {
+    if (!isValidMeshPeerLinkPolicy(policy)) {
+      throw new Error('Invalid MeshPeerLinkPolicy')
+    }
+    if (this.zoneId && policy.zoneId !== this.zoneId) {
+      throw new Error(`Link policy zoneId "${policy.zoneId}" does not match registry zone "${this.zoneId}"`)
+    }
+    return await this.serialized(async () => {
+      await this.ensureLoaded()
+      const current = this.peers.get(nodeId)
+      if (!current || this.revocations.has(nodeId)) {
+        throw new Error(`Unknown peer nodeId "${nodeId}"`)
+      }
+      const updated: StoredMeshPeerEntry = {
+        ...current,
+        linkPolicy: policy,
+      }
+      this.peers.set(nodeId, updated)
+      await this.persist()
+      return updated
+    })
+  }
+
+  async listPeerLinkPolicies(): Promise<Readonly<Record<string, MeshPeerLinkPolicy>>> {
+    await this.ensureLoaded()
+    const out: Record<string, MeshPeerLinkPolicy> = {}
+    for (const [nodeId, entry] of this.peers) {
+      if (!this.revocations.has(nodeId) && entry.linkPolicy) {
+        out[nodeId] = entry.linkPolicy
+      }
+    }
+    return out
+  }
+
+  async getZoneSummary(options: { readonly displayName?: string; readonly fallbackMeshId?: string } = {}): Promise<
+    MeshZoneSummary
+  > {
+    await this.ensureLoaded()
+    const activePeers = [...this.peers.values()].filter(entry => !this.revocations.has(entry.descriptor.nodeId))
+    const onlineCount = activePeers.filter(entry => entry.descriptor.health !== 'offline').length
+    return {
+      zoneId: this.zoneId ?? MESH_DEFAULT_ZONE_ID,
+      ...(options.displayName ? { displayName: options.displayName } : {}),
+      meshId: this.meshId ?? options.fallbackMeshId ?? 'mesh_uninitialized',
+      peerCount: activePeers.length,
+      activePeerCount: onlineCount,
+      versionVector: {},
+    }
+  }
+
   async upsertPeer(
     descriptor: MeshNodeDescriptor,
     options: {
       readonly nowMs?: number
       readonly membershipPatch?: PeerMembershipPatch
+      readonly linkPolicy?: MeshPeerLinkPolicy
       readonly selfNodeId?: string
       readonly resetHeartbeat?: boolean
     } = {},
@@ -279,11 +377,22 @@ export class MeshPeerRegistry {
       if (!isValidStoredPeerDescriptor(descriptor)) {
         return { accepted: false }
       }
+      if (this.zoneId && descriptor.zoneId && descriptor.zoneId !== this.zoneId) {
+        return { accepted: false }
+      }
       if (this.meshId && descriptor.meshId !== this.meshId) {
         return { accepted: false }
       }
       if (this.revocations.has(descriptor.nodeId)) {
         return { accepted: false }
+      }
+      if (options.linkPolicy !== undefined) {
+        if (!isValidMeshPeerLinkPolicy(options.linkPolicy)) {
+          return { accepted: false }
+        }
+        if (this.zoneId && options.linkPolicy.zoneId !== this.zoneId) {
+          return { accepted: false }
+        }
       }
       if (!this.meshId) this.meshId = descriptor.meshId
 
@@ -306,11 +415,13 @@ export class MeshPeerRegistry {
         ? { ...descriptor, health: 'offline' }
         : descriptor
 
+      const effectiveLinkPolicy = options.linkPolicy ?? existing?.linkPolicy
       const nextEntry: StoredMeshPeerEntry = {
         descriptor: effectiveDescriptor,
         admittedAtMs: existing?.admittedAtMs ?? nowMs,
         lastHeartbeatAtMs: options.resetHeartbeat ? nowMs : (existing?.lastHeartbeatAtMs ?? nowMs),
         missedHeartbeats: options.resetHeartbeat ? 0 : (existing?.missedHeartbeats ?? 0),
+        ...(effectiveLinkPolicy ? { linkPolicy: effectiveLinkPolicy } : {}),
       }
       this.peers.set(descriptor.nodeId, nextEntry)
 
@@ -369,6 +480,7 @@ export class MeshPeerRegistry {
     let revokedEvent: MeshPeerChangeEvent | undefined
     const added = await this.serialized(async () => {
       await this.ensureLoaded()
+      if (this.zoneId && revocation.zoneId && revocation.zoneId !== this.zoneId) return false
       if (this.meshId && revocation.meshId !== this.meshId) return false
       if (!isValidMeshNodeId(revocation.revokedNodeId)) return false
       if (this.revocations.has(revocation.revokedNodeId)) return false

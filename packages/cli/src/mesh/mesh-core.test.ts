@@ -13,13 +13,21 @@ import { MeshPeerRegistry } from './peer-registry.js'
 import { runWithMeshPrincipal } from './principal-context.js'
 import {
   buildMeshRequestSigningPayload,
+  canMeshEdgeControl,
+  canMeshEdgeExportScope,
+  canMeshEdgeRelayMembership,
   canMeshPrincipalPerform,
   compareMeshHlc,
   formatMeshProviderId,
+  invertMeshControlDirection,
   isLocalOnlyMeshPath,
+  isValidMeshPeerLinkPolicy,
+  isValidMeshZoneId,
   matchesMeshNodeSelector,
   MESH_HTTP_HEADERS,
+  type MeshPeerLinkPolicy,
   parseMeshProviderId,
+  validateMeshDelegatedRoute,
 } from './protocol-v1.js'
 
 const tempDirs: string[] = []
@@ -663,5 +671,160 @@ describe('MeshPeerProviderConnection offline fallback & origin-side RBAC', () =>
 
     await conn.close()
     httpClient.close()
+  })
+
+  it('validates Phase 1.5 zone IDs, link policies, relay walls, scoped export, and delegated routes', () => {
+    expect(isValidMeshZoneId('zone:work')).toBe(true)
+    expect(isValidMeshZoneId('zone:personal')).toBe(true)
+    expect(isValidMeshZoneId('work')).toBe(false)
+    expect(isValidMeshZoneId('zone:UPPER')).toBe(false)
+
+    const personalPolicy: MeshPeerLinkPolicy = {
+      zoneId: 'zone:personal',
+      controlDirection: 'manage-outbound',
+      exportScopes: ['zone:personal'],
+      relayMembership: false,
+      maxDelegatedHops: 0,
+    }
+    const workPolicy: MeshPeerLinkPolicy = {
+      zoneId: 'zone:work',
+      controlDirection: 'mutual',
+      exportScopes: ['zone:work'],
+      relayMembership: true,
+      maxDelegatedHops: 4,
+    }
+    expect(isValidMeshPeerLinkPolicy(personalPolicy)).toBe(true)
+    expect(isValidMeshPeerLinkPolicy(workPolicy)).toBe(true)
+    expect(isValidMeshPeerLinkPolicy({ ...personalPolicy, maxDelegatedHops: 99 })).toBe(false)
+
+    // Relay wall & cross-zone fence
+    expect(canMeshEdgeRelayMembership('zone:personal', personalPolicy, 'zone:personal')).toBe(false)
+    expect(canMeshEdgeRelayMembership('zone:work', workPolicy, 'zone:work')).toBe(true)
+    expect(canMeshEdgeRelayMembership('zone:work', workPolicy, 'zone:personal')).toBe(false)
+
+    // Fail-closed scoped export
+    expect(canMeshEdgeExportScope(['zone:personal'], personalPolicy)).toBe(true)
+    expect(canMeshEdgeExportScope(['zone:work'], personalPolicy)).toBe(false)
+    expect(canMeshEdgeExportScope(['zone:work', 'zone:personal'], personalPolicy)).toBe(false)
+    expect(canMeshEdgeExportScope([], personalPolicy)).toBe(false)
+
+    // Directed control matrix
+    expect(canMeshEdgeControl('manage-outbound', 'outbound.manage')).toBe(true)
+    expect(canMeshEdgeControl('manage-outbound', 'inbound.manage')).toBe(false)
+    expect(canMeshEdgeControl('managed-inbound', 'outbound.manage')).toBe(false)
+    expect(canMeshEdgeControl('managed-inbound', 'inbound.manage')).toBe(true)
+    expect(canMeshEdgeControl('observe-only', 'outbound.observe')).toBe(true)
+    expect(canMeshEdgeControl('observe-only', 'inbound.manage')).toBe(false)
+    expect(invertMeshControlDirection('manage-outbound')).toBe('managed-inbound')
+    expect(invertMeshControlDirection('managed-inbound')).toBe('manage-outbound')
+
+    // Delegated route validation
+    const kpB = generateMeshKeypair()
+    const validHop = {
+      nodeId: kpB.nodeId,
+      zoneId: 'zone:work' as const,
+      forwardedAtMs: 1_700_000_000_000,
+      signature: 'ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==',
+    }
+    expect(validateMeshDelegatedRoute([validHop], 'zone:work')).toEqual({ ok: true })
+    expect(validateMeshDelegatedRoute([validHop], 'zone:personal')).toEqual({
+      ok: false,
+      reason: 'cross-zone-hop',
+    })
+    expect(validateMeshDelegatedRoute([validHop, validHop], 'zone:work')).toEqual({
+      ok: false,
+      reason: 'route-loop',
+    })
+  })
+
+  it('isolates per-zone MeshPeerRegistry files and verifies signed delegated route hops', async () => {
+    const homeDir = await createTempHome()
+    const workReg = new MeshPeerRegistry(homeDir, { zoneId: 'zone:work' })
+    const personalReg = new MeshPeerRegistry(homeDir, { zoneId: 'zone:personal' })
+    await workReg.open('mesh_work_1111')
+    await personalReg.open('mesh_personal_2222')
+
+    const kpA = generateMeshKeypair()
+    const kpB = generateMeshKeypair()
+    const kpD = generateMeshKeypair()
+    const peerB = buildMeshNodeDescriptor({
+      identity: {
+        meshId: 'mesh_work_1111',
+        nodeId: kpB.nodeId,
+        displayName: 'B',
+        publicKey: kpB.publicKey,
+        groups: ['work'],
+        tags: {},
+      },
+      zoneId: 'zone:work',
+    })
+    // Cross-zone upsert into personalReg MUST be rejected.
+    const rejected = await personalReg.upsertPeer(peerB)
+    expect(rejected.accepted).toBe(false)
+
+    // Same-zone upsert succeeds with linkPolicy.
+    const accepted = await workReg.upsertPeer(peerB, {
+      linkPolicy: {
+        zoneId: 'zone:work',
+        controlDirection: 'mutual',
+        exportScopes: ['zone:work'],
+        relayMembership: true,
+      },
+    })
+    expect(accepted.accepted).toBe(true)
+    expect(await personalReg.listPeers()).toHaveLength(0)
+
+    // Verify end-to-end signed delegated hop (A -> B -> D)
+    const nowMs = 1_760_000_000_000
+    const keys = new Map([
+      [kpA.nodeId, kpA.publicKey],
+      [kpB.nodeId, kpB.publicKey],
+      [kpD.nodeId, kpD.publicKey],
+    ])
+    const authA = new MeshAuth({
+      meshId: 'mesh_work_1111',
+      zoneId: 'zone:work',
+      nodeId: kpA.nodeId,
+      publicKey: kpA.publicKey,
+      privateKey: kpA.privateKeyObject,
+      now: () => nowMs,
+      resolvePeerPublicKey: id => keys.get(id),
+      isNodeRevoked: () => false,
+    })
+    const authB = new MeshAuth({
+      meshId: 'mesh_work_1111',
+      zoneId: 'zone:work',
+      nodeId: kpB.nodeId,
+      publicKey: kpB.publicKey,
+      privateKey: kpB.privateKeyObject,
+      now: () => nowMs,
+      resolvePeerPublicKey: id => keys.get(id),
+      isNodeRevoked: () => false,
+    })
+    const authD = new MeshAuth({
+      meshId: 'mesh_work_1111',
+      zoneId: 'zone:work',
+      nodeId: kpD.nodeId,
+      publicKey: kpD.publicKey,
+      privateKey: kpD.privateKeyObject,
+      now: () => nowMs,
+      resolvePeerPublicKey: id => keys.get(id),
+      isNodeRevoked: () => false,
+    })
+    const assertionA = authA.signPrincipalAssertion(LOCAL_OWNER_PRINCIPAL, { zoneId: 'zone:work' })
+    const hopB = authB.signDelegatedRouteHop({
+      assertion: assertionA,
+      targetNodeId: kpD.nodeId,
+      zoneId: 'zone:work',
+    })
+    expect(
+      authD.verifyDelegatedRoute({
+        hops: [hopB],
+        assertion: assertionA,
+        targetNodeId: kpD.nodeId,
+        expectedZoneId: 'zone:work',
+        immediateSenderNodeId: kpB.nodeId,
+      }),
+    ).toEqual({ ok: true })
   })
 })
