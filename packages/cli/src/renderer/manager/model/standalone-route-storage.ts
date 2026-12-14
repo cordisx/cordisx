@@ -68,7 +68,7 @@ export function readStandaloneManagerRoute(storage: Storage | undefined): Manage
 }
 
 export function writeStandaloneManagerRoute(storage: Storage | undefined, route: ManagerRoute): void {
-  if (!storage) return
+  if (!storage || route.kind === 'guest-share') return
   try {
     const value = safeRoute(route) ?? { kind: 'primary', page: primaryFor(route) }
     storage.setItem(KEY, JSON.stringify(value))

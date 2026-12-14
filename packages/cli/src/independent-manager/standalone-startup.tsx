@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { HostThemeProjection } from '../renderer/host-theme.js'
 import type { ManagerSnapshot } from '../renderer/manager.js'
 import { ManagerFrame } from '../renderer/manager/components/ManagerFrame.js'
+import { GuestShareLoadingSkeleton } from '../renderer/manager/components/GuestShareLoadingSkeleton.js'
 import { ManagerHeader } from '../renderer/manager/components/ManagerHeader.js'
 import { ManagerBrowseResults } from '../renderer/manager/components/ManagerBrowseResults.js'
 import {
@@ -25,6 +26,7 @@ import {
   readSessionShellProjection,
   type ShellProjection,
 } from './shell-projection-contract.js'
+import type { PrincipalWindow } from './standalone-session-principal.js'
 
 type State = 'loading' | 'unavailable' | 'result-unknown' | 'refresh' | 'insecure-context'
 
@@ -97,6 +99,8 @@ function StartingManager({ document, state, shellProjection, reportRoute }: {
   const router = useManagerRouter(undefined, storage, document.defaultView ?? undefined, snapshot)
   const locale = snapshot.localization.locale
   const zh = locale.toLowerCase().startsWith('zh')
+  const principal = (document.defaultView as PrincipalWindow | null)?.__cordisxSessionPrincipalV1
+  const isGuestReadOnly = principal?.mode === 'guest-readonly' || router.route.kind === 'guest-share'
   const isAppRoute = router.route.kind === 'manager-content'
   useLayoutEffect(() => reportRoute(router.route), [reportRoute, router.route])
   const skeleton = (
@@ -159,6 +163,25 @@ function StartingManager({ document, state, shellProjection, reportRoute }: {
           : 'CordisX connection unavailable. Reopen the Manager.'}
       </p>
     )
+  if (isGuestReadOnly) {
+    return (
+      <ManagerFrame
+        standaloneMode
+        standaloneApplication
+        standaloneNavigationCollapsed
+        workspaceMode={false}
+        open
+        surface="modal"
+        locale={locale}
+        sidebar={null}
+        header={null}
+      >
+        <div className="cxr-content" data-content-layout={state === 'loading' ? 'embedded' : 'document'}>
+          {state === 'loading' ? <GuestShareLoadingSkeleton locale={locale} /> : content}
+        </div>
+      </ManagerFrame>
+    )
+  }
   return (
     <ManagerFrame
       standaloneMode

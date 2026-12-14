@@ -59,9 +59,12 @@ export function useManagerRouter(
     // Permission reviews and source-edit inputs have no shareable locator.
     const url = href ? href.slice(browser.location.origin.length) : '/manager/unavailable'
     if (browserAddress(browser) !== url || !browser.history.state?.cordisxManager) {
+      const effectiveReplace = replace || next.kind === 'guest-share'
       const depth = browser.history.state?.cordisxManager?.depth
-      const state = { cordisxManager: { depth: (Number.isSafeInteger(depth) ? depth : 0) + (replace ? 0 : 1) } }
-      if (replace) browser.history.replaceState(state, '', url)
+      const state = {
+        cordisxManager: { depth: (Number.isSafeInteger(depth) ? depth : 0) + (effectiveReplace ? 0 : 1) },
+      }
+      if (effectiveReplace) browser.history.replaceState(state, '', url)
       else browser.history.pushState(state, '', url)
     }
     return (href && next.kind === 'manager-content' ? readManagerAddress(url) : undefined) ?? next

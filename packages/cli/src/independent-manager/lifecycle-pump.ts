@@ -22,6 +22,8 @@ export function startManagerRendererLifecyclePump(input: {
   readonly canRecoverPoll?: () => boolean
   /** Called only after the owner has accepted a successful quiescence receipt. */
   readonly onQuiesced?: () => void
+  /** Skip `/api/renderer/poll` loop for static guest-readonly share tabs. */
+  readonly skipPoll?: boolean
 }): {
   readonly admitted: Promise<boolean>
   readonly stopped: Promise<void>
@@ -142,7 +144,7 @@ export function startManagerRendererLifecyclePump(input: {
       return false
     }
   }
-  const firstPoll = poll()
+  const firstPoll = input.skipPoll === true ? undefined : poll()
   const admitted = post('/api/renderer/admit', {}).then(result => {
     if (closed || result.admitted !== true || Object.keys(result).length !== 1) {
       throw new Error('renderer-admission-unavailable')
@@ -153,53 +155,61 @@ export function startManagerRendererLifecyclePump(input: {
     fail()
     return false
   })
-  const stopped = (async () => {
-    let polling = firstPoll
-    let consecutiveRecoveries = 0
-    try {
-      while (!closed) {
-        let result: Record<string, unknown>
-        try {
-          result = await polling.result
-        } catch (error) {
-          if (
-            error instanceof PollTransportError && !(error instanceof PollReconnectRequiredError)
-            && consecutiveRecoveries === 0 && canRecover()
-          ) {
-            try {
-              const recovery = await post('/api/renderer/poll-recover', { pollSequence: polling.sequence })
-              if (recovery.recovered === true && Object.keys(recovery).length === 1 && canRecover()) {
-                consecutiveRecoveries++
-                polling = poll()
-                continue
-              }
-            } catch { /* A failed confirmation falls back to normal retirement. */ }
-          }
-          throw error
-        }
-        if (Object.keys(result).length !== 1 || !Object.hasOwn(result, 'command')) {
-          throw new Error('renderer-pump-invalid')
-        }
-        consecutiveRecoveries = 0
-        if (result.command !== null) {
-          const receipt = await input.client.handle(result.command)
-          if (closed) return
-          const acknowledged = await post('/api/renderer/acknowledge', { receipt })
-          if (Object.keys(acknowledged).length !== 1 || acknowledged.accepted !== true || !receipt.ok) {
-            throw new Error('renderer-pump-receipt-unavailable')
-          }
-          if (input.client.quiesced === true) {
-            input.onQuiesced?.()
-            return
-          }
-        }
-        if (!closed) polling = poll()
+  const stopped = input.skipPoll === true
+    ? new Promise<void>(resolve => {
+      if (closed || controller.signal.aborted) {
+        resolve()
+        return
       }
-    } catch (error) {
-      fail(error instanceof PollTransportError ? 'poll-transport' : undefined)
-    } finally {
-      await close()
-    }
-  })()
+      controller.signal.addEventListener('abort', () => resolve(), { once: true })
+    })
+    : (async () => {
+      let polling = firstPoll!
+      let consecutiveRecoveries = 0
+      try {
+        while (!closed) {
+          let result: Record<string, unknown>
+          try {
+            result = await polling.result
+          } catch (error) {
+            if (
+              error instanceof PollTransportError && !(error instanceof PollReconnectRequiredError)
+              && consecutiveRecoveries === 0 && canRecover()
+            ) {
+              try {
+                const recovery = await post('/api/renderer/poll-recover', { pollSequence: polling.sequence })
+                if (recovery.recovered === true && Object.keys(recovery).length === 1 && canRecover()) {
+                  consecutiveRecoveries++
+                  polling = poll()
+                  continue
+                }
+              } catch { /* A failed confirmation falls back to normal retirement. */ }
+            }
+            throw error
+          }
+          if (Object.keys(result).length !== 1 || !Object.hasOwn(result, 'command')) {
+            throw new Error('renderer-pump-invalid')
+          }
+          consecutiveRecoveries = 0
+          if (result.command !== null) {
+            const receipt = await input.client.handle(result.command)
+            if (closed) return
+            const acknowledged = await post('/api/renderer/acknowledge', { receipt })
+            if (Object.keys(acknowledged).length !== 1 || acknowledged.accepted !== true || !receipt.ok) {
+              throw new Error('renderer-pump-receipt-unavailable')
+            }
+            if (input.client.quiesced === true) {
+              input.onQuiesced?.()
+              return
+            }
+          }
+          if (!closed) polling = poll()
+        }
+      } catch (error) {
+        fail(error instanceof PollTransportError ? 'poll-transport' : undefined)
+      } finally {
+        await close()
+      }
+    })()
   return { admitted, stopped, close }
 }

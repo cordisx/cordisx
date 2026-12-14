@@ -25,6 +25,7 @@ import {
 import { createFeishuAuthProvider } from './auth-providers/feishu-auth-provider.js'
 import { type AuthProviderRegistry, defaultAuthProviderRegistry } from './manager-auth-providers.js'
 import { ManagerShareStore, type ShareRecordPublic } from './manager-share-store.js'
+import { embedModulePreloadLinksInHtml } from './manager-web-static-cache.js'
 import {
   AUTH_KEYRING_COOKIE_NAME,
   AUTH_SESSION_COOKIE_NAME,
@@ -57,6 +58,7 @@ export interface ManagerWebAuthControllerOptions {
   readonly authProviderApiBaseUrl?: string
   readonly env?: NodeJS.ProcessEnv
   readonly htmlUrls: readonly URL[]
+  readonly getModulePreloadUrls?: () => readonly string[] | undefined
   readonly mintSessionWithPrincipal: (principal: ManagerPrincipal) => Promise<{ readonly token: string }>
   readonly getSessionByToken: (token: string) => { readonly principal: ManagerPrincipal } | undefined
   readonly hasActiveRendererSession?: (token: string) => boolean
@@ -512,7 +514,10 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       managerWebJson(input.response, 503, { error: 'MANAGER_ASSETS_UNAVAILABLE' })
       return
     }
-    const embedded = embedSessionPrincipalInHtml(contents, input.principal)
+    const embedded = embedModulePreloadLinksInHtml(
+      embedSessionPrincipalInHtml(contents, input.principal),
+      options.getModulePreloadUrls?.(),
+    )
     input.response.setHeader('x-cordisx-manager-document', '1')
     input.response.setHeader('cache-control', 'no-store')
     input.response.setHeader('referrer-policy', 'no-referrer')

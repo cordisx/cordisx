@@ -495,9 +495,12 @@ export function AccountMenu({
   }, [zh])
 
   const [authMe, setAuthMe] = useState<AuthMeResponse>(() => readFallbackAuth())
+  const isGuestReadOnly = authMe.principal.mode === 'guest-readonly'
 
   const refreshAuthMe = useCallback(async (): Promise<boolean> => {
     const win = triggerRef.current?.ownerDocument.defaultView ?? (typeof window !== 'undefined' ? window : null)
+    const livePrincipal = (win as PrincipalWindow | null)?.__cordisxSessionPrincipalV1
+    if (isGuestReadOnly || livePrincipal?.mode === 'guest-readonly') return false
     const fetchFn = win?.fetch ?? (typeof fetch === 'function' ? fetch : undefined)
     if (!fetchFn) return false
     try {
@@ -512,9 +515,10 @@ export function AccountMenu({
       // Keep fallback principal state when offline or in isolated unit tests.
     }
     return false
-  }, [])
+  }, [isGuestReadOnly])
 
   useEffect(() => {
+    if (isGuestReadOnly) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     void (async () => {
@@ -529,13 +533,14 @@ export function AccountMenu({
       cancelled = true
       if (timer !== undefined) clearTimeout(timer)
     }
-  }, [refreshAuthMe])
+  }, [isGuestReadOnly, refreshAuthMe])
 
   useEffect(() => {
+    if (isGuestReadOnly) return
     if (menuOpen) void refreshAuthMe()
-  }, [menuOpen, refreshAuthMe])
+  }, [isGuestReadOnly, menuOpen, refreshAuthMe])
 
-  if (authMe.principal.mode === 'guest-readonly') return null
+  if (isGuestReadOnly) return null
 
   const active = authMe.activeAccount
   const isLocal = active === null

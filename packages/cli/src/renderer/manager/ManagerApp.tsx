@@ -16,6 +16,7 @@ import { managerCopy, productLocale } from '../ui-copy.js'
 import { StandaloneNavigation, standaloneRailOnly } from './components/StandaloneNavigation.js'
 import type { StandaloneMarketplaceFilters } from './components/StandaloneUtilityNavigation.js'
 import { ManagerFrame } from './components/ManagerFrame.js'
+import { GuestShareLoadingSkeleton } from './components/GuestShareLoadingSkeleton.js'
 import { canKeepManagerContentWarm, ManagerContentKeepAlive } from './components/ManagerContentKeepAlive.js'
 import { ManagerHeader } from './components/ManagerHeader.js'
 import { SessionReviewSurfaces } from './components/SessionReviewSurfaces.js'
@@ -234,6 +235,9 @@ function Content(
     RoutesPage,
   } = MANAGER_LAZY_PAGES
   const current = route.route
+  if (current.kind === 'guest-share') {
+    return <GuestShareLoadingSkeleton locale={snapshot.localization.locale} />
+  }
   if (
     current.kind === 'unavailable' || (current.kind === 'manager-content' && current.sourceKey !== undefined
       && !managerAddress(current, snapshot))
@@ -742,8 +746,8 @@ export function ManagerApp(
   ) {
     transitioningOwners.current.add(contentOwner)
   }
-  const developmentReloadSessionActive = standaloneMode && standaloneDevReloadMarker === 'true'
-  const standaloneDevProbePending = standaloneMode && standaloneDevReloadMarker === undefined
+  const developmentReloadSessionActive = standaloneMode && !guestReadOnly && standaloneDevReloadMarker === 'true'
+  const standaloneDevProbePending = standaloneMode && !guestReadOnly && standaloneDevReloadMarker === undefined
   const recentlyTransitioned = contentOwner !== undefined && transitioningOwners.current.has(contentOwner)
   const previouslyAuthorized = contentRouteId !== undefined && knownAuthorizedContent.current.has(contentRouteId)
   const reconcileContext: ManagerContentRouteReconcileContext = {
@@ -944,9 +948,10 @@ export function ManagerApp(
           >
             <div
               className="cxr-content"
-              data-content-layout={router.route.kind === 'manager-content'
-                  && model.managerContentPresentation?.(router.route.id, router.route.reference)?.contentInset
-                    === 'none'
+              data-content-layout={router.route.kind === 'guest-share'
+                  || (router.route.kind === 'manager-content'
+                    && model.managerContentPresentation?.(router.route.id, router.route.reference)?.contentInset
+                      === 'none')
                 ? 'embedded'
                 : (modelServicesSecondaryPage !== undefined
                     || router.route.kind === 'model-connection-create'

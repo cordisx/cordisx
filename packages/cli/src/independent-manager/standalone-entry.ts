@@ -1,7 +1,9 @@
 import { prepareManagerDocumentWorker, registerManagerServiceWorker } from './manager-document-worker.js'
 import { isManagerDocumentAddress } from './manager-document-address.js'
 import { startStandaloneManager } from './standalone-client.js'
+import { publishSessionPrincipal, readEmbeddedSessionPrincipal } from './standalone-session-principal.js'
 import { createStandaloneStartup } from './standalone-startup.js'
+import { applyManagerThemePreference, readManagerUiPreferences } from '../renderer/manager/model/ui-preferences.js'
 import type { StandaloneStartupFailure } from '../renderer/manager/standalone-startup-contract.js'
 
 const openedOnManagerPath = location.pathname.startsWith('/manager/')
@@ -11,6 +13,15 @@ const legacy = location.pathname === '/' && !location.search && location.hash.st
   ? location.hash.slice(1)
   : undefined
 if (legacy && isManagerDocumentAddress(legacy)) history.replaceState(null, '', legacy)
+
+// Publish any server-embedded session principal (e.g. anonymous guest share)
+// and apply saved UI theme preference synchronously BEFORE rendering the
+// startup shell so guests never flash owner Settings chrome or wrong theme.
+const embeddedPrincipal = readEmbeddedSessionPrincipal(window)
+if (embeddedPrincipal !== undefined) publishSessionPrincipal(window, embeddedPrincipal)
+try {
+  applyManagerThemePreference(document, readManagerUiPreferences(window.localStorage).theme)
+} catch { /* localStorage may be restricted; system color-scheme fallback remains active. */ }
 
 // Show Host chrome immediately; the owner still controls every business operation.
 let startup = createStandaloneStartup(document)

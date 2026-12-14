@@ -94,7 +94,7 @@ describe('manager web PWA assets and security boundaries', () => {
         const iconResponse = await fetch(`${web.origin}${icon.path}`)
         expect(iconResponse.status).toBe(200)
         expect(iconResponse.headers.get('content-type')).toBe('image/png')
-        expect(iconResponse.headers.get('cache-control')).toBe('no-cache')
+        expect(iconResponse.headers.get('cache-control')).toBe('private, max-age=3600')
         const bytes = Buffer.from(await iconResponse.arrayBuffer())
         expect(pngDimensions(bytes)).toEqual({ width: icon.size, height: icon.size })
       }

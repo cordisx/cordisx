@@ -2,6 +2,7 @@ import type { CordisXJsonScalar, CordisXRouteReference } from '../contracts.js'
 import type { ManagerRoute } from '../renderer/manager/model/routes.js'
 
 export const managerPathPrefix = '/manager/'
+const sharePathPattern = /^\/share\/([A-Za-z0-9_-]{16,32})$/u
 const unavailable = { kind: 'unavailable' } as const
 const primary = ['plugins', 'model-services', 'marketplace', 'about', 'extension-points', 'routes'] as const
 const single = [
@@ -25,6 +26,8 @@ export const field = /^[a-zA-Z][a-zA-Z\d_]{0,63}$/u
 
 export function readManagerAddress(address: string): ManagerRoute | undefined {
   if (!address || address === '/' || address === '/?host=1') return undefined
+  const shareMatch = sharePathPattern.exec(address)
+  if (shareMatch) return { kind: 'guest-share', shareId: shareMatch[1]! }
   if (!address.startsWith(managerPathPrefix) || address.length > 8192) return unavailable
   try {
     const rest = address.slice(managerPathPrefix.length)
@@ -72,7 +75,7 @@ export function readManagerAddress(address: string): ManagerRoute | undefined {
 /** A closed GET/HEAD document namespace; API and static files use their own handlers. */
 export function isManagerDocumentAddress(address: string): boolean {
   if (address === '/' || address === '/?host=1' || address === '/manager/unavailable') return true
-  if (/^\/share\/[A-Za-z0-9_-]{16,32}$/u.test(address)) return true
+  if (sharePathPattern.test(address)) return true
   const route = readManagerAddress(address)
   return route !== undefined && route.kind !== 'unavailable'
 }

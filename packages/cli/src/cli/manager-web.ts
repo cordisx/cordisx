@@ -307,6 +307,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
       file: files['/'],
       shared: undefined,
     }),
+    getModulePreloadUrls: () => resolveManagerModulePreloadUrls(hostCode.current),
     mintSessionWithPrincipal,
     getSessionByToken,
     hasActiveRendererSession: token => getSessionByToken(token) !== undefined,
@@ -322,11 +323,8 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
     },
     getSessionAuthGrant: sessionToken => sessions.get(sessionToken)?.authGrantToken,
     retireSessionsByAuthGrant: async authGrantToken => {
-      const matchingTokens: string[] = []
-      for (const [sToken, session] of sessions.entries()) {
-        if (sToken === authGrantToken || session.authGrantToken === authGrantToken) matchingTokens.push(sToken)
-      }
-      await Promise.allSettled(matchingTokens.map(sToken => retireSession(sToken, false)))
+      const matching = [...sessions].filter(([t, s]) => t === authGrantToken || s.authGrantToken === authGrantToken)
+      await Promise.allSettled(matching.map(([t]) => retireSession(t, false)))
     },
     retireSession: async token => await retireSession(token, false),
     retireSessionsWhere,

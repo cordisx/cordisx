@@ -31,15 +31,26 @@ export function installStandaloneManager(document: Document, model: ManagerModel
   }
   rootSeat.hidden = startup !== undefined
   const triggerSeat = document.createElement('span')
-  const style = options.standaloneStyleHref === undefined
+  const existingStartupStyle = options.standaloneStyleHref === undefined
+    ? null
+    : document.getElementById('cordisx-manager-startup-style')
+  const reuseStartupStyle = existingStartupStyle !== null
+    && existingStartupStyle.tagName === 'LINK'
+    && existingStartupStyle.getAttribute('rel') === 'stylesheet'
+    && existingStartupStyle.getAttribute('href') === options.standaloneStyleHref
+  const style = reuseStartupStyle
+    ? undefined
+    : options.standaloneStyleHref === undefined
     ? document.createElement('style')
     : document.createElement('link')
-  style.id = 'cordisx-react-manager-style'
-  if (options.standaloneStyleHref !== undefined) {
-    ;(style as HTMLLinkElement).rel = 'stylesheet'
-    ;(style as HTMLLinkElement).href = options.standaloneStyleHref
-  } else style.textContent = REACT_MANAGER_STYLES
-  ;(document.head ?? document.documentElement).append(style)
+  if (style !== undefined) {
+    style.id = 'cordisx-react-manager-style'
+    if (options.standaloneStyleHref !== undefined) {
+      ;(style as HTMLLinkElement).rel = 'stylesheet'
+      ;(style as HTMLLinkElement).href = options.standaloneStyleHref
+    } else style.textContent = REACT_MANAGER_STYLES
+    ;(document.head ?? document.documentElement).append(style)
+  }
   ;(document.body ?? document.documentElement).append(rootSeat)
   const theme = new HostThemeProjection(document)
   const detachTheme = theme.attach(rootSeat)
@@ -59,7 +70,7 @@ export function installStandaloneManager(document: Document, model: ManagerModel
     detachTheme()
     theme.dispose()
     rootSeat.remove()
-    style.remove()
+    style?.remove()
   }
   try {
     flushSync(() =>
