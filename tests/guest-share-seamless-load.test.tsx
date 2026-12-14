@@ -810,9 +810,59 @@ describe('guest share seamless loading & host routing', () => {
       })
       expect(appDocAfterOAuth.status).toBe(200)
       expect(appDocAfterOAuth.headers.get('content-type')).toContain('text/html')
+
+      // Loopback owner listener skips /login while public listener requires auth
+      const loopbackContinue = await fetch(
+        `${web.localOrigin}/api/auth/continue?next=${encodeURIComponent(targetAppPath)}`,
+        { redirect: 'manual' },
+      )
+      expect(loopbackContinue.status).toBe(303)
+      expect(loopbackContinue.headers.get('location')).toBe(targetAppPath)
     } finally {
       await web.close()
       await rm(tempHome, { recursive: true, force: true })
+    }
+
+    // Even when webAccess.publicOrigin is configured for a separate LAN port,
+    // the private loopback owner listener (!isPublicListener) still skips /login.
+    const lanConfiguredHome = await mkdtemp(path.join(os.tmpdir(), 'cx-loopback-public-origin-'))
+    try {
+      const controller = createManagerWebAuthController({
+        homeDir: lanConfiguredHome,
+        profileId: 'default',
+        webAccess: { enabled: true, bindHost: '0.0.0.0', port: 19646, publicOrigin: 'http://10.37.51.228:19646' },
+        getPublicOrigin: () => 'http://10.37.51.228:19646',
+        htmlUrls: [pathToFileURL(path.resolve('packages/cli/assets/manager/manager-standalone.html'))],
+        mintSessionWithPrincipal: async () => ({ token: 'a'.repeat(64) }),
+        getSessionByToken: () => undefined,
+        retireSession: async () => true,
+        retireSessionsWhere: async () => {},
+      })
+      const nextPath = '/manager/app/conversations%3Aopen-web/web-chat'
+      const runContinue = async (isPublicListener: boolean) => {
+        let status = 0
+        let location: string | undefined
+        const res = {
+          setHeader: () => {},
+          writeHead: (code: number, h?: Record<string, string | string[]>) => {
+            status = code
+            if (typeof h?.location === 'string') location = h.location
+          },
+          end: () => {},
+        } as unknown as ServerResponse
+        await controller.handlePublicRoutes({
+          request: { method: 'GET', headers: {}, socket: { remoteAddress: '127.0.0.1' } } as unknown as IncomingMessage,
+          response: res,
+          url: new URL(`http://127.0.0.1:19645/api/auth/continue?next=${encodeURIComponent(nextPath)}`),
+          requestOrigin: 'http://127.0.0.1:19645',
+          isPublicListener,
+        })
+        return { status, location }
+      }
+      expect(await runContinue(false)).toEqual({ status: 303, location: nextPath })
+      expect(await runContinue(true)).toEqual({ status: 303, location: `/login?next=${encodeURIComponent(nextPath)}` })
+    } finally {
+      await rm(lanConfiguredHome, { recursive: true, force: true })
     }
   })
 })

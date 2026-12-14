@@ -631,8 +631,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
           }
         }
       }
-      return !isPublicListener && options.webAccess?.publicOrigin === undefined
-        && isLoopbackAddress(request.socket?.remoteAddress)
+      return !isPublicListener && isLoopbackAddress(request.socket?.remoteAddress)
     },
     evictAccountSessions: async (accountId: string) => {
       const match = (principal: ManagerPrincipal) => !isGuestPrincipal(principal) && principal.accountId === accountId
