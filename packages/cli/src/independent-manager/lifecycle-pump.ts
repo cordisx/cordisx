@@ -11,6 +11,7 @@ interface Client {
 
 class PollTransportError extends Error {}
 class PollReconnectRequiredError extends PollTransportError {}
+class PollPeerEvictedError extends Error {}
 class PollTerminalDisconnectError extends Error {
   constructor(readonly reason: TerminalDisconnectReason) {
     super(`renderer-poll-terminal:${reason}`)
@@ -23,9 +24,12 @@ export function startManagerRendererLifecyclePump(input: {
   readonly sessionToken: string
   readonly resumeId?: string
   readonly client: Client
-  readonly onFailure?: (reason?: 'poll-transport' | 'terminal', terminalReason?: TerminalDisconnectReason) => void
-  /** When true, transport/session failure stops only the poll loop without disposing `client`. */
-  readonly preserveClientOnFailure?: boolean
+  readonly onFailure?: (
+    reason?: 'poll-transport' | 'peer-evicted' | 'terminal',
+    terminalReason?: TerminalDisconnectReason,
+  ) => void
+  /** When returning true, transport/session failure stops only the poll loop without disposing `client`. */
+  readonly shouldPreserveClientOnFailure?: () => boolean
   /** Only an idle, admitted renderer may attempt owner-confirmed poll recovery. */
   readonly canRecoverPoll?: () => boolean
   /** Called only after the owner has accepted a successful quiescence receipt. */
@@ -60,9 +64,12 @@ export function startManagerRendererLifecyclePump(input: {
     closing = preserveClient ? Promise.resolve() : input.client.close()
     return closing
   }
-  const fail = (reason?: 'poll-transport' | 'terminal', terminalReason?: TerminalDisconnectReason) => {
+  const fail = (
+    reason?: 'poll-transport' | 'peer-evicted' | 'terminal',
+    terminalReason?: TerminalDisconnectReason,
+  ) => {
     if (closed) return
-    if (input.preserveClientOnFailure && reason !== 'terminal') {
+    if (reason !== 'terminal' && reason !== 'peer-evicted' && input.shouldPreserveClientOnFailure?.() === true) {
       preserveClient = true
     }
     if (!failureReported) {
@@ -107,9 +114,16 @@ export function startManagerRendererLifecyclePump(input: {
         referrerPolicy: 'no-referrer',
         signal: AbortSignal.any([controller.signal, timeout.signal]),
       }).catch(transportFailure)
-      // A proxy's gateway failure is equivalent to a lost poll response.
-      // Recovery still requires the owner's sequence confirmation below.
+      // A proxy's gateway failure is equivalent to a lost poll response,
+      // except when the live owner explicitly evicted this renderer peer
+      // (`RENDERER_COMMANDS_UNAVAILABLE`, e.g. Desktop seat loss/change).
       if (path === '/api/renderer/poll' && [502, 503, 504].includes(response.status)) {
+        if (response.status === 503 && input.shouldPreserveClientOnFailure !== undefined) {
+          const errorCode = await readHttpErrorCode(response)
+          if (errorCode === 'RENDERER_COMMANDS_UNAVAILABLE') {
+            throw new PollPeerEvictedError('renderer-peer-evicted')
+          }
+        }
         transportFailure(new Error('renderer-upstream-unavailable'))
       }
       if (path === '/api/renderer/poll' && response.status === 409 && input.resumeId !== undefined) {
@@ -133,7 +147,7 @@ export function startManagerRendererLifecyclePump(input: {
         if (classified.kind === 'terminal') {
           throw new PollTerminalDisconnectError(classified.reason)
         }
-        if (response.status === 401 && input.preserveClientOnFailure) {
+        if (response.status === 401 && input.shouldPreserveClientOnFailure?.() === true) {
           throw new PollReconnectRequiredError('renderer-session-expired')
         }
       }
@@ -230,6 +244,8 @@ export function startManagerRendererLifecyclePump(input: {
     } catch (error) {
       if (error instanceof PollTerminalDisconnectError) {
         fail('terminal', error.reason)
+      } else if (error instanceof PollPeerEvictedError) {
+        fail('peer-evicted')
       } else {
         fail(error instanceof PollTransportError ? 'poll-transport' : undefined)
       }

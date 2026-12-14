@@ -32,10 +32,14 @@ export function createStandaloneReconnectController(input: {
   readonly initialGraphFingerprint: string
   readonly isClosed: () => boolean
   readonly isAdmitted: () => boolean
+  readonly getCurrentToken: () => string | undefined
   readonly getResumeId: () => string | undefined
   readonly setResumeId: (next: string | undefined) => void
   readonly saveResumeId: (raw: unknown) => string | undefined
   readonly forgetResumeId: () => void
+  readonly resumeAttempt: (id: string) => string | undefined
+  readonly forgetResumeAttempt: (id: string | undefined) => void
+  readonly resumeSession: (id: string, attempt: string | undefined) => Promise<Record<string, unknown>>
   readonly getPermissionPublicKey: () => JsonWebKey | undefined
   readonly post: (
     path: string,
@@ -53,7 +57,7 @@ export function createStandaloneReconnectController(input: {
   readonly revokeServer: (token: string, preserveResume: boolean) => Promise<void>
   readonly isTerminalError: (error: unknown) => TerminalDisconnectReason | undefined
   readonly isEntryDeniedError: (error: unknown) => boolean
-  readonly isResumeExpiredError: (error: unknown) => boolean
+  readonly isResumeTransportError: (error: unknown) => boolean
   readonly pauseTransport: () => void
   readonly applyHotSwap: (next: {
     readonly token: string
@@ -107,17 +111,27 @@ export function createStandaloneReconnectController(input: {
     if (input.isShareDocument || input.useCookieLanTransport) {
       return await input.exchangeCookieSession()
     }
+    const priorToken = input.getCurrentToken()
     const existingResumeId = input.getResumeId()
     if (existingResumeId !== undefined) {
+      if (priorToken) {
+        void input.revokeServer(priorToken, true)
+      }
+      const attempt = input.resumeAttempt(existingResumeId)
       try {
-        const candidate = await input.post(`/api/session/resume/${existingResumeId}`, {}, undefined, true, false)
+        const candidate = await input.resumeSession(existingResumeId, attempt)
         if (typeof candidate.token === 'string' && tokenPattern.test(candidate.token)) {
+          input.forgetResumeAttempt(existingResumeId)
           return candidate
         }
       } catch (error) {
         if (input.isTerminalError(error) !== undefined) throw error
-        if (input.isResumeExpiredError(error)) input.forgetResumeId()
-        else input.forgetResumeId()
+        if (input.isResumeTransportError(error)) {
+          // Keep existingResumeId while the server is still unreachable.
+          throw error
+        }
+        input.forgetResumeAttempt(existingResumeId)
+        input.forgetResumeId()
       }
     }
     try {

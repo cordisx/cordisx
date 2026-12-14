@@ -197,6 +197,7 @@ export function createManagerRendererLifecycleClient(input: {
   readonly quiesced: boolean
   handle(command: unknown): Promise<ManagerRendererLifecycleReceipt>
   canResume(): boolean
+  canReconnectInPlace(): boolean
   /** Rebind resources only while no lifecycle operation or recovery is in flight. */
   recoverResources(recover: () => Promise<boolean>): Promise<boolean>
   /** Hot-swap to a new owner renderer scope after a seamless background reconnect. */
@@ -624,6 +625,8 @@ export function createManagerRendererLifecycleClient(input: {
     },
     canResume: () =>
       !closed && !quiesced && !busy && synchronized && transaction === undefined && awaitingAdoption === undefined,
+    canReconnectInPlace: () =>
+      !closed && !quiesced && !busy && transaction === undefined && awaitingAdoption === undefined,
     async recoverResources(recover) {
       if (closed || quiesced || busy || !synchronized || transaction !== undefined || awaitingAdoption !== undefined) {
         return false

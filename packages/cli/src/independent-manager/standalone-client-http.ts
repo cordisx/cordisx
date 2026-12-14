@@ -5,6 +5,8 @@ import { classifyHttpDisconnect, readHttpErrorCode, type TerminalDisconnectReaso
 
 const requestMilliseconds = 20_000
 const bootMilliseconds = 60_000
+const resumePendingLimit = 80
+const resumePollMilliseconds = 250
 
 export class ManagerSessionTransportError extends Error {}
 export class ManagerReconnectRequiredError extends Error {}
@@ -224,4 +226,70 @@ export function createStandalonePostClient(input: {
       clearTimeout(timer)
     }
   }
+}
+
+export function createStandaloneSessionHttpHelpers(input: {
+  readonly fetch: Window['fetch']
+  readonly lifetimeSignal: AbortSignal
+  readonly post: ReturnType<typeof createStandalonePostClient>
+}) {
+  const exchangeEntry = async (token: string, attempt: string | undefined): Promise<Record<string, unknown>> => {
+    const body = { token, resume: true, ...(attempt ? { attempt } : {}) }
+    try {
+      return await input.post('/api/session', body, undefined, true)
+    } catch (error) {
+      if (attempt === undefined || !(error instanceof ManagerEntryTransportError)) throw error
+      await bounded(new Promise(resolve => setTimeout(resolve, 100)), input.lifetimeSignal, 1_000)
+      return await input.post('/api/session', body, undefined, true)
+    }
+  }
+  const resumeSession = async (id: string, attempt: string | undefined): Promise<Record<string, unknown>> => {
+    let retriedTransport = false
+    let pending = 0
+    while (pending < resumePendingLimit) {
+      let result: Record<string, unknown>
+      try {
+        result = await input.post(
+          `/api/session/resume/${id}`,
+          attempt === undefined ? {} : { attempt },
+          undefined,
+          true,
+          true,
+        )
+      } catch (error) {
+        if (retriedTransport || attempt === undefined || !(error instanceof ManagerResumeTransportError)) throw error
+        retriedTransport = true
+        await bounded(new Promise(resolve => setTimeout(resolve, 100)), input.lifetimeSignal, 1_000)
+        continue
+      }
+      if (result.error !== 'RESUME_PENDING' || Object.keys(result).length !== 1) return result
+      pending++
+      if (pending < resumePendingLimit) {
+        await bounded(new Promise(resolve => setTimeout(resolve, resumePollMilliseconds)), input.lifetimeSignal, 1_000)
+      }
+    }
+    throw new Error('manager-resume-unavailable')
+  }
+  const revokeServer = async (token: string, preserveResume: boolean) => {
+    const abort = new AbortController()
+    const timer = setTimeout(() => abort.abort(), 3_000)
+    try {
+      await input.fetch('/api/renderer/close', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify(preserveResume ? { preserveResume: true } : {}),
+        cache: 'no-store',
+        credentials: 'omit',
+        redirect: 'error',
+        referrerPolicy: 'no-referrer',
+        keepalive: true,
+        signal: abort.signal,
+      })
+    } catch {
+      /* server authority also expires on disconnect */
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  return { exchangeEntry, resumeSession, revokeServer }
 }

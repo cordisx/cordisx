@@ -38,6 +38,7 @@ import {
 import {
   bounded,
   createStandalonePostClient,
+  createStandaloneSessionHttpHelpers,
   ManagerBootstrapTransportError,
   ManagerEntryDeniedError,
   ManagerEntryTransportError,
@@ -59,8 +60,6 @@ const immutableBundleUrlPattern = /^\/api\/renderer\/bundle\/[a-f0-9]{64}\.js$/u
 const heartbeatMilliseconds = 15_000
 const bootMilliseconds = 60_000
 const resumeMilliseconds = 45_000
-const resumePendingLimit = 80
-const resumePollMilliseconds = 250
 import { createStandaloneSessionStorage } from './standalone-client-session-storage.js'
 import {
   createCookieBackedResourceAuth,
@@ -161,72 +160,11 @@ export function startStandaloneManager(input: {
     sessionStorage.forgetResumeId(resumeId)
     resumeId = undefined
   }
-  const exchangeEntry = async (token: string, attempt: string | undefined): Promise<Record<string, unknown>> => {
-    const body = { token, resume: true, ...(attempt ? { attempt } : {}) }
-    try {
-      return await post('/api/session', body, undefined, true)
-    } catch (error) {
-      // The owner serializes exchanges for the same attempt and confirms the
-      // prior session is retired before issuing another. Legacy exchanges and
-      // explicit denials cannot be retried safely.
-      if (attempt === undefined || !(error instanceof ManagerEntryTransportError)) throw error
-      await bounded(new Promise(resolve => setTimeout(resolve, 100)), lifetime.signal, 1_000)
-      return await post('/api/session', body, undefined, true)
-    }
-  }
-  const resumeSession = async (id: string, attempt: string | undefined): Promise<Record<string, unknown>> => {
-    let retriedTransport = false
-    let pending = 0
-    while (pending < resumePendingLimit) {
-      let result: Record<string, unknown>
-      try {
-        result = await post(
-          `/api/session/resume/${id}`,
-          attempt === undefined ? {} : { attempt },
-          undefined,
-          true,
-          true,
-        )
-      } catch (error) {
-        // The owner retires any session issued by the first exchange before
-        // accepting the same attempt again. Never retry a legacy exchange.
-        if (retriedTransport || attempt === undefined || !(error instanceof ManagerResumeTransportError)) throw error
-        retriedTransport = true
-        await bounded(new Promise(resolve => setTimeout(resolve, 100)), lifetime.signal, 1_000)
-        continue
-      }
-      if (result.error !== 'RESUME_PENDING' || Object.keys(result).length !== 1) return result
-      // An interrupted exchange can still be retiring the old renderer. The
-      // owner allows up to 15 seconds for that confirmation; do not exhaust
-      // the polling budget before the owner can report its result.
-      pending++
-      if (pending < resumePendingLimit) {
-        await bounded(new Promise(resolve => setTimeout(resolve, resumePollMilliseconds)), lifetime.signal, 1_000)
-      }
-    }
-    throw new Error('manager-resume-unavailable')
-  }
-  const revokeServer = async (token: string, preserveResume: boolean) => {
-    const abort = new AbortController()
-    const timer = setTimeout(() => abort.abort(), 3_000)
-    try {
-      await browser.fetch('/api/renderer/close', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-        body: JSON.stringify(preserveResume ? { preserveResume: true } : {}),
-        cache: 'no-store',
-        credentials: 'omit',
-        redirect: 'error',
-        referrerPolicy: 'no-referrer',
-        keepalive: true,
-        signal: abort.signal,
-      })
-    } catch {
-      /* server authority also expires on disconnect */
-    } finally {
-      clearTimeout(timer)
-    }
-  }
+  const { exchangeEntry, resumeSession, revokeServer } = createStandaloneSessionHttpHelpers({
+    fetch: (resource, init) => browser.fetch(resource, init),
+    lifetimeSignal: lifetime.signal,
+    post,
+  })
   const close = (preserveResume = false): Promise<void> => {
     if (closing) return closing
     closed = true
@@ -346,9 +284,13 @@ export function startStandaloneManager(input: {
     }
     void close(false)
   }
+  const canAutoReconnect = () =>
+    input.autoReconnect === true && admissionConfirmed
+    && lifecycle !== undefined && lifecycle.canReconnectInPlace() === true
+
   const onControllerChange = () => {
     if (!watchWorker) return
-    if (input.autoReconnect && admissionConfirmed) {
+    if (canAutoReconnect()) {
       reconnectController?.enter(false)
       return
     }
@@ -527,7 +469,7 @@ export function startStandaloneManager(input: {
         const current = await checkSession()
         if (current === 'terminal') return false
         if (current === 'reconnect') {
-          if (input.autoReconnect && admissionConfirmed) reconnectController?.enter(false)
+          if (canAutoReconnect()) reconnectController?.enter(false)
           else fail(undefined, true)
         }
         return current === 'current'
@@ -535,13 +477,13 @@ export function startStandaloneManager(input: {
       const verifyReviewSession = Object.assign(async (): Promise<boolean> => {
         if (!await rendererAdmission || closed || !resourceAuth || lifecycle?.canResume() !== true) return false
         if (await resourceAuth.isBound() !== true) {
-          if (input.autoReconnect && admissionConfirmed) reconnectController?.enter(false)
+          if (canAutoReconnect()) reconnectController?.enter(false)
           else fail()
           return false
         }
         const current = await isSessionCurrent()
         if (!current) {
-          if (input.autoReconnect && admissionConfirmed) reconnectController?.enter(false)
+          if (canAutoReconnect()) reconnectController?.enter(false)
           else fail()
         }
         return current && !closed && lifecycle?.canResume() === true
@@ -585,7 +527,7 @@ export function startStandaloneManager(input: {
               const current = await checkSession()
               if (current === 'terminal') return
               if (current !== 'current') {
-                if (input.autoReconnect && admissionConfirmed) {
+                if (canAutoReconnect()) {
                   reconnectController?.enter(false)
                 } else {
                   fail(undefined, current === 'transport' || current === 'reconnect')
@@ -594,7 +536,7 @@ export function startStandaloneManager(input: {
               return
             }
             if (bound !== false) {
-              if (input.autoReconnect && admissionConfirmed) reconnectController?.enter(false)
+              if (canAutoReconnect()) reconnectController?.enter(false)
               else fail()
               return
             }
@@ -606,11 +548,11 @@ export function startStandaloneManager(input: {
               && await resourceAuth!.isBound() === true && await isSessionCurrent()
             )
             if (!recovered) {
-              if (input.autoReconnect && admissionConfirmed) reconnectController?.enter(false)
+              if (canAutoReconnect()) reconnectController?.enter(false)
               else fail()
             }
           })().catch(() => {
-            if (input.autoReconnect && admissionConfirmed) reconnectController?.enter(false)
+            if (canAutoReconnect()) reconnectController?.enter(false)
             else fail()
           }).finally(() => {
             heartbeatRunning = false
@@ -671,7 +613,7 @@ export function startStandaloneManager(input: {
         ...(input.autoReconnect
           ? {
             onRecoverableDisconnect: () => {
-              if (admissionConfirmed) reconnectController?.enter(false)
+              if (canAutoReconnect()) reconnectController?.enter(false)
               else fail(undefined, true)
             },
           }
@@ -798,7 +740,7 @@ export function startStandaloneManager(input: {
           sessionToken: activeToken,
           ...(activeResumeId === undefined ? {} : { resumeId: activeResumeId }),
           client: lifecycle!,
-          preserveClientOnFailure: input.autoReconnect === true,
+          shouldPreserveClientOnFailure: canAutoReconnect,
           canRecoverPoll: () =>
             admissionConfirmed && lifecycle?.canResume() === true
             && removeBindings?.canRecoverAfterTransport() === true,
@@ -811,7 +753,11 @@ export function startStandaloneManager(input: {
               void close(true)
               return
             }
-            if (input.autoReconnect && admissionConfirmed) {
+            if (reason === 'peer-evicted') {
+              fail(undefined, true)
+              return
+            }
+            if (canAutoReconnect()) {
               reconnectController?.enter(false)
               return
             }
@@ -843,13 +789,23 @@ export function startStandaloneManager(input: {
           initialProfileId,
           initialGraphFingerprint,
           isClosed: () => closed,
-          isAdmitted: () => admissionConfirmed,
+          isAdmitted: canAutoReconnect,
+          getCurrentToken: () => currentToken,
           getResumeId: () => resumeId,
           setResumeId: next => {
             resumeId = next
           },
           saveResumeId,
           forgetResumeId,
+          resumeAttempt,
+          forgetResumeAttempt,
+          resumeSession: async (id, attempt) =>
+            await bounded(
+              resumeSession(id, attempt),
+              lifetime.signal,
+              resumeMilliseconds,
+              new ManagerResumeTransportError('manager-resume-timeout'),
+            ),
           getPermissionPublicKey: () => permissionSigner?.publicKey,
           post,
           record,
@@ -857,7 +813,7 @@ export function startStandaloneManager(input: {
           revokeServer,
           isTerminalError: error => error instanceof ManagerTerminalDisconnectError ? error.reason : undefined,
           isEntryDeniedError: error => error instanceof ManagerEntryDeniedError,
-          isResumeExpiredError: error => error instanceof ManagerResumeExpiredError,
+          isResumeTransportError: error => error instanceof ManagerResumeTransportError,
           pauseTransport: () => {
             if (heartbeat !== undefined) {
               clearInterval(heartbeat)
