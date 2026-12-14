@@ -32,7 +32,6 @@ export function createStandaloneReconnectController(input: {
   readonly initialGraphFingerprint: string
   readonly isClosed: () => boolean
   readonly isAdmitted: () => boolean
-  readonly getCurrentToken: () => string | undefined
   readonly getResumeId: () => string | undefined
   readonly setResumeId: (next: string | undefined) => void
   readonly saveResumeId: (raw: unknown) => string | undefined
@@ -111,17 +110,12 @@ export function createStandaloneReconnectController(input: {
     if (input.isShareDocument || input.useCookieLanTransport) {
       return await input.exchangeCookieSession()
     }
-    const priorToken = input.getCurrentToken()
     const existingResumeId = input.getResumeId()
     if (existingResumeId !== undefined) {
-      if (priorToken) {
-        void input.revokeServer(priorToken, true)
-      }
       const attempt = input.resumeAttempt(existingResumeId)
       try {
         const candidate = await input.resumeSession(existingResumeId, attempt)
         if (typeof candidate.token === 'string' && tokenPattern.test(candidate.token)) {
-          input.forgetResumeAttempt(existingResumeId)
           return candidate
         }
       } catch (error) {
@@ -160,6 +154,7 @@ export function createStandaloneReconnectController(input: {
     attemptInFlight = true
     let candidateToken: string | undefined
     let adopted = false
+    const previousResumeForAttempt = input.getResumeId()
     try {
       const freshExchanged = await acquireFreshSession()
       if (input.isClosed() || !active) return
@@ -167,7 +162,13 @@ export function createStandaloneReconnectController(input: {
         throw new Error('manager-session-invalid')
       }
       candidateToken = freshExchanged.token
-      const nextResumeCandidate = input.saveResumeId(freshExchanged.resumeId)
+      // Do NOT write `cordisx-manager-resume-id` to sessionStorage yet: wait until
+      // `/api/renderer/open` (which delivers Set-Cookie deleting the prior resume cookie)
+      // and `applyHotSwap` admission both complete.
+      const nextResumeCandidate = typeof freshExchanged.resumeId === 'string'
+          && tokenPattern.test(freshExchanged.resumeId)
+        ? freshExchanged.resumeId
+        : undefined
       const permKey = input.getPermissionPublicKey()
       const freshOpened = input.record(
         await input.post(
@@ -239,8 +240,10 @@ export function createStandaloneReconnectController(input: {
         throw new Error('manager-hotswap-retry')
       }
       adopted = true
-      if (nextResumeCandidate) input.setResumeId(nextResumeCandidate)
+      const persistedResume = input.saveResumeId(nextResumeCandidate)
+      if (persistedResume) input.setResumeId(persistedResume)
       else input.forgetResumeId()
+      input.forgetResumeAttempt(previousResumeForAttempt)
       stop()
       attemptCount = 0
       try {

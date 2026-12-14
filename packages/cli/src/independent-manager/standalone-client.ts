@@ -790,7 +790,6 @@ export function startStandaloneManager(input: {
           initialGraphFingerprint,
           isClosed: () => closed,
           isAdmitted: canAutoReconnect,
-          getCurrentToken: () => currentToken,
           getResumeId: () => resumeId,
           setResumeId: next => {
             resumeId = next
