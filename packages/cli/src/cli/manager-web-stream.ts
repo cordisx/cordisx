@@ -87,17 +87,17 @@ function closeFrameForTerminationReason(
 ): { readonly code: number; readonly reason: string } {
   switch (reason) {
     case 'SHARE_REVOKED':
-      return { code: 4410, reason: 'share-revoked' }
+      return { code: 4001, reason: 'share-revoked' }
     case 'SHARE_EXPIRED':
-      return { code: 4410, reason: 'share-expired' }
+      return { code: 4001, reason: 'share-expired' }
     case 'ACCOUNT_DISABLED':
-      return { code: 4401, reason: 'account-disabled' }
+      return { code: 4001, reason: 'account-disabled' }
     case 'LOGGED_OUT':
-      return { code: 4401, reason: 'logged-out' }
+      return { code: 4001, reason: 'logged-out' }
     case 'AUTH_REVOKED':
-      return { code: 4401, reason: 'auth-revoked' }
+      return { code: 4001, reason: 'auth-revoked' }
     case 'TERMINATED_BY_SERVER':
-      return { code: 4403, reason: 'terminated-by-server' }
+      return { code: 4001, reason: 'terminated-by-server' }
     default:
       return { code: 4001, reason: 'session-revoked' }
   }

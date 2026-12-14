@@ -485,8 +485,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
       )
       const terminalReason = getActiveTerminalReason(token)
       if (terminalReason) {
-        const status = terminalReason === 'SHARE_REVOKED' || terminalReason === 'SHARE_EXPIRED' ? 410 : 401
-        return json(response, status, { error: terminalReason })
+        return json(response, 401, { error: terminalReason })
       }
       if (managerResume.mayHintManagerReconnect(request, effectiveOrigin, url.pathname, resumes)) {
         return json(response, 409, { error: 'RECONNECT_REQUIRED' })

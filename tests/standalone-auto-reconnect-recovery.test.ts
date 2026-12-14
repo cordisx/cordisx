@@ -56,12 +56,13 @@ describe('reconnect-classifier', () => {
     expect(classifyWsClose(1001, 'server-shutdown')).toEqual({ kind: 'recoverable' })
     expect(classifyWsClose(1006, '')).toEqual({ kind: 'recoverable' })
     expect(classifyWsClose(4001, 'session-revoked')).toEqual({ kind: 'recoverable' })
-    expect(classifyWsClose(4401, 'account-disabled')).toEqual({ kind: 'terminal', reason: 'account-disabled' })
-    expect(classifyWsClose(4401, 'logged-out')).toEqual({ kind: 'terminal', reason: 'logged-out' })
-    expect(classifyWsClose(4401, 'auth-revoked')).toEqual({ kind: 'terminal', reason: 'auth-revoked' })
+    expect(classifyWsClose(4001, 'account-disabled')).toEqual({ kind: 'terminal', reason: 'account-disabled' })
+    expect(classifyWsClose(4001, 'logged-out')).toEqual({ kind: 'terminal', reason: 'logged-out' })
+    expect(classifyWsClose(4001, 'auth-revoked')).toEqual({ kind: 'terminal', reason: 'auth-revoked' })
+    expect(classifyWsClose(4001, 'share-revoked')).toEqual({ kind: 'terminal', reason: 'share-revoked' })
+    expect(classifyWsClose(4001, 'share-expired')).toEqual({ kind: 'terminal', reason: 'share-expired' })
+    expect(classifyWsClose(4001, 'terminated-by-server')).toEqual({ kind: 'terminal', reason: 'forced-offline' })
     expect(classifyWsClose(4410, 'share-revoked')).toEqual({ kind: 'terminal', reason: 'share-revoked' })
-    expect(classifyWsClose(4410, 'share-expired')).toEqual({ kind: 'terminal', reason: 'share-expired' })
-    expect(classifyWsClose(4403, 'terminated-by-server')).toEqual({ kind: 'terminal', reason: 'forced-offline' })
   })
 
   it('computes exponential backoff (1s -> 2s -> 4s -> 8s -> 15s) with jitter', () => {
@@ -468,14 +469,14 @@ describe('server-side explicit terminal signals (HTTP)', () => {
       })
       expect(revokeRes.status).toBe(200)
 
-      // Guest session HTTP call immediately gets 410 SHARE_REVOKED
+      // Guest session HTTP call immediately gets 401 with terminal SHARE_REVOKED code
       const stateRes = await fetch(`${origin}/api/state`, {
         headers: { authorization: `Bearer ${guestSession.token}` },
       })
-      expect(stateRes.status).toBe(410)
+      expect(stateRes.status).toBe(401)
       expect(await stateRes.json()).toEqual({ error: 'SHARE_REVOKED' })
 
-      // Re-exchanging the revoked guest cookie also gets 410 SHARE_REVOKED
+      // Re-exchanging the revoked guest cookie gets 410 SHARE_REVOKED
       const retryCookieRes = await fetch(`${origin}/api/session`, {
         method: 'POST',
         headers: { origin, cookie: guestCookie, 'content-type': 'application/json' },

@@ -163,13 +163,9 @@ export function installIndependentHostBindings(input: {
       const uncertain = reason === 'INDEPENDENT_HOST_RESULT_UNKNOWN' && request.dispatched && !request.readOnly
         && !recoveryDuringNavigation
       deliver(key, JSON.stringify({ requestId: request.requestId, ok: false, error: reason, code: reason }))
-      if (uncertain && !closed) {
-        if (input.onRecoverableDisconnect) {
-          input.onRecoverableDisconnect()
-        } else {
-          dispose()
-          input.onSessionLost?.('result-unknown')
-        }
+      if (uncertain && !closed && !input.onRecoverableDisconnect) {
+        dispose()
+        input.onSessionLost?.('result-unknown')
       }
     }
   }
@@ -395,17 +391,25 @@ export function installIndependentHostBindings(input: {
           }
         }
         if ([502, 503, 504].includes(response.status) && !closed && input.onRecoverableDisconnect) {
-          deliver(
-            key,
-            JSON.stringify({
-              requestId: request.requestId,
-              ok: false,
-              error: request.dispatched ? 'INDEPENDENT_HOST_RESULT_UNKNOWN' : 'INDEPENDENT_HOST_SESSION_REVOKED',
-              code: request.dispatched ? 'INDEPENDENT_HOST_RESULT_UNKNOWN' : 'INDEPENDENT_HOST_SESSION_REVOKED',
-            }),
-          )
-          input.onRecoverableDisconnect()
-          return
+          const errorCode = response.status === 503 ? await readHttpErrorCode(response) : undefined
+          // A structured JSON 503 (e.g. RENDERER_BINDING_UNAVAILABLE while the owner is busy/fenced)
+          // means the Manager Web HTTP server is reachable and our session token is still valid,
+          // unless OPERATION_RESULT_UNKNOWN retired the session on the server.
+          const sessionLostOrGatewayDown = response.status === 502 || response.status === 504
+            || errorCode === undefined || errorCode === 'OPERATION_RESULT_UNKNOWN'
+          if (sessionLostOrGatewayDown) {
+            deliver(
+              key,
+              JSON.stringify({
+                requestId: request.requestId,
+                ok: false,
+                error: request.dispatched ? 'INDEPENDENT_HOST_RESULT_UNKNOWN' : 'INDEPENDENT_HOST_SESSION_REVOKED',
+                code: request.dispatched ? 'INDEPENDENT_HOST_RESULT_UNKNOWN' : 'INDEPENDENT_HOST_SESSION_REVOKED',
+              }),
+            )
+            input.onRecoverableDisconnect()
+            return
+          }
         }
         if (!response.ok) return failure(key, 'INDEPENDENT_HOST_RESULT_UNKNOWN')
         const text = await response.text()
@@ -418,8 +422,12 @@ export function installIndependentHostBindings(input: {
           return failure(key, 'INDEPENDENT_HOST_RESULT_UNKNOWN')
         }
         deliver(key, text)
-      }).catch(() => {
-        if (!closed && input.onRecoverableDisconnect) {
+      }).catch(error => {
+        const isInternalCancel = error instanceof Error && (
+          error.message === 'independent-host-session-revoked'
+          || error.message === 'independent-host-response-invalid'
+        )
+        if (!closed && !controller.signal.aborted && !isInternalCancel && input.onRecoverableDisconnect) {
           deliver(
             key,
             JSON.stringify({
