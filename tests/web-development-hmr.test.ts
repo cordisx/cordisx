@@ -190,6 +190,7 @@ it('advertises bundleGeneration capability and allows #cxg-<32hex> bundle fragme
     ok: true,
     bundleGeneration: true,
     hostChunks: true,
+    graphCaching: true,
   })
   const get = async (url: string, clientId = client.id) => {
     let result: Promise<Response> | undefined
@@ -325,7 +326,7 @@ it('admits nested iframe resource-worker binding only on loopback Manager docume
   })
   expect(allowed).toEqual({
     bound: { version: 1, ok: true },
-    checked: { version: 1, ok: true, bundleGeneration: true, hostChunks: true },
+    checked: { version: 1, ok: true, bundleGeneration: true, hostChunks: true, graphCaching: true },
     fetchStatus: 200,
   })
 

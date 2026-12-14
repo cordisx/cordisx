@@ -315,7 +315,7 @@ function scheduleAfterNextPaint(callback: () => void): () => void {
     if (rafId !== undefined) host.cancelAnimationFrame?.(rafId)
     callback()
   }
-  const fallbackTimer = setTimeout(run, 64)
+  const fallbackTimer = setTimeout(run, 16)
   if (typeof host.requestAnimationFrame === 'function') {
     rafId = host.requestAnimationFrame(run)
   }
@@ -362,22 +362,18 @@ export async function runStartupPluginActivation(
     let cancelQueue: (() => void) | undefined
     let safetyTimer: ReturnType<typeof setTimeout> | undefined
 
-    const startBackgroundQueue = (): void => {
+    const enqueueIdlePlugins = (): void => {
       if (cancelled || runtimeScope.disposed || signal?.aborted) return
-      cancelPaint = scheduleAfterNextPaint(() => {
-        cancelPaint = undefined
-        if (cancelled || runtimeScope.disposed || signal?.aborted) return
-        cancelQueue = scheduleIdlePluginActivations(
-          plan.idleControllers,
-          controller => ensure(controller.item.id),
-          () => cancelled || runtimeScope.disposed,
-          signal,
-        )
-      })
+      cancelQueue = scheduleIdlePluginActivations(
+        plan.idleControllers,
+        controller => ensure(controller.item.id),
+        () => cancelled || runtimeScope.disposed,
+        signal,
+      )
     }
 
     if (routePrefetchSettled === undefined) {
-      startBackgroundQueue()
+      enqueueIdlePlugins()
     } else {
       let gateResolved = false
       const releaseGate = (): void => {
@@ -387,7 +383,11 @@ export async function runStartupPluginActivation(
           clearTimeout(safetyTimer)
           safetyTimer = undefined
         }
-        startBackgroundQueue()
+        if (cancelled || runtimeScope.disposed || signal?.aborted) return
+        cancelPaint = scheduleAfterNextPaint(() => {
+          cancelPaint = undefined
+          enqueueIdlePlugins()
+        })
       }
       safetyTimer = setTimeout(releaseGate, ROUTE_PRIORITY_SAFETY_TIMEOUT_MS)
       void routePrefetchSettled.then(releaseGate)
