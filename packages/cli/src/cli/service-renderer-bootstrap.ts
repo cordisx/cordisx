@@ -181,6 +181,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
     })
     this.unsubscribeFinalization = input.lifecycle.onActivationFinalized(active => {
       this.generationCache.invalidate()
+      this.composition.invalidate()
       retireFinalizedServiceRendererGraphs(this.entries.values(), active)
     })
   }
@@ -740,7 +741,8 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
             ...(hasPermissionBridge && this.input.experimentalConfiguredPluginPermissionPolicy === true
               ? { configuredPluginPermissionPolicy: configuredPlugins.map(item => item.plugin.id) }
               : {}),
-            isCurrent: async () => await this.unchanged(rendererId, entry),
+            isCurrent: () =>
+              this.current(rendererId, entry) && attachmentEqual(this.input.lifecycle.snapshot(), snapshot),
           },
           profileId: this.input.profileId,
           appId: this.input.appId,
@@ -792,7 +794,12 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
         }
         const encoded = await this.encodeComposition(bundle, knownDigest)
         if (entry.managedContext) this.managedServiceUI?.assertBundleSafe(context, bundle)
-        const result = { status: 'ok', bundle: encoded, initialGraphs: graphs }
+        const result = {
+          status: 'ok',
+          bundle: encoded,
+          initialGraphs: graphs,
+          ...(bundle.bootstrapConfig === undefined ? {} : { bootstrapConfig: bundle.bootstrapConfig }),
+        }
         const response = { requestId: 'x'.repeat(128), ok: true, value: { status: 'ok', value: result } }
         if (
           Buffer.byteLength(`${JSON.stringify(response)}\n`) > MANAGER_BUNDLE_RPC_LIMIT

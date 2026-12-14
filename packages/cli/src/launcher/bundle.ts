@@ -27,6 +27,8 @@ import { isStandaloneRuntimeGraph } from './standalone-runtime-graph.js'
 import { isManagerBrowserOrigin } from '../independent-manager/manager-browser-origin.js'
 import { STANDALONE_PERMISSION_BINDING_MARKER } from '../standalone-permission-contract.js'
 import { createStandaloneMarketplaceTrustFilter } from './standalone-marketplace-trust.js'
+import { buildStandaloneBootstrapConfig } from './standalone-bootstrap-config.js'
+import type { StandaloneBootstrapConfigV1 } from './standalone-renderer-source.js'
 import type { StandaloneRuntimeBundleCache } from './standalone-runtime-bundle.js'
 import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
 import { CORDISX_PLUGIN_MANIFEST_SCHEMA_V5 } from '../permission-contracts.js'
@@ -126,6 +128,8 @@ export interface RendererCompositionSource {
   readonly pluginsSource: string
   /** Files outside the ESM graph which must invalidate the composition. */
   readonly watchFiles: readonly string[]
+  /** JSON-serializable per-session config for the immutable static standalone runtime entry. */
+  readonly standaloneBootstrapConfig?: StandaloneBootstrapConfigV1
 }
 
 export interface ProductionRendererBundleAudit {
@@ -851,6 +855,27 @@ export function startStandaloneManagerComposition(signal, verifySession, onResul
     : `${
       imports.join('\n')
     }\n${registryBootstrap}\n${compositionBoot}\nvoid __cordisxCompositionBoot.catch(error => console.error('[cordisx] boot failed', error))\n`
+  const standaloneBootstrapConfig: StandaloneBootstrapConfigV1 | undefined = attachedStandalone
+      && sourceOptions.omitPluginModules !== true
+      && enabled.every(plugin =>
+        !usesIsolatedWorker(plugin) && plugin.runtimeGraph !== undefined
+        && plugin.runtimeGraph.stageSource !== undefined
+      )
+    ? buildStandaloneBootstrapConfig({
+      config,
+      options,
+      version,
+      providers,
+      permission,
+      enabledIndexes,
+      pluginBundles,
+      readmes,
+      documentSets,
+      ownerDocumentBindings,
+      nativeSessionBridgeToken,
+      serviceCapabilityOwners,
+    })
+    : undefined
   if (attachedStandalone) await assertStandaloneOwner(config, options)
   return {
     source,
@@ -866,6 +891,7 @@ export function startStandaloneManagerComposition(signal, verifySession, onResul
         ...documentSets.flatMap(value => value.files),
       ]),
     ],
+    ...(standaloneBootstrapConfig === undefined ? {} : { standaloneBootstrapConfig }),
   }
 }
 
@@ -883,8 +909,8 @@ export async function buildStandaloneRendererParts(
 ) {
   if (options.standaloneOwner === undefined) throw new Error('Standalone runtime cache requires an owner')
   const runtimeImport = rendererRuntimeImport()
-  const { source } = await buildRendererCompositionSource(config, options, { runtimeImport })
-  const parts = await standaloneRuntime.composeParts(source, runtimeImport)
+  const { source, standaloneBootstrapConfig } = await buildRendererCompositionSource(config, options, { runtimeImport })
+  const parts = await standaloneRuntime.composeParts(source, runtimeImport, standaloneBootstrapConfig)
   await assertStandaloneOwner(config, options)
   return parts
 }

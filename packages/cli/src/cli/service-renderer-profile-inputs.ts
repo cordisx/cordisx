@@ -89,18 +89,22 @@ export async function readSettledPackageInputs(input: Input): Promise<Map<string
   let serviceCount = 0
   const root = ['state', 'profiles', input.profileId, 'plugins']
   const configDirectory = await existingStateDirectory(input.homeDir, [...root, 'config'])
-  for (const pluginId of input.pluginIds) {
-    const state = configDirectory ? await configs.loadStable(pluginId) : { revision: 0, config: {} }
+  const servicesRootDirectory = await existingStateDirectory(input.homeDir, [...root, 'services'])
+  const entries = await Promise.all(input.pluginIds.map(async pluginId => {
+    const [state, directory] = await Promise.all([
+      configDirectory ? configs.loadStable(pluginId) : Promise.resolve({ revision: 0, config: {} }),
+      servicesRootDirectory
+        ? existingStateDirectory(input.homeDir, [...root, 'services', pluginId])
+        : Promise.resolve(undefined),
+    ])
     if (
       state.config === null || typeof state.config !== 'object' || Array.isArray(state.config)
       || !input.allowNonEmptyPluginConfig && Object.keys(state.config).length !== 0
     ) throw new Error('renderer-profile-input-unavailable')
     const hash = createHash('sha256').update(JSON.stringify(['plugin', state]))
-    const directory = await existingStateDirectory(input.homeDir, [...root, 'services', pluginId])
     const names = directory === undefined ? [] : await readdir(directory, { withFileTypes: true })
-    for (
-      const item of names.filter(entry => entry.name.endsWith('.json')).sort((a, b) => a.name.localeCompare(b.name))
-    ) {
+    const jsonItems = names.filter(entry => entry.name.endsWith('.json')).sort((a, b) => a.name.localeCompare(b.name))
+    for (const item of jsonItems) {
       const serviceId = item.name.slice(0, -5)
       if (!item.isFile() || !LOCAL_ID.test(serviceId) || ++serviceCount > MAX_SERVICE_STATES) {
         throw new Error('renderer-profile-input-unavailable')
@@ -112,8 +116,9 @@ export async function readSettledPackageInputs(input: Input): Promise<Map<string
         hash.update(JSON.stringify([serviceId, raw]))
       })
     }
-    hashes.set(pluginId, hash.digest('hex'))
-  }
+    return [pluginId, hash.digest('hex')] as const
+  }))
+  for (const [pluginId, digest] of entries) hashes.set(pluginId, digest)
   return hashes
 }
 

@@ -10,6 +10,7 @@ import { isManagerBrowserOrigin } from '../independent-manager/manager-browser-o
 import type { ManagerOwner } from './manager-owner.js'
 import type { ManagerRendererInvocation } from './manager-renderer-sessions.js'
 import { decodeManagerRendererBundleForTransport } from './manager-renderer-bundle-codec.js'
+import type { StandaloneBootstrapConfigV1 } from '../launcher/standalone-renderer-source.js'
 
 const MAX_BOOTSTRAP_CACHE_ENTRIES = 16
 
@@ -257,7 +258,10 @@ export function createManagerRendererBootstrap(input: {
     async prepare(
       permissionPublicKey?: unknown,
     ): Promise<
-      DecodedManagerBundle & { readonly initialGraphs: readonly ManagerRendererGraph[] }
+      DecodedManagerBundle & {
+        readonly initialGraphs: readonly ManagerRendererGraph[]
+        readonly bootstrapConfig?: StandaloneBootstrapConfigV1
+      }
     > {
       if (started) throw new Error('MANAGER_BOOTSTRAP_UNAVAILABLE')
       started = true
@@ -308,6 +312,25 @@ export function createManagerRendererBootstrap(input: {
           permissionPublicKey !== undefined
         }`
         const validatedBases = privateBases as string[]
+        const rawConfig = record(completed.bootstrapConfig)
+        let bootstrapConfig: StandaloneBootstrapConfigV1 | undefined
+        if (completed.bootstrapConfig !== undefined) {
+          if (
+            !rawConfig || rawConfig.version !== 1 || !Array.isArray(rawConfig.plugins) || !record(rawConfig.metadata)
+            || (rawConfig.certifiedWebPublicKey !== null && !record(rawConfig.certifiedWebPublicKey))
+          ) {
+            throw new Error('MANAGER_BOOTSTRAP_UNAVAILABLE')
+          }
+          const serializedConfig = JSON.stringify(rawConfig)
+          if (
+            [...validatedBases, ...input.forbiddenSecrets].some(secret =>
+              typeof secret !== 'string' || secret.length < 1 || serializedConfig.includes(secret)
+            )
+          ) {
+            throw new Error('MANAGER_BOOTSTRAP_UNAVAILABLE')
+          }
+          bootstrapConfig = rawConfig as unknown as StandaloneBootstrapConfigV1
+        }
         const cachedDecoded = input.bootstrapCache?.lookup({
           lifecycleGeneration,
           filteredSetKey,
@@ -327,9 +350,13 @@ export function createManagerRendererBootstrap(input: {
           ) {
             throw new Error('MANAGER_BOOTSTRAP_UNAVAILABLE')
           }
-          return cachedDecoded.shared !== undefined
-            ? { initialGraphs, bundle, brotli, shared: cachedDecoded.shared }
-            : { initialGraphs, bundle, brotli }
+          return {
+            initialGraphs,
+            bundle,
+            brotli,
+            ...(cachedDecoded.shared === undefined ? {} : { shared: cachedDecoded.shared }),
+            ...(bootstrapConfig === undefined ? {} : { bootstrapConfig }),
+          }
         }
         const decoded: DecodedManagerBundle = reader
           ? await reader.decode(completed.bundle, offered)
@@ -359,9 +386,13 @@ export function createManagerRendererBootstrap(input: {
           decoded: resolvedDecoded,
           privateBases: validatedBases,
         })
-        return resolvedDecoded.shared !== undefined
-          ? { initialGraphs, bundle, brotli, shared: resolvedDecoded.shared }
-          : { initialGraphs, bundle, brotli }
+        return {
+          initialGraphs,
+          bundle,
+          brotli,
+          ...(resolvedDecoded.shared === undefined ? {} : { shared: resolvedDecoded.shared }),
+          ...(bootstrapConfig === undefined ? {} : { bootstrapConfig }),
+        }
       } catch {
         bundle?.fill(0)
         brotli?.fill(0)

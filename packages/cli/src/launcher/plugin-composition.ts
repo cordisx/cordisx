@@ -1,4 +1,5 @@
 import type { PluginPackageReadbackProof } from './plugin-package-readback-proof.js'
+import type { StagedPluginPackageReadbackCache } from './plugin-package-readback-cache.js'
 import type { CordisXConfigPlugin } from './config.js'
 import type { CordisXPluginActivationRecordV1 } from '../plugin-lifecycle-contracts.js'
 import { PluginActivationStore, topologicalPluginOrder } from './plugin-activation.js'
@@ -18,14 +19,19 @@ export async function loadPluginComposition(
   store: PluginActivationStore,
   active: CordisXPluginActivationRecordV1,
   proofs?: ReadonlyMap<string, PluginPackageReadbackProof>,
+  readbackCache?: StagedPluginPackageReadbackCache,
 ): Promise<readonly CordisXConfigPlugin[]> {
   const configs = new PackagePluginConfigStore(store.homeDir, store.profileId, store.runtimeGeneration)
   const byId = new Map(active.plugins.map(item => [item.id, item]))
-  const output: CordisXConfigPlugin[] = []
-  for (const id of topologicalPluginOrder(active.plugins)) {
+  const orderedIds = topologicalPluginOrder(active.plugins)
+  return await Promise.all(orderedIds.map(async id => {
     const item = byId.get(id)!
-    const staged = await loadStagedPluginPackage(store.homeDir, item.digest, proofs?.get(item.digest))
-    const configuration = await configs.load(item.id)
+    const [staged, configuration] = await Promise.all([
+      readbackCache !== undefined
+        ? readbackCache.load(store.homeDir, item.digest, proofs?.get(item.digest))
+        : loadStagedPluginPackage(store.homeDir, item.digest, proofs?.get(item.digest)),
+      configs.load(item.id),
+    ])
     if (
       staged.manifest.id !== item.id
       || staged.manifest.version !== item.version
@@ -33,7 +39,7 @@ export async function loadPluginComposition(
     ) {
       throw new Error(`active plugin package metadata failed readback for ${item.id}`)
     }
-    output.push({
+    return {
       id: item.id,
       entry: stagedPluginModulePath(store.homeDir, item.digest),
       source: staged.identitySource,
@@ -52,7 +58,6 @@ export async function loadPluginComposition(
       ...(staged.readme === undefined ? {} : { readme: staged.readme }),
       ...(staged.readmes === undefined ? {} : { readmes: staged.readmes }),
       ...(staged.documents === undefined ? {} : { documents: staged.documents }),
-    })
-  }
-  return output
+    }
+  }))
 }
