@@ -37,6 +37,7 @@ import {
   isSecureRequest,
   parseCookies,
   RENDERER_SESSION_COOKIE_NAME,
+  SHARE_SESSION_COOKIE_NAME,
 } from './manager-web-auth-routes.js'
 import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-http.js'
 import { handleMeshLocalManagerApiRoutes } from '../mesh/http-routes.js'
@@ -576,6 +577,23 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       await persistAuthSessions()
       return minted
     },
+    hasInteractiveSession: async (request: IncomingMessage) => {
+      const cookies = parseCookies(request.headers.cookie)
+      const authToken = cookies.get(AUTH_SESSION_COOKIE_NAME) ?? ''
+      if (authToken) {
+        const grant = getValidAuthGrant(authToken)
+        const principal = grant?.principal ?? options.getSessionByToken(authToken)?.principal
+        if (principal && !isGuestPrincipal(principal) && !isPrincipalExpired(principal)) {
+          if (accountStore && principal.accountId !== 'local-owner') {
+            const stored = await accountStore.getAccount(principal.accountId)
+            if (stored && stored.status === 'active') return true
+          } else {
+            return true
+          }
+        }
+      }
+      return isLoopbackAddress(request.socket?.remoteAddress)
+    },
     evictAccountSessions: async (accountId: string) => {
       const match = (principal: ManagerPrincipal) => !isGuestPrincipal(principal) && principal.accountId === accountId
       purgeAuthGrantsWhere(match)
@@ -621,10 +639,16 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
           return rendererToken
         }
       }
-      return cookies.get(AUTH_SESSION_COOKIE_NAME) ?? ''
+      return cookies.get(AUTH_SESSION_COOKIE_NAME) ?? cookies.get(SHARE_SESSION_COOKIE_NAME) ?? ''
     },
-    async exchangeCookieSession(request: IncomingMessage): Promise<{ readonly token: string } | undefined> {
-      const cookieToken = parseCookies(request.headers.cookie).get(AUTH_SESSION_COOKIE_NAME) ?? ''
+    async exchangeCookieSession(
+      request: IncomingMessage,
+      opts?: { readonly preferShare?: boolean },
+    ): Promise<{ readonly token: string } | undefined> {
+      const cookies = parseCookies(request.headers.cookie)
+      const cookieToken = opts?.preferShare
+        ? (cookies.get(SHARE_SESSION_COOKIE_NAME) ?? cookies.get(AUTH_SESSION_COOKIE_NAME) ?? '')
+        : (cookies.get(AUTH_SESSION_COOKIE_NAME) ?? cookies.get(SHARE_SESSION_COOKIE_NAME) ?? '')
       if (!cookieToken) return undefined
       if (options.claimInitialCookieSession?.(cookieToken) === true) {
         return { token: cookieToken }
@@ -642,9 +666,10 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     },
     redirectUnauthenticatedPublicDocument(request: IncomingMessage, response: ServerResponse): boolean {
       const cookieToken = parseCookies(request.headers.cookie).get(AUTH_SESSION_COOKIE_NAME) ?? ''
-      if (getValidAuthGrant(cookieToken)) return false
+      const grant = getValidAuthGrant(cookieToken)
+      if (grant && !isGuestPrincipal(grant.principal)) return false
       const existing = cookieToken ? options.getSessionByToken(cookieToken) : undefined
-      if (existing && !isPrincipalExpired(existing.principal)) return false
+      if (existing && !isGuestPrincipal(existing.principal) && !isPrincipalExpired(existing.principal)) return false
       response.writeHead(303, {
         location: '/login',
         'cache-control': 'no-store',

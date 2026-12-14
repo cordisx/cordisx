@@ -456,7 +456,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: {
             touchSession(token, browserSessionId(), false)
             return { token, ...(resume ? { resumeId: resume.id, cookie: resume.cookie } : {}) }
           }),
-        exchangeCookie: async () => await authController.exchangeCookieSession(request),
+        exchangeCookie: async preferShare => await authController.exchangeCookieSession(request, { preferShare }),
         deleteCookie: id => resumes.deleteCookie(id),
       })
     }

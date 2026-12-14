@@ -503,7 +503,7 @@ describe('P0 Web Manager Unified Compression, Content-Addressed Graphs, Bootstra
           redirect: 'manual',
         })
         expect(redeemRes.status).toBe(303)
-        const setCookie = redeemRes.headers.getSetCookie().find(c => c.startsWith('cordisx_auth_session='))!
+        const setCookie = redeemRes.headers.getSetCookie().find(c => c.startsWith('cordisx_share_session='))!
         const guestCookie = setCookie.split(';')[0]!
         const guestEx = await fetch(`${web.publicListenerOrigin}/api/session`, {
           method: 'POST',

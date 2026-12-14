@@ -8,9 +8,10 @@ import {
 import type { ManagerShareStore, ShareRecordPublic } from './manager-share-store.js'
 import {
   AUTH_SESSION_COOKIE_NAME,
-  buildAuthSessionCookie,
+  buildShareSessionCookie,
   isSecureRequest,
   parseCookies,
+  SHARE_SESSION_COOKIE_NAME,
 } from './manager-web-auth-routes.js'
 import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-http.js'
 import { renderShareErrorPageHtml, sendHtmlPage } from './manager-web-login-page.js'
@@ -95,7 +96,7 @@ export async function handlePublicShareRoutes(input: {
       : 8 * 60 * 60
     response.writeHead(303, {
       location: `${SHARE_VIEW_PREFIX}${encodeURIComponent(redeemed.share.shareId)}`,
-      'set-cookie': buildAuthSessionCookie(minted.token, secure, maxAge),
+      'set-cookie': buildShareSessionCookie(minted.token, secure, maxAge),
       'cache-control': 'no-store',
       'referrer-policy': 'no-referrer',
     })
@@ -118,7 +119,7 @@ export async function handlePublicShareRoutes(input: {
       return true
     }
     const cookies = parseCookies(request.headers.cookie)
-    const sessionToken = cookies.get(AUTH_SESSION_COOKIE_NAME) ?? ''
+    const sessionToken = cookies.get(SHARE_SESSION_COOKIE_NAME) ?? cookies.get(AUTH_SESSION_COOKIE_NAME) ?? ''
     const principal = sessionToken ? ctx.getSessionPrincipalByToken(sessionToken) : undefined
     if (!principal || !isGuestPrincipal(principal) || principal.shareId !== shareId) {
       sendHtmlPage(

@@ -376,9 +376,9 @@ describe('Multi-Account Keyring, /api/auth/me, Switch, Logout, and Guest 403', (
       const baseUrl = web.publicListenerOrigin!
       const shareRes = await fetch(`${baseUrl}/s/${shareToken}`, { redirect: 'manual' })
       expect(shareRes.status).toBe(303)
-      const guestSessionToken = extractCookieValue(shareRes.headers.getSetCookie(), 'cordisx_auth_session')!
+      const guestSessionToken = extractCookieValue(shareRes.headers.getSetCookie(), 'cordisx_share_session')!
       expect(guestSessionToken).toBeTruthy()
-      const cookie = `cordisx_auth_session=${guestSessionToken}`
+      const cookie = `cordisx_share_session=${guestSessionToken}`
 
       const meRes = await fetch(`${baseUrl}/api/auth/me`, { headers: { cookie } })
       expect(meRes.status).toBe(403)

@@ -498,7 +498,8 @@ export function startStandaloneManager(input: {
       const recoveryAttempt = !isEntry && previousResume ? resumeAttempt(previousResume) : undefined
       resumeRetrySafe = recoveryAttempt !== undefined
       let usedDirect = false
-      const exchangeCookieSession = async () => await post('/api/session', { cookie: true }, undefined, true)
+      const exchangeCookieSession = async () =>
+        await post('/api/session', isShareDocument ? { cookie: true, share: true } : { cookie: true }, undefined, true)
       const direct = async () => {
         usedDirect = true
         const attempt = entryAttempt()

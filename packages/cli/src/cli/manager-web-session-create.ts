@@ -12,7 +12,7 @@ export async function createManagerWebSession(input: {
   readonly allowDirect: boolean
   readonly issueDirect: (attempt: string | undefined) => Promise<Issued | undefined>
   readonly exchange: (token: string, attempt: string | undefined, resume: boolean) => Promise<Issued | undefined>
-  readonly exchangeCookie?: () => Promise<Issued | undefined>
+  readonly exchangeCookie?: (preferShare: boolean) => Promise<Issued | undefined>
   readonly deleteCookie: (id: string) => string
 }): Promise<void> {
   const { request, response } = input
@@ -25,10 +25,10 @@ export async function createManagerWebSession(input: {
     if (!offered) return managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
     let exchanged: Issued | undefined
     if (offered.cookie === true) {
-      if (Object.keys(offered).some(key => key !== 'cookie')) {
+      if (Object.keys(offered).some(key => key !== 'cookie' && !(key === 'share' && offered.share === true))) {
         return managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
       }
-      exchanged = await input.exchangeCookie?.()
+      exchanged = await input.exchangeCookie?.(offered.share === true)
       if (!exchanged) return managerWebJson(response, 401, { error: 'UNAUTHORIZED' })
     } else if (offered.direct === true) {
       if (!input.allowDirect) return managerWebJson(response, 403, { error: 'DIRECT_SESSION_FORBIDDEN' })

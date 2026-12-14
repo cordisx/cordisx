@@ -9,6 +9,14 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createManagerWebAuthController } from '../packages/cli/src/cli/manager-web-auth-controller.js'
+import { AuthProviderRegistry } from '../packages/cli/src/cli/manager-auth-providers.js'
+import {
+  AUTH_KEYRING_COOKIE_NAME,
+  AUTH_SESSION_COOKIE_NAME,
+  RENDERER_SESSION_COOKIE_NAME,
+  sanitizeAuthNextPath,
+  SHARE_SESSION_COOKIE_NAME,
+} from '../packages/cli/src/cli/manager-web-auth-routes.js'
 import { readManagerAddress } from '../packages/cli/src/independent-manager/manager-document-address.js'
 import { startStandaloneManager } from '../packages/cli/src/independent-manager/standalone-client.js'
 import {
@@ -274,9 +282,11 @@ describe('guest share seamless loading & host routing', () => {
       })
       expect(redirectStatus).toBe(303)
       const setCookie = redirectHeaders.get('set-cookie')
-      const cookieHeader = Array.isArray(setCookie)
-        ? setCookie.map(c => c.split(';')[0]).join('; ')
-        : String(setCookie ?? '').split(';')[0]
+      const cookieList = Array.isArray(setCookie) ? setCookie : [String(setCookie ?? '')]
+      expect(cookieList.some(c => c.startsWith(`${SHARE_SESSION_COOKIE_NAME}=`))).toBe(true)
+      expect(cookieList.some(c => c.startsWith(`${AUTH_SESSION_COOKIE_NAME}=`))).toBe(false)
+      expect(cookieList.some(c => c.startsWith(`${AUTH_KEYRING_COOKIE_NAME}=`))).toBe(false)
+      const cookieHeader = cookieList.map(c => c.split(';')[0]).join('; ')
 
       // Request /share/:shareId with guest cookie
       let docStatus = 0
@@ -419,6 +429,197 @@ describe('guest share seamless loading & host routing', () => {
       expect(fixture.document.getElementById('cordisx-manager-startup-style')).not.toBeNull()
       startupLink.remove()
       await fixture.dispose()
+    }
+  })
+
+  it('sanitizes auth next paths and handles /api/auth/continue + /login + OAuth callback next preservation', async () => {
+    const safeTarget =
+      '/manager/app/conversations%3Aopen-web/web-chat-session?p.providerId=%22fm-aiden%22&p.sessionId=%22sess-1%22'
+    expect(sanitizeAuthNextPath(safeTarget)).toBe(safeTarget)
+    expect(sanitizeAuthNextPath('https://evil.com/phish')).toBe('/')
+    expect(sanitizeAuthNextPath('//evil.com/phish')).toBe('/')
+    expect(sanitizeAuthNextPath('/\\evil.com')).toBe('/')
+    expect(sanitizeAuthNextPath('/ok\r\nSet-Cookie: bad=1')).toBe('/')
+    expect(sanitizeAuthNextPath('javascript:alert(1)')).toBe('/')
+    expect(sanitizeAuthNextPath('')).toBe('/')
+
+    const tempHome = await mkdtemp(path.join(os.tmpdir(), 'cx-auth-continue-test-'))
+    const ownerToken = 'd'.repeat(64)
+    const guestToken = 'e'.repeat(64)
+    const newOAuthToken = 'f'.repeat(64)
+    try {
+      const registry = new AuthProviderRegistry()
+      registry.register({
+        id: 'mock-oauth',
+        label: 'Mock SSO',
+        kind: 'oauth2',
+        isEnabled: () => true,
+        buildAuthorizeRedirect: async () => ({
+          redirectUrl: 'https://sso.example.test/authorize?state=st1',
+          stateCookie:
+            'cordisx_oauth_state=st1; HttpOnly; SameSite=Lax; Path=/api/auth/providers/mock-oauth; Max-Age=600',
+        }),
+        handleCallback: async () => ({
+          ok: true,
+          identity: {
+            providerId: 'mock-oauth',
+            subject: 'sub-alice',
+            displayName: 'Alice',
+          },
+          clearCookies: [
+            'cordisx_oauth_state=; HttpOnly; SameSite=Lax; Path=/api/auth/providers/mock-oauth; Max-Age=0',
+          ],
+        }),
+      })
+      const sessions = new Map<
+        string,
+        { readonly principal: import('../packages/cli/src/cli/manager-auth-principal.js').ManagerPrincipal }
+      >()
+      sessions.set(ownerToken, {
+        principal: { kind: 'owner', accountId: 'local-owner', role: 'admin', displayName: 'Owner' },
+      })
+      sessions.set(guestToken, {
+        principal: {
+          kind: 'guest',
+          shareId: GUEST_SHARE_ID,
+          role: 'viewer',
+          scope: { kind: 'session', providerId: 'fm-aiden', remoteSessionId: 'sess-1', allowLiveStream: true },
+        },
+      })
+      const htmlUrl = pathToFileURL(path.resolve('packages/cli/assets/manager/manager-standalone.html'))
+      const controller = createManagerWebAuthController({
+        homeDir: tempHome,
+        profileId: 'default',
+        getPublicOrigin: () => origin,
+        authProviderRegistry: registry,
+        htmlUrls: [htmlUrl],
+        mintSessionWithPrincipal: async principal => {
+          sessions.set(newOAuthToken, { principal })
+          return { token: newOAuthToken }
+        },
+        getSessionByToken: token => sessions.get(token),
+        retireSession: async () => true,
+        retireSessionsWhere: async () => {},
+      })
+      await controller.accountStore?.upsertExternalLogin({
+        providerId: 'mock-oauth',
+        subject: 'sub-alice',
+        displayName: 'Alice',
+        bootstrapFirstAdmin: true,
+      })
+
+      const callPublic = async (pathnameWithQuery: string, cookie?: string, remoteAddress = '10.37.51.10') => {
+        let status = 0
+        let body = ''
+        const headers = new Map<string, string | string[]>()
+        const res = {
+          getHeader: (name: string) => headers.get(name.toLowerCase()),
+          setHeader: (name: string, value: string | string[]) => headers.set(name.toLowerCase(), value),
+          writeHead: (code: number, h?: Record<string, string | string[]>) => {
+            status = code
+            if (h) {
+              for (const [k, v] of Object.entries(h)) headers.set(k.toLowerCase(), v)
+            }
+          },
+          end: (chunk?: string | Buffer) => {
+            body = chunk ? chunk.toString('utf8') : ''
+          },
+        } as unknown as ServerResponse
+        const req = {
+          method: 'GET',
+          headers: cookie ? { cookie } : {},
+          socket: { remoteAddress },
+        } as unknown as IncomingMessage
+        const handled = await controller.handlePublicRoutes({
+          request: req,
+          response: res,
+          url: new URL(`${origin}${pathnameWithQuery}`),
+          requestOrigin: origin,
+        })
+        const rawSetCookie = headers.get('set-cookie')
+        const setCookies = Array.isArray(rawSetCookie)
+          ? rawSetCookie
+          : typeof rawSetCookie === 'string'
+          ? [rawSetCookie]
+          : []
+        return { handled, status, location: headers.get('location') as string | undefined, setCookies, body }
+      }
+
+      // 1. Logged-in user clicking /api/auth/continue?next=... goes directly to next & clears guest cookie only.
+      const loggedInContinue = await callPublic(
+        `/api/auth/continue?next=${encodeURIComponent(safeTarget)}`,
+        `${AUTH_SESSION_COOKIE_NAME}=${ownerToken}; ${SHARE_SESSION_COOKIE_NAME}=${guestToken}`,
+      )
+      expect(loggedInContinue.handled).toBe(true)
+      expect(loggedInContinue.status).toBe(303)
+      expect(loggedInContinue.location).toBe(safeTarget)
+      expect(
+        loggedInContinue.setCookies.some(c =>
+          c.startsWith(`${SHARE_SESSION_COOKIE_NAME}=;`) && c.includes('Max-Age=0')
+        ),
+      ).toBe(true)
+      expect(
+        loggedInContinue.setCookies.some(c =>
+          c.startsWith(`${RENDERER_SESSION_COOKIE_NAME}=;`) && c.includes('Max-Age=0')
+        ),
+      ).toBe(true)
+      expect(loggedInContinue.setCookies.some(c => c.startsWith(`${AUTH_SESSION_COOKIE_NAME}=`))).toBe(false)
+      expect(loggedInContinue.setCookies.some(c => c.startsWith(`${AUTH_KEYRING_COOKIE_NAME}=`))).toBe(false)
+
+      // 2. Open-redirect rejected for logged-in user -> falls back to '/'.
+      const evilLoggedIn = await callPublic(
+        `/api/auth/continue?next=${encodeURIComponent('https://evil.com')}`,
+        `${AUTH_SESSION_COOKIE_NAME}=${ownerToken}`,
+      )
+      expect(evilLoggedIn.status).toBe(303)
+      expect(evilLoggedIn.location).toBe('/')
+
+      // 3. Anonymous guest on LAN clicking /api/auth/continue?next=... -> /login?next=... with guest cookie cleared.
+      const anonContinue = await callPublic(
+        `/api/auth/continue?next=${encodeURIComponent(safeTarget)}`,
+        `${SHARE_SESSION_COOKIE_NAME}=${guestToken}`,
+      )
+      expect(anonContinue.status).toBe(303)
+      expect(anonContinue.location).toBe(`/login?next=${encodeURIComponent(safeTarget)}`)
+      expect(
+        anonContinue.setCookies.some(c => c.startsWith(`${SHARE_SESSION_COOKIE_NAME}=;`) && c.includes('Max-Age=0')),
+      ).toBe(true)
+
+      // 4. Anonymous guest with open-redirect //evil.com -> /login (no next).
+      const anonEvil = await callPublic(
+        `/api/auth/continue?next=${encodeURIComponent('//evil.com')}`,
+        `${SHARE_SESSION_COOKIE_NAME}=${guestToken}`,
+      )
+      expect(anonEvil.status).toBe(303)
+      expect(anonEvil.location).toBe('/login')
+
+      // 5. /login?next=... forwards next into provider start link.
+      const loginPage = await callPublic(anonContinue.location!)
+      expect(loginPage.status).toBe(200)
+      expect(loginPage.body).toContain(
+        `/api/auth/providers/mock-oauth/start?next=${encodeURIComponent(safeTarget)}`,
+      )
+
+      // 6. /api/auth/providers/mock-oauth/start?next=... stores next in HttpOnly cookie.
+      const startRes = await callPublic(
+        `/api/auth/providers/mock-oauth/start?next=${encodeURIComponent(safeTarget)}`,
+      )
+      expect(startRes.status).toBe(303)
+      const nextCookie = startRes.setCookies.find(c => c.startsWith('cordisx_auth_next='))
+      expect(nextCookie).toBeDefined()
+      expect(nextCookie).toContain('HttpOnly')
+
+      // 7. OAuth callback with active account redirects directly to preserved safeTarget!
+      const cbRes = await callPublic(
+        '/api/auth/providers/mock-oauth/callback?code=ok&state=st1',
+        nextCookie!.split(';')[0],
+      )
+      expect(cbRes.status).toBe(303)
+      expect(cbRes.location).toBe(safeTarget)
+      expect(cbRes.setCookies.some(c => c.startsWith('cordisx_auth_next=;') && c.includes('Max-Age=0'))).toBe(true)
+      expect(cbRes.setCookies.some(c => c.startsWith(`${AUTH_SESSION_COOKIE_NAME}=${newOAuthToken}`))).toBe(true)
+    } finally {
+      await rm(tempHome, { recursive: true, force: true })
     }
   })
 })
