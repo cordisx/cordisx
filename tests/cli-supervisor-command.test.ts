@@ -33,6 +33,53 @@ const runSupervisorCommand: typeof runDefaultSupervisor = (invocation, runtime, 
   runDefaultSupervisor(invocation, { ...runtime, internalSupervisorLegacyAppOwner: true }, onState)
 
 describe('supervisor management commands', () => {
+  it('starts a replacement service after a completed dead shutdown instead of waiting on stopping', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'completed-service-start-'))
+    const paths = supervisorPaths(root, 'codex', 'default')
+    let publication: Promise<void> | undefined
+    let spawned = 0
+    try {
+      await writeSupervisorState(paths, {
+        schemaVersion: 1,
+        mode: 'service',
+        appId: 'codex',
+        profileId: 'default',
+        phase: 'stopping',
+        serviceCleanup: 'completed',
+        pid: process.pid,
+        processStartedAt: 'Mon Jan  1 00:00:00 2001',
+        instanceToken: 'a'.repeat(32),
+        createdAt: new Date().toISOString(),
+        version: cliVersion.version,
+        effectiveConfig: 'service',
+      })
+      const result = await runDefaultSupervisor(parseCordisXCli(['start', '--mode', 'service', '--json']), {
+        env: { CORDISX_HOME: root },
+        stdout: () => undefined,
+        internalSpawnSupervisor: () => {
+          spawned++
+          publication = (async () => {
+            for (;;) {
+              const state = await readSupervisorState(paths)
+              if (state && state.instanceToken !== 'a'.repeat(32)) {
+                await writeSupervisorState(paths, { ...state, phase: 'ready', serviceCleanup: 'pending' })
+                return
+              }
+              await new Promise(resolve => setTimeout(resolve, 5))
+            }
+          })()
+          return { pid: process.pid, unref: () => undefined }
+        },
+      })
+      await publication
+      expect(spawned).toBe(1)
+      expect(result?.state).toMatchObject({ mode: 'service', phase: 'ready' })
+      expect(result?.state.instanceToken).not.toBe('a'.repeat(32))
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('does not signal a live PID or remove its state when legacy identity is uncertain', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'cordisx-supervisor-legacy-locale-'))
     const paths = supervisorPaths(root, 'codex', 'default')

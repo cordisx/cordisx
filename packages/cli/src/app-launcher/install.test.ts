@@ -58,7 +58,7 @@ async function fixture() {
   )
   const runtime = {
     homedir: root,
-    env: { HOME: root, CORDISX_HOME: path.join(root, '.cordisx') },
+    env: { PATH: '/opt/tools/bin:/home/user/bin', HOME: root, CORDISX_HOME: path.join(root, '.cordisx') },
     internalAppOutput: {
       directory: applications,
       path: target,
@@ -73,6 +73,23 @@ async function fixture() {
 }
 
 describe.skipIf(process.platform !== 'darwin')('CordisX.app installation', () => {
+  it.each(['/usr/bin:/bin', undefined])(
+    'retains captured command directories when updating with PATH %s',
+    async updaterPath => {
+      const f = await fixture()
+      await runAppCommand(f.runtime)
+      const descriptor = path.join(f.root, 'Library/Application Support/CordisX/app-launcher/runtime.json')
+      await runAppUpdateCommand({ ...f.runtime, env: { ...f.runtime.env, PATH: updaterPath } })
+      const updated = JSON.parse(await readFile(descriptor, 'utf8')) as { executablePath: string }
+      expect(updated.executablePath.split(path.delimiter)).toEqual([
+        ...(updaterPath?.split(path.delimiter) ?? []),
+        '/opt/tools/bin',
+        '/home/user/bin',
+      ])
+      expect(f.opened).toEqual([f.target])
+    },
+  )
+
   it('checks without creating an App and updates an owned App without opening it', async () => {
     const f = await fixture()
     expect(await runAppCheckCommand(f.runtime)).toEqual({ status: 'missing', path: f.target })
@@ -156,6 +173,7 @@ describe.skipIf(process.platform !== 'darwin')('CordisX.app installation', () =>
     ) as { entryScript: string }
     expect(firstRuntime).toMatchObject({
       schemaVersion: 1,
+      executablePath: '/opt/tools/bin:/home/user/bin',
       cordisxHome: await realpath(path.join(f.root, '.cordisx')),
     })
     expect(firstRuntime.entryScript).toMatch(

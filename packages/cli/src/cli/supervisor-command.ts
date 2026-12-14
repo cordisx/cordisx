@@ -1,3 +1,4 @@
+import { retireCompletedSupervisorShutdown } from './completed-supervisor-shutdown.js'
 import { waitForStartupCaller } from './startup-caller-wait.js'
 import { diagnostic, diagnosticError, diagnosticId, diagnosticRef, withDiagnostics } from '../diagnostics/context.js'
 import { LocalJournal, readJournal } from '../diagnostics/journal.js'
@@ -43,7 +44,6 @@ import { scheduleShortcutPresentation } from './shortcut-presentation-worker.js'
 
 const VERSION = await resolveOwningPackageVersion(import.meta.url, 'cordisx')
 const RETRY_DELAY = 50
-/** Product launch budget; deliberately independent from shutdown escalation. */
 export const RENDERER_READINESS_TIMEOUT_MS = 180_000
 const SUPERVISOR_STOP_TIMEOUT_MS = 30_000
 
@@ -667,6 +667,7 @@ async function runSelectedSupervisorCommand(
   }
   try {
     state = await readMutableSupervisorState(paths)
+    if (state && await retireCompletedSupervisorShutdown(paths, state)) state = undefined
     if (state !== undefined && state.phase !== 'failed') {
       const identity = await processIdentityStatus(state.pid, state.processStartedAt)
       if (identity === 'unknown') throw new Error('unable to verify the CordisX supervisor process identity')

@@ -1,3 +1,4 @@
+import { appExecutablePath } from '../app-launcher/executable-path.js'
 import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -73,6 +74,7 @@ export async function runAppLauncherOperation(
     cwd: runtime.cwd,
     env: {
       ...process.env,
+      PATH: appExecutablePath(runtime.node, runtime.executablePath, process.env.PATH),
       CORDISX_HOME: runtime.cordisxHome,
       ...(runtime.codexHome ? { CODEX_HOME: runtime.codexHome } : {}),
     },

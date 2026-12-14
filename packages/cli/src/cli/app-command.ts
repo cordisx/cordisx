@@ -1,3 +1,4 @@
+import { capturedAppExecutablePath, mergedCapturedAppExecutablePath } from '../app-launcher/executable-path.js'
 import { execFile } from 'node:child_process'
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
@@ -117,11 +118,13 @@ export async function runAppUpdateCommand(runtime: CordisXCliRuntime): Promise<A
   const owned = await ownedApp(runtime)
   if (!owned) throw new Error('CordisX.app is not installed; run `cordisx app` to create it')
   const record = owned.record
+  const environment = runtime.env ?? process.env
   const result = await runAppCommand({
     ...runtime,
     cwd: record.cwd,
     env: {
-      ...(runtime.env ?? process.env),
+      ...environment,
+      PATH: mergedCapturedAppExecutablePath(environment.PATH, record.executablePath),
       CORDISX_HOME: record.cordisxHome,
       ...(record.codexHome ? { CODEX_HOME: record.codexHome } : { CODEX_HOME: undefined }),
     },
@@ -262,8 +265,10 @@ export async function runAppCommand(
       await run('/usr/bin/codesign', ['--verify', '--strict', stagedBundle])
       await rename(stagedBundle, target)
     }
+    const executablePath = capturedAppExecutablePath(environment.PATH)
     await writePrivateJson(runtimePath, {
       schemaVersion: 1,
+      ...(executablePath === undefined ? {} : { executablePath }),
       node,
       entryScript,
       cordisxHome,

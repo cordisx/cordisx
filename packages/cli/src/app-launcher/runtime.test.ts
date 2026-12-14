@@ -120,3 +120,22 @@ describe('CordisX app runtime', () => {
     )).rejects.toThrow('no longer exists')
   })
 })
+
+it('restores only captured executable PATH before starting the Dock-owned profile service', async () => {
+  const f = await fixture()
+  const record = JSON.parse(await readFile(f.runtimePath, 'utf8'))
+  await writePrivateJson(f.runtimePath, { ...record, executablePath: '/opt/tools/bin:/home/user/bin' })
+  const run = vi.fn(async (_request: unknown, _runtime: unknown) => ({
+    state: { hostPid: 42, hostProcessStartedAt: 'owned' },
+    target: {},
+  }))
+  const activate = vi.fn(async () => ({ ok: true as const, hostPid: 42, hostStartedAt: 'owned' }))
+  await runAppLauncherOperation(f.runtimePath, 'launch-default', undefined, undefined, {
+    runSupervisor: run as unknown as typeof runSupervisorCommand,
+    activate,
+  })
+  expect(run.mock.calls[0]![1]).toMatchObject({
+    env: { PATH: expect.stringContaining('/opt/tools/bin:/home/user/bin') },
+  })
+  expect((run.mock.calls[0]![1] as any).env.PATH.split(path.delimiter)[0]).toBe(path.dirname(process.execPath))
+})
