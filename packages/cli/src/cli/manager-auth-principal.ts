@@ -79,6 +79,7 @@ const GUEST_BLOCKED_API_EXACT = new Set([
   '/api/auth/switch',
   '/api/auth/logout',
   '/api/auth/settings',
+  '/api/auth/api-keys',
   '/api/mesh',
   '/api/renderer/shell-cache',
   '/api/renderer/attachments',
@@ -88,6 +89,7 @@ const GUEST_BLOCKED_API_PREFIXES = [
   '/api/shares/',
   '/api/accounts/',
   '/api/auth/settings/',
+  '/api/auth/api-keys/',
   '/api/rbac/',
   '/api/config/',
   '/api/usage/',
@@ -148,9 +150,14 @@ export function toSessionPrincipalV1(
       ...(permissions ? { permissions } : {}),
     })
   }
+  const canManageShares = permissions
+    ? permissions.isAdmin || permissions.capabilities.includes('host.shares.manage')
+    : true
+  const includePermissions = permissions !== undefined
+    && (principal.accountId !== 'local-owner' || !permissions.isAdmin)
   return Object.freeze({
     mode: 'owner' as const,
-    canManageShares: true,
+    canManageShares,
     ...(principal.accountId !== 'local-owner'
       ? {
         account: Object.freeze({
@@ -159,9 +166,9 @@ export function toSessionPrincipalV1(
           displayName: principal.displayName ?? 'Owner',
           ...(principal.avatarUrl ? { avatarUrl: principal.avatarUrl } : {}),
         }),
-        ...(permissions ? { permissions } : {}),
       }
       : {}),
+    ...(includePermissions ? { permissions } : {}),
   })
 }
 
@@ -383,4 +390,18 @@ export async function stampManagerTaskBindingPayload(input: {
     }
   }
   return modified ? JSON.stringify(envelope) : input.rawPayload
+}
+
+/** Restricted `/api/state` projection for anonymous read-only share guests. */
+export function buildGuestStateProjection(
+  owner: { readonly appId: string; readonly profileId: string },
+  principal: ManagerPrincipal,
+) {
+  return {
+    owner: { appId: owner.appId, profileId: owner.profileId },
+    principal: toSessionPrincipalV1(principal),
+    management: { status: 'restricted' as const },
+    services: { status: 'restricted' as const },
+    rendererPlugins: { status: 'restricted' as const, allowedPluginIds: ['conversations'] },
+  }
 }

@@ -437,7 +437,7 @@ export async function handleMeshLocalManagerApiRoutes(input: {
   // Mutations (/api/mesh/invite, /api/mesh/join, /api/mesh/revoke, /api/mesh/policy) require `admin` or `host.mesh.manage`.
   const isAdmin = input.canManageMesh ?? (isAdminPrincipal(principal) || principal.role === 'admin')
   if (!isAdmin) {
-    writeMeshJson(response, 403, { error: 'FORBIDDEN' })
+    writeMeshJson(response, 403, { error: 'FORBIDDEN', requiredScope: 'host.mesh.manage' })
     return true
   }
 

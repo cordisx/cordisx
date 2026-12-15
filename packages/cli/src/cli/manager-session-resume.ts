@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import type { IncomingMessage } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { ManagerRecoveryStore } from './manager-recovery-store.js'
+import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-http.js'
 
 const idPattern = /^[a-f0-9]{64}$/u
 const cookieName = 'cordisx_manager_resume'
@@ -309,5 +310,60 @@ export async function exchangeManagerSessionResume(input: {
     status: 200,
     value: { token: issued.token, resumeId: issued.resumeId },
     cookies: [input.grants.deleteCookie(input.id), issued.cookie],
+  }
+}
+
+/** Handle `POST /api/session/resume/:id` HTTP requests for resilient tab recovery. */
+export async function handleManagerSessionResumeHttp(input: {
+  readonly request: IncomingMessage
+  readonly response: ServerResponse
+  readonly pathname: string
+  readonly origin: string | undefined
+  readonly managerOrigin: string
+  readonly publicOrigin: string | undefined
+  readonly grants: ManagerSessionResumeGrants
+  readonly retireOriginal: (session: string) => Promise<boolean>
+  readonly retireIssued: (session: string) => Promise<boolean>
+  readonly issue: () => Promise<ResumedSession | undefined>
+}): Promise<boolean> {
+  const resumeMatch = /^\/api\/session\/resume\/([a-f0-9]{64})$/u.exec(input.pathname)
+  if (!resumeMatch) return false
+  if (
+    input.request.method !== 'POST' || input.origin !== input.managerOrigin
+    || !input.request.headers['content-type']?.startsWith('application/json')
+  ) {
+    managerWebJson(input.response, 403, { error: 'INVALID_ORIGIN' })
+    return true
+  }
+  try {
+    const payload = managerWebObject(await managerWebBody(input.request))
+    if (!payload) {
+      managerWebJson(input.response, 400, { error: 'INVALID_REQUEST' })
+      return true
+    }
+    const validResumeRequest = Object.keys(payload).length === 0
+      || (Object.keys(payload).length === 1 && typeof payload.attempt === 'string' && idPattern.test(payload.attempt))
+    if (
+      input.publicOrigin === undefined && validResumeRequest
+      && !input.grants.hasRecovery(resumeMatch[1]!, input.request.headers.cookie)
+    ) {
+      managerWebJson(input.response, 401, { error: 'RESUME_EXPIRED' })
+      return true
+    }
+    const exchanged = await exchangeManagerSessionResume({
+      id: resumeMatch[1]!,
+      cookie: input.request.headers.cookie,
+      payload,
+      grants: input.grants,
+      retireOriginal: input.retireOriginal,
+      retireIssued: input.retireIssued,
+      issue: input.issue,
+    })
+    if (exchanged.cookies) input.response.setHeader('set-cookie', exchanged.cookies)
+    managerWebJson(input.response, exchanged.status, exchanged.value)
+    return true
+  } catch {
+    managerWebJson(input.response, 400, { error: 'INVALID_REQUEST' })
+    return true
   }
 }

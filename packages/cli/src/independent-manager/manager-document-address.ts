@@ -12,6 +12,7 @@ const single = [
   'accounts',
   'roles',
   'auth-providers',
+  'api-keys',
   'web-access',
   'share-links',
   'appearance',
@@ -91,6 +92,7 @@ export function readManagerAddress(address: string): ManagerRoute | undefined {
       if (kind === 'auth-providers' && safeId(id)) return { kind: 'auth-provider', providerId: id }
       if (kind === 'accounts' && safeId(id)) return { kind: 'account-detail', accountId: id }
       if (kind === 'roles' && safeId(id)) return { kind: 'role-detail', roleId: id }
+      if (kind === 'api-keys' && safeId(id)) return { kind: 'api-key-detail', keyId: id }
     }
     if (parts.length === 3 && safeId(id)) {
       if (kind === 'plugin' && includes(pluginPages, leaf)) return { kind, pluginId: id, page: leaf }

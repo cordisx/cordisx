@@ -79,6 +79,9 @@ export function canAccessManagerRoute(
   ) {
     return true
   }
+  if (route.kind === 'api-keys' || route.kind === 'api-key-detail') {
+    return policy.roleId !== 'guest'
+  }
   if (
     route.kind === 'accounts'
     || route.kind === 'account-detail'

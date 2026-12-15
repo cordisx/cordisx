@@ -20,6 +20,7 @@ function initialHistory(storage?: Storage, standaloneStorage?: Storage): readonl
       || restored.kind === 'accounts'
       || restored.kind === 'model-usage'
       || restored.kind === 'auth-providers'
+      || restored.kind === 'api-keys'
       || restored.kind === 'web-access'
       || restored.kind === 'share-links'
       || restored.kind === 'notification-rules'

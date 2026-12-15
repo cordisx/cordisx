@@ -280,11 +280,11 @@ describe('Plugin-extensible Settings registration contract', () => {
       )
       expect(sessionsTabs).toEqual(['chat-execution', 'share-links'])
 
-      // 「账号」 has 账号管理 + 登录方式
+      // 「账号」 has 账号管理 + 角色组 + 登录方式 + API 密钥
       const accountsTabs = [...settingsNav.querySelectorAll('[data-settings-group="accounts"] [data-tab]')].map(
         el => el.getAttribute('data-tab'),
       )
-      expect(accountsTabs).toEqual(['accounts', 'roles', 'auth-providers'])
+      expect(accountsTabs).toEqual(['accounts', 'roles', 'auth-providers', 'api-keys'])
 
       // 「插件」 has 已安装 + 商店
       const pluginsTabs = [...settingsNav.querySelectorAll('[data-settings-group="plugins"] [data-tab]')].map(

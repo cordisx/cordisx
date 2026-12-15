@@ -14,6 +14,7 @@ import managerCompactShellCss from './manager-compact-shell.css?inline'
 import desktopWebManagerModalCss from './desktop-web-manager-modal.css?inline'
 import managerChatExecutionCss from './manager-chat-execution.css?inline'
 import managerAccountsCss from './manager-accounts.css?inline'
+import managerApiKeysCss from './manager-api-keys.css?inline'
 import managerRbacCss from './manager-rbac.css?inline'
 import managerAppearanceCss from './manager-appearance.css?inline'
 import managerModelUsageCss from './manager-model-usage.css?inline'
@@ -79,6 +80,7 @@ export const REACT_MANAGER_CORE_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_ST
     HOST_FORM_REACT_STYLES,
     managerChatExecutionCss,
     managerAccountsCss,
+    managerApiKeysCss,
     managerRbacCss,
     managerAppearanceCss,
     managerModelUsageCss,

@@ -914,7 +914,7 @@ export async function handleAuthenticatedAuthRoutes(input: {
 
   if (url.pathname === '/api/auth/settings') {
     if (isGuestPrincipal(principal) || !canManageAccounts) {
-      managerWebJson(response, 403, { error: 'FORBIDDEN' })
+      managerWebJson(response, 403, { error: 'FORBIDDEN', requiredScope: 'host.accounts.manage' })
       return true
     }
     const secure = isSecureRequest(request, auth.getPublicOrigin() ?? auth.requestOrigin)

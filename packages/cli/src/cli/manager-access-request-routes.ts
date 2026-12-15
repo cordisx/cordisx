@@ -600,7 +600,7 @@ export async function handleAccountManagementRoutes(input: {
 
   if (url.pathname === '/api/accounts' || url.pathname.startsWith('/api/accounts/')) {
     if (isGuestPrincipal(principal) || !canManageAccounts) {
-      managerWebJson(response, 403, { error: 'FORBIDDEN' })
+      managerWebJson(response, 403, { error: 'FORBIDDEN', requiredScope: 'host.accounts.manage' })
       return true
     }
     if (!input.accountStore) {

@@ -9,6 +9,8 @@ import {
 } from './manager-web-renderer-open.js'
 import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { extractApiKeyFromRequest } from '../auth/api-keys.js'
+import { createApiKeySession } from './manager-web-api-key-routes.js'
 import type { HomeConfigWebAccess } from '../config/home-config-web-auth.js'
 import type { PluginManagementRpcOperation } from '../launcher/management-rpc.js'
 import {
@@ -318,8 +320,9 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
     ) {
       return json(response, 403, { error: 'INVALID_HOST' })
     }
+    const hasApiKeyHeader = extractApiKeyFromRequest(request) !== undefined
     const origin = request.headers.origin
-    if (origin !== undefined && origin !== effectiveOrigin) {
+    if (origin !== undefined && origin !== effectiveOrigin && !(hasApiKeyHeader && !request.headers.cookie)) {
       return json(response, 403, { error: 'INVALID_ORIGIN' })
     }
     const target = request.url ?? '/'
@@ -419,111 +422,106 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
         deleteCookie: id => resumes.deleteCookie(id),
       })
     }
-    const resumeMatch = /^\/api\/session\/resume\/([a-f0-9]{64})$/u.exec(url.pathname)
-    if (resumeMatch) {
-      if (
-        request.method !== 'POST' || origin !== managerOrigin
-        || !request.headers['content-type']?.startsWith('application/json')
-      ) return json(response, 403, { error: 'INVALID_ORIGIN' })
-      try {
-        const input = object(await body(request))
-        if (!input) return json(response, 400, { error: 'INVALID_REQUEST' })
-        const validResumeRequest = Object.keys(input).length === 0
-          || Object.keys(input).length === 1 && typeof input.attempt === 'string'
-            && /^[a-f0-9]{64}$/u.test(input.attempt)
-        if (
-          publicOrigin === undefined && validResumeRequest
-          && !resumes.hasRecovery(resumeMatch[1]!, request.headers.cookie)
-        ) {
-          return json(response, 401, { error: 'RESUME_EXPIRED' })
-        }
-        const exchanged = await managerResume.exchangeManagerSessionResume({
-          id: resumeMatch[1]!,
-          cookie: request.headers.cookie,
-          payload: input,
-          grants: resumes,
-          retireOriginal: async session => await retireSession(session, true),
-          retireIssued: async session => await retireSession(session, false, false, true),
-          issue: issueResumedSession,
-        })
-        if (exchanged.cookies) response.setHeader('set-cookie', exchanged.cookies)
-        return json(response, exchanged.status, exchanged.value)
-      } catch {
-        return json(response, 400, { error: 'INVALID_REQUEST' })
-      }
-    }
-    const token = authController.extractSessionToken(request, url.pathname)
-    let previousSession = sessions.get(token)
-    const isImmutableRendererStatic = (request.method === 'GET' || request.method === 'HEAD')
-      && (url.pathname.startsWith('/api/renderer/host/') || url.pathname.startsWith('/api/renderer/bundle/'))
     if (
-      previousSession === undefined && token
-      && (!url.pathname.startsWith('/api/renderer/') || isImmutableRendererStatic)
-    ) {
-      const grant = authController.getValidAuthGrant(token)
-      if (grant) {
-        previousSession = touchSession(token, browserSessionId(), false, grant.principal)
-        previousSession.authGrantToken = token
-        previousSession.claimedByCookieExchange = true
-      }
+      await managerResume.handleManagerSessionResumeHttp({
+        request,
+        response,
+        pathname: url.pathname,
+        origin,
+        managerOrigin,
+        publicOrigin,
+        grants: resumes,
+        retireOriginal: async session => await retireSession(session, true),
+        retireIssued: async session => await retireSession(session, false, false, true),
+        issue: issueResumedSession,
+      })
+    ) return
+    const apiKeyAuth = await authController.authenticateApiKey(request)
+    if (apiKeyAuth && !apiKeyAuth.ok) {
+      return json(response, 401, { error: apiKeyAuth.error })
     }
-    if (
-      previousSession === undefined || previousSession.deadline <= Date.now()
-      || isPrincipalExpired(previousSession.principal)
-    ) {
+    const isApiKeyAuth = apiKeyAuth?.ok === true
+    let token = ''
+    let session: BrowserSession
+    if (apiKeyAuth?.ok) {
+      session = createApiKeySession(apiKeyAuth.key.id, apiKeyAuth.principal)
+    } else {
+      token = authController.extractSessionToken(request, url.pathname)
+      let previousSession = sessions.get(token)
+      const isImmutableRendererStatic = (request.method === 'GET' || request.method === 'HEAD')
+        && (url.pathname.startsWith('/api/renderer/host/') || url.pathname.startsWith('/api/renderer/bundle/'))
       if (
-        previousSession === undefined && request.method === 'POST' && url.pathname === '/api/renderer/close'
-        && origin === effectiveOrigin && (closedSessions.get(token)?.deadline ?? 0) > Date.now()
-        && request.headers['content-type']?.startsWith('application/json')
+        previousSession === undefined && token
+        && (!url.pathname.startsWith('/api/renderer/') || isImmutableRendererStatic)
       ) {
-        const input = object(await body(request).catch(() => undefined))
-        if (
-          input
-          && (Object.keys(input).length === 0 || (Object.keys(input).length === 1 && input.preserveResume === true))
-        ) {
-          return await retireSession(token)
-            ? json(response, 200, { closed: true })
-            : json(response, 503, { error: 'RENDERER_CLOSE_UNAVAILABLE' })
+        const grant = authController.getValidAuthGrant(token)
+        if (grant) {
+          previousSession = touchSession(token, browserSessionId(), false, grant.principal)
+          previousSession.authGrantToken = token
+          previousSession.claimedByCookieExchange = true
         }
       }
-      await retireSession(
+      if (
+        previousSession === undefined || previousSession.deadline <= Date.now()
+        || isPrincipalExpired(previousSession.principal)
+      ) {
+        if (
+          previousSession === undefined && request.method === 'POST' && url.pathname === '/api/renderer/close'
+          && origin === effectiveOrigin && (closedSessions.get(token)?.deadline ?? 0) > Date.now()
+          && request.headers['content-type']?.startsWith('application/json')
+        ) {
+          const input = object(await body(request).catch(() => undefined))
+          if (
+            input
+            && (Object.keys(input).length === 0 || (Object.keys(input).length === 1 && input.preserveResume === true))
+          ) {
+            return await retireSession(token)
+              ? json(response, 200, { closed: true })
+              : json(response, 503, { error: 'RENDERER_CLOSE_UNAVAILABLE' })
+          }
+        }
+        await retireSession(
+          token,
+          previousSession !== undefined && options.recovery !== undefined
+            && !isGuestPrincipal(previousSession.principal),
+        )
+        const terminalReason = getActiveTerminalReason(token)
+        if (terminalReason) {
+          return json(response, 401, { error: terminalReason })
+        }
+        if (managerResume.mayHintManagerReconnect(request, effectiveOrigin, url.pathname, resumes)) {
+          return json(response, 409, { error: 'RECONNECT_REQUIRED' })
+        }
+        return json(response, 401, { error: 'UNAUTHORIZED' })
+      }
+      session = touchSession(
         token,
-        previousSession !== undefined && options.recovery !== undefined && !isGuestPrincipal(previousSession.principal),
+        previousSession.id,
+        previousSession.managedServicesUsed,
+        previousSession.principal,
       )
-      const terminalReason = getActiveTerminalReason(token)
-      if (terminalReason) {
-        return json(response, 401, { error: terminalReason })
+      if (
+        (request.method === 'POST' || request.method === 'PUT' || request.method === 'PATCH'
+          || request.method === 'DELETE') && origin !== effectiveOrigin
+      ) {
+        return json(response, 403, { error: 'INVALID_ORIGIN' })
       }
-      if (managerResume.mayHintManagerReconnect(request, effectiveOrigin, url.pathname, resumes)) {
-        return json(response, 409, { error: 'RECONNECT_REQUIRED' })
+      if (await devChannel.write(request, response, url, publicOrigin, session)) return
+      bootstraps.finalizeSession(token)
+      directAttempts.finalizeSession(token)
+      const finalizedResumes = resumes.finalizeSession(token)
+      if (finalizedResumes.length > 0) {
+        response.setHeader(
+          'set-cookie',
+          finalizedResumes.map(id => resumes.deleteCookie(id)),
+        )
       }
-      return json(response, 401, { error: 'UNAUTHORIZED' })
     }
-    const session = touchSession(
-      token,
-      previousSession.id,
-      previousSession.managedServicesUsed,
-      previousSession.principal,
-    )
-    if (
-      (request.method === 'POST' || request.method === 'PUT' || request.method === 'PATCH'
-        || request.method === 'DELETE') && origin !== effectiveOrigin
-    ) {
-      return json(response, 403, { error: 'INVALID_ORIGIN' })
-    }
-    if (await devChannel.write(request, response, url, publicOrigin, session)) return
-    bootstraps.finalizeSession(token)
-    directAttempts.finalizeSession(token)
-    const finalizedResumes = resumes.finalizeSession(token)
-    if (finalizedResumes.length > 0) {
-      response.setHeader(
-        'set-cookie',
-        finalizedResumes.map(id => resumes.deleteCookie(id)),
-      )
-    }
-    const activeSession = () =>
-      sessions.get(token) === session && session.deadline > Date.now()
-      && !session.controller.signal.aborted
+    const activeSession = isApiKeyAuth
+      ? () => !response.destroyed && !session.controller.signal.aborted
+      : () =>
+        sessions.get(token) === session && session.deadline > Date.now()
+        && !session.controller.signal.aborted
     let mutationDispatched = false
     let rendererWriteDispatched = false
     const scopedRequest = async (operation: PluginManagementRpcOperation, mutation = false) => {
@@ -545,7 +543,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
       if (!(await authController.verifyActivePrincipal(session.principal))) {
         return json(response, 401, { error: 'ACCOUNT_DISABLED' })
       }
-      const policy = await authController.resolvePolicy(session.principal)
+      const policy = apiKeyAuth?.ok ? apiKeyAuth.policy : await authController.resolvePolicy(session.principal)
       if (
         await authController.handleAuthenticatedRoutes({
           request,
@@ -655,7 +653,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
       const input = object(await body(request))
       if (!activeSession()) return json(response, 401, { error: 'UNAUTHORIZED' })
       if (!input) return json(response, 400, { error: 'INVALID_REQUEST' })
-      if (url.pathname === '/api/renderer/open') {
+      if (!isApiKeyAuth && url.pathname === '/api/renderer/open') {
         authController.attachOwnerAuthCookie(request, response, token, session.principal, effectiveOrigin)
       }
       if (
