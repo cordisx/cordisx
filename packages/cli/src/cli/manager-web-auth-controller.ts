@@ -1,7 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { type HomeConfigWebAccess } from '../config/home-config-web-auth.js'
-import { type ManagerAccountRecord, ManagerAccountStore } from './manager-account-store.js'
+import type { ConfigLayerProvider } from '../config/layered-config.js'
+import type { EvaluatedPermissionPolicy } from '../rbac-policy.js'
+import { ManagerAccountStore } from './manager-account-store.js'
+import { createAccessRequestSessionStore, principalForActiveAccount } from './manager-access-request-routes.js'
+import { authorizeRendererBinding, createManagerWebGovernanceExtension } from './manager-web-rbac-guard.js'
 import {
   AUTH_GRANT_LIFETIME_MS,
   hashAuthToken,
@@ -45,7 +49,7 @@ import {
   handlePublicAuthRoutes,
   sanitizeAuthNextPath,
 } from './manager-web-auth-routes.js'
-import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-http.js'
+import { managerWebJson } from './manager-web-http.js'
 import { handleMeshLocalManagerHttpRequest } from '../mesh/http-routes.js'
 import type { MeshNodeService } from '../mesh/node-service.js'
 import {
@@ -92,6 +96,7 @@ export interface ManagerWebAuthControllerOptions {
   ) => Promise<void>
   readonly meshService?: MeshNodeService
   readonly readSharedSession?: ReadSharedSessionFn | undefined
+  readonly teamConfigLayerProvider?: ConfigLayerProvider
 }
 
 interface AuthSessionGrant {
@@ -108,28 +113,12 @@ interface BrowserKeyringEntry {
   expiresAt: number
 }
 
-function accountRecordToPrincipal(account: ManagerAccountRecord): ManagerPrincipal {
-  return account.role === 'admin'
-    ? {
-      kind: 'owner',
-      accountId: account.accountId,
-      role: 'admin',
-      displayName: account.displayName,
-      ...(account.avatarUrl ? { avatarUrl: account.avatarUrl } : {}),
-    }
-    : {
-      kind: 'member',
-      accountId: account.accountId,
-      role: account.role,
-      displayName: account.displayName,
-      ...(account.avatarUrl ? { avatarUrl: account.avatarUrl } : {}),
-    }
-}
-
 export function createManagerWebAuthController(options: ManagerWebAuthControllerOptions) {
   const shareStore = options.homeDir ? new ManagerShareStore(options.homeDir) : undefined
   const accountStore = options.homeDir ? new ManagerAccountStore(options.homeDir) : undefined
+  const governance = createManagerWebGovernanceExtension({ ...options, ...(accountStore ? { accountStore } : {}) })
   const sessionStore = options.homeDir ? new ManagerAuthSessionStore(options.homeDir) : undefined
+  const accessRequestSessionStore = createAccessRequestSessionStore()
   const authGrants = new Map<string, AuthSessionGrant>()
   const rawTokensByHash = new Map<string, string>()
   const evictedGrants = new Map<
@@ -171,7 +160,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       if (!account || account.status !== 'active') continue
       authGrants.set(rec.tokenHash, {
         tokenHash: rec.tokenHash,
-        principal: accountRecordToPrincipal(account),
+        principal: principalForActiveAccount(account),
         ...(rec.providerId ? { providerId: rec.providerId } : {}),
         ...(rec.subject ? { subject: rec.subject } : {}),
         createdAt: rec.createdAt,
@@ -438,7 +427,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
         await persistAuthSessions()
         return { ok: false, error: 'ACCOUNT_UNAVAILABLE' }
       }
-      matchedGrant.principal = accountRecordToPrincipal(stored)
+      matchedGrant.principal = principalForActiveAccount(stored)
     }
     let grantToken = rawTokensByHash.get(matchedHash)
     if (!grantToken) {
@@ -533,7 +522,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
         if (accountStore) {
           const stored = await accountStore.getAccount(candidatePrincipal.accountId)
           if (!stored || stored.status !== 'active') continue
-          const updated = accountRecordToPrincipal(stored)
+          const updated = principalForActiveAccount(stored)
           if (isGuestPrincipal(updated)) continue
           resolvedPrincipal = updated
           grant.principal = updated
@@ -669,6 +658,21 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       cookieNames,
       inspectOwnedLegacyCookies,
       accountStore,
+      rbacStore: governance.rbacStore,
+      accessRequestSessionStore,
+      getActiveAccountId: (request: IncomingMessage): string | undefined => {
+        const token = readValidatedCookieToken(
+          parseCookies(request.headers.cookie),
+          cookieNames.authSession,
+          AUTH_SESSION_COOKIE_NAME,
+          isKnownAuthToken,
+        )
+        const principal = getValidAuthGrant(token)?.principal
+          ?? (token ? options.getSessionByToken(token)?.principal : undefined)
+        return principal && !isGuestPrincipal(principal) && !isPrincipalExpired(principal)
+          ? principal.accountId
+          : undefined
+      },
       authProviderRegistry: effectiveRegistry,
       ensureAuthProvidersLoaded,
       getPublicOrigin: resolvePublicOrigin,
@@ -703,6 +707,9 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     shareStore,
     accountStore,
     getCookieNames,
+    rbacStore: governance.rbacStore,
+    layeredConfig: governance.layeredConfig,
+    resolvePolicy: governance.resolvePolicy,
     resolvePublicOrigin,
     getValidAuthGrant,
     purgeAuthGrantsWhere,
@@ -749,6 +756,14 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
           if (options.claimInitialCookieSession?.(token) === true) return { token }
           const grant = getValidAuthGrant(token)
           if (grant) {
+            if (accountStore && !isGuestPrincipal(grant.principal) && grant.principal.accountId !== 'local-owner') {
+              const { accountId } = grant.principal
+              const live = await accountStore.getAccount(accountId)
+              if (!live || live.status !== 'active') {
+                purgeAuthGrantsWhere(p => !isGuestPrincipal(p) && p.accountId === accountId, 'ACCOUNT_DISABLED')
+                return { error: 'ACCOUNT_DISABLED', status: 401 }
+              }
+            }
             const minted = await options.mintSessionWithPrincipal(grant.principal)
             options.bindSessionAuthGrant?.(minted.token, token)
             grant.deadline = Math.max(grant.deadline, Date.now() + computeGrantLifetimeMs(grant.principal))
@@ -778,10 +793,16 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       if (grant && !isGuestPrincipal(grant.principal)) return false
       const existing = cookieToken ? options.getSessionByToken(cookieToken) : undefined
       if (existing && !isGuestPrincipal(existing.principal) && !isPrincipalExpired(existing.principal)) return false
+      const hasPendingAccessRequest = accessRequestSessionStore.readFromRequest(request, names.accessRequestSession)
+        !== undefined
       const next = sanitizeAuthNextPath(request.url)
       const preserveNext = next !== '/' && next !== '/manager' && next !== '/manager/'
       response.writeHead(303, {
-        location: preserveNext ? `/login?next=${encodeURIComponent(next)}` : '/login',
+        location: hasPendingAccessRequest
+          ? '/access-request'
+          : preserveNext
+          ? `/login?next=${encodeURIComponent(next)}`
+          : '/login',
         'cache-control': 'no-store',
         'referrer-policy': 'no-referrer',
       })
@@ -840,6 +861,15 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       ) return true
       return false
     },
+    async verifyActivePrincipal(principal: ManagerPrincipal): Promise<boolean> {
+      if (!accountStore || isGuestPrincipal(principal) || principal.accountId === 'local-owner') return true
+      const live = await accountStore.getAccount(principal.accountId)
+      if (live && live.status === 'active') return true
+      const match = (p: ManagerPrincipal) => !isGuestPrincipal(p) && p.accountId === principal.accountId
+      purgeAuthGrantsWhere(match, 'ACCOUNT_DISABLED')
+      await options.retireSessionsWhere(match, 'ACCOUNT_DISABLED')
+      return false
+    },
     async handleAuthenticatedRoutes(input: {
       readonly request: IncomingMessage
       readonly response: ServerResponse
@@ -847,15 +877,19 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       readonly requestOrigin: string
       readonly token: string
       readonly principal: ManagerPrincipal
+      readonly policy?: EvaluatedPermissionPolicy
       readonly isLoopbackOwnerAllowed?: boolean
       readonly isPublicListener?: boolean
     }): Promise<boolean> {
+      const policy = input.policy ?? await governance.resolvePolicy(input.principal)
+      if (await governance.handleRoutes({ ...input, policy })) return true
       if (
         await handleAuthenticatedShareRoutes({
           request: input.request,
           response: input.response,
           url: input.url,
           principal: input.principal,
+          canManageShares: policy.can('host.shares.manage'),
           ctx: shareContext(input.requestOrigin),
         })
       ) return true
@@ -865,6 +899,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
           response: input.response,
           url: input.url,
           principal: input.principal,
+          policy,
           auth: authOptions(input.requestOrigin),
           ...(input.isLoopbackOwnerAllowed !== undefined
             ? { isLoopbackOwnerAllowed: input.isLoopbackOwnerAllowed }
@@ -897,7 +932,11 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
         return true
       }
       if (options.meshService && (input.url.pathname === '/api/mesh' || input.url.pathname.startsWith('/api/mesh/'))) {
-        return await handleMeshLocalManagerHttpRequest({ ...input, service: options.meshService })
+        return await handleMeshLocalManagerHttpRequest({
+          ...input,
+          canManageMesh: policy.can('host.mesh.manage'),
+          service: options.meshService,
+        })
       }
       return false
     },
@@ -910,8 +949,10 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
         rendererPlugins: { status: 'restricted', allowedPluginIds: ['conversations'] },
       }
     },
-    evaluateBinding(principal: ManagerPrincipal, channel: string, payload: string) {
-      return evaluateGuestRendererBinding(principal, channel, payload)
+    evaluateBinding(principal: ManagerPrincipal, channel: string, payload: string, policy?: EvaluatedPermissionPolicy) {
+      return policy
+        ? authorizeRendererBinding(principal, policy, channel, payload)
+        : evaluateGuestRendererBinding(principal, channel, payload)
     },
     async stampTaskBindingPayload(
       principal: ManagerPrincipal,

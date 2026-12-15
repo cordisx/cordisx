@@ -284,7 +284,7 @@ describe('Plugin-extensible Settings registration contract', () => {
       const accountsTabs = [...settingsNav.querySelectorAll('[data-settings-group="accounts"] [data-tab]')].map(
         el => el.getAttribute('data-tab'),
       )
-      expect(accountsTabs).toEqual(['accounts', 'auth-providers'])
+      expect(accountsTabs).toEqual(['accounts', 'roles', 'auth-providers'])
 
       // 「插件」 has 已安装 + 商店
       const pluginsTabs = [...settingsNav.querySelectorAll('[data-settings-group="plugins"] [data-tab]')].map(

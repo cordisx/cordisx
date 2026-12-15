@@ -443,7 +443,7 @@ describe('React Manager Marketplace', () => {
       expect(fixture.document.querySelector('nav[aria-label="Plugin Store"]')).toBeNull()
       expect(groupTabs('Models')).toEqual(['model-services', 'model-usage'])
       expect(groupTabs('Sessions')).toEqual(['chat-execution', 'share-links'])
-      expect(groupTabs('Accounts')).toEqual(['accounts', 'auth-providers'])
+      expect(groupTabs('Accounts')).toEqual(['accounts', 'roles', 'auth-providers'])
       expect(groupTabs('Connections')).toEqual(['mesh'])
       expect(groupTabs('Plugins')).toEqual(['plugins', 'marketplace'])
       expect(groupTabs('General')).toEqual(['web-access', 'notification-rules', 'extension-points', 'routes'])

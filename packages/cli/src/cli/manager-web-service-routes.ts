@@ -1,11 +1,13 @@
 import type { ServerResponse } from 'node:http'
 import type { PluginManagementRpcOperation } from '../launcher/management-rpc.js'
 import { MODEL_SERVICE_SAFE_WRITE_CONTRACT } from '../model-service-contracts.js'
+import type { EvaluatedPermissionPolicy } from '../rbac-policy.js'
 import {
   MANAGER_WEB_MANAGEMENT_KINDS as managementKinds,
   managerWebJson as json,
   managerWebObject as object,
 } from './manager-web-http.js'
+import { authorizeServiceRoute } from './manager-web-rbac-guard.js'
 
 interface ServiceRouteSession {
   readonly id: string
@@ -21,12 +23,30 @@ export async function handleManagerWebServiceRoutes(params: {
   readonly input: Record<string, unknown>
   readonly response: ServerResponse
   readonly session: ServiceRouteSession
+  readonly policy?: EvaluatedPermissionPolicy
   readonly activeSession: () => boolean
   readonly revoked: () => void
   readonly scopedRequest: (operation: PluginManagementRpcOperation, mutation?: boolean) => Promise<unknown>
   readonly scopedReply: (value: unknown) => void
 }): Promise<boolean> {
-  const { pathname, input, response, session, activeSession, revoked, scopedRequest, scopedReply } = params
+  const { pathname, input, response, session, policy, activeSession, revoked, scopedRequest, scopedReply } = params
+
+  const isManagedRoute = pathname === '/api/channel-credentials'
+    || pathname === '/api/managed-services'
+    || pathname === '/api/model-services'
+    || pathname === '/api/model-preferences'
+    || pathname === '/api/plugin-configuration'
+    || pathname === '/api/catalog'
+    || pathname === '/api/permission-review'
+    || pathname === '/api/management'
+
+  if (isManagedRoute && policy) {
+    const authz = authorizeServiceRoute(policy, pathname, input)
+    if (!authz.allowed) {
+      json(response, 403, { error: 'FORBIDDEN', requiredScope: authz.requiredScope })
+      return true
+    }
+  }
 
   if (pathname === '/api/channel-credentials') {
     const bounded = (value: unknown, limit: number): value is string =>

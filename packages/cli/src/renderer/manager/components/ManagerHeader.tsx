@@ -55,6 +55,17 @@ function title(route: ManagerRoute, snapshot: ManagerSnapshot, unresolvedTitle?:
       ? '账号管理'
       : 'Accounts'
   }
+  if (route.kind === 'account-detail') {
+    return route.displayName ?? unresolvedTitle ?? route.accountId
+  }
+  if (route.kind === 'roles') {
+    return productLocale(locale) === 'zh-CN'
+      ? '角色组'
+      : 'Role groups'
+  }
+  if (route.kind === 'role-detail') {
+    return route.label ?? unresolvedTitle ?? route.roleId
+  }
   if (route.kind === 'auth-providers') {
     return productLocale(locale) === 'zh-CN'
       ? '登录方式'
@@ -250,10 +261,33 @@ function ManagerBreadcrumbs({ route, navigate, heading, model, snapshot }: {
       />
     )
   }
+  if (route.kind === 'account-detail') {
+    const accountsLabel = productLocale(snapshot.localization.locale) === 'zh-CN' ? '账号管理' : 'Accounts'
+    return (
+      <HostBreadcrumbs
+        segments={[
+          { key: 'accounts', label: accountsLabel, onActivate: () => navigate({ kind: 'accounts' }) },
+          { key: route.accountId, label: heading },
+        ]}
+      />
+    )
+  }
+  if (route.kind === 'role-detail') {
+    const rolesLabel = productLocale(snapshot.localization.locale) === 'zh-CN' ? '角色组' : 'Role groups'
+    return (
+      <HostBreadcrumbs
+        segments={[
+          { key: 'roles', label: rolesLabel, onActivate: () => navigate({ kind: 'roles' }) },
+          { key: route.roleId, label: heading },
+        ]}
+      />
+    )
+  }
   if (
     route.kind === 'notification-rules'
     || route.kind === 'chat-execution'
     || route.kind === 'accounts'
+    || route.kind === 'roles'
     || route.kind === 'auth-providers'
     || route.kind === 'web-access'
     || route.kind === 'share-links'
@@ -439,6 +473,8 @@ export function ManagerHeader({
     ? <HostIcon token="host:shield-check" surfaceToken="host:shield-check" />
     : router.route.kind === 'accounts'
     ? <HostIcon token="host:people" surfaceToken="host:people" />
+    : router.route.kind === 'roles'
+    ? <HostIcon token="host:layers" surfaceToken="host:layers" />
     : router.route.kind === 'auth-providers'
     ? <HostIcon token="permissions" surfaceToken="host:key" />
     : router.route.kind === 'web-access'

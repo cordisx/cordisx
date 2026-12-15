@@ -7,15 +7,20 @@ import {
 } from '../auth-provider-contract.js'
 import { type HomeConfig, updateHomeConfigAtomic } from '../config/home-config.js'
 import {
+  DEFAULT_AUTH_ONBOARDING_POLICY,
   type HomeConfigAuth,
   type HomeConfigAuthInstance,
+  type HomeConfigAuthOnboardingPolicy,
   type HomeConfigAuthProviderConfig,
   type HomeConfigWebAccess,
+  parseHomeConfigAuthOnboardingPolicy,
   parseHomeConfigAuthProviderConfig,
   parseHomeConfigWebAccess,
 } from '../config/home-config-web-auth.js'
+import { BUILTIN_ROLE_DEFINITIONS, ROLE_ID_PATTERN } from '../rbac-policy.js'
 import { buildAuthProviderHostContext } from './manager-auth-host-context.js'
 import type { AuthProviderRegistry, RegisteredAuthProvider } from './manager-auth-providers.js'
+import type { ManagerRbacStore } from './manager-rbac-store.js'
 import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-http.js'
 
 export interface DescribedAuthProviderType {
@@ -73,7 +78,19 @@ export interface AuthInstanceContextOptions {
   readonly authProviderFetch?: (input: string, init?: RequestInit) => Promise<Response>
   readonly authProviderApiBaseUrl?: string
   readonly cookieSuffix?: string
+  readonly rbacStore?: ManagerRbacStore | undefined
   readonly env?: NodeJS.ProcessEnv
+}
+
+async function listOnboardingRoles(rbacStore?: ManagerRbacStore) {
+  const roles = rbacStore ? await rbacStore.listRoles() : BUILTIN_ROLE_DEFINITIONS
+  return roles
+    .filter(role => role.id !== 'admin')
+    .map(role => ({
+      id: role.id,
+      label: role.label,
+      ...(role.labelEn ? { labelEn: role.labelEn } : {}),
+    }))
 }
 
 export function describeProviderTypes(
@@ -576,6 +593,7 @@ export async function handleAuthInstanceCrudRoutes(input: {
       return {
         ...current,
         auth: {
+          ...current.auth,
           ...(nextLegacyProviders ? { providers: nextLegacyProviders } : {}),
           instances: nextInstances,
         },
@@ -629,6 +647,7 @@ export async function handleAuthInstanceCrudRoutes(input: {
       return {
         ...current,
         auth: {
+          ...current.auth,
           ...(nextLegacyProviders ? { providers: nextLegacyProviders } : {}),
           instances: remaining,
         },
@@ -685,12 +704,17 @@ export async function handleAuthSettingsRoute(input: {
   const { request, response, auth, secure, loadCfg } = input
   if (request.method === 'GET') {
     const cfg = await loadCfg()
-    const instances = await describeConfiguredAuthInstances({ request, auth, secure, cfg, includeConfig: true })
+    const [instances, onboardingRoles] = await Promise.all([
+      describeConfiguredAuthInstances({ request, auth, secure, cfg, includeConfig: true }),
+      listOnboardingRoles(auth.rbacStore),
+    ])
     managerWebJson(response, 200, {
       webAccess: cfg.webAccess ?? { enabled: false, bindHost: '0.0.0.0', port: 19646 },
       providerTypes: describeProviderTypes(auth.authProviderRegistry),
       instances,
       providers: instances,
+      onboardingPolicy: cfg.auth?.onboardingPolicy ?? DEFAULT_AUTH_ONBOARDING_POLICY,
+      onboardingRoles,
     })
     return true
   }
@@ -706,6 +730,7 @@ export async function handleAuthSettingsRoute(input: {
     }
     let nextWebAccess: HomeConfigWebAccess | undefined
     let nextProviders: Record<string, HomeConfigAuthProviderConfig> | undefined
+    let nextOnboardingPolicy: HomeConfigAuthOnboardingPolicy | undefined
     try {
       if (rawBody.webAccess !== undefined) nextWebAccess = parseHomeConfigWebAccess(rawBody.webAccess)
       if (rawBody.providers !== undefined) {
@@ -719,12 +744,27 @@ export async function handleAuthSettingsRoute(input: {
           nextProviders[providerId] = parseHomeConfigAuthProviderConfig(rawCfg, `providers.${providerId}`)
         }
       }
+      if (rawBody.onboardingPolicy !== undefined) {
+        nextOnboardingPolicy = parseHomeConfigAuthOnboardingPolicy(rawBody.onboardingPolicy, 'onboardingPolicy')
+      }
     } catch (error) {
       managerWebJson(response, 400, {
         error: 'INVALID_REQUEST',
         message: error instanceof Error ? error.message : 'Invalid auth settings',
       })
       return true
+    }
+    if (
+      nextOnboardingPolicy !== undefined && auth.rbacStore
+      && !['member', 'viewer'].includes(nextOnboardingPolicy.defaultRoleId)
+    ) {
+      const knownRole = ROLE_ID_PATTERN.test(nextOnboardingPolicy.defaultRoleId)
+        ? await auth.rbacStore.getRole(nextOnboardingPolicy.defaultRoleId)
+        : undefined
+      if (!knownRole) {
+        managerWebJson(response, 400, { error: 'UNKNOWN_ROLE', message: '默认角色组不存在。' })
+        return true
+      }
     }
     await auth.ensureAuthProvidersLoaded?.()
     const updated = await updateHomeConfigAtomic(
@@ -755,10 +795,13 @@ export async function handleAuthSettingsRoute(input: {
                 config: cfg,
               })
             }
-            nextAuth = { ...current.auth, providers: mergedLegacy, instances: [...byId.values()] }
+            nextAuth = { ...nextAuth, providers: mergedLegacy, instances: [...byId.values()] }
           } else {
-            nextAuth = { ...current.auth, providers: mergedLegacy }
+            nextAuth = { ...nextAuth, providers: mergedLegacy }
           }
+        }
+        if (nextOnboardingPolicy !== undefined) {
+          nextAuth = { ...nextAuth, onboardingPolicy: nextOnboardingPolicy }
         }
         return {
           ...current,
@@ -768,22 +811,27 @@ export async function handleAuthSettingsRoute(input: {
       },
       { env: { ...(auth.env ?? process.env), CORDISX_HOME: auth.homeDir } },
     )
-    const instances = await describeConfiguredAuthInstances({
-      request,
-      auth,
-      secure,
-      cfg: {
-        fullConfig: updated,
-        ...(updated.webAccess ? { webAccess: updated.webAccess } : {}),
-        ...(updated.auth ? { auth: updated.auth } : {}),
-      },
-      includeConfig: true,
-    })
+    const [instances, onboardingRoles] = await Promise.all([
+      describeConfiguredAuthInstances({
+        request,
+        auth,
+        secure,
+        cfg: {
+          fullConfig: updated,
+          ...(updated.webAccess ? { webAccess: updated.webAccess } : {}),
+          ...(updated.auth ? { auth: updated.auth } : {}),
+        },
+        includeConfig: true,
+      }),
+      listOnboardingRoles(auth.rbacStore),
+    ])
     managerWebJson(response, 200, {
       webAccess: updated.webAccess ?? { enabled: false },
       providerTypes: describeProviderTypes(auth.authProviderRegistry),
       instances,
       providers: instances,
+      onboardingPolicy: updated.auth?.onboardingPolicy ?? DEFAULT_AUTH_ONBOARDING_POLICY,
+      onboardingRoles,
     })
     return true
   }

@@ -35,6 +35,7 @@ import type { ManagerRoute } from './model/routes.js'
 import type { HostManagerNavigationController } from './navigation-controller.js'
 import { nativeRouteIdentity, type NativeRouteSource, observeNativeRouteTransition } from './native-route-transition.js'
 import { MANAGER_LAZY_PAGES, ManagerPageSuspense } from './lazy-pages-registry.js'
+import { canAccessManagerRoute, useManagerPermissions } from './model/rbac-client.js'
 import { applyManagerThemePreference, useManagerUiPreferences } from './model/ui-preferences.js'
 import { ManagerContentPage } from './pages/ManagerContentPage.js'
 import type { ModelServicesSecondaryPage } from './pages/model-catalog/ModelTransferPages.js'
@@ -75,6 +76,7 @@ function Content(
     onModelServicesSecondaryPageChange,
     headerActionsSeat,
     standaloneFilters,
+    policy,
   }: {
     readonly model: ManagerModel
     readonly marketplace: MarketplaceModel
@@ -90,10 +92,12 @@ function Content(
       readonly value: StandaloneMarketplaceFilters
       readonly onChange: (filters: StandaloneMarketplaceFilters) => void
     } | undefined
+    readonly policy?: import('../../rbac-policy.js').EvaluatedPermissionPolicy
   },
 ) {
   const {
     AboutPage,
+    AccountDetailPage,
     AccountsPage,
     AcknowledgementsPage,
     AppearancePage,
@@ -119,6 +123,8 @@ function Content(
     PluginBundleDetailPage,
     PluginDetailPage,
     PluginsPage,
+    RoleGroupDetailPage,
+    RoleGroupsPage,
     RoutesPage,
     ShareLinksPage,
     WebAccessPage,
@@ -126,6 +132,16 @@ function Content(
   const current = route.route
   if (current.kind === 'guest-share') {
     return <GuestShareLoadingSkeleton locale={snapshot.localization.locale} />
+  }
+  if (policy && !canAccessManagerRoute(current, policy, snapshot)) {
+    const zh = productLocale(snapshot.localization.locale) === 'zh-CN'
+    return (
+      <div className="cxr-notice" role="status" data-manager-route-forbidden="true">
+        {zh
+          ? '当前账号无权访问此页面，请联系管理员分配相应权限。'
+          : 'Your account does not have permission to access this page.'}
+      </div>
+    )
   }
   if (
     current.kind === 'unavailable' || (current.kind === 'manager-content' && current.sourceKey !== undefined
@@ -174,9 +190,11 @@ function Content(
       </div>
     )
   }
+  const locale = snapshot.localization.locale
+  const notifProps = notificationCenter === undefined ? {} : { notifications: notificationCenter }
   const suspenseKey = current.kind === 'primary' ? `primary:${current.page}` : current.kind
   return (
-    <ManagerPageSuspense key={suspenseKey} locale={snapshot.localization.locale}>
+    <ManagerPageSuspense key={suspenseKey} locale={locale}>
       {current.kind === 'plugin'
         ? <PluginDetailPage model={model} snapshot={snapshot} router={route} />
         : current.kind === 'plugin-bundle'
@@ -230,63 +248,37 @@ function Content(
           />
         )
         : current.kind === 'about-acknowledgements'
-        ? <AcknowledgementsPage locale={snapshot.localization.locale} />
+        ? <AcknowledgementsPage locale={locale} />
         : current.kind === 'notification-rules'
-        ? <NotificationRulesPage center={notificationCenter!} locale={snapshot.localization.locale} />
+        ? <NotificationRulesPage center={notificationCenter!} locale={locale} />
         : current.kind === 'chat-execution'
-        ? (
-          <ChatExecutionPage
-            model={model}
-            locale={snapshot.localization.locale}
-            {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
-          />
-        )
+        ? <ChatExecutionPage model={model} locale={locale} {...notifProps} />
         : current.kind === 'accounts'
+        ? <AccountsPage locale={locale} router={route} {...notifProps} />
+        : current.kind === 'account-detail'
         ? (
-          <AccountsPage
-            locale={snapshot.localization.locale}
-            {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
+          <AccountDetailPage
+            accountId={current.accountId}
+            initialTab={current.tab ?? 'overview'}
+            locale={locale}
+            router={route}
+            {...notifProps}
           />
         )
+        : current.kind === 'roles'
+        ? <RoleGroupsPage locale={locale} router={route} {...notifProps} />
+        : current.kind === 'role-detail'
+        ? <RoleGroupDetailPage roleId={current.roleId} locale={locale} router={route} {...notifProps} />
         : current.kind === 'auth-providers'
-        ? (
-          <AuthProvidersPage
-            locale={snapshot.localization.locale}
-            router={route}
-            {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
-          />
-        )
+        ? <AuthProvidersPage locale={locale} router={route} {...notifProps} />
         : current.kind === 'auth-provider'
-        ? (
-          <AuthProviderDetailPage
-            providerId={current.providerId}
-            locale={snapshot.localization.locale}
-            router={route}
-            {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
-          />
-        )
+        ? <AuthProviderDetailPage providerId={current.providerId} locale={locale} router={route} {...notifProps} />
         : current.kind === 'auth-global-policy'
-        ? (
-          <AuthGlobalPolicyPage
-            locale={snapshot.localization.locale}
-            router={route}
-            {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
-          />
-        )
+        ? <AuthGlobalPolicyPage locale={locale} router={route} {...notifProps} />
         : current.kind === 'web-access'
-        ? (
-          <WebAccessPage
-            locale={snapshot.localization.locale}
-            {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
-          />
-        )
+        ? <WebAccessPage locale={locale} {...notifProps} />
         : current.kind === 'share-links'
-        ? (
-          <ShareLinksPage
-            locale={snapshot.localization.locale}
-            {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
-          />
-        )
+        ? <ShareLinksPage locale={locale} {...notifProps} />
         : current.kind === 'appearance'
         ? <AppearancePage snapshot={snapshot} />
         : current.kind === 'model-usage'
@@ -296,7 +288,7 @@ function Content(
         : current.kind === 'mesh'
         ? (
           <MeshClusterPage
-            locale={snapshot.localization.locale}
+            locale={locale}
             onOpenNode={(nodeId, displayName, tab) =>
               route.navigate({
                 kind: 'mesh-node',
@@ -304,7 +296,7 @@ function Content(
                 ...(displayName ? { displayName } : {}),
                 ...(tab ? { tab } : {}),
               })}
-            {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
+            {...notifProps}
           />
         )
         : current.kind === 'mesh-node'
@@ -313,9 +305,9 @@ function Content(
             nodeId={current.nodeId}
             {...(current.displayName ? { initialDisplayName: current.displayName } : {})}
             {...(current.tab ? { initialTab: current.tab } : {})}
-            locale={snapshot.localization.locale}
+            locale={locale}
             onBack={() => route.navigate({ kind: 'mesh' })}
-            {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
+            {...notifProps}
           />
         )
         : current.page === 'plugins' || current.page === 'plugin-bundles'
@@ -464,6 +456,7 @@ export function ManagerApp(
     snapshot,
   )
   const { guestReadOnly } = useGuestReadOnlySession(triggerSeat.ownerDocument.defaultView, snapshot, router)
+  const permissionsPolicy = useManagerPermissions(triggerSeat.ownerDocument.defaultView)
   const { preferences: uiPreferences } = useManagerUiPreferences(triggerSeat.ownerDocument.defaultView)
   useLayoutEffect(() => {
     if (!standaloneMode) return
@@ -961,6 +954,7 @@ export function ManagerApp(
                     headerActionsSeat={guestReadOnly ? undefined : headerActionsSeat}
                     onModelServicesSecondaryPageChange={setModelServicesSecondaryPage}
                     standaloneFilters={{ value: unifiedNav.filters, onChange: unifiedNav.setFilters }}
+                    policy={permissionsPolicy}
                   />
                 </StandalonePluginLifecycleContext.Provider>
               </MarketplaceInstallerProvider>

@@ -15,11 +15,13 @@ export async function handleManagerWebUsageRoutes(params: {
   readonly response: ServerResponse
   readonly url: URL
   readonly principal: ManagerPrincipal
+  readonly canManageModels?: boolean
   readonly usageOverview: UsageOverviewService | undefined
   readonly activeSession: () => boolean
   readonly revoked: () => void
 }): Promise<boolean> {
   const { request, response, url, principal, usageOverview, activeSession, revoked } = params
+  const canManageModels = params.canManageModels ?? isAdminPrincipal(principal)
   if (url.pathname === '/api/usage/pricing') {
     if (request.method !== 'GET' && request.method !== 'PUT') {
       json(response, 405, { error: 'METHOD_NOT_ALLOWED' })
@@ -34,7 +36,7 @@ export async function handleManagerWebUsageRoutes(params: {
       return true
     }
     if (request.method === 'GET') {
-      const payload = await usageOverview.getPricingSnapshot(isAdminPrincipal(principal))
+      const payload = await usageOverview.getPricingSnapshot(canManageModels)
       if (!activeSession()) {
         revoked()
         return true
@@ -42,7 +44,7 @@ export async function handleManagerWebUsageRoutes(params: {
       json(response, 200, payload)
       return true
     }
-    if (!isAdminPrincipal(principal)) {
+    if (!canManageModels) {
       json(response, 403, { error: 'ADMIN_REQUIRED' })
       return true
     }

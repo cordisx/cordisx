@@ -152,6 +152,7 @@ it('consolidates bottom rail utilities into one Settings entry while preserving 
       'chat-execution',
       'share-links',
       'accounts',
+      'roles',
       'auth-providers',
       'mesh',
       'plugins',

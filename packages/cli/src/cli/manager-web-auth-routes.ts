@@ -1,7 +1,22 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { type HomeConfig, loadHomeConfig } from '../config/home-config.js'
-import { type HomeConfigAuth, type HomeConfigWebAccess } from '../config/home-config-web-auth.js'
-import type { AccountRole, AccountStatus, ManagerAccountStore } from './manager-account-store.js'
+import {
+  DEFAULT_AUTH_ONBOARDING_POLICY,
+  type HomeConfigAuth,
+  type HomeConfigWebAccess,
+} from '../config/home-config-web-auth.js'
+import { type EvaluatedPermissionPolicy, ROLE_ID_PATTERN } from '../rbac-policy.js'
+import type { AccountRole, ManagerAccountStore } from './manager-account-store.js'
+import type { ManagerRbacStore } from './manager-rbac-store.js'
+import {
+  ACCESS_REQUEST_SESSION_MAX_AGE_SECONDS,
+  type AccessRequestSessionStore,
+  buildAccessRequestSessionCookie,
+  buildClearAccessRequestSessionCookie,
+  handleAccountManagementRoutes,
+  handleAdminAccessRequestReviewRoutes,
+  handlePublicAccessRequestRoutes,
+} from './manager-access-request-routes.js'
 import { AUTH_GRANT_MAX_AGE_SECONDS } from './manager-auth-session-store.js'
 import {
   isAdminPrincipal,
@@ -38,6 +53,7 @@ import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-
 import { renderLoginPageHtml, sendHtmlPage } from './manager-web-login-page.js'
 
 export {
+  ACCESS_REQUEST_SESSION_COOKIE_NAME,
   AUTH_KEYRING_COOKIE_NAME,
   AUTH_MODE_COOKIE_NAME,
   AUTH_NEXT_COOKIE_NAME,
@@ -125,6 +141,7 @@ function sendAuthBlockedResponse(input: {
     }),
   )
 }
+
 function redirect303(response: ServerResponse, location: string, cookies?: readonly string[]): void {
   const headers: Record<string, string | string[]> = {
     location,
@@ -155,6 +172,9 @@ export interface ManagerWebAuthOptions {
   readonly cookieNames?: ManagerWebCookieNames
   readonly inspectOwnedLegacyCookies?: (request: IncomingMessage) => OwnedLegacyCookies
   readonly accountStore: ManagerAccountStore | undefined
+  readonly rbacStore?: ManagerRbacStore | undefined
+  readonly accessRequestSessionStore?: AccessRequestSessionStore | undefined
+  readonly getActiveAccountId?: (request: IncomingMessage) => string | undefined
   readonly authProviderRegistry: AuthProviderRegistry
   readonly ensureAuthProvidersLoaded?: () => Promise<void>
   readonly getPublicOrigin: () => string | undefined
@@ -282,6 +302,31 @@ export async function handlePublicAuthRoutes(input: {
   const { request, response, url, auth } = input
   const cookieNames = resolveCookieNames(auth)
 
+  if (
+    auth.accessRequestSessionStore
+    && await handlePublicAccessRequestRoutes({
+      request,
+      response,
+      url,
+      requestOrigin: auth.requestOrigin,
+      cookieNames,
+      ...(auth.accountStore ? { accountStore: auth.accountStore } : {}),
+      ...(auth.rbacStore ? { rbacStore: auth.rbacStore } : {}),
+      authProviderRegistry: auth.authProviderRegistry,
+      sessionStore: auth.accessRequestSessionStore,
+      getPublicOrigin: auth.getPublicOrigin,
+      getActiveAccountId: req => auth.getActiveAccountId?.(req),
+      loadOnboardingPolicy: async () => {
+        const cfg = await loadWebAuthHomeConfig(auth.homeDir, auth.env)
+        return cfg.auth?.onboardingPolicy ?? DEFAULT_AUTH_ONBOARDING_POLICY
+      },
+      mintAccountSession: auth.mintAccountSession,
+      ...(auth.addGrantToBrowserKeyring ? { addGrantToBrowserKeyring: auth.addGrantToBrowserKeyring } : {}),
+    })
+  ) {
+    return true
+  }
+
   if (request.method === 'GET' && url.pathname === '/api/auth/continue') {
     const next = sanitizeAuthNextPath(url.searchParams.get('next'))
     const secure = isSecureRequest(request, auth.getPublicOrigin() ?? auth.requestOrigin)
@@ -306,24 +351,32 @@ export async function handlePublicAuthRoutes(input: {
 
   if (request.method === 'GET' && url.pathname === '/api/auth/providers') {
     const cfg = await loadWebAuthHomeConfig(auth.homeDir, auth.env)
+    const onboardingPolicy = cfg.auth?.onboardingPolicy ?? DEFAULT_AUTH_ONBOARDING_POLICY
+    if (!onboardingPolicy.allowLogin) {
+      managerWebJson(response, 200, { providers: [], instances: [], loginDisabled: true })
+      return true
+    }
     const described = await describeRegisteredProviders({ request, auth, cfg, includeConfig: false })
     const active = described.filter(item => item.enabled && item.ready)
-    managerWebJson(response, 200, { providers: active, instances: active })
+    managerWebJson(response, 200, { providers: active, instances: active, loginDisabled: false })
     return true
   }
 
   if (request.method === 'GET' && url.pathname === '/login') {
     const cfg = await loadWebAuthHomeConfig(auth.homeDir, auth.env)
+    const onboardingPolicy = cfg.auth?.onboardingPolicy ?? DEFAULT_AUTH_ONBOARDING_POLICY
     const described = await describeRegisteredProviders({ request, auth, cfg, includeConfig: false })
-    const enabledProviders = described
-      .filter(p => p.enabled && p.configured)
-      .map(p => ({
-        id: p.id,
-        label: p.displayName,
-        kind: p.protocol,
-        ...(p.icon ? { icon: p.icon } : {}),
-        ...(p.badgeColor ? { badgeColor: p.badgeColor } : {}),
-      }))
+    const enabledProviders = onboardingPolicy.allowLogin
+      ? described
+        .filter(p => p.enabled && p.configured)
+        .map(p => ({
+          id: p.id,
+          label: p.displayName,
+          kind: p.protocol,
+          ...(p.icon ? { icon: p.icon } : {}),
+          ...(p.badgeColor ? { badgeColor: p.badgeColor } : {}),
+        }))
+      : []
     const mode = url.searchParams.get('mode') === 'add' ? 'add' : 'login'
     const next = sanitizeAuthNextPath(url.searchParams.get('next'))
     sendHtmlPage(
@@ -332,6 +385,8 @@ export async function handlePublicAuthRoutes(input: {
       renderLoginPageHtml({
         providers: enabledProviders,
         mode,
+        loginDisabled: !onboardingPolicy.allowLogin,
+        registrationDisabled: !onboardingPolicy.allowRegistration,
         ...(next !== '/' ? { next } : {}),
         ...(url.searchParams.get('status') ? { status: url.searchParams.get('status')! } : {}),
         ...(url.searchParams.get('error') ? { error: url.searchParams.get('error')! } : {}),
@@ -354,6 +409,7 @@ export async function handlePublicAuthRoutes(input: {
       return true
     }
     const { instance, driver: provider, effectiveConfig: providerConfig } = resolved
+    const onboardingPolicy = cfg.auth?.onboardingPolicy ?? DEFAULT_AUTH_ONBOARDING_POLICY
     const hostCtx = buildHostContextForProvider({
       providerId: provider.id,
       instanceId: instance.id,
@@ -364,6 +420,14 @@ export async function handlePublicAuthRoutes(input: {
     })
 
     if (action === 'start') {
+      if (!onboardingPolicy.allowLogin) {
+        if ((request.headers.accept ?? '').includes('application/json')) {
+          managerWebJson(response, 403, { error: 'LOGIN_DISABLED', message: '管理员已暂停外部账号登录。' })
+        } else {
+          redirect303(response, '/login?error=login_disabled')
+        }
+        return true
+      }
       if (!instance.enabled || !provider.isEnabled(providerConfig)) {
         const described = await describeRegisteredProviders({ request, auth, cfg, includeConfig: false })
         const enabledProviders = described
@@ -411,6 +475,15 @@ export async function handlePublicAuthRoutes(input: {
     const clearModeCookie = buildAuthModeCookie(instance.id, '', hostCtx.secure, 0, cookieNames.authMode)
     const clearNextCookie = buildAuthNextCookie(instance.id, '', hostCtx.secure, 0, cookieNames.authNext)
     const nextTarget = readAuthNextCookie(request, cookieNames.authNext)
+    if (!onboardingPolicy.allowLogin) {
+      if ((request.headers.accept ?? '').includes('application/json')) {
+        response.setHeader('set-cookie', [clearModeCookie, clearNextCookie])
+        managerWebJson(response, 403, { error: 'LOGIN_DISABLED', message: '管理员已暂停外部账号登录。' })
+      } else {
+        redirect303(response, '/login?error=login_disabled', [clearModeCookie, clearNextCookie])
+      }
+      return true
+    }
     if (!instance.enabled || !provider.isEnabled(providerConfig)) {
       const described = await describeRegisteredProviders({ request, auth, cfg, includeConfig: false })
       const enabledProviders = described
@@ -454,12 +527,17 @@ export async function handlePublicAuthRoutes(input: {
       ? providerConfig.autoApproveAdminSubjects.filter((v): v is string => typeof v === 'string')
       : undefined
     const bootstrapFirstAdmin = providerConfig?.bootstrapFirstAdmin === true
-    const allowSelfRegistration = instance.allowRegistration !== false
+    const instanceAllowRegistration = instance.allowRegistration !== false
+      && providerConfig?.allowRegistration !== false
       && providerConfig?.allowSelfRegistration !== false
-    const instanceDefaultRole: AccountRole | undefined =
-      instance.defaultRoleId === 'admin' || instance.defaultRoleId === 'member' || instance.defaultRoleId === 'viewer'
-        ? instance.defaultRoleId
-        : undefined
+    const allowRegistration = onboardingPolicy.allowRegistration && instanceAllowRegistration
+    const rawInstanceDefaultRole = instance.defaultRoleId
+      ?? (typeof providerConfig?.defaultRoleId === 'string' ? providerConfig.defaultRoleId : undefined)
+    const instanceDefaultRole = rawInstanceDefaultRole
+        && ROLE_ID_PATTERN.test(rawInstanceDefaultRole.trim())
+        && rawInstanceDefaultRole.trim() !== 'admin'
+      ? rawInstanceDefaultRole.trim()
+      : undefined
 
     const result = await auth.accountStore.upsertExternalLogin({
       providerId: instance.id,
@@ -469,10 +547,16 @@ export async function handlePublicAuthRoutes(input: {
       ...(cb.identity.meta ? { meta: cb.identity.meta } : {}),
       ...(rawAllowlist ? { autoApproveAdminSubjects: rawAllowlist } : {}),
       bootstrapFirstAdmin,
-      allowSelfRegistration,
-      ...(instanceDefaultRole ? { defaultRole: instanceDefaultRole } : {}),
+      allowSelfRegistration: allowRegistration,
+      onboardingMode: !allowRegistration ? 'invite-only' : onboardingPolicy.approvalMode,
+      defaultRoleId: instanceDefaultRole ?? onboardingPolicy.defaultRoleId,
     })
-    if (result.rejected === 'registration-disabled') {
+    if (result.rejected === 'invite-only' || result.rejected === 'registration-disabled') {
+      const cleanupCookies = [...(cb.clearCookies ?? []), clearModeCookie, clearNextCookie]
+      if (!onboardingPolicy.allowRegistration && !(request.headers.accept ?? '').includes('application/json')) {
+        redirect303(response, '/login?error=registration_disabled', cleanupCookies)
+        return true
+      }
       const described = await describeRegisteredProviders({ request, auth, cfg, includeConfig: false })
       const enabledProviders = described
         .filter(p => p.enabled && p.configured)
@@ -489,7 +573,7 @@ export async function handlePublicAuthRoutes(input: {
         errorCode: 'REGISTRATION_DISABLED',
         message: '该登录方式已关闭新用户注册，仅限已有账号登录。',
         providers: enabledProviders,
-        cookies: [...(cb.clearCookies ?? []), clearModeCookie, clearNextCookie],
+        cookies: cleanupCookies,
       })
       return true
     }
@@ -501,7 +585,26 @@ export async function handlePublicAuthRoutes(input: {
       ])
       return true
     }
-    if (result.account.status === 'pending') {
+    if (result.account.status === 'pending' || result.account.status === 'rejected') {
+      if (auth.accessRequestSessionStore) {
+        const arToken = auth.accessRequestSessionStore.mint({
+          accountId: result.account.accountId,
+          providerId: instance.id,
+          subject: cb.identity.subject,
+        })
+        redirect303(response, '/access-request', [
+          ...(cb.clearCookies ?? []),
+          clearModeCookie,
+          clearNextCookie,
+          buildAccessRequestSessionCookie(
+            arToken,
+            hostCtx.secure,
+            ACCESS_REQUEST_SESSION_MAX_AGE_SECONDS,
+            cookieNames.accessRequestSession,
+          ),
+        ])
+        return true
+      }
       redirect303(response, '/login?status=pending', [
         ...(cb.clearCookies ?? []),
         clearModeCookie,
@@ -573,14 +676,16 @@ export async function handleAuthenticatedAuthRoutes(input: {
   readonly response: ServerResponse
   readonly url: URL
   readonly principal: ManagerPrincipal
+  readonly policy?: EvaluatedPermissionPolicy
   readonly auth: ManagerWebAuthOptions
   readonly isLoopbackOwnerAllowed?: boolean
   readonly isPublicListener?: boolean
   readonly retireCurrentSession: () => Promise<void>
   readonly retireRendererSession?: () => Promise<void>
 }): Promise<boolean> {
-  const { request, response, url, principal, auth } = input
+  const { request, response, url, principal, policy, auth } = input
   const cookieNames = resolveCookieNames(auth)
+  const canManageAccounts = policy ? policy.can('host.accounts.manage') : isAdminPrincipal(principal)
 
   if (request.method === 'GET' && url.pathname === '/api/auth/me') {
     if (isGuestPrincipal(principal)) {
@@ -633,13 +738,15 @@ export async function handleAuthenticatedAuthRoutes(input: {
         }
       }
     }
+    const permissionsSnapshot = policy?.toSnapshot()
     managerWebJson(response, 200, {
-      principal: toSessionPrincipalV1(principal),
+      principal: toSessionPrincipalV1(principal, permissionsSnapshot),
       isLoopback: input.isLoopbackOwnerAllowed === true,
       activeAccount,
       accounts,
       enabledProviders,
       canLogout: activeAccount !== null,
+      ...(permissionsSnapshot ? { permissions: permissionsSnapshot } : {}),
     })
     return true
   }
@@ -755,9 +862,8 @@ export async function handleAuthenticatedAuthRoutes(input: {
           managerWebJson(response, 200, { loggedOut: true, nextAccountId: result.nextAccountId })
           return true
         }
-        response.setHeader(
-          'set-cookie',
-          buildClearScopedAndOwnedLegacyCookies({
+        response.setHeader('set-cookie', [
+          ...buildClearScopedAndOwnedLegacyCookies({
             names: cookieNames,
             secure,
             legacyOwned,
@@ -765,7 +871,8 @@ export async function handleAuthenticatedAuthRoutes(input: {
             authKeyring: result.remainingCount === 0,
             rendererSession: true,
           }),
-        )
+          buildClearAccessRequestSessionCookie(secure, cookieNames.accessRequestSession),
+        ])
         managerWebJson(response, 200, {
           loggedOut: true,
           nextAccountId: null,
@@ -778,9 +885,8 @@ export async function handleAuthenticatedAuthRoutes(input: {
     }
 
     await input.retireCurrentSession()
-    response.setHeader(
-      'set-cookie',
-      buildClearScopedAndOwnedLegacyCookies({
+    response.setHeader('set-cookie', [
+      ...buildClearScopedAndOwnedLegacyCookies({
         names: cookieNames,
         secure,
         legacyOwned,
@@ -788,7 +894,8 @@ export async function handleAuthenticatedAuthRoutes(input: {
         authKeyring: true,
         rendererSession: true,
       }),
-    )
+      buildClearAccessRequestSessionCookie(secure, cookieNames.accessRequestSession),
+    ])
     managerWebJson(response, 200, { loggedOut: true })
     return true
   }
@@ -797,7 +904,7 @@ export async function handleAuthenticatedAuthRoutes(input: {
     url.pathname === '/api/auth/providers/instances'
     || url.pathname.startsWith('/api/auth/providers/instances/')
   ) {
-    if (isGuestPrincipal(principal) || !isAdminPrincipal(principal)) {
+    if (isGuestPrincipal(principal) || !canManageAccounts) {
       managerWebJson(response, 403, { error: 'FORBIDDEN' })
       return true
     }
@@ -806,7 +913,7 @@ export async function handleAuthenticatedAuthRoutes(input: {
   }
 
   if (url.pathname === '/api/auth/settings') {
-    if (isGuestPrincipal(principal) || !isAdminPrincipal(principal)) {
+    if (isGuestPrincipal(principal) || !canManageAccounts) {
       managerWebJson(response, 403, { error: 'FORBIDDEN' })
       return true
     }
@@ -820,155 +927,30 @@ export async function handleAuthenticatedAuthRoutes(input: {
     })
   }
 
-  const identitiesMatch = /^\/api\/accounts\/([^/]+)\/identities$/u.exec(url.pathname)
-  if (identitiesMatch) {
-    if (isGuestPrincipal(principal)) {
-      managerWebJson(response, 403, { error: 'FORBIDDEN' })
-      return true
-    }
-    const accountId = decodeURIComponent(identitiesMatch[1]!)
-    const isSelf = principal.accountId !== 'local-owner' && principal.accountId === accountId
-    if (!isSelf && !isAdminPrincipal(principal)) {
-      managerWebJson(response, 403, { error: 'FORBIDDEN' })
-      return true
-    }
-    if (!auth.accountStore) {
-      managerWebJson(response, 503, { error: 'ACCOUNT_STORE_UNAVAILABLE' })
-      return true
-    }
-    if (request.method !== 'POST' && request.method !== 'DELETE') {
-      managerWebJson(response, 405, { error: 'METHOD_NOT_ALLOWED' })
-      return true
-    }
-    const body = managerWebObject(await managerWebBody(request))
-    if (!body) {
-      managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
-      return true
-    }
-    const rawProvider = typeof body.provider === 'string'
-      ? body.provider
-      : typeof body.providerId === 'string'
-      ? body.providerId
-      : ''
-    const rawSubject = typeof body.subject === 'string' ? body.subject : ''
-    if (!rawProvider.trim() || !rawSubject.trim()) {
-      managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
-      return true
-    }
-    if (request.method === 'POST') {
-      const displayName = typeof body.displayName === 'string' ? body.displayName : undefined
-      const result = await auth.accountStore.linkIdentity(accountId, {
-        providerId: rawProvider,
-        subject: rawSubject,
-        ...(displayName !== undefined ? { displayName } : {}),
-      })
-      if (!result.ok) {
-        const status = result.error === 'conflict'
-          ? 409
-          : result.error === 'not-found'
-          ? 404
-          : 400
-        const errorCode = result.error === 'conflict'
-          ? 'IDENTITY_ALREADY_BOUND'
-          : result.error === 'not-found'
-          ? 'NOT_FOUND'
-          : 'INVALID_REQUEST'
-        managerWebJson(response, status, { error: errorCode })
-        return true
-      }
-      managerWebJson(response, 200, { account: result.account })
-      return true
-    }
-    const result = await auth.accountStore.unlinkIdentity(accountId, {
-      providerId: rawProvider,
-      subject: rawSubject,
+  if (
+    await handleAdminAccessRequestReviewRoutes({
+      request,
+      response,
+      url,
+      principal,
+      canManageAccounts,
+      ...(auth.accountStore ? { accountStore: auth.accountStore } : {}),
+      ...(auth.rbacStore ? { rbacStore: auth.rbacStore } : {}),
+      evictAccountSessions: auth.evictAccountSessions,
     })
-    if (!result.ok) {
-      const status = result.error === 'last-identity'
-        ? 409
-        : result.error === 'not-found' || result.error === 'identity-not-found'
-        ? 404
-        : 400
-      const errorCode = result.error === 'last-identity'
-        ? 'CANNOT_REMOVE_LAST_IDENTITY'
-        : result.error === 'not-found' || result.error === 'identity-not-found'
-        ? 'NOT_FOUND'
-        : 'INVALID_REQUEST'
-      managerWebJson(response, status, { error: errorCode })
-      return true
-    }
-    managerWebJson(response, 200, { account: result.account })
+  ) {
     return true
   }
 
-  if (url.pathname === '/api/accounts' || url.pathname.startsWith('/api/accounts/')) {
-    if (isGuestPrincipal(principal) || !isAdminPrincipal(principal)) {
-      managerWebJson(response, 403, { error: 'FORBIDDEN' })
-      return true
-    }
-    if (!auth.accountStore) {
-      managerWebJson(response, 503, { error: 'ACCOUNT_STORE_UNAVAILABLE' })
-      return true
-    }
-    if (url.pathname === '/api/accounts') {
-      if (request.method !== 'GET') {
-        managerWebJson(response, 405, { error: 'METHOD_NOT_ALLOWED' })
-        return true
-      }
-      const accounts = await auth.accountStore.listAccounts()
-      managerWebJson(response, 200, { accounts })
-      return true
-    }
-    const accountId = decodeURIComponent(url.pathname.slice('/api/accounts/'.length))
-    if (!accountId || accountId.includes('/')) {
-      managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
-      return true
-    }
-    if (request.method === 'PATCH' || request.method === 'POST') {
-      const patch = managerWebObject(await managerWebBody(request))
-      if (!patch) {
-        managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
-        return true
-      }
-      const role = typeof patch.role === 'string' && ['admin', 'member', 'viewer'].includes(patch.role)
-        ? patch.role as AccountRole
-        : undefined
-      const status = typeof patch.status === 'string' && ['active', 'pending', 'disabled'].includes(patch.status)
-        ? patch.status as AccountStatus
-        : undefined
-      const displayName = typeof patch.displayName === 'string' ? patch.displayName : undefined
-      if (role === undefined && status === undefined && displayName === undefined) {
-        managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
-        return true
-      }
-      const updated = await auth.accountStore.updateAccount(accountId, {
-        ...(role !== undefined ? { role } : {}),
-        ...(status !== undefined ? { status } : {}),
-        ...(displayName !== undefined ? { displayName } : {}),
-      })
-      if (!updated) {
-        managerWebJson(response, 404, { error: 'NOT_FOUND' })
-        return true
-      }
-      if (status === 'disabled') {
-        await auth.evictAccountSessions(accountId)
-      }
-      managerWebJson(response, 200, { account: updated })
-      return true
-    }
-    if (request.method === 'DELETE') {
-      const deleted = await auth.accountStore.deleteAccount(accountId)
-      if (!deleted) {
-        managerWebJson(response, 404, { error: 'NOT_FOUND' })
-        return true
-      }
-      await auth.evictAccountSessions(accountId)
-      managerWebJson(response, 200, { deleted: true, accountId })
-      return true
-    }
-    managerWebJson(response, 405, { error: 'METHOD_NOT_ALLOWED' })
-    return true
-  }
-
-  return false
+  return await handleAccountManagementRoutes({
+    request,
+    response,
+    url,
+    principal,
+    canManageAccounts,
+    ...(auth.accountStore ? { accountStore: auth.accountStore } : {}),
+    ...(auth.rbacStore ? { rbacStore: auth.rbacStore } : {}),
+    ...(auth.accessRequestSessionStore ? { accessRequestSessionStore: auth.accessRequestSessionStore } : {}),
+    evictAccountSessions: auth.evictAccountSessions,
+  })
 }

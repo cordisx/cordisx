@@ -963,6 +963,7 @@ export async function handleMeshLocalManagerHttpRequest(input: {
   readonly response: ServerResponse
   readonly url: URL
   readonly principal: ManagerPrincipal
+  readonly canManageMesh?: boolean
   readonly service: MeshNodeService
 }): Promise<boolean> {
   const parsed = await parseMeshLocalManagerHttpRequest(input.request, input.response, input.url.pathname)
@@ -975,6 +976,7 @@ export async function handleMeshLocalManagerHttpRequest(input: {
     ...(parsed.rawBody ? { rawBody: parsed.rawBody } : {}),
     ...(parsed.contentType ? { contentType: parsed.contentType } : {}),
     principal: input.principal,
+    ...(input.canManageMesh !== undefined ? { canManageMesh: input.canManageMesh } : {}),
     response: input.response,
     service: input.service,
   })

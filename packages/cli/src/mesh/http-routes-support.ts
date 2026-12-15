@@ -376,6 +376,7 @@ export async function handleMeshLocalManagerApiRoutes(input: {
   readonly rawBody?: Buffer
   readonly contentType?: string
   readonly principal: ManagerPrincipal
+  readonly canManageMesh?: boolean
   readonly response: ServerResponse
   readonly service: MeshNodeService
 }): Promise<boolean> {
@@ -433,8 +434,8 @@ export async function handleMeshLocalManagerApiRoutes(input: {
     return true
   }
 
-  // Mutations (/api/mesh/invite, /api/mesh/join, /api/mesh/revoke, /api/mesh/policy) are strictly `admin` only.
-  const isAdmin = isAdminPrincipal(principal) || principal.role === 'admin'
+  // Mutations (/api/mesh/invite, /api/mesh/join, /api/mesh/revoke, /api/mesh/policy) require `admin` or `host.mesh.manage`.
+  const isAdmin = input.canManageMesh ?? (isAdminPrincipal(principal) || principal.role === 'admin')
   if (!isAdmin) {
     writeMeshJson(response, 403, { error: 'FORBIDDEN' })
     return true

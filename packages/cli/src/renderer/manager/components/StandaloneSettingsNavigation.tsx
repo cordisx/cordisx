@@ -6,6 +6,8 @@ import type { ManagerIconToken } from '../../icons.js'
 import type { ManagerSettingsNavigationItemSnapshot } from '../../manager.js'
 import { managerCopy } from '../../ui-copy.js'
 import { type ManagerRoute, primaryFor } from '../model/routes.js'
+import type { EvaluatedPermissionPolicy } from '../../../rbac-policy.js'
+import { filterNavigationItemsByPolicy, useManagerPermissions } from '../model/rbac-client.js'
 import { ManagerColumnHeader } from './ManagerHeader.js'
 import type { StandaloneMarketplaceFilters } from './StandaloneUtilityNavigation.js'
 
@@ -58,6 +60,7 @@ export function StandaloneSettingsNavigation({
   locale,
   route,
   settingsItems = [],
+  policy: explicitPolicy,
   onSelect,
   onCollapse,
   collapseLabel,
@@ -66,6 +69,7 @@ export function StandaloneSettingsNavigation({
   readonly locale: string
   readonly route: ManagerRoute
   readonly settingsItems?: readonly ManagerSettingsNavigationItemSnapshot[]
+  readonly policy?: EvaluatedPermissionPolicy
   readonly filters?: StandaloneMarketplaceFilters
   readonly onFiltersChange?: (filters: StandaloneMarketplaceFilters) => void
   readonly onSelect: (route: ManagerRoute) => void
@@ -74,6 +78,19 @@ export function StandaloneSettingsNavigation({
   readonly headingClassName?: 'cxr-heading' | 'cxr-column-heading'
 }) {
   const navigation = useRef<HTMLElement>(null)
+  const hookPolicy = useManagerPermissions(navigation.current?.ownerDocument.defaultView)
+  const policy = explicitPolicy ?? hookPolicy
+  const visibleSettingsItems = filterNavigationItemsByPolicy(settingsItems, policy)
+  const canManageModels = policy.isAdmin || policy.can('host.models.manage')
+  const canReadUsage = policy.isAdmin || policy.can('host.usage.read') || canManageModels
+  const canManageShares = policy.isAdmin || policy.can('host.shares.manage') || policy.can('host.accounts.manage')
+  const canManagePlugins = policy.isAdmin || policy.can('host.plugins.manage')
+  const canViewPlugins = canManagePlugins
+    || policy.hasAnyPluginConfigAccess()
+    || policy.hasAnyPluginPermissionAccess()
+  const canManageAccounts = policy.isAdmin || policy.can('host.accounts.manage')
+  const canManagePlatform = policy.isAdmin || policy.can('host.settings.platform') || canManageAccounts
+  const canViewDiagnostics = canManagePlugins
   const zh = locale.toLowerCase().startsWith('zh')
   const copy = zh
     ? {
@@ -87,6 +104,7 @@ export function StandaloneSettingsNavigation({
       shareLinks: '链接管理',
       accountsGroup: '账号',
       accounts: '账号管理',
+      roles: '角色组',
       authProviders: '登录方式',
       connectionsGroup: '连接',
       mesh: '节点集群',
@@ -109,6 +127,7 @@ export function StandaloneSettingsNavigation({
       shareLinks: 'Share links',
       accountsGroup: 'Accounts',
       accounts: 'Accounts',
+      roles: 'Role groups',
       authProviders: 'Sign-in methods',
       connectionsGroup: 'Connections',
       mesh: 'Node cluster',
@@ -124,7 +143,8 @@ export function StandaloneSettingsNavigation({
   const appearanceActive = route.kind === 'appearance'
   const chatExecutionActive = route.kind === 'chat-execution'
   const shareLinksActive = route.kind === 'share-links'
-  const accountsActive = route.kind === 'accounts'
+  const accountsActive = route.kind === 'accounts' || route.kind === 'account-detail'
+  const rolesActive = route.kind === 'roles' || route.kind === 'role-detail'
   const modelUsageActive = route.kind === 'model-usage' || route.kind === 'model-usage-pricing'
   const meshActive = route.kind === 'mesh' || route.kind === 'mesh-node'
   const authProvidersActive = route.kind === 'auth-providers'
@@ -133,7 +153,7 @@ export function StandaloneSettingsNavigation({
   const webAccessActive = route.kind === 'web-access'
   const notificationsActive = route.kind === 'notification-rules'
   const primary = appearanceActive || modelUsageActive || meshActive || chatExecutionActive || shareLinksActive
-      || accountsActive || authProvidersActive || webAccessActive || notificationsActive
+      || accountsActive || rolesActive || authProvidersActive || webAccessActive || notificationsActive
       || route.kind === 'manager-content'
     ? undefined
     : primaryFor(route)
@@ -162,7 +182,7 @@ export function StandaloneSettingsNavigation({
     general: [],
     'plugin-settings': [],
   }
-  for (const entry of settingsItems) {
+  for (const entry of visibleSettingsItems) {
     pluginItemsByGroup[resolveBuiltinSettingsGroupId(entry.settingsGroup)].push(entry)
   }
 
@@ -286,74 +306,109 @@ export function StandaloneSettingsNavigation({
           {renderPluginEntries(pluginItemsByGroup.interface)}
         </div>
 
-        <div className="cxr-nav-group" role="group" aria-label={copy.modelsGroup} data-settings-group="models">
-          <div className="cxr-nav-group-label">{copy.modelsGroup}</div>
-          {item({
-            key: 'model-services',
-            label: copy.modelServices,
-            icon: 'models-read',
-            surfaceToken: 'host:model-services',
-            dataTab: 'model-services',
-            active: modelsActive ? 'current' : undefined,
-            onClick: () => onSelect({ kind: 'primary', page: 'model-services' }),
-          })}
-          {item({
-            key: 'model-usage',
-            label: managerCopy(locale, 'manager.nav.model-usage'),
-            icon: 'host:analytics',
-            surfaceToken: 'host:analytics',
-            dataTab: 'model-usage',
-            active: modelUsageActive ? 'current' : undefined,
-            onClick: () => onSelect({ kind: 'model-usage' }),
-          })}
-          {renderPluginEntries(pluginItemsByGroup.models)}
-        </div>
+        {canManageModels || canReadUsage || pluginItemsByGroup.models.length > 0
+          ? (
+            <div className="cxr-nav-group" role="group" aria-label={copy.modelsGroup} data-settings-group="models">
+              <div className="cxr-nav-group-label">{copy.modelsGroup}</div>
+              {canManageModels
+                ? item({
+                  key: 'model-services',
+                  label: copy.modelServices,
+                  icon: 'models-read',
+                  surfaceToken: 'host:model-services',
+                  dataTab: 'model-services',
+                  active: modelsActive ? 'current' : undefined,
+                  onClick: () => onSelect({ kind: 'primary', page: 'model-services' }),
+                })
+                : null}
+              {canReadUsage
+                ? item({
+                  key: 'model-usage',
+                  label: managerCopy(locale, 'manager.nav.model-usage'),
+                  icon: 'host:analytics',
+                  surfaceToken: 'host:analytics',
+                  dataTab: 'model-usage',
+                  active: modelUsageActive ? 'current' : undefined,
+                  onClick: () => onSelect({ kind: 'model-usage' }),
+                })
+                : null}
+              {renderPluginEntries(pluginItemsByGroup.models)}
+            </div>
+          )
+          : null}
 
-        <div className="cxr-nav-group" role="group" aria-label={copy.sessionsGroup} data-settings-group="sessions">
-          <div className="cxr-nav-group-label">{copy.sessionsGroup}</div>
-          {item({
-            key: 'chat-execution',
-            label: copy.chatExecution,
-            icon: 'host:shield-check',
-            surfaceToken: 'host:shield-check',
-            dataTab: 'chat-execution',
-            active: chatExecutionActive ? 'current' : undefined,
-            onClick: () => onSelect({ kind: 'chat-execution' }),
-          })}
-          {item({
-            key: 'share-links',
-            label: copy.shareLinks,
-            icon: 'host:link',
-            surfaceToken: 'host:link',
-            dataTab: 'share-links',
-            active: shareLinksActive ? 'current' : undefined,
-            onClick: () => onSelect({ kind: 'share-links' }),
-          })}
-          {renderPluginEntries(pluginItemsByGroup.sessions)}
-        </div>
+        {canManageModels || canManageShares || pluginItemsByGroup.sessions.length > 0
+          ? (
+            <div className="cxr-nav-group" role="group" aria-label={copy.sessionsGroup} data-settings-group="sessions">
+              <div className="cxr-nav-group-label">{copy.sessionsGroup}</div>
+              {canManageModels
+                ? item({
+                  key: 'chat-execution',
+                  label: copy.chatExecution,
+                  icon: 'host:shield-check',
+                  surfaceToken: 'host:shield-check',
+                  dataTab: 'chat-execution',
+                  active: chatExecutionActive ? 'current' : undefined,
+                  onClick: () => onSelect({ kind: 'chat-execution' }),
+                })
+                : null}
+              {canManageShares
+                ? item({
+                  key: 'share-links',
+                  label: copy.shareLinks,
+                  icon: 'host:link',
+                  surfaceToken: 'host:link',
+                  dataTab: 'share-links',
+                  active: shareLinksActive ? 'current' : undefined,
+                  onClick: () => onSelect({ kind: 'share-links' }),
+                })
+                : null}
+              {renderPluginEntries(pluginItemsByGroup.sessions)}
+            </div>
+          )
+          : null}
 
-        <div className="cxr-nav-group" role="group" aria-label={copy.accountsGroup} data-settings-group="accounts">
-          <div className="cxr-nav-group-label">{copy.accountsGroup}</div>
-          {item({
-            key: 'accounts',
-            label: copy.accounts,
-            icon: 'host:people',
-            surfaceToken: 'host:people',
-            dataTab: 'accounts',
-            active: accountsActive ? 'current' : undefined,
-            onClick: () => onSelect({ kind: 'accounts' }),
-          })}
-          {item({
-            key: 'auth-providers',
-            label: copy.authProviders,
-            icon: 'permissions',
-            surfaceToken: 'host:key',
-            dataTab: 'auth-providers',
-            active: authProvidersActive ? 'current' : undefined,
-            onClick: () => onSelect({ kind: 'auth-providers' }),
-          })}
-          {renderPluginEntries(pluginItemsByGroup.accounts)}
-        </div>
+        {canManageAccounts || pluginItemsByGroup.accounts.length > 0
+          ? (
+            <div className="cxr-nav-group" role="group" aria-label={copy.accountsGroup} data-settings-group="accounts">
+              <div className="cxr-nav-group-label">{copy.accountsGroup}</div>
+              {canManageAccounts
+                ? (
+                  <>
+                    {item({
+                      key: 'accounts',
+                      label: copy.accounts,
+                      icon: 'host:people',
+                      surfaceToken: 'host:people',
+                      dataTab: 'accounts',
+                      active: accountsActive ? 'current' : undefined,
+                      onClick: () => onSelect({ kind: 'accounts' }),
+                    })}
+                    {item({
+                      key: 'roles',
+                      label: copy.roles,
+                      icon: 'host:layers',
+                      surfaceToken: 'host:layers',
+                      dataTab: 'roles',
+                      active: rolesActive ? 'current' : undefined,
+                      onClick: () => onSelect({ kind: 'roles' }),
+                    })}
+                    {item({
+                      key: 'auth-providers',
+                      label: copy.authProviders,
+                      icon: 'permissions',
+                      surfaceToken: 'host:key',
+                      dataTab: 'auth-providers',
+                      active: authProvidersActive ? 'current' : undefined,
+                      onClick: () => onSelect({ kind: 'auth-providers' }),
+                    })}
+                  </>
+                )
+                : null}
+              {renderPluginEntries(pluginItemsByGroup.accounts)}
+            </div>
+          )
+          : null}
 
         <div
           className="cxr-nav-group"
@@ -374,38 +429,48 @@ export function StandaloneSettingsNavigation({
           {renderPluginEntries(pluginItemsByGroup.connections)}
         </div>
 
-        <div className="cxr-nav-group" role="group" aria-label={copy.pluginsGroup} data-settings-group="plugins">
-          <div className="cxr-nav-group-label">{copy.pluginsGroup}</div>
-          {item({
-            key: 'plugins',
-            label: copy.pluginsInstalled,
-            icon: 'plugins',
-            dataTab: 'plugins',
-            active: pluginsActive ? 'current' : undefined,
-            onClick: () => onSelect({ kind: 'primary', page: 'plugins' }),
-          })}
-          {item({
-            key: 'marketplace',
-            label: copy.pluginsStore,
-            icon: 'marketplace',
-            dataTab: 'marketplace',
-            active: marketplaceActive ? 'current' : undefined,
-            onClick: () => onSelect({ kind: 'primary', page: 'marketplace' }),
-          })}
-          {renderPluginEntries(pluginItemsByGroup.plugins)}
-        </div>
+        {canViewPlugins || pluginItemsByGroup.plugins.length > 0
+          ? (
+            <div className="cxr-nav-group" role="group" aria-label={copy.pluginsGroup} data-settings-group="plugins">
+              <div className="cxr-nav-group-label">{copy.pluginsGroup}</div>
+              {canViewPlugins
+                ? item({
+                  key: 'plugins',
+                  label: copy.pluginsInstalled,
+                  icon: 'plugins',
+                  dataTab: 'plugins',
+                  active: pluginsActive ? 'current' : undefined,
+                  onClick: () => onSelect({ kind: 'primary', page: 'plugins' }),
+                })
+                : null}
+              {canManagePlugins
+                ? item({
+                  key: 'marketplace',
+                  label: copy.pluginsStore,
+                  icon: 'marketplace',
+                  dataTab: 'marketplace',
+                  active: marketplaceActive ? 'current' : undefined,
+                  onClick: () => onSelect({ kind: 'primary', page: 'marketplace' }),
+                })
+                : null}
+              {renderPluginEntries(pluginItemsByGroup.plugins)}
+            </div>
+          )
+          : null}
 
         <div className="cxr-nav-group" role="group" aria-label={copy.generalGroup} data-settings-group="general">
           <div className="cxr-nav-group-label">{copy.generalGroup}</div>
-          {item({
-            key: 'web-access',
-            label: copy.webAccess,
-            icon: 'host:globe',
-            surfaceToken: 'host:globe',
-            dataTab: 'web-access',
-            active: webAccessActive ? 'current' : undefined,
-            onClick: () => onSelect({ kind: 'web-access' }),
-          })}
+          {canManagePlatform
+            ? item({
+              key: 'web-access',
+              label: copy.webAccess,
+              icon: 'host:globe',
+              surfaceToken: 'host:globe',
+              dataTab: 'web-access',
+              active: webAccessActive ? 'current' : undefined,
+              onClick: () => onSelect({ kind: 'web-access' }),
+            })
+            : null}
           {item({
             key: 'notification-rules',
             label: copy.notificationRules,
@@ -415,22 +480,28 @@ export function StandaloneSettingsNavigation({
             active: notificationsActive ? 'current' : undefined,
             onClick: () => onSelect({ kind: 'notification-rules' }),
           })}
-          {item({
-            key: 'extension-points',
-            label: managerCopy(locale, 'manager.nav.extension-points'),
-            icon: 'outlets',
-            dataTab: 'extension-points',
-            active: primary === 'extension-points' ? 'current' : undefined,
-            onClick: () => onSelect({ kind: 'primary', page: 'extension-points' }),
-          })}
-          {item({
-            key: 'routes',
-            label: managerCopy(locale, 'manager.nav.routes'),
-            icon: 'routes',
-            dataTab: 'routes',
-            active: primary === 'routes' ? 'current' : undefined,
-            onClick: () => onSelect({ kind: 'primary', page: 'routes' }),
-          })}
+          {canViewDiagnostics
+            ? (
+              <>
+                {item({
+                  key: 'extension-points',
+                  label: managerCopy(locale, 'manager.nav.extension-points'),
+                  icon: 'outlets',
+                  dataTab: 'extension-points',
+                  active: primary === 'extension-points' ? 'current' : undefined,
+                  onClick: () => onSelect({ kind: 'primary', page: 'extension-points' }),
+                })}
+                {item({
+                  key: 'routes',
+                  label: managerCopy(locale, 'manager.nav.routes'),
+                  icon: 'routes',
+                  dataTab: 'routes',
+                  active: primary === 'routes' ? 'current' : undefined,
+                  onClick: () => onSelect({ kind: 'primary', page: 'routes' }),
+                })}
+              </>
+            )
+            : null}
           {renderPluginEntries(pluginItemsByGroup.general)}
         </div>
 

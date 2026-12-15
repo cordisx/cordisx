@@ -8,6 +8,7 @@ export const SHARE_SESSION_COOKIE_NAME = 'cordisx_share_session'
 export const RENDERER_SESSION_COOKIE_NAME = 'cordisx_renderer_session'
 export const AUTH_MODE_COOKIE_NAME = 'cordisx_auth_mode'
 export const AUTH_NEXT_COOKIE_NAME = 'cordisx_auth_next'
+export const ACCESS_REQUEST_SESSION_COOKIE_NAME = 'cordisx_access_request_session'
 
 const COOKIE_SUFFIX_PATTERN = /^[a-z0-9_-]{1,24}$/u
 
@@ -19,6 +20,7 @@ export interface ManagerWebCookieNames {
   readonly rendererSession: string
   readonly authMode: string
   readonly authNext: string
+  readonly accessRequestSession: string
 }
 
 export interface OwnedLegacyCookies {
@@ -65,6 +67,7 @@ export function createManagerWebCookieNames(suffix: string): ManagerWebCookieNam
     rendererSession: scopedCookieName(RENDERER_SESSION_COOKIE_NAME, normalized),
     authMode: scopedCookieName(AUTH_MODE_COOKIE_NAME, normalized),
     authNext: scopedCookieName(AUTH_NEXT_COOKIE_NAME, normalized),
+    accessRequestSession: scopedCookieName(ACCESS_REQUEST_SESSION_COOKIE_NAME, normalized),
   }
 }
 

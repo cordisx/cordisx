@@ -147,6 +147,8 @@ export function createManagerRendererGraphSession(input: {
   readonly forbiddenSecrets: readonly string[]
   /** Optional strict plugin allowlist (e.g. `conversations` only for guest-readonly sessions). */
   readonly allowedPluginIds?: ReadonlySet<string>
+  /** Optional dynamic RBAC predicate filtering plugins for restricted accounts. */
+  readonly isPluginAllowed?: (pluginId: string) => boolean
 }) {
   if (
     !isManagerBrowserOrigin(input.managerOrigin) || !identifier.test(input.profileId)
@@ -252,9 +254,14 @@ export function createManagerRendererGraphSession(input: {
       try {
         const output: ManagerRendererGraph[] = []
         for (const raw of value) {
-          if (input.allowedPluginIds !== undefined) {
+          if (input.allowedPluginIds !== undefined || input.isPluginAllowed !== undefined) {
             const candidate = object(raw)
-            if (typeof candidate.pluginId !== 'string' || !input.allowedPluginIds.has(candidate.pluginId)) {
+            const id = typeof candidate.pluginId === 'string' ? candidate.pluginId : undefined
+            const allowedBySet = input.allowedPluginIds === undefined
+              || (id !== undefined && input.allowedPluginIds.has(id))
+            const allowedByPredicate = input.isPluginAllowed === undefined
+              || (id !== undefined && input.isPluginAllowed(id))
+            if (!id || !allowedBySet || !allowedByPredicate) {
               const parsed = privateGraph(raw, input.managerOrigin)
               const d = parsed.descriptor
               const parts = new URL(d.baseUrl).pathname.split('/')

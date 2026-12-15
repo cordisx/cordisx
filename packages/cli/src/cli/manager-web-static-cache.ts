@@ -46,6 +46,7 @@ export const MANAGER_WEB_STATIC_FILES: Readonly<Record<string, string>> = {
   '/manager-resource-worker.js': 'manager-resource-worker.js',
   '/manager/manager-resource-worker.js': 'manager-resource-worker.js',
   '/manager-standalone.js': 'manager-standalone.js',
+  '/manager-access-request.js': 'manager-access-request.js',
   ...MANAGER_WEB_PWA_FILES,
 }
 
@@ -148,7 +149,12 @@ export function matchesIfNoneMatch(header: string | string[] | undefined, etag: 
   return false
 }
 
-const generatedFallbackFiles = new Set(['manager-shell.js', 'manager-host.css', 'manager-standalone.js'])
+const generatedFallbackFiles = new Set([
+  'manager-shell.js',
+  'manager-host.css',
+  'manager-standalone.js',
+  'manager-access-request.js',
+])
 
 /** Resolve primary and dev-dist fallback file URLs for a static Manager web asset. */
 export function resolveManagerWebAssetUrls(input: {

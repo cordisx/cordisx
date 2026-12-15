@@ -1,10 +1,12 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
 import { Switch } from 'tdesign-react/es/switch/index.js'
-import type { SchemaFormFieldV1 } from '../../../ui.js'
+import type { SchemaFormFieldBadgeV1, SchemaFormFieldV1 } from '../../../ui.js'
 import { HostThemeProjection } from '../../host-theme.js'
 import { HostBrandIcon } from '../../host-ui/HostBrandIcon.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
+import { IconButton } from '../../host-ui/IconButton.js'
+import { LayeredScopeSwitch, type LayeredScopeValue } from '../../host-ui/LayeredScopeSwitch.js'
 import { RowActionButton, RowActions } from '../../host-ui/RowActions.js'
 import { SchemaForm } from '../../host-ui/SchemaForm.js'
 import type { ManagerSnapshot } from '../../manager.js'
@@ -12,11 +14,14 @@ import { sortManagerSettingsNavigationItems } from '../../manager-settings-navig
 import {
   applyManagerThemePreference,
   type ManagerThemePreference,
+  type ManagerUiPreferenceKey,
   moveAppRailId,
   projectAppRailItems,
   reorderAppRailIds,
   useManagerUiPreferences,
 } from '../model/ui-preferences.js'
+
+const APPEARANCE_KEYS = ['theme', 'defaultLanding', 'compactSidebarDefault'] as const
 
 function isThemePreference(value: unknown): value is ManagerThemePreference {
   return value === 'system' || value === 'light' || value === 'dark'
@@ -42,21 +47,35 @@ export function AppearancePage({
   const locale = snapshot.localization.locale
   const zh = locale.toLowerCase().startsWith('zh')
   const view = containerRef.current?.ownerDocument.defaultView
-  const { preferences, updatePreferences, resetAppRail } = useManagerUiPreferences(view)
+  const {
+    preferences,
+    layeredMeta,
+    updatePreferences,
+    resetPreferenceKey,
+    updatePlatformPreferences,
+    resetAppRail,
+  } = useManagerUiPreferences(view)
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dropTargetId, setDropTargetId] = useState<string | null>(null)
+  const [activeScope, setActiveScope] = useState<LayeredScopeValue>('user')
+  const [platformBusy, setPlatformBusy] = useState(false)
+
+  const canSwitchScope = layeredMeta.synced && layeredMeta.canManagePlatform
+  const isPlatformMode = canSwitchScope && activeScope === 'platform'
 
   const allItems = sortManagerSettingsNavigationItems(snapshot.settingsNavigationItems ?? [])
   const { ordered } = projectAppRailItems(allItems, preferences)
   const orderedIds = ordered.map(item => item.id)
   const foldedSet = new Set(preferences.appRailFolded)
   const railCustomized = preferences.appRailOrder.length > 0 || preferences.appRailFolded.length > 0
+  const railLocked = layeredMeta.locked.appRailOrder || layeredMeta.locked.appRailFolded
 
   const copy = zh
     ? {
       railTitle: '应用导航栏',
       railDesc: '调整左侧应用栏入口的显示顺序，或将低频入口收起到「更多」菜单中。',
       resetDefault: '恢复默认',
+      resetPlatformDefault: '恢复平台默认',
       railEmpty: '当前没有可定制的应用入口。安装提供管理器页面的插件后将在此显示。',
       pinned: '常驻显示',
       folded: '已收起至「更多」',
@@ -77,11 +96,19 @@ export function AppearancePage({
       landingSettings: '设置',
       sidebarLabel: '桌面端默认收起设置侧边栏',
       sidebarDesc: '在宽屏模式下进入设置页时，默认收起中间导航列以留出更大内容区域。',
+      badgePersonal: '个人覆盖',
+      badgeLocked: '平台已锁定',
+      badgeTeam: '团队策略',
+      lockLabel: '锁定',
+      lockedLabel: '已锁定',
+      lockHint: '锁定后成员将无法个人覆盖此项',
+      unlockHint: '点击解除平台锁定',
     }
     : {
       railTitle: 'Application Rail',
       railDesc: 'Reorder entries in the left application rail or fold less-used apps into the More menu.',
       resetDefault: 'Reset to default',
+      resetPlatformDefault: 'Reset to platform default',
       railEmpty:
         'No application rail entries are currently available. Install a plugin with a Manager page to customize it here.',
       pinned: 'Pinned',
@@ -103,6 +130,13 @@ export function AppearancePage({
       landingSettings: 'Settings',
       sidebarLabel: 'Collapse Settings sidebar by default',
       sidebarDesc: 'Start with the middle Settings column collapsed on desktop viewports.',
+      badgePersonal: 'Personal',
+      badgeLocked: 'Locked by platform',
+      badgeTeam: 'Team',
+      lockLabel: 'Lock',
+      lockedLabel: 'Locked',
+      lockHint: 'Lock to prevent personal overrides',
+      unlockHint: 'Click to unlock at platform layer',
     }
 
   const landingOptions = useMemo(() => [
@@ -124,6 +158,7 @@ export function AppearancePage({
         label: copy.themeLabel,
         description: copy.themeDesc,
         defaultValue: 'system',
+        disabled: isPlatformMode ? platformBusy : layeredMeta.locked.theme,
         icon: 'host:palette',
         group,
         options: [
@@ -138,6 +173,7 @@ export function AppearancePage({
         label: copy.landingLabel,
         description: copy.landingDesc,
         defaultValue: 'last-visited',
+        disabled: isPlatformMode ? platformBusy : layeredMeta.locked.defaultLanding,
         icon: 'host:routes',
         group,
         options: landingOptions,
@@ -148,6 +184,7 @@ export function AppearancePage({
         label: copy.sidebarLabel,
         description: copy.sidebarDesc,
         defaultValue: false,
+        disabled: isPlatformMode ? platformBusy : layeredMeta.locked.compactSidebarDefault,
         icon: 'host:sidebar-collapse',
         group,
       },
@@ -164,14 +201,20 @@ export function AppearancePage({
     copy.themeLabel,
     copy.themeLight,
     copy.themeSystem,
+    isPlatformMode,
     landingOptions,
+    layeredMeta.locked.compactSidebarDefault,
+    layeredMeta.locked.defaultLanding,
+    layeredMeta.locked.theme,
+    platformBusy,
   ])
 
+  const activeSource = isPlatformMode ? layeredMeta.platformValues : preferences
   const formValue = useMemo<Readonly<Record<string, unknown>>>(() => ({
-    theme: preferences.theme,
-    defaultLanding: preferences.defaultLanding,
-    compactSidebarDefault: preferences.compactSidebarDefault,
-  }), [preferences.compactSidebarDefault, preferences.defaultLanding, preferences.theme])
+    theme: activeSource.theme,
+    defaultLanding: activeSource.defaultLanding,
+    compactSidebarDefault: activeSource.compactSidebarDefault,
+  }), [activeSource.compactSidebarDefault, activeSource.defaultLanding, activeSource.theme])
 
   const commitOrder = (nextOrder: readonly string[]) => {
     updatePreferences(current => ({
@@ -192,12 +235,122 @@ export function AppearancePage({
     })
   }
 
+  const togglePlatformLock = async (key: ManagerUiPreferenceKey) => {
+    setPlatformBusy(true)
+    try {
+      const nextLocked = new Set(layeredMeta.lockedKeys)
+      if (nextLocked.has(key)) nextLocked.delete(key)
+      else nextLocked.add(key)
+      await updatePlatformPreferences({ lockedKeys: [...nextLocked] })
+    } finally {
+      setPlatformBusy(false)
+    }
+  }
+
+  const commitPlatformValues = async (
+    patch: Partial<{
+      readonly theme: ManagerThemePreference
+      readonly defaultLanding: string
+      readonly compactSidebarDefault: boolean
+    }>,
+  ) => {
+    setPlatformBusy(true)
+    try {
+      const ok = await updatePlatformPreferences({ values: patch })
+      if (ok && patch.theme !== undefined && (layeredMeta.provenance.theme !== 'user' || layeredMeta.locked.theme)) {
+        applyManagerThemePreference(containerRef.current?.ownerDocument ?? document, patch.theme)
+      }
+    } finally {
+      setPlatformBusy(false)
+    }
+  }
+
+  const fieldBadges = useMemo(() => {
+    if (!layeredMeta.synced || isPlatformMode) return undefined
+    const badges: Record<string, readonly SchemaFormFieldBadgeV1[]> = {}
+    for (const key of APPEARANCE_KEYS) {
+      if (layeredMeta.locked[key]) {
+        badges[key] = [{ label: copy.badgeLocked, tone: 'warning' }]
+      } else if (layeredMeta.provenance[key] === 'user') {
+        badges[key] = [{ label: copy.badgePersonal, tone: 'accent' }]
+      } else if (layeredMeta.provenance[key] === 'team') {
+        badges[key] = [{ label: copy.badgeTeam, tone: 'neutral' }]
+      }
+    }
+    return Object.keys(badges).length > 0 ? badges : undefined
+  }, [copy.badgeLocked, copy.badgePersonal, copy.badgeTeam, isPlatformMode, layeredMeta])
+
+  const fieldLabelActions = useMemo(() => {
+    if (!layeredMeta.synced || isPlatformMode) return undefined
+    const actions: Record<string, import('react').ReactNode> = {}
+    for (const key of APPEARANCE_KEYS) {
+      if (!layeredMeta.locked[key] && layeredMeta.provenance[key] === 'user') {
+        actions[key] = (
+          <IconButton
+            tag="button"
+            size="small"
+            icon="reset-configuration"
+            label={copy.resetPlatformDefault}
+            data-layered-reset-key={key}
+            onClick={() => void resetPreferenceKey(key)}
+          />
+        )
+      }
+    }
+    return Object.keys(actions).length > 0 ? actions : undefined
+  }, [copy.resetPlatformDefault, isPlatformMode, layeredMeta, resetPreferenceKey])
+
+  const fieldControlTrailers = useMemo(() => {
+    if (!isPlatformMode) return undefined
+    const trailers: Record<string, import('react').ReactNode> = {}
+    for (const key of APPEARANCE_KEYS) {
+      const isLocked = layeredMeta.locked[key]
+      trailers[key] = (
+        <span
+          className="cxap-lock-trailer"
+          data-layered-lock-toggle={key}
+          data-locked={isLocked ? 'true' : 'false'}
+          title={isLocked ? copy.unlockHint : copy.lockHint}
+        >
+          <span>{isLocked ? copy.lockedLabel : copy.lockLabel}</span>
+          <Switch
+            size="small"
+            disabled={platformBusy}
+            value={isLocked}
+            onChange={() => void togglePlatformLock(key)}
+          />
+        </span>
+      )
+    }
+    return trailers
+  }, [copy.lockHint, copy.lockLabel, copy.lockedLabel, copy.unlockHint, isPlatformMode, layeredMeta, platformBusy])
+
+  const renderGroupHeaderActions = useMemo(
+    () =>
+      canSwitchScope
+        ? {
+          appearance: (
+            <LayeredScopeSwitch
+              value={activeScope}
+              onChange={setActiveScope}
+              locale={locale}
+              canManagePlatform={canSwitchScope}
+              disabled={platformBusy}
+              dataAttrPrefix="appearance"
+            />
+          ),
+        }
+        : undefined,
+    [activeScope, canSwitchScope, locale, platformBusy],
+  )
+
   return (
     <div
       ref={containerRef}
       className="cxh-tdesign-root cxap-page cxr-settings-column cxr-settings-column--form"
       data-settings-layout="form"
       data-manager-appearance-page="true"
+      data-appearance-active-scope={isPlatformMode ? 'platform' : 'user'}
     >
       <SchemaForm
         identity="manager-appearance"
@@ -205,20 +358,38 @@ export function AppearancePage({
         value={formValue}
         locale={locale}
         hideFooter
+        {...(renderGroupHeaderActions === undefined ? {} : { renderGroupHeaderActions })}
+        {...(fieldBadges === undefined ? {} : { fieldBadges })}
+        {...(fieldLabelActions === undefined ? {} : { fieldLabelActions })}
+        {...(fieldControlTrailers === undefined ? {} : { fieldControlTrailers })}
         onChange={({ value }) => {
-          const nextTheme = isThemePreference(value.theme) ? value.theme : preferences.theme
+          const nextTheme = isThemePreference(value.theme) ? value.theme : activeSource.theme
           const nextLanding = typeof value.defaultLanding === 'string' && value.defaultLanding !== ''
             ? value.defaultLanding
-            : preferences.defaultLanding
+            : activeSource.defaultLanding
           const nextCompact = typeof value.compactSidebarDefault === 'boolean'
             ? value.compactSidebarDefault
-            : preferences.compactSidebarDefault
+            : activeSource.compactSidebarDefault
+          if (isPlatformMode) {
+            const patch: {
+              theme?: ManagerThemePreference
+              defaultLanding?: string
+              compactSidebarDefault?: boolean
+            } = {}
+            if (nextTheme !== layeredMeta.platformValues.theme) patch.theme = nextTheme
+            if (nextLanding !== layeredMeta.platformValues.defaultLanding) patch.defaultLanding = nextLanding
+            if (nextCompact !== layeredMeta.platformValues.compactSidebarDefault) {
+              patch.compactSidebarDefault = nextCompact
+            }
+            if (Object.keys(patch).length > 0) void commitPlatformValues(patch)
+            return
+          }
           updatePreferences({
             theme: nextTheme,
             defaultLanding: nextLanding,
             compactSidebarDefault: nextCompact,
           })
-          if (nextTheme !== preferences.theme) {
+          if (!layeredMeta.locked.theme && nextTheme !== preferences.theme) {
             applyManagerThemePreference(containerRef.current?.ownerDocument ?? document, nextTheme)
           }
         }}
@@ -233,11 +404,13 @@ export function AppearancePage({
           <Button
             size="small"
             variant="outline"
-            disabled={!railCustomized}
+            disabled={!railCustomized || railLocked}
             data-rail-reset="true"
             onClick={resetAppRail}
           >
-            {copy.resetDefault}
+            {layeredMeta.provenance.appRailOrder === 'user' || layeredMeta.provenance.appRailFolded === 'user'
+              ? copy.resetPlatformDefault
+              : copy.resetDefault}
           </Button>
         </header>
 
@@ -306,14 +479,14 @@ export function AppearancePage({
                         <RowActionButton
                           icon="marketplace-source-move-up"
                           label={copy.moveUp(item.title)}
-                          disabled={index === 0}
+                          disabled={index === 0 || railLocked}
                           data-rail-move-up={item.id}
                           onClick={() => commitOrder(moveAppRailId(orderedIds, item.id, 'up'))}
                         />
                         <RowActionButton
                           icon="marketplace-source-move-down"
                           label={copy.moveDown(item.title)}
-                          disabled={index === ordered.length - 1}
+                          disabled={index === ordered.length - 1 || railLocked}
                           data-rail-move-down={item.id}
                           onClick={() => commitOrder(moveAppRailId(orderedIds, item.id, 'down'))}
                         />
@@ -322,6 +495,7 @@ export function AppearancePage({
                         <span className="cxap-pin-toggle-label">{copy.pinLabel}</span>
                         <Switch
                           size="small"
+                          disabled={railLocked}
                           value={!isFolded}
                           onChange={value => toggleFolded(item.id, Boolean(value))}
                           data-rail-pin-toggle={item.id}

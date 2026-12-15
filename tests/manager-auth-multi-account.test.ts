@@ -227,7 +227,7 @@ describe('Multi-Account Keyring, /api/auth/me, Switch, Logout, and Guest 403', (
         redirect: 'manual',
       })
       expect(cb2Pending.status).toBe(303)
-      expect(cb2Pending.headers.get('location')).toBe('/login?status=pending')
+      expect(cb2Pending.headers.get('location')).toBe('/access-request')
       mergeCookies(jar, cb2Pending.headers.getSetCookie())
 
       // Admin Alice approves Bob as member

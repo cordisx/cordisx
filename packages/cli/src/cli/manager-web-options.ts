@@ -1,4 +1,5 @@
 import type { HomeConfigWebAccess } from '../config/home-config-web-auth.js'
+import type { ConfigLayerProvider } from '../config/layered-config.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import type { LocalMultiRuntimeHistoryCatalog, UsageOverviewService } from '../local-history/index.js'
 import type { MeshNodeService } from '../mesh/node-service.js'
@@ -52,4 +53,6 @@ export interface StartManagerWebOptions {
   readonly localHistory?: LocalMultiRuntimeHistoryCatalog | undefined
   /** Optional pre-configured usage overview service (useful for tests). */
   readonly usageOverview?: UsageOverviewService | undefined
+  /** Optional reserved `team` configuration layer provider plugged into the layered config engine. */
+  readonly teamConfigLayerProvider?: ConfigLayerProvider
 }

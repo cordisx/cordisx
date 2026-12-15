@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
-import { Input } from 'tdesign-react/es/input/index.js'
-import { Select } from 'tdesign-react/es/select/index.js'
+import { RadioGroup } from 'tdesign-react/es/radio/index.js'
 import { LoadingState } from '../../host-ui/BrandLoader.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
-import type { AccountRole, ManagerAccountRecord } from '../../../cli/manager-account-store.js'
+import type { ManagerAccountRecord } from '../../../cli/manager-account-store.js'
+import { BUILTIN_ROLE_DEFINITIONS, type RbacRoleDefinition } from '../../../rbac-policy.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
-import { IconButton } from '../../host-ui/IconButton.js'
 import { SearchToolbar } from '../../host-ui/SearchToolbar.js'
 import type { NotificationCenter } from '../../notifications/model.js'
 import { ManagerBrowseResults } from '../components/ManagerBrowseResults.js'
+import { useStandaloneHostThemeRef, useSwrRevalidate } from '../components/PermissionPolicySchemaForm.js'
+import type { ManagerRouter } from '../model/routes.js'
 
 function accountInitial(displayName: string): string {
   const trimmed = displayName.trim()
@@ -17,23 +18,41 @@ function accountInitial(displayName: string): string {
   return [...trimmed][0]!.toUpperCase()
 }
 
-/** Owner page for managing registered accounts, roles, approval status, and channel identity bindings. */
+function formatIdentityProvider(providerId: string, zh: boolean): string {
+  if (providerId === 'feishu') return zh ? '飞书' : 'Feishu'
+  if (providerId === 'github') return 'GitHub'
+  if (providerId === 'google') return 'Google'
+  if (providerId === 'oidc') return 'OIDC / SSO'
+  if (providerId === 'wecom') return zh ? '企业微信' : 'WeCom'
+  if (providerId === 'dingtalk') return zh ? '钉钉' : 'DingTalk'
+  if (providerId === 'slack') return 'Slack'
+  if (providerId === 'discord') return 'Discord'
+  return providerId
+}
+
+type AccountStatusFilter = 'all' | 'pending' | 'rejected'
+
+/**
+ * Clean unified browse item-list for `账号 / 账号管理` (`1000px` centered column).
+ * Clicking any account row navigates to the dedicated secondary page `← 账号管理 / <账号名>`.
+ */
 export function AccountsPage(
-  { locale, notifications }: {
+  { locale, router, notifications }: {
     readonly locale: string
+    readonly router?: ManagerRouter
     readonly notifications?: NotificationCenter
   },
 ) {
   const zh = locale.toLowerCase().startsWith('zh')
+  const themeRef = useStandaloneHostThemeRef()
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
   const [query, setQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState<AccountStatusFilter>('all')
   const [accounts, setAccounts] = useState<readonly ManagerAccountRecord[]>([])
-  const [linkingAccountId, setLinkingAccountId] = useState<string | null>(null)
-  const [linkProvider, setLinkProvider] = useState('feishu')
-  const [linkCustomProvider, setLinkCustomProvider] = useState('')
-  const [linkSubject, setLinkSubject] = useState('')
-  const [linkDisplayName, setLinkDisplayName] = useState('')
-  const [linkingBusy, setLinkingBusy] = useState(false)
+  const [roles, setRoles] = useState<readonly RbacRoleDefinition[]>(BUILTIN_ROLE_DEFINITIONS)
+  const [approvingId, setApprovingId] = useState<string | null>(null)
+  const hasLoadedRef = useRef(false)
 
   const notify = useCallback((type: 'success' | 'error', message: string) => {
     const bound = notifications?.bind({
@@ -46,14 +65,27 @@ export function AccountsPage(
     bound?.dispose()
   }, [notifications])
 
-  const loadAccounts = useCallback(async () => {
-    setLoading(true)
+  const loadAccounts = useCallback(async (opts?: { readonly background?: boolean }) => {
+    if (!opts?.background && !hasLoadedRef.current) setLoading(true)
     try {
-      const res = await fetch('/api/accounts', { credentials: 'same-origin' })
-      if (res.ok) {
-        const data = await res.json() as { accounts: ManagerAccountRecord[] }
+      const [accountsRes, rolesRes] = await Promise.all([
+        fetch('/api/accounts', { credentials: 'same-origin' }),
+        fetch('/api/rbac/roles', { credentials: 'same-origin' }).catch(() => null),
+      ])
+      if (accountsRes.ok) {
+        const data = await accountsRes.json() as { accounts: ManagerAccountRecord[] }
         setAccounts(data.accounts ?? [])
+        setLoadError(false)
+        hasLoadedRef.current = true
+      } else if (!hasLoadedRef.current) {
+        setLoadError(true)
       }
+      if (rolesRes?.ok) {
+        const data = await rolesRes.json() as { roles?: readonly RbacRoleDefinition[] }
+        if (Array.isArray(data.roles) && data.roles.length > 0) setRoles(data.roles)
+      }
+    } catch {
+      if (!hasLoadedRef.current) setLoadError(true)
     } finally {
       setLoading(false)
     }
@@ -63,125 +95,93 @@ export function AccountsPage(
     void loadAccounts()
   }, [loadAccounts])
 
-  const updateAccount = async (accountId: string, patch: { role?: AccountRole; status?: 'active' | 'disabled' }) => {
-    const res = await fetch(`/api/accounts/${encodeURIComponent(accountId)}`, {
-      method: 'PATCH',
-      credentials: 'same-origin',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(patch),
-    })
-    if (res.ok) {
-      const data = await res.json() as { account: ManagerAccountRecord }
-      setAccounts(prev => prev.map(item => item.accountId === accountId ? data.account : item))
-      notify('success', zh ? '账号状态已更新。' : 'Account updated.')
+  useSwrRevalidate(() => loadAccounts({ background: true }))
+
+  const roleLabelById = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const role of roles) {
+      map.set(role.id, zh ? role.label : (role.labelEn ?? role.label))
     }
-  }
+    return map
+  }, [roles, zh])
 
-  const deleteAccount = async (accountId: string) => {
-    const res = await fetch(`/api/accounts/${encodeURIComponent(accountId)}`, {
-      method: 'DELETE',
-      credentials: 'same-origin',
-    })
-    if (res.ok) {
-      setAccounts(prev => prev.filter(item => item.accountId !== accountId))
-      notify('success', zh ? '账号已删除。' : 'Account deleted.')
-    }
-  }
-
-  const formatIdentityProvider = (providerId: string): string => {
-    if (providerId === 'feishu') return zh ? '飞书' : 'Feishu'
-    if (providerId === 'wecom') return zh ? '企业微信' : 'WeCom'
-    if (providerId === 'dingtalk') return zh ? '钉钉' : 'DingTalk'
-    if (providerId === 'slack') return 'Slack'
-    if (providerId === 'discord') return 'Discord'
-    return providerId
-  }
-
-  const openLinkIdentity = (accountId: string) => {
-    setLinkingAccountId(accountId)
-    setLinkProvider('feishu')
-    setLinkCustomProvider('')
-    setLinkSubject('')
-    setLinkDisplayName('')
-  }
-
-  const submitLinkIdentity = async (accountId: string) => {
-    const provider = (linkProvider === 'custom' ? linkCustomProvider : linkProvider).trim().toLowerCase()
-    const subject = linkSubject.trim()
-    const displayName = linkDisplayName.trim()
-    if (!provider || !subject) {
-      notify('error', zh ? '请填写频道类型与外部身份 ID。' : 'Provider and subject are required.')
-      return
-    }
-    setLinkingBusy(true)
+  const approveAccount = async (accountId: string) => {
+    setApprovingId(accountId)
     try {
-      const res = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/identities`, {
+      const res = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/approve`, {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          provider,
-          subject,
-          ...(displayName ? { displayName } : {}),
-        }),
+        body: JSON.stringify({}),
       })
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({})) as { error?: string }
-        notify(
-          'error',
-          err.error === 'IDENTITY_ALREADY_BOUND'
-            ? (zh ? '该频道身份已绑定到其他账号。' : 'This channel identity is already bound to another account.')
-            : (zh ? '关联频道身份失败。' : 'Failed to link channel identity.'),
-        )
-        return
+      if (res.ok) {
+        const data = await res.json() as { account: ManagerAccountRecord }
+        setAccounts(prev => prev.map(item => item.accountId === accountId ? data.account : item))
+        notify('success', zh ? '账号已审批启用。' : 'Account approved.')
+        void loadAccounts({ background: true })
       }
-      const data = await res.json() as { account: ManagerAccountRecord }
-      setAccounts(prev => prev.map(item => item.accountId === accountId ? data.account : item))
-      setLinkingAccountId(null)
-      notify('success', zh ? '频道身份已关联。' : 'Channel identity linked.')
     } finally {
-      setLinkingBusy(false)
+      setApprovingId(null)
     }
   }
 
-  const unlinkIdentity = async (accountId: string, provider: string, subject: string) => {
-    const res = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/identities`, {
-      method: 'DELETE',
-      credentials: 'same-origin',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ provider, subject }),
+  const openAccountDetail = (account: ManagerAccountRecord) => {
+    router?.navigate({
+      kind: 'account-detail',
+      accountId: account.accountId,
+      tab: 'overview',
+      displayName: account.displayName,
     })
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({})) as { error?: string }
-      notify(
-        'error',
-        err.error === 'CANNOT_REMOVE_LAST_IDENTITY'
-          ? (zh ? '不能移除账号的唯一登录身份。' : 'Cannot remove the sole login identity.')
-          : (zh ? '解除关联失败。' : 'Failed to unlink identity.'),
-      )
-      return
-    }
-    const data = await res.json() as { account: ManagerAccountRecord }
-    setAccounts(prev => prev.map(item => item.accountId === accountId ? data.account : item))
-    notify('success', zh ? '已解除频道身份关联。' : 'Channel identity unlinked.')
   }
+
+  const pendingCount = useMemo(
+    () => accounts.filter(account => account.status === 'pending').length,
+    [accounts],
+  )
+  const rejectedCount = useMemo(
+    () => accounts.filter(account => account.status === 'rejected').length,
+    [accounts],
+  )
 
   const normalized = query.trim().toLocaleLowerCase()
   const filteredAccounts = useMemo(
     () =>
-      accounts.filter(account =>
-        normalized === ''
-        || `${account.displayName} ${account.accountId} ${account.role} ${account.status} ${
-          account.identities.map(id => `${id.providerId} ${id.subject} ${id.displayName ?? ''}`).join(' ')
-        }`
+      accounts.filter(account => {
+        if (statusFilter === 'pending' && account.status !== 'pending') return false
+        if (statusFilter === 'rejected' && account.status !== 'rejected') return false
+        if (normalized === '') return true
+        const roleLabel = roleLabelById.get(account.role) ?? account.role
+        return `${account.displayName} ${account.accountId} ${account.role} ${roleLabel} ${account.status} ${
+          account.accessRequest?.note ?? ''
+        } ${account.identities.map(id => `${id.providerId} ${id.subject} ${id.displayName ?? ''}`).join(' ')}`
           .toLocaleLowerCase()
           .includes(normalized)
-      ),
-    [accounts, normalized],
+      }),
+    [accounts, normalized, roleLabelById, statusFilter],
   )
+
+  const filterOptions = useMemo(() => {
+    const items: Array<{ readonly value: AccountStatusFilter; readonly label: string }> = [
+      { value: 'all', label: zh ? `全部 (${accounts.length})` : `All (${accounts.length})` },
+      {
+        value: 'pending',
+        label: pendingCount > 0
+          ? (zh ? `待审批 (${pendingCount})` : `Pending (${pendingCount})`)
+          : (zh ? '待审批' : 'Pending'),
+      },
+    ]
+    if (rejectedCount > 0 || statusFilter === 'rejected') {
+      items.push({
+        value: 'rejected',
+        label: zh ? `已拒绝 (${rejectedCount})` : `Rejected (${rejectedCount})`,
+      })
+    }
+    return items
+  }, [accounts.length, pendingCount, rejectedCount, statusFilter, zh])
 
   return (
     <section
+      ref={themeRef}
       className="cxh-tdesign-root cxr-page cxr-browse-page cxr-settings-column cxr-settings-column--browse"
       data-settings-layout="browse"
       data-manager-accounts-page="true"
@@ -189,19 +189,32 @@ export function AccountsPage(
       <SearchToolbar
         value={query}
         onChange={setQuery}
-        placeholder={zh ? '搜索账号名称、ID、角色或频道身份…' : 'Search account name, ID, role, or identity…'}
+        placeholder={zh ? '搜索账号名称、ID、角色组或频道身份…' : 'Search account name, ID, role group, or identity…'}
         aria-label={zh ? '搜索账号' : 'Search accounts'}
         clearLabel={zh ? '清除搜索' : 'Clear search'}
-        actions={
-          <IconButton
-            tag="button"
-            icon="reload-plugin"
-            label={zh ? '刷新账号列表' : 'Refresh accounts'}
-            loading={loading}
-            onClick={() => void loadAccounts()}
-          />
-        }
       />
+
+      {accounts.length > 0 && (pendingCount > 0 || rejectedCount > 0 || statusFilter !== 'all')
+        ? (
+          <div className="cxrbac-filter-bar" data-accounts-status-filter="true">
+            <RadioGroup
+              className="cxf-segmented"
+              variant="default-filled"
+              size="small"
+              value={statusFilter}
+              options={filterOptions}
+              onChange={value => setStatusFilter(String(value) as AccountStatusFilter)}
+            />
+            {pendingCount > 0
+              ? (
+                <span className="cxacc-pill" data-tone="warning" data-accounts-pending-count={String(pendingCount)}>
+                  {zh ? `${pendingCount} 条待审批申请` : `${pendingCount} pending`}
+                </span>
+              )
+              : null}
+          </div>
+        )
+        : null}
 
       <ManagerBrowseResults
         className="cxacc-collection-list"
@@ -214,6 +227,16 @@ export function AccountsPage(
               variant="page"
               className="cxacc-loading-state"
               label={zh ? '正在读取账号列表…' : 'Loading accounts…'}
+            />
+          )
+          : loadError && accounts.length === 0
+          ? (
+            <EmptyState
+              icon="permissions"
+              state="empty"
+              title={zh ? '读取账号列表失败' : 'Failed to load accounts'}
+              description={zh ? '请检查网络连接或服务端状态后重试。' : 'Check connectivity and try again.'}
+              action={{ label: zh ? '重试' : 'Retry', onClick: () => void loadAccounts() }}
             />
           )
           : filteredAccounts.length === 0
@@ -236,25 +259,32 @@ export function AccountsPage(
           )
           : filteredAccounts.map(account => {
             const initial = accountInitial(account.displayName)
-            const roleOptions = [
-              { value: 'admin', label: zh ? '管理员' : 'Admin' },
-              { value: 'member', label: zh ? '成员' : 'Member' },
-              { value: 'viewer', label: zh ? '只读访客' : 'Viewer' },
-            ]
-            const providerOptions = [
-              { value: 'feishu', label: zh ? '飞书' : 'Feishu' },
-              { value: 'wecom', label: zh ? '企业微信' : 'WeCom' },
-              { value: 'dingtalk', label: zh ? '钉钉' : 'DingTalk' },
-              { value: 'slack', label: 'Slack' },
-              { value: 'discord', label: 'Discord' },
-              { value: 'custom', label: zh ? '其他' : 'Custom' },
-            ]
+            const roleLabel = roleLabelById.get(account.role) ?? account.role
+            const hasCustomPolicy = Boolean(account.policy?.allow?.length || account.policy?.deny?.length)
+            const primaryIdentity = account.identities[0]
+            const identitySubtitle = primaryIdentity
+              ? `${formatIdentityProvider(primaryIdentity.providerId, zh)} · ${primaryIdentity.subject}${
+                account.identities.length > 1
+                  ? (zh ? ` 等 ${account.identities.length} 个身份` : ` +${account.identities.length - 1}`)
+                  : ''
+              }`
+              : account.accountId
+
             return (
               <div
                 key={account.accountId}
-                className="cxacc-collection-card"
+                className="cxacc-collection-card cxrbac-browse-row"
                 role="listitem"
+                tabIndex={0}
                 data-account-id={account.accountId}
+                data-account-row-link={account.accountId}
+                onClick={() => openAccountDetail(account)}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    openAccountDetail(account)
+                  }
+                }}
               >
                 <span className="cxacc-card-avatar" aria-hidden="true">
                   {account.avatarUrl
@@ -266,7 +296,9 @@ export function AccountsPage(
                 <div className="cxacc-row-main">
                   <div className="cxacc-title-line">
                     <span className="cxacc-item-title">{account.displayName}</span>
-                    <code className="cxacc-field-key">{account.accountId}</code>
+                    <span className="cxacc-pill" data-tone="neutral" data-account-role-badge={account.role}>
+                      {roleLabel}
+                    </span>
                     <span
                       className="cxacc-pill"
                       data-tone={account.status === 'active'
@@ -279,128 +311,26 @@ export function AccountsPage(
                         ? (zh ? '已启用' : 'Active')
                         : account.status === 'pending'
                         ? (zh ? '待审批' : 'Pending')
+                        : account.status === 'rejected'
+                        ? (zh ? '已拒绝' : 'Rejected')
                         : (zh ? '已禁用' : 'Disabled')}
                     </span>
-                  </div>
-                  <div className="cxacc-identity-list">
-                    {account.identities.map(identity => (
-                      <span
-                        key={`${identity.providerId}:${identity.subject}`}
-                        className="cxacc-identity-pill"
-                        data-identity-provider={identity.providerId}
-                      >
-                        <span>
-                          {formatIdentityProvider(identity.providerId)} · {identity.subject}
-                          {identity.displayName ? ` (${identity.displayName})` : ''}
-                        </span>
-                        {account.identities.length > 1
-                          ? (
-                            <Button
-                              tag="button"
-                              type="button"
-                              size="small"
-                              shape="square"
-                              variant="text"
-                              className="cxacc-identity-remove"
-                              aria-label={zh
-                                ? `解除关联 ${identity.providerId} ${identity.subject}`
-                                : `Unlink ${identity.providerId} ${identity.subject}`}
-                              onClick={() =>
-                                void unlinkIdentity(account.accountId, identity.providerId, identity.subject)}
-                            >
-                              ×
-                            </Button>
-                          )
-                          : null}
-                      </span>
-                    ))}
-                    {linkingAccountId !== account.accountId
+                    {hasCustomPolicy
                       ? (
-                        <Button
-                          tag="button"
-                          type="button"
-                          size="small"
-                          variant="text"
-                          className="cxacc-identity-add-btn"
-                          onClick={() => openLinkIdentity(account.accountId)}
-                        >
-                          {zh ? '+ 关联频道身份' : '+ Link identity'}
-                        </Button>
+                        <span className="cxacc-pill" data-tone="neutral">
+                          {zh ? '自定义权限' : 'Custom policy'}
+                        </span>
                       )
                       : null}
                   </div>
-                  {linkingAccountId === account.accountId
-                    ? (
-                      <div className="cxacc-identity-form" data-link-identity-form={account.accountId}>
-                        <Select
-                          size="small"
-                          className="cxacc-link-provider-select"
-                          aria-label={zh ? '频道类型' : 'Channel provider'}
-                          value={linkProvider}
-                          options={providerOptions}
-                          onChange={next => setLinkProvider(String(next))}
-                        />
-                        {linkProvider === 'custom'
-                          ? (
-                            <Input
-                              size="small"
-                              className="cxacc-link-input--short"
-                              aria-label={zh ? '自定义频道 ID' : 'Custom provider ID'}
-                              placeholder="provider"
-                              value={linkCustomProvider}
-                              onChange={next => setLinkCustomProvider(String(next))}
-                            />
-                          )
-                          : null}
-                        <Input
-                          size="small"
-                          className="cxacc-link-input"
-                          aria-label={zh ? '频道身份 ID' : 'Channel subject ID'}
-                          placeholder="ou_..."
-                          value={linkSubject}
-                          onChange={next => setLinkSubject(String(next))}
-                        />
-                        <Input
-                          size="small"
-                          className="cxacc-link-input--short"
-                          aria-label={zh ? '备注名称（可选）' : 'Display name (optional)'}
-                          placeholder={zh ? '备注名（可选）' : 'Name (optional)'}
-                          value={linkDisplayName}
-                          onChange={next => setLinkDisplayName(String(next))}
-                        />
-                        <Button
-                          tag="button"
-                          type="button"
-                          size="small"
-                          theme="primary"
-                          disabled={linkingBusy}
-                          onClick={() => void submitLinkIdentity(account.accountId)}
-                        >
-                          {zh ? '绑定' : 'Bind'}
-                        </Button>
-                        <Button
-                          tag="button"
-                          type="button"
-                          size="small"
-                          variant="text"
-                          disabled={linkingBusy}
-                          onClick={() => setLinkingAccountId(null)}
-                        >
-                          {zh ? '取消' : 'Cancel'}
-                        </Button>
-                      </div>
-                    )
-                    : null}
+                  <p className="cxrbac-row-subtitle">
+                    {identitySubtitle}
+                    {(account.status === 'pending' || account.status === 'rejected') && account.accessRequest?.note
+                      ? ` · ${zh ? '申请说明：' : 'Note: '}${account.accessRequest.note}`
+                      : ''}
+                  </p>
                 </div>
-                <div className="cxacc-row-controls">
-                  <Select
-                    size="small"
-                    className="cxacc-role-select"
-                    aria-label={zh ? '账号角色' : 'Account role'}
-                    value={account.role}
-                    options={roleOptions}
-                    onChange={next => void updateAccount(account.accountId, { role: String(next) as AccountRole })}
-                  />
+                <div className="cxrbac-row-trailing">
                   {account.status === 'pending'
                     ? (
                       <Button
@@ -408,40 +338,18 @@ export function AccountsPage(
                         type="button"
                         size="small"
                         theme="primary"
-                        onClick={() => void updateAccount(account.accountId, { status: 'active' })}
+                        loading={approvingId === account.accountId}
+                        data-account-approve={account.accountId}
+                        onClick={event => {
+                          event.stopPropagation()
+                          void approveAccount(account.accountId)
+                        }}
                       >
                         {zh ? '审批通过' : 'Approve'}
                       </Button>
                     )
-                    : account.status === 'active'
-                    ? (
-                      <Button
-                        tag="button"
-                        type="button"
-                        size="small"
-                        variant="outline"
-                        onClick={() => void updateAccount(account.accountId, { status: 'disabled' })}
-                      >
-                        {zh ? '禁用' : 'Disable'}
-                      </Button>
-                    )
-                    : (
-                      <Button
-                        tag="button"
-                        type="button"
-                        size="small"
-                        variant="outline"
-                        onClick={() => void updateAccount(account.accountId, { status: 'active' })}
-                      >
-                        {zh ? '恢复' : 'Enable'}
-                      </Button>
-                    )}
-                  <IconButton
-                    tag="button"
-                    icon="delete"
-                    label={zh ? '删除' : 'Delete'}
-                    onClick={() => void deleteAccount(account.accountId)}
-                  />
+                    : null}
+                  <span className="cxrbac-row-chevron" aria-hidden="true">›</span>
                 </div>
               </div>
             )

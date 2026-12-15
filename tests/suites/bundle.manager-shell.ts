@@ -50,6 +50,7 @@ export async function verifyManagerShell(context: Awaited<ReturnType<typeof veri
       'chat-execution',
       'share-links',
       'accounts',
+      'roles',
       'auth-providers',
       'mesh',
       'plugins',

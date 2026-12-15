@@ -1,5 +1,6 @@
 import { stampWebTaskBindingText } from '../launcher/message-attestation.js'
 import { platformObservation } from '../platform-observation.js'
+import type { EffectivePermissionsSnapshot, ExtensibleRoleId } from '../rbac-policy.js'
 import type { ManagerAccountRecord } from './manager-account-store.js'
 import type { ManagerWebStreamAuthorizeRequest } from './manager-web-stream.js'
 
@@ -15,10 +16,11 @@ export interface CordisXSessionPrincipalV1 {
   }
   readonly account?: {
     readonly accountId: string
-    readonly role: 'admin' | 'member' | 'viewer'
+    readonly role: ExtensibleRoleId
     readonly displayName: string
     readonly avatarUrl?: string
   }
+  readonly permissions?: EffectivePermissionsSnapshot
 }
 
 export interface ManagerGuestSessionScope {
@@ -39,7 +41,7 @@ export type ManagerPrincipal =
   | {
     readonly kind: 'member'
     readonly accountId: string
-    readonly role: 'member' | 'viewer'
+    readonly role: ExtensibleRoleId
     readonly displayName: string
     readonly avatarUrl?: string
   }
@@ -86,8 +88,10 @@ const GUEST_BLOCKED_API_PREFIXES = [
   '/api/shares/',
   '/api/accounts/',
   '/api/auth/settings/',
-  '/api/mesh/',
+  '/api/rbac/',
+  '/api/config/',
   '/api/usage/',
+  '/api/mesh/',
   '/api/renderer/attachments/',
 ] as const
 
@@ -111,7 +115,10 @@ export function isPrincipalExpired(principal: ManagerPrincipal, now = Date.now()
   return principal.kind === 'guest' && principal.expiresAt !== undefined && now >= principal.expiresAt
 }
 
-export function toSessionPrincipalV1(principal: ManagerPrincipal): CordisXSessionPrincipalV1 {
+export function toSessionPrincipalV1(
+  principal: ManagerPrincipal,
+  permissions?: EffectivePermissionsSnapshot,
+): CordisXSessionPrincipalV1 {
   if (principal.kind === 'guest') {
     return Object.freeze({
       mode: 'guest-readonly' as const,
@@ -122,18 +129,23 @@ export function toSessionPrincipalV1(principal: ManagerPrincipal): CordisXSessio
         remoteSessionId: principal.scope.remoteSessionId,
         allowLiveStream: principal.scope.allowLiveStream,
       }),
+      ...(permissions ? { permissions } : {}),
     })
   }
   if (principal.kind === 'member') {
+    const canManageShares = permissions
+      ? permissions.isAdmin || permissions.capabilities.includes('host.shares.manage')
+      : false
     return Object.freeze({
       mode: 'member' as const,
-      canManageShares: false,
+      canManageShares,
       account: Object.freeze({
         accountId: principal.accountId,
         role: principal.role,
         displayName: principal.displayName,
         ...(principal.avatarUrl ? { avatarUrl: principal.avatarUrl } : {}),
       }),
+      ...(permissions ? { permissions } : {}),
     })
   }
   return Object.freeze({
@@ -147,6 +159,7 @@ export function toSessionPrincipalV1(principal: ManagerPrincipal): CordisXSessio
           displayName: principal.displayName ?? 'Owner',
           ...(principal.avatarUrl ? { avatarUrl: principal.avatarUrl } : {}),
         }),
+        ...(permissions ? { permissions } : {}),
       }
       : {}),
   })

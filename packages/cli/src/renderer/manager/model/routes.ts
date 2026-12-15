@@ -37,6 +37,14 @@ export type ManagerRoute =
   | { readonly kind: 'model-usage' }
   | { readonly kind: 'model-usage-pricing' }
   | { readonly kind: 'accounts' }
+  | {
+    readonly kind: 'account-detail'
+    readonly accountId: string
+    readonly tab?: 'overview' | 'permissions'
+    readonly displayName?: string
+  }
+  | { readonly kind: 'roles' }
+  | { readonly kind: 'role-detail'; readonly roleId: string; readonly label?: string }
   | { readonly kind: 'auth-providers' }
   | { readonly kind: 'auth-provider'; readonly providerId: string; readonly providerLabel?: string }
   | { readonly kind: 'auth-global-policy' }

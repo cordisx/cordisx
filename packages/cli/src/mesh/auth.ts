@@ -1,5 +1,6 @@
 import type { IncomingHttpHeaders } from 'node:http'
 import type { KeyObject } from 'node:crypto'
+import { toBuiltinAccountRole } from '../rbac-policy.js'
 import type { ManagerAccountStore } from '../cli/manager-account-store.js'
 import type { ManagerPrincipal } from '../cli/manager-auth-principal.js'
 import {
@@ -683,7 +684,7 @@ export class MeshAuth {
         originNodeId: this.options.nodeId,
         principalKind: 'member',
         accountId: principal.accountId,
-        role: principal.role,
+        role: toBuiltinAccountRole(principal.role),
         issuedAtMs,
         expiresAtMs,
         ...(effectiveZoneId ? { zoneId: effectiveZoneId } : {}),
@@ -841,7 +842,8 @@ export class MeshAuth {
         if (localRecord.status !== 'active') {
           return { ok: false, status: 403, code: 'FORBIDDEN', reason: 'account-not-active' }
         }
-        if (ROLE_RANK[localRecord.role] < ROLE_RANK[assertion.role]) {
+        const localRole: MeshPrincipalRole = toBuiltinAccountRole(localRecord.role)
+        if (ROLE_RANK[localRole] < ROLE_RANK[assertion.role]) {
           return { ok: false, status: 403, code: 'FORBIDDEN', reason: 'account-role-downgraded' }
         }
       }

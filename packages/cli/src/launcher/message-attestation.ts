@@ -749,7 +749,7 @@ export async function stampWebTaskBindingText(input: {
   readonly account?: {
     readonly id: string
     readonly displayName?: string
-    readonly role?: 'admin' | 'member' | 'viewer'
+    readonly role?: string
     readonly avatarUrl?: string
     readonly authProvider?: string
     readonly linkedIdentities?: readonly {

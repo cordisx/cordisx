@@ -71,9 +71,13 @@ export type { ManagedServiceHostOptions } from '../launcher/managed-service-envi
 export type {
   HomeConfigAuth,
   HomeConfigAuthInstance,
+  HomeConfigAuthOnboardingApprovalMode,
+  HomeConfigAuthOnboardingMode,
+  HomeConfigAuthOnboardingPolicy,
   HomeConfigAuthProviderConfig,
   HomeConfigWebAccess,
 } from './home-config-web-auth.js'
+export { DEFAULT_AUTH_ONBOARDING_POLICY, parseHomeConfigAuthOnboardingPolicy } from './home-config-web-auth.js'
 
 export { redactedHomeConfig } from './home-config-profile-private.js'
 

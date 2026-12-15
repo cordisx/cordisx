@@ -85,6 +85,18 @@ export const MANAGER_LAZY_PAGES = Object.freeze({
     pageFile: 'AccountsPage.tsx',
     loader: async () => (await import('./pages/AccountsPage.js')).AccountsPage,
   }),
+  AccountDetailPage: defineLazyManagerPage({
+    pageFile: 'AccountDetailPage.tsx',
+    loader: async () => (await import('./pages/AccountDetailPage.js')).AccountDetailPage,
+  }),
+  RoleGroupsPage: defineLazyManagerPage({
+    pageFile: 'RoleGroupsPage.tsx',
+    loader: async () => (await import('./pages/RoleGroupsPage.js')).RoleGroupsPage,
+  }),
+  RoleGroupDetailPage: defineLazyManagerPage({
+    pageFile: 'RoleGroupDetailPage.tsx',
+    loader: async () => (await import('./pages/RoleGroupDetailPage.js')).RoleGroupDetailPage,
+  }),
   ShareLinksPage: defineLazyManagerPage({
     pageFile: 'ShareLinksPage.tsx',
     loader: async () => (await import('./pages/ShareLinksPage.js')).ShareLinksPage,
