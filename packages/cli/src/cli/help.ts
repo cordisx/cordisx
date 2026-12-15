@@ -23,6 +23,7 @@ export const HELP = `Usage:
   cordisx plugin <command> [options]
   cordisx source <command> [options]
   cordisx ssh-workspace <list|verify|add|remove> [options]
+  cordisx pane-activity <list|tail|summary|recordings|config> [options]
   cordisx adapter [status|install|use|pin|unpin|revoke|prune]
 
 Restart scope (selected App and profile):
@@ -54,5 +55,6 @@ Options:
   plugin --help            Show plugin management commands
   source --help            Show source management commands
   feedback --help          Show local, privacy-filtered feedback commands
+  pane-activity --help     Inspect user sidebar UI actions, recordings, and storage config
   --create-shortcut        Create/update a macOS launch entry after readiness
   -h, --help               Show this help`

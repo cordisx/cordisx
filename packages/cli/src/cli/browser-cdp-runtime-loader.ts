@@ -8,6 +8,7 @@ import { loadHomeConfig } from '../config/home-config.js'
 import type { MeshCapabilityHandler, MeshDeviceEndpointRegistration } from '../mesh/capabilities.js'
 import { invokeNodeCapabilityViaMesh } from '../mesh/http-routes-capabilities.js'
 import type { MeshNodeService } from '../mesh/node-service.js'
+import type { BrowserCdpObservabilityHooksLike } from '../pane-observability/index.js'
 import type { EvaluatedPermissionPolicy } from '../rbac-policy.js'
 import { isPrincipalExpired, type ManagerPrincipal } from './manager-auth-principal.js'
 
@@ -84,6 +85,7 @@ export interface LoadBrowserCdpRuntimeOptions {
   readonly discoverPlugin?: boolean | undefined
   readonly includeInstalledPackage?: boolean | undefined
   readonly hostOptions?: Readonly<Record<string, unknown>> | undefined
+  readonly observabilityHooks?: BrowserCdpObservabilityHooksLike | undefined
 }
 
 export interface LoadedBrowserCdpRuntime {
@@ -446,6 +448,7 @@ export async function loadInstalledBrowserCdpRuntime(
   const host = mod.createBrowserCdpPluginHost({
     ...(profileStorePath ? { profileStorePath } : {}),
     ...(meshAdapter ? { meshAdapter } : {}),
+    ...(options.observabilityHooks ? { observabilityHooks: options.observabilityHooks } : {}),
     ...(options.hostOptions ?? {}),
   })
 
@@ -542,6 +545,7 @@ export async function createManagerWebBrowserCdpBridge(input: {
     resolvePolicy(principal: ManagerPrincipal): Promise<EvaluatedPermissionPolicy>
   }
   readonly getSessionPrincipal: (token: string) => ManagerPrincipal | undefined
+  readonly observabilityHooks?: BrowserCdpObservabilityHooksLike | undefined
 }): Promise<ManagerWebBrowserCdpBridge> {
   const runtime = await loadInstalledBrowserCdpRuntime({
     homeDir: input.homeDir,
@@ -551,6 +555,7 @@ export async function createManagerWebBrowserCdpBridge(input: {
     pluginDirs: input.options.browserCdpPluginDirs,
     discoverPlugin: input.options.discoverBrowserCdpPlugin,
     hostOptions: input.options.browserCdpHostOptions,
+    observabilityHooks: input.observabilityHooks,
   }).catch(() => undefined)
   return {
     ignoreStreamPathnames: runtime ? [BROWSER_CDP_WS_PATH] : undefined,

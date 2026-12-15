@@ -72,6 +72,10 @@ debugging; it does not prohibit Computer Use for unrelated tasks. Follow the
   global defaults, and Channel-originated mutations retain Channel authorization.
   Relay a pending answer or decision explicitly provided in the calling conversation
   without a second confirmation; do not invent an approval.
+- To inspect what the user recently clicked, viewed, or annotated in CordisX sidebar
+  panes (or list saved pane recordings and storage config), run `cordisx pane-activity summary`
+  (or `tail` / `list` / `recordings`, auto-scoped to `CORDISX_CONVERSATION_ID`/`CORDISX_THREAD_ID`,
+  or pass `--all` / `--since 15m` / `--json`).
 - For a mixed request, use each relevant guide in dependency order. Resolve
   product facts before applying experience or changing plugin code.
 

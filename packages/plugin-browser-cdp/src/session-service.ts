@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type {
+  BrowserCdpActivityHookPayload,
+  BrowserCdpObservabilityHooks,
   BrowserInspectResult,
   BrowserLightInteractAction,
   BrowserMeshAccessLevel,
@@ -41,13 +43,22 @@ interface ActiveBrowserSession {
   readonly managedInstanceId?: string | undefined
   readonly managedPid?: number | undefined
   readonly createdAt: string
+  conversationId?: string | undefined
+  paneId?: string | undefined
   error?: string | undefined
+}
+
+export interface BrowserCdpActionContext {
+  readonly conversationId?: string | undefined
+  readonly paneId?: string | undefined
+  readonly accountId?: string | undefined
 }
 
 export interface BrowserCdpSessionServiceOptions {
   readonly profileStore?: BrowserProfileStore | undefined
   readonly processManager?: ManagedBrowserProcessManager | undefined
   readonly meshAdapter?: MeshRegistryAdapter | undefined
+  readonly observabilityHooks?: BrowserCdpObservabilityHooks | undefined
   readonly cdpClientFactory?: ((wsUrl: string, options?: CdpClientOptions) => CdpClient) | undefined
   readonly discoverFn?: ((options?: DiscoverChromeOptions) => Promise<readonly DiscoveredChromeEndpoint[]>) | undefined
   readonly fetchFn?: ((input: string, init?: RequestInit) => Promise<Response>) | undefined
@@ -91,6 +102,7 @@ export class BrowserCdpSessionService {
   private readonly cdpClientFactory: (wsUrl: string, options?: CdpClientOptions) => CdpClient
   private readonly discoverFn: (options?: DiscoverChromeOptions) => Promise<readonly DiscoveredChromeEndpoint[]>
   private readonly fetchFn: (input: string, init?: RequestInit) => Promise<Response>
+  private readonly observabilityHooks?: BrowserCdpObservabilityHooks | undefined
   private readonly sessions = new Map<string, ActiveBrowserSession>()
   private readonly discoveredCache = new Map<string, DiscoveredChromeEndpoint>()
 
@@ -98,6 +110,7 @@ export class BrowserCdpSessionService {
     this.profileStore = options.profileStore ?? new BrowserProfileStore()
     this.processManager = options.processManager ?? new ManagedBrowserProcessManager()
     this.meshBridge = new BrowserCdpMeshBridge(options.meshAdapter)
+    this.observabilityHooks = options.observabilityHooks
     this.cdpClientFactory = options.cdpClientFactory ?? ((url, opts) => new CdpClient(url, opts))
     this.discoverFn = options.discoverFn ?? discoverRunningChromeEndpoints
     this.fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init))
@@ -105,6 +118,27 @@ export class BrowserCdpSessionService {
     this.meshBridge.registerCapabilityHandler(async (action, params) => {
       return await this.executeMeshCapabilityAction(action, params)
     })
+  }
+
+  private emitActivity(
+    session: ActiveBrowserSession,
+    event: Omit<BrowserCdpActivityHookPayload, 'sessionId' | 'paneId' | 'paneType' | 'targetNodeId' | 'accountId'>,
+    ctx?: BrowserCdpActionContext,
+  ): void {
+    const hook = this.observabilityHooks?.onActivity
+    if (!hook) return
+    const paneId = ctx?.paneId?.trim() || session.paneId || `browser-cdp:${session.sessionId}`
+    const conversationId = ctx?.conversationId?.trim() || session.conversationId
+    const accountId = ctx?.accountId?.trim() || session.ownerAccountId
+    void Promise.resolve(hook({
+      sessionId: session.sessionId,
+      accountId,
+      ...(conversationId ? { conversationId } : {}),
+      paneId,
+      paneType: 'browser-cdp',
+      ...(session.targetNodeId ? { targetNodeId: session.targetNodeId } : {}),
+      ...event,
+    })).catch(() => undefined)
   }
 
   private async resolveDebuggerWsUrl(cdpUrl: string): Promise<string> {
@@ -173,6 +207,8 @@ export class BrowserCdpSessionService {
     readonly policy: BrowserPolicyLike
     readonly profileId?: string | undefined
     readonly discoveredEndpointId?: string | undefined
+    readonly conversationId?: string | undefined
+    readonly paneId?: string | undefined
   }): Promise<PublicBrowserSessionSummary> {
     const viewDecision = authorizeBrowserCapability(input.policy, 'view')
     if (!viewDecision.allowed) {
@@ -296,9 +332,17 @@ export class BrowserCdpSessionService {
       managedInstanceId,
       managedPid,
       createdAt: new Date().toISOString(),
+      conversationId: input.conversationId?.trim() || undefined,
+      paneId: input.paneId?.trim() || undefined,
     }
     this.sessions.set(sessionId, session)
     this.syncMeshProjection(session)
+    this.emitActivity(session, {
+      action: 'pane_open',
+      summary: `Opened browser session "${profileName}"`,
+      url: session.activeUrl,
+      metadata: { mode, profileId: profile?.id },
+    })
 
     client.once('close', () => {
       if (session.status !== 'closed') {
@@ -317,6 +361,11 @@ export class BrowserCdpSessionService {
     session.status = 'closed'
     this.sessions.delete(sessionId)
     this.meshBridge.unregisterBrowserEndpoint(sessionId)
+    this.emitActivity(session, {
+      action: 'session_stop',
+      summary: `Closed browser session "${session.profileName}"`,
+      url: session.activeUrl,
+    })
     await session.client.close().catch(() => {})
     if (session.managedInstanceId) {
       await this.processManager.stop(session.managedInstanceId).catch(() => {})
@@ -369,6 +418,7 @@ export class BrowserCdpSessionService {
       readonly action: 'goto' | 'back' | 'forward' | 'reload'
       readonly url?: string | undefined
       readonly targetId?: string | undefined
+      readonly context?: BrowserCdpActionContext | undefined
     },
   ): Promise<{ readonly ok: true; readonly activeUrl?: string | undefined }> {
     const session = this.requireSession(sessionId)
@@ -393,6 +443,19 @@ export class BrowserCdpSessionService {
       await session.client.reload(targetId)
     }
 
+    this.emitActivity(
+      session,
+      {
+        action: input.action === 'goto' ? 'navigate' : input.action,
+        summary: input.action === 'goto'
+          ? `Navigated browser to ${session.activeUrl ?? input.url ?? 'page'}`
+          : `Browser navigation: ${input.action}`,
+        url: session.activeUrl,
+        metadata: { targetId, navigationAction: input.action },
+      },
+      input.context,
+    )
+
     return { ok: true, activeUrl: session.activeUrl }
   }
 
@@ -408,12 +471,34 @@ export class BrowserCdpSessionService {
 
   async inspect(
     sessionId: string,
-    input: { readonly x: number; readonly y: number; readonly targetId?: string | undefined },
+    input: {
+      readonly x: number
+      readonly y: number
+      readonly targetId?: string | undefined
+      readonly context?: BrowserCdpActionContext | undefined
+    },
   ): Promise<BrowserInspectResult> {
     const session = this.requireSession(sessionId)
     const targetId = input.targetId ?? session.activeTargetId
     if (!targetId) throw makeError('NO_ACTIVE_TARGET', 'No active page target in browser session.', 409)
-    return await inspectPoint(session.client, targetId, input.x, input.y)
+    const result = await inspectPoint(session.client, targetId, input.x, input.y)
+    const targetLabel = result.textSnippet?.trim() || result.tagName
+    this.emitActivity(
+      session,
+      {
+        action: 'inspect_point',
+        summary: `Inspected ${result.tagName}${result.selector ? ` (${result.selector})` : ''} at (${
+          Math.round(input.x)
+        }, ${Math.round(input.y)})`,
+        url: result.sourceUrl || session.activeUrl,
+        targetLabel,
+        selector: result.selector,
+        bounds: result.box,
+        metadata: { tagName: result.tagName, id: result.id, x: input.x, y: input.y },
+      },
+      input.context,
+    )
+    return result
   }
 
   async screenshot(
@@ -422,26 +507,72 @@ export class BrowserCdpSessionService {
       readonly box?: ViewportBox | undefined
       readonly format?: 'jpeg' | 'png' | 'webp' | undefined
       readonly targetId?: string | undefined
+      readonly context?: BrowserCdpActionContext | undefined
     } = {},
   ): Promise<BrowserScreenshotResult> {
     const session = this.requireSession(sessionId)
     const targetId = input.targetId ?? session.activeTargetId
     if (!targetId) throw makeError('NO_ACTIVE_TARGET', 'No active page target in browser session.', 409)
-    return await captureAnnotatedRegion(session.client, targetId, {
+    const shot = await captureAnnotatedRegion(session.client, targetId, {
       box: input.box,
       format: input.format,
     })
+    this.emitActivity(
+      session,
+      {
+        action: 'screenshot',
+        summary: input.box
+          ? `Captured annotated region screenshot (${Math.round(input.box.width)}×${Math.round(input.box.height)})`
+          : 'Captured browser page screenshot for review',
+        url: session.activeUrl,
+        bounds: input.box,
+        metadata: { format: shot.format },
+      },
+      input.context,
+    )
+    return shot
   }
 
   async interact(
     sessionId: string,
     action: BrowserLightInteractAction,
     targetId?: string,
+    context?: BrowserCdpActionContext,
   ): Promise<void> {
     const session = this.requireSession(sessionId)
     const resolvedTargetId = targetId ?? session.activeTargetId
     if (!resolvedTargetId) throw makeError('NO_ACTIVE_TARGET', 'No active page target in browser session.', 409)
     await performLightInteraction(session.client, resolvedTargetId, action)
+    const normalizedAction = action.kind === 'pressKey'
+      ? 'press_key'
+      : action.kind === 'insertText'
+      ? 'insert_text'
+      : action.kind
+    const summary = action.kind === 'click'
+      ? `Clicked browser viewport at (${Math.round(action.x)}, ${Math.round(action.y)})`
+      : action.kind === 'hover'
+      ? `Hovered browser viewport at (${Math.round(action.x)}, ${Math.round(action.y)})`
+      : action.kind === 'scroll'
+      ? `Scrolled browser viewport (Δx=${Math.round(action.deltaX)}, Δy=${Math.round(action.deltaY)})`
+      : action.kind === 'pressKey'
+      ? `Pressed key "${action.key}" in browser`
+      : `Typed ${action.text.length} character(s) into focused browser element`
+    this.emitActivity(
+      session,
+      {
+        action: normalizedAction,
+        summary,
+        url: session.activeUrl,
+        metadata: action.kind === 'insertText'
+          ? { length: action.text.length }
+          : action.kind === 'pressKey'
+          ? { key: action.key }
+          : action.kind === 'scroll'
+          ? { x: action.x, y: action.y, deltaX: action.deltaX, deltaY: action.deltaY }
+          : { x: action.x, y: action.y },
+      },
+      context,
+    )
   }
 
   async startScreencast(
@@ -452,7 +583,20 @@ export class BrowserCdpSessionService {
     const session = this.requireSession(sessionId)
     const targetId = options.targetId ?? session.activeTargetId
     if (!targetId) throw makeError('NO_ACTIVE_TARGET', 'No active page target in browser session.', 409)
-    return await session.client.startScreencast(targetId, sessionId, onFrame, options)
+    const frameHook = this.observabilityHooks?.onFrame
+    const wrappedOnFrame = frameHook
+      ? async (frame: ScreencastFramePayload) => {
+        await onFrame(frame)
+        void Promise.resolve(frameHook({
+          sessionId: session.sessionId,
+          accountId: session.ownerAccountId,
+          paneId: session.paneId || `browser-cdp:${session.sessionId}`,
+          paneType: 'browser-cdp',
+          frame,
+        })).catch(() => undefined)
+      }
+      : onFrame
+    return await session.client.startScreencast(targetId, sessionId, wrappedOnFrame, options)
   }
 
   private async executeMeshCapabilityAction(

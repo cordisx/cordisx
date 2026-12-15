@@ -375,3 +375,32 @@ export interface MeshRegistryAdapter {
     readonly params: Readonly<Record<string, unknown>>
   }): Promise<unknown>
 }
+
+export interface BrowserCdpActivityHookPayload {
+  readonly sessionId: string
+  readonly accountId?: string | undefined
+  readonly conversationId?: string | undefined
+  readonly paneId: string
+  readonly paneType: 'browser-cdp'
+  readonly targetNodeId?: string | undefined
+  readonly action: string
+  readonly summary: string
+  readonly url?: string | undefined
+  readonly targetLabel?: string | undefined
+  readonly selector?: string | undefined
+  readonly bounds?: ViewportBox | undefined
+  readonly metadata?: Readonly<Record<string, unknown>> | undefined
+}
+
+export interface BrowserCdpFrameHookPayload {
+  readonly sessionId: string
+  readonly accountId?: string | undefined
+  readonly paneId: string
+  readonly paneType: 'browser-cdp'
+  readonly frame: ScreencastFramePayload
+}
+
+export interface BrowserCdpObservabilityHooks {
+  readonly onActivity?: ((event: BrowserCdpActivityHookPayload) => void | Promise<void>) | undefined
+  readonly onFrame?: ((input: BrowserCdpFrameHookPayload) => void | Promise<void>) | undefined
+}

@@ -17,6 +17,7 @@ function initialHistory(storage?: Storage, standaloneStorage?: Storage): readonl
       restored.kind === 'primary'
       || restored.kind === 'appearance'
       || restored.kind === 'chat-execution'
+      || restored.kind === 'pane-observability'
       || restored.kind === 'accounts'
       || restored.kind === 'model-usage'
       || restored.kind === 'auth-providers'

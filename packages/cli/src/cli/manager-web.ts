@@ -278,6 +278,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
     options,
     authController,
     getSessionPrincipal: token => getSessionByToken(token)?.principal,
+    observabilityHooks: authController.paneObservability?.createBrowserCdpHooks(),
   })
   const issueResumedSession = async () => {
     if (!await owner.isCurrent().catch(() => false)) return undefined

@@ -53,6 +53,11 @@ function title(route: ManagerRoute, snapshot: ManagerSnapshot, unresolvedTitle?:
       ? '执行与审批'
       : 'Execution & approvals'
   }
+  if (route.kind === 'pane-observability') {
+    return productLocale(locale) === 'zh-CN'
+      ? '记录与录屏'
+      : 'Activity & recording'
+  }
   if (route.kind === 'accounts') {
     return productLocale(locale) === 'zh-CN'
       ? '账号管理'
@@ -314,6 +319,7 @@ function ManagerBreadcrumbs({ route, navigate, heading, model, snapshot }: {
   if (
     route.kind === 'notification-rules'
     || route.kind === 'chat-execution'
+    || route.kind === 'pane-observability'
     || route.kind === 'accounts'
     || route.kind === 'roles'
     || route.kind === 'auth-providers'
@@ -505,6 +511,8 @@ export function ManagerHeader({
     ? <HostIcon token="host:bell" surfaceToken="host:bell" />
     : router.route.kind === 'chat-execution'
     ? <HostIcon token="host:shield-check" surfaceToken="host:shield-check" />
+    : router.route.kind === 'pane-observability'
+    ? <HostIcon token="host:video-record" surfaceToken="host:video-record" />
     : router.route.kind === 'accounts'
     ? <HostIcon token="host:people" surfaceToken="host:people" />
     : router.route.kind === 'roles'

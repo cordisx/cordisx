@@ -120,6 +120,7 @@ function Content(
     ModelUsagePricingPage,
     NavigationDetailPage,
     NotificationRulesPage,
+    PaneObservabilityPage,
     PermissionDetailPage,
     PluginBundleDetailPage,
     PluginDetailPage,
@@ -256,6 +257,8 @@ function Content(
         ? <NotificationRulesPage center={notificationCenter!} locale={locale} />
         : current.kind === 'chat-execution'
         ? <ChatExecutionPage model={model} locale={locale} {...notifProps} />
+        : current.kind === 'pane-observability'
+        ? <PaneObservabilityPage locale={locale} />
         : current.kind === 'accounts'
         ? <AccountsPage locale={locale} router={route} {...notifProps} />
         : current.kind === 'account-detail'
@@ -924,6 +927,7 @@ export function ManagerApp(
                 : (modelServicesSecondaryPage !== undefined
                     || router.route.kind === 'model-connection-create'
                     || router.route.kind === 'model-defaults'
+                    || router.route.kind === 'pane-observability'
                     || router.route.kind === 'marketplace-source-edit')
                 ? 'form'
                 : 'document'}

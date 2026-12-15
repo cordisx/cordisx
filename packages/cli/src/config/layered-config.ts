@@ -4,12 +4,46 @@ import {
   DEFAULT_CONVERSATIONS_STATUS_DOCK_LAYOUT,
   HOST_MODEL_PREFERENCES_CONFIG_NAMESPACE,
 } from './layered-config-namespaces.js'
+import {
+  DEFAULT_PANE_OBSERVABILITY_CONFIG,
+  flattenPaneObservabilityPatch,
+  HOST_PANE_OBSERVABILITY_CONFIG_NAMESPACE,
+  HOST_PANE_OBSERVABILITY_NAMESPACE,
+  isValidPaneStorageBaseDir,
+  isValidPaneStorageSubdir,
+  PANE_OBSERVABILITY_KEYS,
+  type PaneActivityLogConfig,
+  type PaneObservabilityConfig,
+  type PaneObservabilityConfigKey,
+  type PaneRecordingConfig,
+  type PaneRecordingFps,
+  type PaneRecordingMode,
+  type PaneRecordingQuality,
+  type PaneStorageConfig,
+  unflattenPaneObservabilityConfig,
+} from './layered-config-pane-observability.js'
 
 export {
   CONVERSATIONS_UI_CONFIG_NAMESPACE,
   type ConversationsStatusDockLayoutValue,
   DEFAULT_CONVERSATIONS_STATUS_DOCK_LAYOUT,
+  DEFAULT_PANE_OBSERVABILITY_CONFIG,
+  flattenPaneObservabilityPatch,
   HOST_MODEL_PREFERENCES_CONFIG_NAMESPACE,
+  HOST_PANE_OBSERVABILITY_CONFIG_NAMESPACE,
+  HOST_PANE_OBSERVABILITY_NAMESPACE,
+  isValidPaneStorageBaseDir,
+  isValidPaneStorageSubdir,
+  PANE_OBSERVABILITY_KEYS,
+  type PaneActivityLogConfig,
+  type PaneObservabilityConfig,
+  type PaneObservabilityConfigKey,
+  type PaneRecordingConfig,
+  type PaneRecordingFps,
+  type PaneRecordingMode,
+  type PaneRecordingQuality,
+  type PaneStorageConfig,
+  unflattenPaneObservabilityConfig,
 }
 
 /**
@@ -249,6 +283,7 @@ export const BUILTIN_LAYERED_CONFIG_NAMESPACES: ReadonlyMap<string, LayeredConfi
   [CONVERSATIONS_UI_CONFIG_NAMESPACE.namespace, CONVERSATIONS_UI_CONFIG_NAMESPACE],
   [HOST_PLATFORM_CONFIG_NAMESPACE.namespace, HOST_PLATFORM_CONFIG_NAMESPACE],
   [HOST_BRANDING_CONFIG_NAMESPACE.namespace, HOST_BRANDING_CONFIG_NAMESPACE],
+  [HOST_PANE_OBSERVABILITY_CONFIG_NAMESPACE.namespace, HOST_PANE_OBSERVABILITY_CONFIG_NAMESPACE],
 ])
 
 /** Reserved no-op `team` layer provider so future org/team layers plug in cleanly with zero rewrite. */

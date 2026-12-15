@@ -442,7 +442,7 @@ describe('React Manager Marketplace', () => {
       const settingsNav = fixture.element('nav[aria-label="Settings"]')
       expect(fixture.document.querySelector('nav[aria-label="Plugin Store"]')).toBeNull()
       expect(groupTabs('Models')).toEqual(['model-services', 'model-usage'])
-      expect(groupTabs('Sessions')).toEqual(['chat-execution', 'share-links'])
+      expect(groupTabs('Sessions')).toEqual(['chat-execution', 'pane-observability', 'share-links'])
       expect(groupTabs('Accounts')).toEqual(['accounts', 'roles', 'auth-providers', 'api-keys'])
       expect(groupTabs('Connections')).toEqual(['mesh', 'mesh-topology'])
       expect(groupTabs('Plugins')).toEqual(['plugins', 'marketplace'])

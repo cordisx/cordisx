@@ -150,6 +150,7 @@ it('consolidates bottom rail utilities into one Settings entry while preserving 
       'model-services',
       'model-usage',
       'chat-execution',
+      'pane-observability',
       'share-links',
       'accounts',
       'roles',

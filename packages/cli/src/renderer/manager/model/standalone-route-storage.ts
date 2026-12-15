@@ -68,6 +68,7 @@ function safeRoute(value: unknown): ManagerRoute | undefined {
   if (
     (route.kind === 'marketplace-sources' || route.kind === 'notification-rules'
       || route.kind === 'chat-execution'
+      || route.kind === 'pane-observability'
       || route.kind === 'about-acknowledgements' || route.kind === 'accounts'
       || route.kind === 'auth-providers' || route.kind === 'auth-global-policy' || route.kind === 'api-keys'
       || route.kind === 'web-access'
