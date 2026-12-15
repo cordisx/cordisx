@@ -153,6 +153,8 @@ export function toSessionPrincipalV1(
   const canManageShares = permissions
     ? permissions.isAdmin || permissions.capabilities.includes('host.shares.manage')
     : true
+  const includePermissions = permissions !== undefined
+    && (principal.accountId !== 'local-owner' || !permissions.isAdmin)
   return Object.freeze({
     mode: 'owner' as const,
     canManageShares,
@@ -166,7 +168,7 @@ export function toSessionPrincipalV1(
         }),
       }
       : {}),
-    ...(permissions ? { permissions } : {}),
+    ...(includePermissions ? { permissions } : {}),
   })
 }
 
