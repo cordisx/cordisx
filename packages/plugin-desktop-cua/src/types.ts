@@ -1,0 +1,214 @@
+import type { ReactNode } from 'react'
+
+/** Mesh capability access level aligned with CordisX Mesh capabilities contract. */
+export type CuaCapabilityAccessLevel =
+  | 'disabled'
+  | 'view-only'
+  | 'comment-inspect'
+  | 'interact'
+  | 'full-control'
+
+/** Ordered access-level rank for fail-closed gating checks. */
+const ACCESS_LEVEL_RANK: Readonly<Record<CuaCapabilityAccessLevel, number>> = Object.freeze({
+  disabled: 0,
+  'view-only': 1,
+  'comment-inspect': 2,
+  interact: 3,
+  'full-control': 4,
+})
+
+/** True when a node's effective `desktop-cua` policy allows viewing windows & screenshots. */
+export function canObserveDesktopCua(level: CuaCapabilityAccessLevel): boolean {
+  return ACCESS_LEVEL_RANK[level] >= ACCESS_LEVEL_RANK['view-only']
+}
+
+/** True when a node's effective `desktop-cua` policy allows review comments / inspection. */
+export function canCommentDesktopCua(level: CuaCapabilityAccessLevel): boolean {
+  return ACCESS_LEVEL_RANK[level] >= ACCESS_LEVEL_RANK['view-only']
+}
+
+/** True when a node's effective `desktop-cua` policy allows background light interactions (`interact`+). */
+export function canInteractDesktopCua(level: CuaCapabilityAccessLevel): boolean {
+  return ACCESS_LEVEL_RANK[level] >= ACCESS_LEVEL_RANK.interact
+}
+
+/** Normalize an unknown access-level string to a valid fail-closed level. */
+export function normalizeCuaAccessLevel(raw: unknown): CuaCapabilityAccessLevel {
+  if (
+    raw === 'disabled'
+    || raw === 'view-only'
+    || raw === 'comment-inspect'
+    || raw === 'interact'
+    || raw === 'full-control'
+  ) {
+    return raw
+  }
+  return 'disabled'
+}
+
+/** Rectangular bounds in pixel/point space. */
+export interface CuaBounds {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+/** Summary of a local or remote Mesh node and its `desktop-cua` capability status. */
+export interface CuaMeshNodeSummary {
+  readonly nodeId: string
+  readonly displayName: string
+  readonly isSelf: boolean
+  readonly health?: 'healthy' | 'degraded' | 'draining' | 'reconciling' | 'offline' | undefined
+  readonly zoneId?: string | undefined
+  readonly viaNodeId?: string | undefined
+  readonly available: boolean
+  readonly accessLevel: CuaCapabilityAccessLevel
+  readonly version?: string | undefined
+  readonly unavailableReason?: string | undefined
+  readonly offline?: boolean | undefined
+  readonly cached?: boolean | undefined
+}
+
+/** Running or installed desktop application returned by `list_apps`. */
+export interface CuaAppInfo {
+  readonly pid: number
+  readonly name: string
+  readonly bundleId?: string | undefined
+  readonly running: boolean
+  readonly active?: boolean | undefined
+}
+
+/** Desktop window returned by `list_windows`. */
+export interface CuaWindowInfo {
+  readonly windowId: number
+  readonly pid: number
+  readonly appName: string
+  readonly title: string
+  readonly bounds?: CuaBounds | undefined
+  readonly zIndex?: number | undefined
+  readonly isOnScreen?: boolean | undefined
+  readonly onCurrentSpace?: boolean | undefined
+}
+
+/** Parsed accessibility node from `get_window_state`, with both raw and screenshot-normalized bounds. */
+export interface CuaAxNode {
+  readonly elementIndex: number
+  readonly role: string
+  readonly title: string
+  readonly value?: string | undefined
+  readonly bounds: CuaBounds
+  readonly normalizedBounds: CuaBounds
+  readonly depth: number
+  readonly parentIndex?: number | undefined
+  readonly actions?: readonly string[] | undefined
+}
+
+/** Parsed window snapshot returned by `get_window_state` (and optional `screenshot` fallback). */
+export interface CuaWindowSnapshot {
+  readonly pid: number
+  readonly windowId: number
+  readonly screenshotDataUrl?: string | undefined
+  readonly screenshotWidth: number
+  readonly screenshotHeight: number
+  readonly scaleFactor: number
+  readonly windowBounds?: CuaBounds | undefined
+  readonly nodes: readonly CuaAxNode[]
+  readonly treeMarkdown?: string | undefined
+  readonly degraded?: boolean | undefined
+  readonly capturedAtMs: number
+}
+
+/** Scroll direction accepted by `cua-driver` `scroll`. */
+export type CuaScrollDirection = 'up' | 'down' | 'left' | 'right'
+
+/** Pane interaction mode in `DesktopCuaPane`. */
+export type DesktopCuaPaneMode = 'review' | 'interact'
+
+/** Persisted pane parameters stored inside `ConversationPaneInstance.params`. */
+export interface DesktopCuaPaneParams {
+  readonly targetNodeId?: string | undefined
+  readonly appName?: string | undefined
+  readonly windowTitle?: string | undefined
+  readonly pid?: number | undefined
+  readonly windowId?: number | undefined
+  readonly mode?: DesktopCuaPaneMode | undefined
+}
+
+/** Best-effort UI action telemetry payload aligned with `POST /api/pane-observability/events`. */
+export interface PaneActivityEventPayload {
+  readonly conversationId?: string | null | undefined
+  readonly paneId: string
+  readonly paneType: string
+  readonly targetNodeId?: string | undefined
+  readonly action: string
+  readonly summary: string
+  readonly url?: string | undefined
+  readonly targetLabel?: string | undefined
+  readonly selector?: string | undefined
+  readonly bounds?: CuaBounds | undefined
+  readonly metadata?: Readonly<Record<string, unknown>> | undefined
+}
+
+/**
+ * Contract `cordisx.conversation-pane/v1` matching `@cordisx/plugin-conversations`
+ * and `@cordisx/plugin-browser-cdp`.
+ */
+export const CONVERSATION_PANE_CONTRACT_V1 = 'cordisx.conversation-pane/v1'
+export const DESKTOP_CUA_PANE_TYPE = 'desktop-cua'
+export const DESKTOP_CUA_CAPABILITY_ID = 'desktop-cua'
+
+export interface ConversationPaneInstance {
+  readonly paneId: string
+  readonly type: string
+  readonly title: string
+  readonly targetNodeId?: string | undefined
+  readonly params: Readonly<Record<string, unknown>>
+  readonly scope: 'conversation' | 'global'
+}
+
+export interface ConversationPaneReviewComment {
+  readonly paneType: string
+  readonly paneTitle: string
+  readonly sourceUrl?: string | undefined
+  readonly targetNodeId?: string | undefined
+  readonly targetLabel?: string | undefined
+  readonly selector?: string | undefined
+  readonly domSnippet?: string | undefined
+  readonly computedStyles?: Readonly<Record<string, string>> | undefined
+  readonly bounds?: CuaBounds | undefined
+  readonly screenshotDataUrl?: string | undefined
+  readonly comment: string
+  readonly mode?: 'draft' | 'send' | undefined
+}
+
+export interface ConversationPaneRenderContext {
+  readonly pane: ConversationPaneInstance
+  readonly activeConversationId: string | null
+  readonly locale?: 'zh-CN' | 'en' | string | undefined
+  readonly updatePane: (
+    patch: Partial<Pick<ConversationPaneInstance, 'title' | 'targetNodeId' | 'params' | 'scope'>>,
+  ) => void
+  readonly closePane: () => void
+  readonly submitReviewComment: (payload: ConversationPaneReviewComment) => Promise<void>
+}
+
+export interface ConversationPaneProvider {
+  readonly type: string
+  readonly title: string
+  readonly description?: string | undefined
+  readonly icon: string
+  readonly group?: string | undefined
+  readonly order?: number | undefined
+  readonly keepAlive?: boolean | undefined
+  readonly supportsRemoteNode?: boolean | undefined
+  readonly supportsReviewComments?: boolean | undefined
+  readonly defaultScope?: 'conversation' | 'global' | undefined
+  readonly defaultParams?: Readonly<Record<string, unknown>> | undefined
+  readonly render: (ctx: ConversationPaneRenderContext) => ReactNode
+}
+
+export interface ConversationPaneRegistryV1 {
+  register(provider: ConversationPaneProvider): () => void
+  unregister?(type: string): void
+}
