@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-cua",
+  "name": "@cordisx/plugin-desktop-cua",
+  "version": "0.1.0",
+  "kind": "plugin",
+  "displayName": "桌面应用 (CUA)",
+  "displayNameEn": "Desktop Apps (CUA)",
+  "description": "Standalone Desktop CUA right-side pane for background native GUI inspection, accessibility-tree review comments, and background light interaction across local and Mesh remote nodes.",
+  "icon": "./assets/desktop-cua.svg",
+  "conversationPane": {
+    "contract": "cordisx.conversation-pane/v1",
+    "type": "desktop-cua",
+    "title": "桌面应用",
+    "titleEn": "Desktop Apps",
+    "icon": "host:monitor",
+    "supportsRemoteNode": true,
+    "supportsReviewComments": true,
+    "entry": "./dist/ui/index.js"
+  },
+  "meshCapability": {
+    "id": "desktop-cua",
+    "kind": "desktop-session",
+    "carrier": "cua-driver"
+  }
+}

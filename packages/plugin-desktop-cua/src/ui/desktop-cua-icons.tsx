@@ -1,0 +1,99 @@
+import type { SVGProps } from 'react'
+
+type IconProps = SVGProps<SVGSVGElement> & { readonly size?: number | undefined }
+
+function BaseIcon({ size = 14, children, ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      {children}
+    </svg>
+  )
+}
+
+export function MonitorIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="2" y="2.5" width="12" height="8.5" rx="1.6" />
+      <path d="M5.5 13.5h5M8 11v2.5" />
+    </BaseIcon>
+  )
+}
+
+export function CommentIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M2.5 3.5h11a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H6.2l-2.7 2v-2h-1a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z" />
+    </BaseIcon>
+  )
+}
+
+export function PointerIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M3.5 2.5 12 7.5l-3.8 1-1.7 3.8-3-9.8Z" />
+    </BaseIcon>
+  )
+}
+
+export function CloseIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M4.2 4.2 11.8 11.8M11.8 4.2 4.2 11.8" />
+    </BaseIcon>
+  )
+}
+
+export function SendIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M2.5 8 13.5 3 10.5 13.5 7.5 9.2 2.5 8Z" />
+    </BaseIcon>
+  )
+}
+
+export function ServerIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="2.5" y="2.5" width="11" height="4.5" rx="1.2" />
+      <rect x="2.5" y="9" width="11" height="4.5" rx="1.2" />
+      <path d="M5 4.75h.01M5 11.25h.01" />
+    </BaseIcon>
+  )
+}
+
+export function WindowIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="2" y="2.8" width="12" height="10.4" rx="1.6" />
+      <path d="M2 5.8h12" />
+    </BaseIcon>
+  )
+}
+
+export function LockIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="3.5" y="7" width="9" height="6.5" rx="1.5" />
+      <path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" />
+    </BaseIcon>
+  )
+}
+
+export function ExternalLinkIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M12 9.2v3.3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3.3" />
+    </BaseIcon>
+  )
+}

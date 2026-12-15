@@ -440,6 +440,21 @@ export async function handleMeshLocalManagerApiRoutes(input: {
     return true
   }
 
+  if (pathname === '/api/mesh/nodes' && method === 'GET') {
+    const status = await service.getStatus()
+    writeMeshJson(response, 200, {
+      schemaVersion: MESH_SCHEMA_VERSION,
+      ok: true,
+      self: status.self,
+      peers: status.peers,
+      nodes: [
+        { ...status.self, isSelf: true },
+        ...status.peers.map(peer => ({ ...peer, isSelf: false })),
+      ],
+    })
+    return true
+  }
+
   if (pathname === '/api/mesh/zones' && method === 'GET') {
     const zones = await service.listZones()
     writeMeshJson(response, 200, {
