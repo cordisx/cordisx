@@ -158,6 +158,7 @@ export function StandaloneSettingsNavigation({
     ? undefined
     : primaryFor(route)
   const modelsActive = primary === 'model-services'
+    || route.kind === 'model-defaults'
     || route.kind === 'model-connection-create'
   const marketplaceActive = primary === 'marketplace'
     || route.kind === 'marketplace-sources'

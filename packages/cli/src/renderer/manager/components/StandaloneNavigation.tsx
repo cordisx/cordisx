@@ -75,6 +75,7 @@ function rememberableSettingsRoute(snapshot: ManagerSnapshot, route: ManagerRout
     route.kind === 'notification-rules'
     || route.kind === 'chat-execution'
     || route.kind === 'model-usage'
+    || route.kind === 'model-defaults'
     || route.kind === 'marketplace-sources'
     || route.kind === 'accounts'
     || route.kind === 'auth-providers'

@@ -114,6 +114,7 @@ function Content(
     MeshClusterPage,
     MeshNodeDetailPage,
     ModelConnectionCreatePage,
+    ModelDefaultsPage,
     ModelServicesPage,
     ModelUsagePage,
     ModelUsagePricingPage,
@@ -247,6 +248,8 @@ function Content(
             responsesOnly={snapshot.platform.hostId === 'codex-desktop'}
           />
         )
+        : current.kind === 'model-defaults'
+        ? <ModelDefaultsPage registry={model.modelProviders} locale={snapshot.localization.locale} />
         : current.kind === 'about-acknowledgements'
         ? <AcknowledgementsPage locale={locale} />
         : current.kind === 'notification-rules'
@@ -330,7 +333,7 @@ function Content(
             registry={model.modelProviders}
             locale={snapshot.localization.locale}
             onCreate={() => route.navigate({ kind: 'model-connection-create' })}
-            onOpenExecution={() => route.navigate({ kind: 'chat-execution' })}
+            onOpenModelDefaults={() => route.navigate({ kind: 'model-defaults' })}
             onSecondaryPageChange={onModelServicesSecondaryPageChange}
           />
         )
@@ -925,6 +928,7 @@ export function ManagerApp(
                 ? 'embedded'
                 : (modelServicesSecondaryPage !== undefined
                     || router.route.kind === 'model-connection-create'
+                    || router.route.kind === 'model-defaults'
                     || router.route.kind === 'marketplace-source-edit')
                 ? 'form'
                 : 'document'}

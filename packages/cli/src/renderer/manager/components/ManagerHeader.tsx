@@ -42,6 +42,9 @@ function title(route: ManagerRoute, snapshot: ManagerSnapshot, unresolvedTitle?:
   }
   if (route.kind === 'about-acknowledgements') return productLocale(locale) === 'zh-CN' ? '致谢' : 'Acknowledgements'
   if (route.kind === 'model-connection-create') return managerCopy(locale, 'catalog.addConnection')
+  if (route.kind === 'model-defaults') {
+    return productLocale(locale) === 'zh-CN' ? '默认模型偏好' : 'Default model preferences'
+  }
   if (route.kind === 'notification-rules') {
     return productLocale(locale) === 'zh-CN' ? '通知规则' : 'Notification rules'
   }
@@ -351,7 +354,7 @@ function ManagerBreadcrumbs({ route, navigate, heading, model, snapshot }: {
     }
     : route.kind === 'route' || route.kind === 'page'
     ? { label: managerCopy(snapshot.localization.locale, 'manager.nav.routes'), page: 'routes' as const }
-    : route.kind === 'model-connection-create'
+    : route.kind === 'model-connection-create' || route.kind === 'model-defaults'
     ? {
       label: managerCopy(snapshot.localization.locale, 'manager.nav.model-services'),
       page: 'model-services' as const,
