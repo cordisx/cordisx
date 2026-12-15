@@ -1,4 +1,5 @@
 import { AttachmentStagingError, verifyStagedAttachments } from '../launcher/attachment-staging.js'
+import { appendEnvelopeContext, MESSAGE_ENVELOPE_PREFIX, parseMessageEnvelope } from '../launcher/message-envelope.js'
 import {
   type CordisXFileReference,
   type CordisXStagedAttachment,
@@ -92,7 +93,10 @@ export async function prepareStagedTurnInput(options: {
   }
 
   const refBlock = formatTurnAttachmentReferences(verified, options.fileReferences, { includeImages: false })
-  const combinedText = [options.message, refBlock].filter(part => part.length > 0).join('\n\n')
+  const combinedText = refBlock.length > 0 && options.message.startsWith(MESSAGE_ENVELOPE_PREFIX)
+      && parseMessageEnvelope(options.message).version === 2
+    ? appendEnvelopeContext(options.message, refBlock)
+    : [options.message, refBlock].filter(part => part.length > 0).join('\n\n')
   const items: CodexTurnInputItem[] = []
   if (combinedText.length > 0) {
     items.push({ type: 'text', text: combinedText, text_elements: [] })

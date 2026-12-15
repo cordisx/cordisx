@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { type HomeConfigWebAccess } from '../config/home-config-web-auth.js'
-import { stampCordisXUserEnvelope } from '../launcher/message-envelope.js'
+import { stampWebTaskBindingText } from '../launcher/message-attestation.js'
 import { type ManagerAccountRecord, ManagerAccountStore } from './manager-account-store.js'
 import {
   AUTH_GRANT_LIFETIME_MS,
@@ -888,11 +888,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       sessionToken: string,
       rawPayload: string,
     ): Promise<string> {
-      if (isGuestPrincipal(principal) || principal.accountId === 'local-owner' || !accountStore) {
-        return rawPayload
-      }
-      const account = await accountStore.getAccount(principal.accountId)
-      if (!account || account.status !== 'active') return rawPayload
+      if (isGuestPrincipal(principal)) return rawPayload
       let parsed: unknown
       try {
         parsed = JSON.parse(rawPayload)
@@ -903,25 +899,32 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       if (!envelope) return rawPayload
       const taskInput = managerWebObject(envelope.input)
       if (!taskInput) return rawPayload
+      const isLoopbackOwner = principal.accountId === 'local-owner' || !accountStore
+      const account = !isLoopbackOwner ? await accountStore.getAccount(principal.accountId) : undefined
+      if (!isLoopbackOwner && (!account || account.status !== 'active')) return rawPayload
       const authGrantToken = options.getSessionAuthGrant?.(sessionToken) ?? sessionToken
-      const grant = getValidAuthGrant(authGrantToken)
-      const authProvider = grant?.providerId ?? account.identities[0]?.providerId
-      const stampText = (text: string) =>
-        stampCordisXUserEnvelope({
-          text,
-          surface: 'web',
-          account: {
-            id: account.accountId,
-            displayName: account.displayName,
-            role: account.role,
-            ...(account.avatarUrl ? { avatarUrl: account.avatarUrl } : {}),
-            ...(authProvider ? { authProvider } : {}),
-          },
+      const grant = account ? getValidAuthGrant(authGrantToken) : undefined
+      const authProvider = grant?.providerId ?? account?.identities[0]?.providerId
+      const stampAccount = account
+        ? {
+          id: account.accountId,
+          displayName: account.displayName,
+          role: account.role,
+          ...(account.avatarUrl ? { avatarUrl: account.avatarUrl } : {}),
+          ...(authProvider ? { authProvider } : {}),
           linkedIdentities: account.identities.map(identity => ({
             provider: identity.providerId,
             subject: identity.subject,
             ...(identity.displayName ? { displayName: identity.displayName } : {}),
           })),
+        }
+        : undefined
+      const stampText = (text: string) =>
+        stampWebTaskBindingText({
+          text,
+          homeDir: options.homeDir,
+          principalAccountId: principal.accountId,
+          ...(stampAccount ? { account: stampAccount } : {}),
         })
       let modified = false
       if (envelope.operation === 'create') {
@@ -930,21 +933,30 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
           typeof taskInput.initialMessage === 'string'
           && (taskInput.initialMessage.length > 0 || hasAttachments)
         ) {
-          taskInput.initialMessage = stampText(taskInput.initialMessage)
-          modified = true
-        } else if (taskInput.initialMessage === undefined && hasAttachments) {
-          taskInput.initialMessage = stampText('')
+          const next = await stampText(taskInput.initialMessage)
+          if (next !== taskInput.initialMessage) {
+            taskInput.initialMessage = next
+            modified = true
+          }
+        } else if (account && taskInput.initialMessage === undefined && hasAttachments) {
+          taskInput.initialMessage = await stampText('')
           modified = true
         }
       } else if (envelope.operation === 'submit') {
         if (typeof taskInput.message === 'string') {
-          taskInput.message = stampText(taskInput.message)
-          modified = true
+          const next = await stampText(taskInput.message)
+          if (next !== taskInput.message) {
+            taskInput.message = next
+            modified = true
+          }
         }
       } else if (envelope.operation === 'control-turn' && taskInput.action === 'steer') {
         if (typeof taskInput.message === 'string') {
-          taskInput.message = stampText(taskInput.message)
-          modified = true
+          const next = await stampText(taskInput.message)
+          if (next !== taskInput.message) {
+            taskInput.message = next
+            modified = true
+          }
         }
       }
       return modified ? JSON.stringify(envelope) : rawPayload
