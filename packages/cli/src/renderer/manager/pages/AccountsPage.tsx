@@ -13,14 +13,20 @@ import { writeTextToClipboard } from '../clipboard.js'
 
 interface AuthProviderSettingsItem {
   readonly id: string
+  readonly displayName?: string
+  readonly displayNameEn?: string
   readonly label: string
   readonly labelEn?: string
+  readonly protocol?: AuthProviderKind
   readonly kind: AuthProviderKind
+  readonly icon?: string
+  readonly badgeColor?: string
   readonly enabled: boolean
   readonly configured: boolean
   readonly callbackUrl?: string
   readonly summary?: string
   readonly summaryEn?: string
+  readonly configFields?: readonly AuthProviderConfigFieldDescriptor[]
   readonly fields?: readonly AuthProviderConfigFieldDescriptor[]
   readonly config: HomeConfigAuthProviderConfig
 }
@@ -66,7 +72,8 @@ function buildSettingsFormValue(
       enabled: provider.enabled,
     }
     if (provider.callbackUrl) entry[CALLBACK_VIRTUAL_KEY] = provider.callbackUrl
-    for (const field of provider.fields ?? []) {
+    const providerFields = provider.configFields ?? provider.fields ?? []
+    for (const field of providerFields) {
       if (entry[field.key] === undefined) {
         if (Object.hasOwn(field, 'defaultValue')) entry[field.key] = field.defaultValue
         else if (field.type === 'boolean') entry[field.key] = true
@@ -254,14 +261,17 @@ export function AccountsPage(
 
     const providerDrafts = asRecord(settingsDraft.providers)
     for (const provider of providers) {
-      const providerLabel = zh ? provider.label : (provider.labelEn ?? provider.label)
+      const zhLabel = provider.displayName ?? provider.label
+      const enLabel = provider.displayNameEn ?? provider.labelEn ?? zhLabel
+      const providerLabel = zh ? zhLabel : enLabel
+      const providerProtocol = provider.protocol ?? provider.kind
       const providerSummary = zh ? provider.summary : (provider.summaryEn ?? provider.summary)
       const statusText = provider.configured ? (zh ? '已就绪' : 'Ready') : (zh ? '待配置' : 'Needs config')
       const providerGroup = {
         id: `provider-${provider.id}`,
         title: `${
           zh ? '登录方式配置' : 'Login Provider'
-        } · ${providerLabel} (${provider.kind.toUpperCase()} · ${statusText})`,
+        } · ${providerLabel} (${providerProtocol.toUpperCase()} · ${statusText})`,
         description: providerSummary
           ?? (zh
             ? '按需启用已注册的认证插件；外部新用户默认进入待审批状态，不会自动授予管理员权限。'
@@ -270,6 +280,7 @@ export function AccountsPage(
 
       const providerDraft = asRecord(providerDrafts[provider.id])
       const enabled = Boolean(providerDraft.enabled)
+      const declaredFields = provider.configFields ?? provider.fields
 
       list.push({
         key: `providers.${provider.id}.enabled`,
@@ -296,14 +307,22 @@ export function AccountsPage(
         })
       }
 
-      if (enabled && provider.fields && provider.fields.length > 0) {
-        for (const field of provider.fields) {
+      if (enabled && declaredFields && declaredFields.length > 0) {
+        for (const field of declaredFields) {
           const fieldLabel = zh ? field.label : (field.labelEn ?? field.label)
           const fieldDesc = zh ? field.description : (field.descriptionEn ?? field.description)
           const options = field.options?.map(option => ({
             value: option.value,
             label: zh ? option.label : (option.labelEn ?? option.label),
           }))
+          const visibleWhen = field.visibleWhen
+            ? {
+              ...field.visibleWhen,
+              field: field.visibleWhen.field.includes('.')
+                ? field.visibleWhen.field
+                : `providers.${provider.id}.${field.visibleWhen.field}`,
+            }
+            : undefined
           list.push({
             key: `providers.${provider.id}.${field.key}`,
             type: field.type,
@@ -323,6 +342,7 @@ export function AccountsPage(
             ...(field.max === undefined ? {} : { max: field.max }),
             ...(field.step === undefined ? {} : { step: field.step }),
             ...(options === undefined ? {} : { options }),
+            ...(visibleWhen === undefined ? {} : { visibleWhen }),
             icon: defaultIconForProviderField(field),
             group: providerGroup,
           })
@@ -408,6 +428,11 @@ export function AccountsPage(
   }
 
   const formatIdentityProvider = (providerId: string): string => {
+    const registered = providers.find(item => item.id === providerId)
+    if (registered) {
+      const zhLabel = registered.displayName ?? registered.label
+      return zh ? zhLabel : (registered.displayNameEn ?? registered.labelEn ?? zhLabel)
+    }
     if (providerId === 'feishu') return zh ? '飞书' : 'Feishu'
     if (providerId === 'wecom') return zh ? '企业微信' : 'WeCom'
     if (providerId === 'dingtalk') return zh ? '钉钉' : 'DingTalk'

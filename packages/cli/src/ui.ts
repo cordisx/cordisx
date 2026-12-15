@@ -602,6 +602,14 @@ export interface SchemaFormFieldGroupV1 {
   readonly icon?: CordisXConfigFormIcon
 }
 
+export interface SchemaFormFieldVisibilityV1 {
+  readonly field: string
+  readonly equals?: string | number | boolean
+  readonly notEquals?: string | number | boolean
+  readonly in?: readonly (string | number | boolean)[]
+  readonly truthy?: boolean
+}
+
 export interface SchemaFormFieldV1 {
   readonly key: string
   readonly type: 'boolean' | 'string' | 'number' | 'integer' | 'enum' | 'select' | 'radio'
@@ -621,6 +629,7 @@ export interface SchemaFormFieldV1 {
   readonly options?: readonly SchemaFormFieldOptionV1[]
   readonly icon?: CordisXConfigFormIcon
   readonly group?: SchemaFormFieldGroupV1
+  readonly visibleWhen?: SchemaFormFieldVisibilityV1
 }
 
 export interface SchemaFormActionPropsV1 {

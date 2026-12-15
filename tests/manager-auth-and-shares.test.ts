@@ -17,11 +17,9 @@ import {
 } from '../packages/cli/src/cli/manager-auth-principal.js'
 import { createManagerRendererGraphSession } from '../packages/cli/src/cli/manager-renderer-graph-session.js'
 import { ManagerShareStore } from '../packages/cli/src/cli/manager-share-store.js'
+import { readChannelAdapterAppCredentials } from '../packages/cli/src/cli/manager-auth-host-context.js'
 import { AuthProviderRegistry } from '../packages/cli/src/cli/manager-auth-providers.js'
-import {
-  createFeishuAuthProvider,
-  readChannelFeishuAppCredentials,
-} from '../packages/cli/src/cli/auth-providers/feishu-auth-provider.js'
+import { createFeishuAuthProvider } from '../packages/plugin-auth-feishu/src/index.js'
 import { createServiceRendererBootstrapChannel } from '../packages/cli/src/cli/service-renderer-bootstrap-channel.js'
 import { validateServiceRendererGraphs } from '../packages/cli/src/cli/service-renderer-projection.js'
 import { startManagerWeb } from '../packages/cli/src/cli/manager-web.js'
@@ -794,11 +792,16 @@ describe('Host Account System, Feishu OAuth, LAN Security & Anonymous Share Link
       ],
     })
     await updateHomeConfigAtomic(() => config, { env: { ...process.env, CORDISX_HOME: homeDir } })
-    const creds = await readChannelFeishuAppCredentials(homeDir, 'default', {
-      ...process.env,
-      CORDISX_FEISHU_APP_SECRET: 'chan-secret-xyz',
+    const creds = await readChannelAdapterAppCredentials({
+      homeDir,
+      profileId: 'default',
+      adapterIds: ['feishu', 'lark'],
+      env: {
+        ...process.env,
+        CORDISX_FEISHU_APP_SECRET: 'chan-secret-xyz',
+      },
     })
-    expect(creds).toEqual({ appId: 'cli_channel_app_1', appSecret: 'chan-secret-xyz' })
+    expect(creds).toEqual({ adapterId: 'feishu', appId: 'cli_channel_app_1', appSecret: 'chan-secret-xyz' })
   })
 
   it('allows Guest filteredGraphs subset and optionalPermissionKey in ServiceRendererBootstrap channel & projection', async () => {

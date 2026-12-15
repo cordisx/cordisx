@@ -10,6 +10,10 @@ const root = path.resolve(import.meta.dirname, '..')
 const generated = [
   'packages/channel-runtime/dist',
   'packages/schemastery-ui/dist',
+  'packages/plugin-auth-feishu/dist',
+  'packages/plugin-auth-github/dist',
+  'packages/plugin-auth-google/dist',
+  'packages/plugin-auth-oidc/dist',
   'packages/cli/dist',
 ]
 // rename must stay on the checkout filesystem; runner /tmp may be another mount.

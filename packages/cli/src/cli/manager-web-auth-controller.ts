@@ -22,8 +22,10 @@ import {
   type ManagerPrincipal,
   toSessionPrincipalV1,
 } from './manager-auth-principal.js'
-import { createFeishuAuthProvider } from './auth-providers/feishu-auth-provider.js'
-import { type AuthProviderRegistry, defaultAuthProviderRegistry } from './manager-auth-providers.js'
+import { loadHomeConfig } from '../config/home-config.js'
+import { resolveConfiguredAuthInstances } from './manager-auth-instances.js'
+import { createControllerAuthProviderRegistry } from './manager-auth-plugin-loader.js'
+import type { AuthProviderRegistry } from './manager-auth-providers.js'
 import { ManagerShareStore, type ShareRecordPublic } from './manager-share-store.js'
 import { embedModulePreloadLinksInHtml } from './manager-web-static-cache.js'
 import {
@@ -61,8 +63,11 @@ export interface ManagerWebAuthControllerOptions {
   readonly webAccess?: HomeConfigWebAccess
   readonly getPublicOrigin: () => string | undefined
   readonly authProviderRegistry?: AuthProviderRegistry
+  readonly authProviderPluginDirs?: readonly string[]
+  readonly discoverAuthPlugins?: boolean
   readonly authProviderFetch?: (input: string, init?: RequestInit) => Promise<Response>
   readonly authProviderApiBaseUrl?: string
+  readonly cookieSuffix?: string
   readonly env?: NodeJS.ProcessEnv
   readonly htmlUrls: readonly URL[]
   readonly getModulePreloadUrls?: () => readonly string[] | undefined
@@ -143,10 +148,15 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     }
     return entry.reason
   }
-  const registry = options.authProviderRegistry ?? defaultAuthProviderRegistry
-  if (!options.authProviderRegistry && !registry.get('feishu')) {
-    registry.register(createFeishuAuthProvider())
-  }
+  const { registry: effectiveRegistry, ensureLoaded: ensureAuthProvidersLoaded } = createControllerAuthProviderRegistry(
+    {
+      authProviderRegistry: options.authProviderRegistry,
+      authProviderPluginDirs: options.authProviderPluginDirs,
+      discoverAuthPlugins: options.discoverAuthPlugins,
+      homeDir: options.homeDir,
+      env: options.env,
+    },
+  )
 
   if (sessionStore && accountStore) {
     const now = Date.now()
@@ -308,7 +318,11 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     return { keyringId, keyringIdHash, tokenHashes }
   }
 
-  const addGrantToBrowserKeyring = (request: IncomingMessage, grantToken: string, accountId: string): string => {
+  const addGrantToBrowserKeyring = async (
+    request: IncomingMessage,
+    grantToken: string,
+    accountId: string,
+  ): Promise<string> => {
     const state = getBrowserKeyringState(request)
     const keyringId = state.keyringId ?? randomBytes(32).toString('hex')
     const keyringIdHash = hashAuthToken(keyringId)
@@ -329,7 +343,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       }
     }
     entry.tokenHashes.add(hashAuthToken(grantToken))
-    void persistAuthSessions()
+    await persistAuthSessions()
     return keyringId
   }
 
@@ -337,6 +351,15 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     request: IncomingMessage,
     activeAccountId: string,
   ): Promise<readonly BrowserSignedInAccountSummary[]> => {
+    await ensureAuthProvidersLoaded()
+    const configuredInstances = options.homeDir
+      ? resolveConfiguredAuthInstances(
+        (await loadHomeConfig({ env: { ...(options.env ?? process.env), CORDISX_HOME: options.homeDir } }).catch(
+          () => undefined,
+        ))?.auth,
+        effectiveRegistry,
+      )
+      : []
     const { tokenHashes } = getBrowserKeyringState(request)
     const byAccount = new Map<string, BrowserSignedInAccountSummary>()
     for (const tokenHash of tokenHashes) {
@@ -353,7 +376,8 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       const identity = stored?.identities.find(id => !grant.providerId || id.providerId === grant.providerId)
         ?? stored?.identities[0]
       const providerId = grant.providerId ?? identity?.providerId ?? 'external'
-      const provider = registry.get(providerId)
+      const matchedInstance = configuredInstances.find(item => item.id === providerId)
+      const provider = effectiveRegistry.get(matchedInstance?.type ?? providerId)
       const displayName = stored?.displayName ?? grant.principal.displayName ?? accountId
       const avatarUrl = stored?.avatarUrl ?? grant.principal.avatarUrl
       const role = stored?.role ?? grant.principal.role
@@ -364,8 +388,8 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
         ...(avatarUrl ? { avatarUrl } : {}),
         role,
         providerId,
-        providerLabel: provider?.label ?? providerId,
-        ...(provider?.labelEn ? { providerLabelEn: provider.labelEn } : {}),
+        providerLabel: matchedInstance?.displayName ?? provider?.label ?? providerId,
+        ...(provider?.labelEn && !matchedInstance ? { providerLabelEn: provider.labelEn } : {}),
         ...(provider?.icon ? { providerIcon: provider.icon } : {}),
         subject,
         active: accountId === activeAccountId,
@@ -428,8 +452,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
         Date.now() + computeGrantLifetimeMs(matchedGrant.principal),
       )
     }
-    const keyringId = addGrantToBrowserKeyring(request, grantToken, targetAccountId)
-    await persistAuthSessions()
+    const keyringId = await addGrantToBrowserKeyring(request, grantToken, targetAccountId)
     return { ok: true, grantToken, keyringId, accountId: targetAccountId }
   }
 
@@ -620,11 +643,13 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     homeDir: options.homeDir,
     profileId: options.profileId,
     accountStore,
-    authProviderRegistry: registry,
+    authProviderRegistry: effectiveRegistry,
+    ensureAuthProvidersLoaded,
     getPublicOrigin: resolvePublicOrigin,
     requestOrigin,
     ...(options.authProviderFetch ? { authProviderFetch: options.authProviderFetch } : {}),
     ...(options.authProviderApiBaseUrl ? { authProviderApiBaseUrl: options.authProviderApiBaseUrl } : {}),
+    ...(options.cookieSuffix ? { cookieSuffix: options.cookieSuffix } : {}),
     ...(options.env ? { env: options.env } : {}),
     mintAccountSession: async (
       principal: ManagerPrincipal,

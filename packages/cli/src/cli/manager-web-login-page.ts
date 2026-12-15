@@ -141,6 +141,23 @@ body {
 .btn-primary:hover {
   background: var(--accent-hover);
 }
+.provider-icon-wrap {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.94);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+.provider-icon {
+  width: 15px;
+  height: 15px;
+  display: block;
+  object-fit: contain;
+}
 .btn-secondary {
   display: inline-flex;
   align-items: center;
@@ -171,6 +188,27 @@ export interface LoginPageProviderItem {
   readonly id: string
   readonly label: string
   readonly kind: string
+  readonly icon?: string
+  readonly badgeColor?: string
+}
+
+function sanitizeBadgeColor(color: string | undefined): string | undefined {
+  if (typeof color !== 'string') return undefined
+  const trimmed = color.trim()
+  return /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/u.test(trimmed) ? trimmed : undefined
+}
+
+function sanitizeProviderIconUrl(icon: string | undefined): string | undefined {
+  if (typeof icon !== 'string') return undefined
+  const trimmed = icon.trim()
+  if (
+    /^data:image\/(?:svg\+xml|png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/u.test(trimmed)
+    || /^https:\/\/[^\s"'<>]+$/u.test(trimmed)
+    || /^\/(?!\/)[^\s"'<>]+$/u.test(trimmed)
+  ) {
+    return trimmed
+  }
+  return undefined
 }
 
 export function renderLoginPageHtml(input: {
@@ -185,6 +223,8 @@ export function renderLoginPageHtml(input: {
     ? `<div class="notice notice-warn" role="status" data-login-status="pending">已提交注册申请，请管理员在「账号与分享」中审批通过。</div>`
     : input.status === 'disabled'
     ? `<div class="notice notice-err" role="alert" data-login-status="disabled">当前账号已被禁用或暂未开放自助注册，请联系管理员。</div>`
+    : input.status === 'login-disabled'
+    ? `<div class="notice notice-warn" role="status" data-login-status="login-disabled">管理员已暂停外部账号登录，请联系管理员。</div>`
     : input.status === 'logged-out'
     ? `<div class="notice" role="status" data-login-status="logged-out">已安全退出登录。</div>`
     : ''
@@ -192,8 +232,16 @@ export function renderLoginPageHtml(input: {
     ? `<div class="notice notice-err" role="alert" data-login-error="${escapeHtml(input.error)}">${
       input.error === 'invalid_state'
         ? '登录状态校验失败，请重新发起登录。'
+        : input.error === 'LOGIN_DISABLED'
+        ? '该登录方式已被管理员禁用，当前无法登录。'
+        : input.error === 'REGISTRATION_DISABLED'
+        ? '该登录方式已关闭新用户注册，仅限已有账号登录。'
         : input.error === 'provider_not_configured' || input.error === 'provider_not_found'
         ? '管理员尚未完成该登录方式的配置。'
+        : input.error === 'org_not_allowed'
+        ? '当前账号不在允许登录的组织列表中，请联系管理员。'
+        : input.error === 'domain_not_allowed'
+        ? '当前账号邮箱域名不在允许登录的范围内，请联系管理员。'
         : input.error === 'oauth_failed'
         ? '外部认证失败，请重试或检查回调地址配置。'
         : '登录失败，请稍后重试。'
@@ -206,13 +254,23 @@ export function renderLoginPageHtml(input: {
   const providerSection = input.providers.length > 0
     ? `<div class="provider-list" data-auth-provider-list="true">${
       input.providers
-        .map(provider =>
-          `<a class="btn-primary" href="/api/auth/providers/${
+        .map(provider => {
+          const safeColor = sanitizeBadgeColor(provider.badgeColor)
+          const safeIcon = sanitizeProviderIconUrl(provider.icon)
+          const colorAttr = safeColor ? ` data-auth-provider-color="${escapeHtml(safeColor)}"` : ''
+          const iconHtml = safeIcon
+            ? `<span class="provider-icon-wrap" aria-hidden="true"><img class="provider-icon" src="${
+              escapeHtml(safeIcon)
+            }" alt="" width="15" height="15" /></span>`
+            : ''
+          return `<a class="btn-primary" href="/api/auth/providers/${
             encodeURIComponent(provider.id)
-          }/start${startQuery}" data-auth-provider-button="${escapeHtml(provider.id)}">使用 ${
-            escapeHtml(provider.label)
-          } ${isAddMode ? '添加账号' : '登录 / 注册'}</a>`
-        )
+          }/start${startQuery}" data-auth-provider-button="${
+            escapeHtml(provider.id)
+          }"${colorAttr}>${iconHtml}<span>使用 ${escapeHtml(provider.label)} ${
+            isAddMode ? '添加账号' : '登录 / 注册'
+          }</span></a>`
+        })
         .join('')
     }</div>`
     : `<div class="notice" role="status" data-auth-providers-empty="true">当前未启用外部账号登录方式，仅支持本机回环或有效匿名只读分享链接访问。</div>`

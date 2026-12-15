@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "auth-oidc",
+  "name": "@cordisx/plugin-auth-oidc",
+  "version": "0.1.0",
+  "kind": "auth-provider",
+  "displayName": "通用 OIDC / SSO",
+  "displayNameEn": "Generic OIDC / SSO",
+  "description": "Generic OpenID Connect / SSO authentication provider plugin implementing cordisx.auth-provider/v1.",
+  "authProvider": {
+    "contract": "cordisx.auth-provider/v1",
+    "providerId": "oidc",
+    "entry": "./dist/index.js"
+  }
+}

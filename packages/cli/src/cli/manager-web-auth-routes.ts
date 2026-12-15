@@ -1,12 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { type HomeConfig, loadHomeConfig, updateHomeConfigAtomic } from '../config/home-config.js'
-import {
-  type HomeConfigAuth,
-  type HomeConfigAuthProviderConfig,
-  type HomeConfigWebAccess,
-  parseHomeConfigAuthProviderConfig,
-  parseHomeConfigWebAccess,
-} from '../config/home-config-web-auth.js'
+import { type HomeConfig, loadHomeConfig } from '../config/home-config.js'
+import { type HomeConfigAuth, type HomeConfigWebAccess } from '../config/home-config-web-auth.js'
 import type { AccountRole, AccountStatus, ManagerAccountStore } from './manager-account-store.js'
 import { AUTH_GRANT_MAX_AGE_SECONDS } from './manager-auth-session-store.js'
 import {
@@ -15,11 +9,14 @@ import {
   type ManagerPrincipal,
   toSessionPrincipalV1,
 } from './manager-auth-principal.js'
-import type {
-  AuthProviderRegistry,
-  ManagerAuthProviderContext,
-  ManagerAuthProviderV1,
-} from './manager-auth-providers.js'
+import { buildAuthProviderHostContext } from './manager-auth-host-context.js'
+import {
+  describeConfiguredAuthInstances,
+  findAuthInstanceForRoute,
+  handleAuthInstanceCrudRoutes,
+  handleAuthSettingsRoute,
+} from './manager-auth-instances.js'
+import type { AuthProviderRegistry } from './manager-auth-providers.js'
 import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-http.js'
 import { renderLoginPageHtml, sendHtmlPage } from './manager-web-login-page.js'
 
@@ -172,6 +169,38 @@ export function buildClearRendererSessionCookie(secure: boolean): string {
   return buildRendererSessionCookie('', secure, 0)
 }
 
+function sendAuthBlockedResponse(input: {
+  readonly request: IncomingMessage
+  readonly response: ServerResponse
+  readonly errorCode: 'LOGIN_DISABLED' | 'REGISTRATION_DISABLED'
+  readonly message: string
+  readonly providers: readonly {
+    readonly id: string
+    readonly label: string
+    readonly kind: string
+    readonly icon?: string
+    readonly badgeColor?: string
+  }[]
+  readonly cookies?: readonly string[]
+}): void {
+  if (input.cookies && input.cookies.length > 0) {
+    input.response.setHeader('set-cookie', [...input.cookies])
+  }
+  const accept = input.request.headers.accept ?? ''
+  if (accept.includes('application/json')) {
+    managerWebJson(input.response, 403, { error: input.errorCode, message: input.message })
+    return
+  }
+  sendHtmlPage(
+    input.response,
+    403,
+    renderLoginPageHtml({
+      providers: input.providers,
+      error: input.errorCode,
+    }),
+  )
+}
+
 function redirect303(response: ServerResponse, location: string, cookies?: readonly string[]): void {
   const headers: Record<string, string | string[]> = {
     location,
@@ -201,10 +230,12 @@ export interface ManagerWebAuthOptions {
   readonly profileId: string
   readonly accountStore: ManagerAccountStore | undefined
   readonly authProviderRegistry: AuthProviderRegistry
+  readonly ensureAuthProvidersLoaded?: () => Promise<void>
   readonly getPublicOrigin: () => string | undefined
   readonly requestOrigin: string
   readonly authProviderFetch?: (input: string, init?: RequestInit) => Promise<Response>
   readonly authProviderApiBaseUrl?: string
+  readonly cookieSuffix?: string
   readonly env?: NodeJS.ProcessEnv
   readonly mintAccountSession: (
     principal: ManagerPrincipal,
@@ -216,7 +247,7 @@ export interface ManagerWebAuthOptions {
     request: IncomingMessage,
     grantToken: string,
     accountId: string,
-  ) => string
+  ) => Promise<string> | string
   readonly listBrowserAccounts?: (
     request: IncomingMessage,
     activeAccountId: string,
@@ -241,6 +272,7 @@ export interface ManagerWebAuthOptions {
 }
 
 async function loadWebAuthHomeConfig(homeDir: string | undefined, env?: NodeJS.ProcessEnv): Promise<{
+  readonly fullConfig?: HomeConfig
   readonly webAccess?: HomeConfigWebAccess
   readonly auth?: HomeConfigAuth
 }> {
@@ -248,6 +280,7 @@ async function loadWebAuthHomeConfig(homeDir: string | undefined, env?: NodeJS.P
   try {
     const config = await loadHomeConfig({ env: { ...(env ?? process.env), CORDISX_HOME: homeDir } })
     return {
+      fullConfig: config,
       ...(config.webAccess ? { webAccess: config.webAccess } : {}),
       ...(config.auth ? { auth: config.auth } : {}),
     }
@@ -256,61 +289,48 @@ async function loadWebAuthHomeConfig(homeDir: string | undefined, env?: NodeJS.P
   }
 }
 
-function buildProviderContext(input: {
+function buildHostContextForProvider(input: {
+  readonly providerId: string
+  readonly instanceId?: string
   readonly request: IncomingMessage
   readonly auth: ManagerWebAuthOptions
   readonly webAccess?: HomeConfigWebAccess
-  readonly providerConfig?: HomeConfigAuthProviderConfig
-}): ManagerAuthProviderContext {
+  readonly fullConfig?: HomeConfig
+}) {
   const publicOrigin = input.auth.getPublicOrigin() ?? input.webAccess?.publicOrigin ?? input.auth.requestOrigin
-  return {
+  return buildAuthProviderHostContext({
+    providerId: input.providerId,
+    ...(input.instanceId ? { instanceId: input.instanceId } : {}),
     homeDir: input.auth.homeDir,
     profileId: input.auth.profileId,
     publicOrigin,
     secure: isSecureRequest(input.request, publicOrigin),
+    ...(input.auth.cookieSuffix ? { cookieSuffix: input.auth.cookieSuffix } : {}),
     env: input.auth.env ?? process.env,
-    providerConfig: input.providerConfig,
     ...(input.auth.authProviderFetch ? { fetchImpl: input.auth.authProviderFetch } : {}),
     ...(input.auth.authProviderApiBaseUrl ? { apiBaseUrl: input.auth.authProviderApiBaseUrl } : {}),
-  }
+    ...(input.fullConfig ? { homeConfig: input.fullConfig } : {}),
+  })
 }
 
 async function describeRegisteredProviders(input: {
   readonly request: IncomingMessage
   readonly auth: ManagerWebAuthOptions
-  readonly cfg: { readonly webAccess?: HomeConfigWebAccess; readonly auth?: HomeConfigAuth }
+  readonly cfg: {
+    readonly fullConfig?: HomeConfig
+    readonly webAccess?: HomeConfigWebAccess
+    readonly auth?: HomeConfigAuth
+  }
   readonly includeConfig: boolean
 }) {
-  const providerConfigs = input.cfg.auth?.providers ?? {}
-  return await Promise.all(
-    input.auth.authProviderRegistry.list().map(async (provider: ManagerAuthProviderV1) => {
-      const providerConfig = providerConfigs[provider.id]
-      const ctx = buildProviderContext({
-        request: input.request,
-        auth: input.auth,
-        ...(input.cfg.webAccess ? { webAccess: input.cfg.webAccess } : {}),
-        ...(providerConfig ? { providerConfig } : {}),
-      })
-      const enabled = provider.isEnabled(providerConfig)
-      const desc = provider.describeConfig
-        ? await provider.describeConfig(providerConfig, ctx)
-        : { configured: enabled }
-      return {
-        id: provider.id,
-        label: provider.label,
-        ...(provider.labelEn ? { labelEn: provider.labelEn } : {}),
-        kind: provider.kind,
-        ...(provider.icon ? { icon: provider.icon } : {}),
-        enabled,
-        configured: desc.configured,
-        ...(desc.callbackUrl ? { callbackUrl: desc.callbackUrl } : {}),
-        ...(desc.summary ? { summary: desc.summary } : {}),
-        ...(desc.summaryEn ? { summaryEn: desc.summaryEn } : {}),
-        ...(desc.fields ? { fields: desc.fields } : {}),
-        ...(input.includeConfig ? { config: providerConfig ?? { enabled: false } } : {}),
-      }
-    }),
-  )
+  const publicOrigin = input.auth.getPublicOrigin() ?? input.cfg.webAccess?.publicOrigin ?? input.auth.requestOrigin
+  return await describeConfiguredAuthInstances({
+    request: input.request,
+    auth: input.auth,
+    secure: isSecureRequest(input.request, publicOrigin),
+    cfg: input.cfg,
+    includeConfig: input.includeConfig,
+  })
 }
 
 /** Handle unauthenticated `/login`, `/api/auth/providers`, `/api/auth/providers/:id/{start,callback}` routes. */
@@ -340,8 +360,9 @@ export async function handlePublicAuthRoutes(input: {
 
   if (request.method === 'GET' && url.pathname === '/api/auth/providers') {
     const cfg = await loadWebAuthHomeConfig(auth.homeDir, auth.env)
-    const providers = await describeRegisteredProviders({ request, auth, cfg, includeConfig: false })
-    managerWebJson(response, 200, { providers })
+    const described = await describeRegisteredProviders({ request, auth, cfg, includeConfig: false })
+    const active = described.filter(item => item.enabled && item.ready)
+    managerWebJson(response, 200, { providers: active, instances: active })
     return true
   }
 
@@ -350,7 +371,13 @@ export async function handlePublicAuthRoutes(input: {
     const described = await describeRegisteredProviders({ request, auth, cfg, includeConfig: false })
     const enabledProviders = described
       .filter(p => p.enabled && p.configured)
-      .map(p => ({ id: p.id, label: p.label, kind: p.kind }))
+      .map(p => ({
+        id: p.id,
+        label: p.displayName,
+        kind: p.protocol,
+        ...(p.icon ? { icon: p.icon } : {}),
+        ...(p.badgeColor ? { badgeColor: p.badgeColor } : {}),
+      }))
     const mode = url.searchParams.get('mode') === 'add' ? 'add' : 'login'
     const next = sanitizeAuthNextPath(url.searchParams.get('next'))
     sendHtmlPage(
@@ -371,37 +398,61 @@ export async function handlePublicAuthRoutes(input: {
     url.pathname,
   )
   if (request.method === 'GET' && providerRouteMatch) {
-    const providerId = providerRouteMatch[1]!
+    const instanceId = providerRouteMatch[1]!
     const action = providerRouteMatch[2]!
-    const provider = auth.authProviderRegistry.get(providerId)
-    if (!provider) {
+    await auth.ensureAuthProvidersLoaded?.()
+    const cfg = await loadWebAuthHomeConfig(auth.homeDir, auth.env)
+    const resolved = findAuthInstanceForRoute(instanceId, cfg.auth, auth.authProviderRegistry)
+    if (!resolved) {
       redirect303(response, '/login?error=provider_not_found')
       return true
     }
-    const cfg = await loadWebAuthHomeConfig(auth.homeDir, auth.env)
-    const providerConfig = cfg.auth?.providers?.[providerId]
-    const ctx = buildProviderContext({
+    const { instance, driver: provider, effectiveConfig: providerConfig } = resolved
+    const hostCtx = buildHostContextForProvider({
+      providerId: provider.id,
+      instanceId: instance.id,
       request,
       auth,
       ...(cfg.webAccess ? { webAccess: cfg.webAccess } : {}),
-      ...(providerConfig ? { providerConfig } : {}),
+      ...(cfg.fullConfig ? { fullConfig: cfg.fullConfig } : {}),
     })
 
     if (action === 'start') {
-      if (!provider.isEnabled(providerConfig)) {
-        redirect303(response, '/login?error=provider_not_configured')
+      if (!instance.enabled || !provider.isEnabled(providerConfig)) {
+        const described = await describeRegisteredProviders({ request, auth, cfg, includeConfig: false })
+        const enabledProviders = described
+          .filter(p => p.enabled && p.configured)
+          .map(p => ({
+            id: p.id,
+            label: p.displayName,
+            kind: p.protocol,
+            ...(p.icon ? { icon: p.icon } : {}),
+            ...(p.badgeColor ? { badgeColor: p.badgeColor } : {}),
+          }))
+        sendAuthBlockedResponse({
+          request,
+          response,
+          errorCode: 'LOGIN_DISABLED',
+          message: '该登录方式已被管理员禁用，当前无法登录。',
+          providers: enabledProviders,
+        })
         return true
       }
       try {
-        const started = await provider.buildAuthorizeRedirect(request, ctx)
+        const started = await provider.createAuthorizationRequest({
+          request,
+          config: providerConfig,
+          hostCtx,
+        })
         const cookies: string[] = []
         if (started.stateCookie) cookies.push(started.stateCookie)
+        if (started.cookies) cookies.push(...started.cookies)
         if (url.searchParams.get('mode') === 'add') {
-          cookies.push(buildAuthModeCookie(providerId, 'add', ctx.secure, 600))
+          cookies.push(buildAuthModeCookie(instance.id, 'add', hostCtx.secure, 600))
         }
         const next = sanitizeAuthNextPath(url.searchParams.get('next'))
         if (next !== '/') {
-          cookies.push(buildAuthNextCookie(providerId, next, ctx.secure, 600))
+          cookies.push(buildAuthNextCookie(instance.id, next, hostCtx.secure, 600))
         }
         redirect303(response, started.redirectUrl, cookies.length > 0 ? cookies : undefined)
       } catch {
@@ -411,14 +462,40 @@ export async function handlePublicAuthRoutes(input: {
     }
 
     // action === 'callback'
-    const clearModeCookie = buildAuthModeCookie(providerId, '', ctx.secure, 0)
-    const clearNextCookie = buildAuthNextCookie(providerId, '', ctx.secure, 0)
+    const clearModeCookie = buildAuthModeCookie(instance.id, '', hostCtx.secure, 0)
+    const clearNextCookie = buildAuthNextCookie(instance.id, '', hostCtx.secure, 0)
     const nextTarget = readAuthNextCookie(request)
+    if (!instance.enabled || !provider.isEnabled(providerConfig)) {
+      const described = await describeRegisteredProviders({ request, auth, cfg, includeConfig: false })
+      const enabledProviders = described
+        .filter(p => p.enabled && p.configured)
+        .map(p => ({
+          id: p.id,
+          label: p.displayName,
+          kind: p.protocol,
+          ...(p.icon ? { icon: p.icon } : {}),
+          ...(p.badgeColor ? { badgeColor: p.badgeColor } : {}),
+        }))
+      sendAuthBlockedResponse({
+        request,
+        response,
+        errorCode: 'LOGIN_DISABLED',
+        message: '该登录方式已被管理员禁用，当前无法登录。',
+        providers: enabledProviders,
+        cookies: [clearModeCookie, clearNextCookie],
+      })
+      return true
+    }
     if (!auth.accountStore) {
       redirect303(response, '/login?error=provider_not_configured', [clearModeCookie, clearNextCookie])
       return true
     }
-    const cb = await provider.handleCallback(request, url, ctx)
+    const cb = await provider.handleCallback({
+      request,
+      url,
+      config: providerConfig,
+      hostCtx,
+    })
     if (!cb.ok) {
       redirect303(response, `/login?error=${encodeURIComponent(cb.errorCode)}`, [
         ...(cb.clearCookies ?? []),
@@ -431,10 +508,15 @@ export async function handlePublicAuthRoutes(input: {
       ? providerConfig.autoApproveAdminSubjects.filter((v): v is string => typeof v === 'string')
       : undefined
     const bootstrapFirstAdmin = providerConfig?.bootstrapFirstAdmin === true
-    const allowSelfRegistration = providerConfig?.allowSelfRegistration !== false
+    const allowSelfRegistration = instance.allowRegistration !== false
+      && providerConfig?.allowSelfRegistration !== false
+    const instanceDefaultRole: AccountRole | undefined =
+      instance.defaultRoleId === 'admin' || instance.defaultRoleId === 'member' || instance.defaultRoleId === 'viewer'
+        ? instance.defaultRoleId
+        : undefined
 
     const result = await auth.accountStore.upsertExternalLogin({
-      providerId: cb.identity.providerId,
+      providerId: instance.id,
       subject: cb.identity.subject,
       displayName: cb.identity.displayName,
       ...(cb.identity.avatarUrl ? { avatarUrl: cb.identity.avatarUrl } : {}),
@@ -442,8 +524,30 @@ export async function handlePublicAuthRoutes(input: {
       ...(rawAllowlist ? { autoApproveAdminSubjects: rawAllowlist } : {}),
       bootstrapFirstAdmin,
       allowSelfRegistration,
+      ...(instanceDefaultRole ? { defaultRole: instanceDefaultRole } : {}),
     })
-    if (result.rejected || result.account.status === 'disabled') {
+    if (result.rejected === 'registration-disabled') {
+      const described = await describeRegisteredProviders({ request, auth, cfg, includeConfig: false })
+      const enabledProviders = described
+        .filter(p => p.enabled && p.configured)
+        .map(p => ({
+          id: p.id,
+          label: p.displayName,
+          kind: p.protocol,
+          ...(p.icon ? { icon: p.icon } : {}),
+          ...(p.badgeColor ? { badgeColor: p.badgeColor } : {}),
+        }))
+      sendAuthBlockedResponse({
+        request,
+        response,
+        errorCode: 'REGISTRATION_DISABLED',
+        message: '该登录方式已关闭新用户注册，仅限已有账号登录。',
+        providers: enabledProviders,
+        cookies: [...(cb.clearCookies ?? []), clearModeCookie, clearNextCookie],
+      })
+      return true
+    }
+    if (result.account.status === 'disabled') {
       redirect303(response, '/login?status=disabled', [
         ...(cb.clearCookies ?? []),
         clearModeCookie,
@@ -476,18 +580,18 @@ export async function handlePublicAuthRoutes(input: {
         ...(account.avatarUrl ? { avatarUrl: account.avatarUrl } : {}),
       }
     const minted = await auth.mintAccountSession(principal, {
-      providerId: cb.identity.providerId,
+      providerId: instance.id,
       subject: cb.identity.subject,
     })
-    const keyringId = auth.addGrantToBrowserKeyring?.(request, minted.token, account.accountId)
-    const sessionCookie = buildAuthSessionCookie(minted.token, ctx.secure, AUTH_GRANT_MAX_AGE_SECONDS)
+    const keyringId = await auth.addGrantToBrowserKeyring?.(request, minted.token, account.accountId)
+    const sessionCookie = buildAuthSessionCookie(minted.token, hostCtx.secure, AUTH_GRANT_MAX_AGE_SECONDS)
     const responseCookies = [
       ...(cb.clearCookies ?? []),
       clearModeCookie,
       clearNextCookie,
       sessionCookie,
-      ...(keyringId ? [buildAuthKeyringCookie(keyringId, ctx.secure, AUTH_GRANT_MAX_AGE_SECONDS)] : []),
-      buildClearRendererSessionCookie(ctx.secure),
+      ...(keyringId ? [buildAuthKeyringCookie(keyringId, hostCtx.secure, AUTH_GRANT_MAX_AGE_SECONDS)] : []),
+      buildClearRendererSessionCookie(hostCtx.secure),
     ]
     redirect303(response, nextTarget, responseCookies)
     return true
@@ -538,7 +642,14 @@ export async function handleAuthenticatedAuthRoutes(input: {
       } else {
         const stored = auth.accountStore ? await auth.accountStore.getAccount(principal.accountId) : undefined
         const identity = stored?.identities[0]
-        const provider = identity ? auth.authProviderRegistry.get(identity.providerId) : undefined
+        const matchedInstance = identity
+          ? described.find(item => item.id === identity.providerId)
+          : undefined
+        const provider = identity
+          ? auth.authProviderRegistry.get(matchedInstance?.type ?? identity.providerId)
+          : undefined
+        const providerLabelEn = matchedInstance?.displayNameEn ?? provider?.labelEn
+        const providerIcon = matchedInstance?.icon ?? provider?.icon
         activeAccount = {
           accountId: principal.accountId,
           displayName: stored?.displayName ?? principal.displayName ?? 'User',
@@ -547,9 +658,9 @@ export async function handleAuthenticatedAuthRoutes(input: {
             : {}),
           role: stored?.role ?? principal.role,
           providerId: identity?.providerId ?? 'external',
-          providerLabel: provider?.label ?? identity?.providerId ?? 'External',
-          ...(provider?.labelEn ? { providerLabelEn: provider.labelEn } : {}),
-          ...(provider?.icon ? { providerIcon: provider.icon } : {}),
+          providerLabel: matchedInstance?.displayName ?? provider?.label ?? identity?.providerId ?? 'External',
+          ...(providerLabelEn ? { providerLabelEn } : {}),
+          ...(providerIcon ? { providerIcon } : {}),
           subject: identity?.subject ?? principal.accountId,
         }
       }
@@ -669,79 +780,31 @@ export async function handleAuthenticatedAuthRoutes(input: {
     return true
   }
 
+  if (
+    url.pathname === '/api/auth/providers/instances'
+    || url.pathname.startsWith('/api/auth/providers/instances/')
+  ) {
+    if (isGuestPrincipal(principal) || !isAdminPrincipal(principal)) {
+      managerWebJson(response, 403, { error: 'FORBIDDEN' })
+      return true
+    }
+    const secure = isSecureRequest(request, auth.getPublicOrigin() ?? auth.requestOrigin)
+    return await handleAuthInstanceCrudRoutes({ request, response, url, auth, secure })
+  }
+
   if (url.pathname === '/api/auth/settings') {
     if (isGuestPrincipal(principal) || !isAdminPrincipal(principal)) {
       managerWebJson(response, 403, { error: 'FORBIDDEN' })
       return true
     }
-    if (request.method === 'GET') {
-      const cfg = await loadWebAuthHomeConfig(auth.homeDir, auth.env)
-      const providers = await describeRegisteredProviders({ request, auth, cfg, includeConfig: true })
-      managerWebJson(response, 200, {
-        webAccess: cfg.webAccess ?? { enabled: false, bindHost: '0.0.0.0', port: 19646 },
-        providers,
-      })
-      return true
-    }
-    if (request.method === 'PUT' || request.method === 'POST') {
-      if (!auth.homeDir) {
-        managerWebJson(response, 503, { error: 'HOME_CONFIG_UNAVAILABLE' })
-        return true
-      }
-      const rawBody = managerWebObject(await managerWebBody(request))
-      if (!rawBody) {
-        managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
-        return true
-      }
-      let nextWebAccess: HomeConfigWebAccess | undefined
-      let nextProviders: Record<string, HomeConfigAuthProviderConfig> | undefined
-      try {
-        if (rawBody.webAccess !== undefined) nextWebAccess = parseHomeConfigWebAccess(rawBody.webAccess)
-        if (rawBody.providers !== undefined) {
-          const map = managerWebObject(rawBody.providers)
-          if (!map) throw new Error('providers must be an object map')
-          nextProviders = Object.create(null) as Record<string, HomeConfigAuthProviderConfig>
-          for (const [providerId, rawCfg] of Object.entries(map)) {
-            if (!/^[a-z0-9][a-z0-9._-]{0,63}$/u.test(providerId)) {
-              throw new Error(`Invalid provider id: ${providerId}`)
-            }
-            nextProviders[providerId] = parseHomeConfigAuthProviderConfig(rawCfg, `providers.${providerId}`)
-          }
-        }
-      } catch (error) {
-        managerWebJson(response, 400, {
-          error: 'INVALID_REQUEST',
-          message: error instanceof Error ? error.message : 'Invalid auth settings',
-        })
-        return true
-      }
-      const updated = await updateHomeConfigAtomic(
-        (current: HomeConfig) => ({
-          ...current,
-          ...(nextWebAccess !== undefined ? { webAccess: nextWebAccess } : {}),
-          ...(nextProviders !== undefined
-            ? { auth: { ...current.auth, providers: { ...current.auth?.providers, ...nextProviders } } }
-            : {}),
-        }),
-        { env: { ...(auth.env ?? process.env), CORDISX_HOME: auth.homeDir } },
-      )
-      const providers = await describeRegisteredProviders({
-        request,
-        auth,
-        cfg: {
-          ...(updated.webAccess ? { webAccess: updated.webAccess } : {}),
-          ...(updated.auth ? { auth: updated.auth } : {}),
-        },
-        includeConfig: true,
-      })
-      managerWebJson(response, 200, {
-        webAccess: updated.webAccess ?? { enabled: false },
-        providers,
-      })
-      return true
-    }
-    managerWebJson(response, 405, { error: 'METHOD_NOT_ALLOWED' })
-    return true
+    const secure = isSecureRequest(request, auth.getPublicOrigin() ?? auth.requestOrigin)
+    return await handleAuthSettingsRoute({
+      request,
+      response,
+      auth,
+      secure,
+      loadCfg: () => loadWebAuthHomeConfig(auth.homeDir, auth.env),
+    })
   }
 
   const identitiesMatch = /^\/api\/accounts\/([^/]+)\/identities$/u.exec(url.pathname)
