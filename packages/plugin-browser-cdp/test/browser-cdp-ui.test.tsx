@@ -1,0 +1,352 @@
+// @vitest-environment jsdom
+import React, { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { SWRConfig } from 'swr'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type {
+  BrowserInspectResult,
+  ConversationPaneProvider,
+  ConversationPaneRenderContext,
+  ConversationPaneReviewComment,
+  PublicBrowserProfile,
+} from '../src/types.js'
+import {
+  type BrowserCdpApiClient,
+  BrowserCdpPane,
+  BrowserProfilesPage,
+  type BrowserProfilesResponse,
+  registerBrowserCdpPaneProvider,
+} from '../src/ui/index.js'
+
+function setupDom() {
+  document.body.innerHTML = '<div id="root"></div>'
+  ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+  return {
+    container: document.getElementById('root')!,
+    cleanup() {
+      document.body.innerHTML = ''
+    },
+  }
+}
+
+function createMockApiClient(overrides: Partial<BrowserCdpApiClient> = {}): BrowserCdpApiClient {
+  const sampleProfiles: PublicBrowserProfile[] = [
+    {
+      id: 'local-chrome-discover',
+      name: '本机 Chrome 自动发现',
+      description: '扫描 DevToolsActivePort，免重启连接',
+      mode: 'auto-discover',
+      enabled: true,
+      hasCdpUrl: false,
+      autoDiscoverPorts: [9222],
+      meshAccessLevel: 'comment-inspect',
+      layer: 'default',
+      locked: false,
+      overridden: false,
+    },
+    {
+      id: 'managed-qa',
+      name: '隔离审查 Chrome',
+      description: '独立 user-data-dir 托管启动',
+      mode: 'managed-launch',
+      enabled: true,
+      hasCdpUrl: false,
+      launchConfig: {
+        headless: false,
+        windowSize: { width: 1280, height: 800 },
+        runAsUser: 'sandbox-qa',
+      },
+      meshAccessLevel: 'interact',
+      layer: 'platform',
+      locked: false,
+      overridden: false,
+    },
+  ]
+
+  const profilesResponse: BrowserProfilesResponse = {
+    profiles: sampleProfiles,
+    lockedIds: [],
+    canManagePlatform: true,
+    canLaunchPrivileged: true,
+    canManageProfiles: true,
+    canComment: true,
+    canInteract: true,
+    meshAttached: true,
+    localNodeId: 'node-mac-1',
+  }
+
+  return {
+    listProfiles: vi.fn(async () => profilesResponse),
+    saveProfile: vi.fn(async input => ({
+      profile: {
+        ...sampleProfiles[1]!,
+        id: input.id,
+        name: input.profile.name ?? input.id,
+      },
+    })),
+    deleteProfile: vi.fn(async () => {}),
+    setProfileLock: vi.fn(async () => {}),
+    discoverLocal: vi.fn(async () => [
+      {
+        id: 'cdp-1',
+        browserName: 'Google Chrome',
+        browserVersion: 'Chrome/136',
+        source: 'devtools-active-port' as const,
+        label: 'Google Chrome · Chrome/136',
+        targetCount: 3,
+        discoveredAt: new Date().toISOString(),
+      },
+    ]),
+    listSessions: vi.fn(async () => []),
+    startSession: vi.fn(async () => ({
+      sessionId: 'bs-ui-1',
+      profileId: 'local-chrome-discover',
+      profileName: '本机 Chrome 自动发现',
+      mode: 'auto-discover' as const,
+      status: 'connected' as const,
+      activeTargetId: 't-1',
+      activeUrl: 'https://cordisx.dev/app',
+      activeTitle: 'CordisX App',
+      targetNodeId: 'node-mac-1',
+      meshDeviceId: 'browser:bs-ui-1',
+      createdAt: new Date().toISOString(),
+    })),
+    stopSession: vi.fn(async () => {}),
+    listTargets: vi.fn(async () => [
+      { targetId: 't-1', type: 'page', title: 'CordisX App', url: 'https://cordisx.dev/app', active: true },
+    ]),
+    createTarget: vi.fn(async () => [
+      { targetId: 't-1', type: 'page', title: 'CordisX App', url: 'https://cordisx.dev/app' },
+      { targetId: 't-2', type: 'page', title: 'New Tab', url: 'about:blank', active: true },
+    ]),
+    activateTarget: vi.fn(async () => []),
+    closeTarget: vi.fn(async () => []),
+    navigate: vi.fn(async (_id, input) => ({ activeUrl: input.url ?? 'https://cordisx.dev/app' })),
+    setViewport: vi.fn(async () => {}),
+    inspectPoint: vi.fn(
+      async (): Promise<BrowserInspectResult> => ({
+        tagName: 'button',
+        id: 'cta-save',
+        className: 'primary-btn',
+        selector: 'button#cta-save',
+        textSnippet: '保存更改',
+        box: { x: 100, y: 120, width: 120, height: 36 },
+        keyStyles: { 'border-radius': '12px', color: '#ffffff' },
+        sourceUrl: 'https://cordisx.dev/app',
+      }),
+    ),
+    captureScreenshot: vi.fn(async () => ({
+      format: 'png' as const,
+      dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      width: 136,
+      height: 52,
+    })),
+    interact: vi.fn(async () => {}),
+    buildStreamWsUrl: () => 'ws://127.0.0.1/api/browser-cdp/stream?sessionId=bs-ui-1',
+    ...overrides,
+  }
+}
+
+describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & BrowserProfilesPage UI', () => {
+  let domEnv: ReturnType<typeof setupDom>
+  let root: Root
+
+  beforeEach(() => {
+    domEnv = setupDom()
+    root = createRoot(domEnv.container)
+    delete globalThis.__CORDISX_CONVERSATION_PANE_REGISTRY_V1__
+    delete globalThis.__CORDISX_CONVERSATION_PANE_QUEUE_V1__
+  })
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount()
+    })
+    domEnv.cleanup()
+  })
+
+  it('registers browser-cdp pane provider via cordisx.conversation-pane/v1 registry and startup queue fallback', () => {
+    const disposeQueued = registerBrowserCdpPaneProvider()
+    expect(globalThis.__CORDISX_CONVERSATION_PANE_QUEUE_V1__?.some(p => p.type === 'browser-cdp')).toBe(true)
+    const queued = globalThis.__CORDISX_CONVERSATION_PANE_QUEUE_V1__![0]!
+    expect(queued.supportsRemoteNode).toBe(true)
+    expect(queued.supportsReviewComments).toBe(true)
+    disposeQueued()
+    expect(globalThis.__CORDISX_CONVERSATION_PANE_QUEUE_V1__).toHaveLength(0)
+
+    const registered: ConversationPaneProvider[] = []
+    globalThis.__CORDISX_CONVERSATION_PANE_REGISTRY_V1__ = {
+      register: provider => {
+        registered.push(provider)
+        return () => {
+          const i = registered.indexOf(provider)
+          if (i >= 0) registered.splice(i, 1)
+        }
+      },
+    }
+    const disposeDirect = registerBrowserCdpPaneProvider()
+    expect(registered).toHaveLength(1)
+    expect(registered[0]?.type).toBe('browser-cdp')
+    disposeDirect()
+    expect(registered).toHaveLength(0)
+  })
+
+  it('runs end-to-end Review & Comment workflow (inspect -> native Chinese popover -> submitReviewComment) and Light Interact mode', async () => {
+    const submitted: ConversationPaneReviewComment[] = []
+    const api = createMockApiClient()
+    const context: ConversationPaneRenderContext = {
+      pane: {
+        paneId: 'pane-1',
+        type: 'browser-cdp',
+        title: '浏览器',
+        params: {},
+        scope: 'conversation',
+      },
+      activeConversationId: 'conv-1',
+      locale: 'zh-CN',
+      updatePane: vi.fn(),
+      closePane: vi.fn(),
+      submitReviewComment: async payload => {
+        submitted.push(payload)
+      },
+    }
+
+    await act(async () => {
+      root.render(
+        React.createElement(BrowserCdpPane, {
+          context,
+          apiClient: api,
+          disableWebSocket: true,
+          initialSession: {
+            sessionId: 'bs-ui-1',
+            profileId: 'local-chrome-discover',
+            profileName: '本机 Chrome 自动发现',
+            mode: 'auto-discover',
+            status: 'connected',
+            activeTargetId: 't-1',
+            activeUrl: 'https://cordisx.dev/app',
+            activeTitle: 'CordisX App',
+            targetNodeId: 'node-mac-1',
+            createdAt: new Date().toISOString(),
+          },
+          initialTargets: [
+            { targetId: 't-1', type: 'page', title: 'CordisX App', url: 'https://cordisx.dev/app', active: true },
+          ],
+        }),
+      )
+    })
+
+    // Zero iframe used
+    expect(domEnv.container.querySelector('iframe')).toBeNull()
+    expect(domEnv.container.querySelector('canvas')).not.toBeNull()
+
+    // Click viewport in Review mode -> opens local native comment popover with inspected selector
+    const stage = domEnv.container.querySelector('[data-browser-viewport="true"]') as HTMLElement
+    await act(async () => {
+      stage.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 110, clientY: 130 }))
+    })
+    await act(async () => {
+      stage.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0, clientX: 110, clientY: 130 }))
+    })
+
+    const popover = domEnv.container.querySelector('[data-browser-comment-popover="true"]')
+    expect(popover).not.toBeNull()
+    expect(popover?.textContent).toContain('button#cta-save')
+    expect(popover?.textContent).toContain('保存更改')
+
+    // Type Chinese review comment & click "插入左侧草稿"
+    const textarea = popover!.querySelector('textarea') as HTMLTextAreaElement
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+      setter.call(textarea, '请把按钮圆角统一改成 8px')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const draftBtn = popover!.querySelector('[data-submit-mode="draft"]') as HTMLButtonElement
+    await act(async () => {
+      draftBtn.click()
+    })
+
+    expect(submitted).toHaveLength(1)
+    expect(submitted[0]).toMatchObject({
+      paneType: 'browser-cdp',
+      selector: 'button#cta-save',
+      domSnippet: '保存更改',
+      sourceUrl: 'https://cordisx.dev/app',
+      screenshotDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      comment: '请把按钮圆角统一改成 8px',
+      mode: 'draft',
+    })
+
+    // Switch to 轻操作 mode -> shows quick text bar and dispatches Input.insertText
+    const interactRadio = domEnv.container.querySelector('[data-mode-option="interact"]') as HTMLElement
+    await act(async () => {
+      interactRadio.click()
+    })
+    const quickBar = domEnv.container.querySelector('[data-light-interact-bar="true"]')
+    expect(quickBar).not.toBeNull()
+  })
+
+  it('renders BrowserProfilesPage unified entity-list and secondary detail page with admin-only LayeredScopeSwitch', async () => {
+    const api = createMockApiClient()
+    const initialData = await api.listProfiles()
+
+    await act(async () => {
+      root.render(
+        React.createElement(BrowserProfilesPage, {
+          locale: 'zh-CN',
+          apiClient: api,
+          initialData,
+        }),
+      )
+    })
+
+    // Unified list standard: search + create '+' button, ZERO manual refresh button
+    expect(domEnv.container.querySelector('[data-action="create-profile"]')).not.toBeNull()
+    expect(domEnv.container.textContent).not.toContain('刷新')
+
+    // Open detail sub-page for managed-qa profile
+    const row = domEnv.container.querySelector('[data-profile-row="managed-qa"]') as HTMLElement
+    await act(async () => {
+      row.click()
+    })
+
+    const detail = domEnv.container.querySelector('[data-browser-profile-detail="true"]')
+    expect(detail).not.toBeNull()
+    // Zero redundant <h3> on single-form page
+    expect(detail?.querySelector('h3')).toBeNull()
+    // Admin sees LayeredScopeSwitch (个人偏好 | 平台默认)
+    expect(detail?.querySelector('[data-layered-scope-switch="true"]')).not.toBeNull()
+    // Managed-launch conditional fields visible (runAsUser, headless) while manual-cdp cdpUrl hidden
+    expect(detail?.querySelector('[data-schema-field="runAsUser"]')).not.toBeNull()
+    expect(detail?.querySelector('[data-schema-field="cdpUrl"]')).toBeNull()
+
+    // Non-admin view hides LayeredScopeSwitch completely and disables privileged runAsUser input
+    const nonAdminData: BrowserProfilesResponse = {
+      ...initialData,
+      canManagePlatform: false,
+      canLaunchPrivileged: false,
+    }
+    await act(async () => {
+      root.render(
+        React.createElement(
+          SWRConfig,
+          { value: { provider: () => new Map() } },
+          React.createElement(BrowserProfilesPage, {
+            key: 'non-admin',
+            locale: 'zh-CN',
+            apiClient: createMockApiClient({ listProfiles: vi.fn(async () => nonAdminData) }),
+            initialData: nonAdminData,
+          }),
+        ),
+      )
+    })
+    const nonAdminRow = domEnv.container.querySelector('[data-profile-row="managed-qa"]') as HTMLElement
+    await act(async () => {
+      nonAdminRow.click()
+    })
+    const detailNonAdmin = domEnv.container.querySelector('[data-browser-profile-detail="true"]')
+    expect(detailNonAdmin?.querySelector('[data-layered-scope-switch="true"]')).toBeNull()
+    const runAsInput = detailNonAdmin?.querySelector('[data-schema-field="runAsUser"] input') as HTMLInputElement
+    expect(runAsInput?.disabled).toBe(true)
+  })
+})

@@ -1,0 +1,225 @@
+import type {
+  BrowserInspectResult,
+  BrowserLightInteractAction,
+  BrowserProfile,
+  BrowserScreenshotResult,
+  CdpTargetInfo,
+  PublicBrowserProfile,
+  PublicBrowserSessionSummary,
+  PublicDiscoveredChromeEndpoint,
+  ViewportBox,
+} from '../types.js'
+
+export interface BrowserProfilesResponse {
+  readonly profiles: readonly PublicBrowserProfile[]
+  readonly lockedIds: readonly string[]
+  readonly canManagePlatform: boolean
+  readonly canLaunchPrivileged: boolean
+  readonly canManageProfiles: boolean
+  readonly canComment: boolean
+  readonly canInteract: boolean
+  readonly meshAttached: boolean
+  readonly localNodeId?: string | undefined
+}
+
+export interface BrowserCdpApiClient {
+  listProfiles(): Promise<BrowserProfilesResponse>
+  saveProfile(input: {
+    readonly id: string
+    readonly layer: 'user' | 'platform'
+    readonly profile: Partial<BrowserProfile>
+    readonly locked?: boolean | undefined
+  }): Promise<{ readonly profile: PublicBrowserProfile }>
+  deleteProfile(id: string, layer: 'user' | 'platform'): Promise<void>
+  setProfileLock(id: string, locked: boolean): Promise<void>
+  discoverLocal(): Promise<readonly PublicDiscoveredChromeEndpoint[]>
+  listSessions(): Promise<readonly PublicBrowserSessionSummary[]>
+  startSession(input: {
+    readonly profileId?: string | undefined
+    readonly discoveredEndpointId?: string | undefined
+  }): Promise<PublicBrowserSessionSummary>
+  stopSession(sessionId: string): Promise<void>
+  listTargets(sessionId: string): Promise<readonly CdpTargetInfo[]>
+  createTarget(sessionId: string, url?: string): Promise<readonly CdpTargetInfo[]>
+  activateTarget(sessionId: string, targetId: string): Promise<readonly CdpTargetInfo[]>
+  closeTarget(sessionId: string, targetId: string): Promise<readonly CdpTargetInfo[]>
+  navigate(
+    sessionId: string,
+    input: {
+      readonly action: 'goto' | 'back' | 'forward' | 'reload'
+      readonly url?: string | undefined
+      readonly targetId?: string | undefined
+    },
+  ): Promise<{ readonly activeUrl?: string | undefined }>
+  setViewport(sessionId: string, viewport: { readonly width: number; readonly height: number }): Promise<void>
+  inspectPoint(sessionId: string, x: number, y: number, targetId?: string): Promise<BrowserInspectResult>
+  captureScreenshot(
+    sessionId: string,
+    options?: { readonly box?: ViewportBox | undefined; readonly targetId?: string | undefined },
+  ): Promise<BrowserScreenshotResult>
+  interact(sessionId: string, action: BrowserLightInteractAction, targetId?: string): Promise<void>
+  buildStreamWsUrl(
+    sessionId: string,
+    options?: {
+      readonly targetId?: string | undefined
+      readonly width?: number | undefined
+      readonly height?: number | undefined
+    },
+  ): string
+}
+
+async function requestJson<T>(
+  fetchFn: typeof fetch,
+  url: string,
+  init?: RequestInit,
+): Promise<T> {
+  const response = await fetchFn(url, {
+    credentials: 'same-origin',
+    ...init,
+    headers: {
+      ...(init?.body ? { 'content-type': 'application/json' } : {}),
+      ...(init?.headers ?? {}),
+    },
+  })
+  const payload = (await response.json().catch(() => ({}))) as { error?: string; message?: string }
+  if (!response.ok) {
+    throw new Error(payload.message || payload.error || `Request failed (${response.status})`)
+  }
+  return payload as T
+}
+
+export function createBrowserCdpApiClient(options: {
+  readonly baseUrl?: string | undefined
+  readonly fetchFn?: typeof fetch | undefined
+} = {}): BrowserCdpApiClient {
+  const base = (options.baseUrl ?? '/api/browser-cdp').replace(/\/+$/u, '')
+  const fetchFn = options.fetchFn ?? fetch
+
+  return {
+    async listProfiles() {
+      return await requestJson<BrowserProfilesResponse>(fetchFn, `${base}/profiles`)
+    },
+    async saveProfile(input) {
+      return await requestJson<{ profile: PublicBrowserProfile }>(
+        fetchFn,
+        `${base}/profiles/${encodeURIComponent(input.id)}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            layer: input.layer,
+            profile: input.profile,
+            ...(input.locked === undefined ? {} : { locked: input.locked }),
+          }),
+        },
+      )
+    },
+    async deleteProfile(id, layer) {
+      await requestJson(fetchFn, `${base}/profiles/${encodeURIComponent(id)}?layer=${encodeURIComponent(layer)}`, {
+        method: 'DELETE',
+      })
+    },
+    async setProfileLock(id, locked) {
+      await requestJson(fetchFn, `${base}/profiles/${encodeURIComponent(id)}/lock`, {
+        method: 'POST',
+        body: JSON.stringify({ locked }),
+      })
+    },
+    async discoverLocal() {
+      const data = await requestJson<{ endpoints: readonly PublicDiscoveredChromeEndpoint[] }>(
+        fetchFn,
+        `${base}/discover`,
+        { method: 'POST', body: '{}' },
+      )
+      return data.endpoints
+    },
+    async listSessions() {
+      const data = await requestJson<{ sessions: readonly PublicBrowserSessionSummary[] }>(fetchFn, `${base}/sessions`)
+      return data.sessions
+    },
+    async startSession(input) {
+      const data = await requestJson<{ session: PublicBrowserSessionSummary }>(fetchFn, `${base}/sessions`, {
+        method: 'POST',
+        body: JSON.stringify(input),
+      })
+      return data.session
+    },
+    async stopSession(sessionId) {
+      await requestJson(fetchFn, `${base}/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' })
+    },
+    async listTargets(sessionId) {
+      const data = await requestJson<{ targets: readonly CdpTargetInfo[] }>(
+        fetchFn,
+        `${base}/sessions/${encodeURIComponent(sessionId)}/targets`,
+      )
+      return data.targets
+    },
+    async createTarget(sessionId, url = 'about:blank') {
+      const data = await requestJson<{ targets: readonly CdpTargetInfo[] }>(
+        fetchFn,
+        `${base}/sessions/${encodeURIComponent(sessionId)}/targets`,
+        { method: 'POST', body: JSON.stringify({ url }) },
+      )
+      return data.targets
+    },
+    async activateTarget(sessionId, targetId) {
+      const data = await requestJson<{ targets: readonly CdpTargetInfo[] }>(
+        fetchFn,
+        `${base}/sessions/${encodeURIComponent(sessionId)}/targets/${encodeURIComponent(targetId)}/activate`,
+        { method: 'POST', body: '{}' },
+      )
+      return data.targets
+    },
+    async closeTarget(sessionId, targetId) {
+      const data = await requestJson<{ targets: readonly CdpTargetInfo[] }>(
+        fetchFn,
+        `${base}/sessions/${encodeURIComponent(sessionId)}/targets/${encodeURIComponent(targetId)}`,
+        { method: 'DELETE' },
+      )
+      return data.targets
+    },
+    async navigate(sessionId, input) {
+      return await requestJson<{ activeUrl?: string }>(
+        fetchFn,
+        `${base}/sessions/${encodeURIComponent(sessionId)}/navigate`,
+        { method: 'POST', body: JSON.stringify(input) },
+      )
+    },
+    async setViewport(sessionId, viewport) {
+      await requestJson(fetchFn, `${base}/sessions/${encodeURIComponent(sessionId)}/viewport`, {
+        method: 'POST',
+        body: JSON.stringify(viewport),
+      })
+    },
+    async inspectPoint(sessionId, x, y, targetId) {
+      const data = await requestJson<{ inspected: BrowserInspectResult }>(
+        fetchFn,
+        `${base}/sessions/${encodeURIComponent(sessionId)}/inspect`,
+        { method: 'POST', body: JSON.stringify({ x, y, ...(targetId ? { targetId } : {}) }) },
+      )
+      return data.inspected
+    },
+    async captureScreenshot(sessionId, opts = {}) {
+      const data = await requestJson<{ screenshot: BrowserScreenshotResult }>(
+        fetchFn,
+        `${base}/sessions/${encodeURIComponent(sessionId)}/screenshot`,
+        { method: 'POST', body: JSON.stringify(opts) },
+      )
+      return data.screenshot
+    },
+    async interact(sessionId, action, targetId) {
+      await requestJson(fetchFn, `${base}/sessions/${encodeURIComponent(sessionId)}/interact`, {
+        method: 'POST',
+        body: JSON.stringify({ action, ...(targetId ? { targetId } : {}) }),
+      })
+    },
+    buildStreamWsUrl(sessionId, opts = {}) {
+      const protocol = typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+      const host = typeof window !== 'undefined' ? window.location.host : '127.0.0.1'
+      const params = new URLSearchParams({ sessionId })
+      if (opts.targetId) params.set('targetId', opts.targetId)
+      if (opts.width) params.set('width', String(Math.round(opts.width)))
+      if (opts.height) params.set('height', String(Math.round(opts.height)))
+      return `${protocol}//${host}${base}/stream?${params.toString()}`
+    },
+  }
+}

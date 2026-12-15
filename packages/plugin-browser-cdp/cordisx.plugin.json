@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "id": "browser-cdp",
+  "name": "@cordisx/plugin-browser-cdp",
+  "version": "0.1.0",
+  "kind": "plugin",
+  "displayName": "CDP 浏览器",
+  "displayNameEn": "CDP Browser",
+  "description": "Standalone CDP browser control, live viewport streaming, DOM/region review annotation, and abstract Mesh browser device projection.",
+  "icon": "./assets/browser-cdp.svg",
+  "conversationPane": {
+    "contract": "cordisx.conversation-pane/v1",
+    "type": "browser-cdp",
+    "title": "浏览器",
+    "titleEn": "Browser",
+    "icon": "host:globe",
+    "supportsRemoteNode": true,
+    "supportsReviewComments": true,
+    "entry": "./dist/ui/index.js"
+  },
+  "settingsPage": {
+    "group": "connections",
+    "id": "browser-cdp",
+    "title": "浏览器配置",
+    "titleEn": "Browser Profiles",
+    "icon": "host:globe",
+    "entry": "./dist/ui/index.js"
+  },
+  "serverRoutes": {
+    "prefix": "/api/browser-cdp",
+    "wsPath": "/api/browser-cdp/stream",
+    "entry": "./dist/index.js"
+  },
+  "meshDeviceProvider": {
+    "kind": "browser",
+    "deviceClass": "abstract",
+    "carrier": "cdp",
+    "capabilityId": "browser-cdp",
+    "entry": "./dist/index.js"
+  },
+  "rbacScopes": [
+    "browser.view",
+    "browser.comment",
+    "browser.interact",
+    "browser.manage-profiles",
+    "browser.launch-privileged"
+  ]
+}

@@ -1,0 +1,534 @@
+import { randomUUID } from 'node:crypto'
+import type {
+  BrowserInspectResult,
+  BrowserLightInteractAction,
+  BrowserMeshAccessLevel,
+  BrowserProfile,
+  BrowserProfileMode,
+  BrowserScreenshotResult,
+  CdpTargetInfo,
+  DiscoveredChromeEndpoint,
+  MeshRegistryAdapter,
+  PublicBrowserSessionSummary,
+  PublicDiscoveredChromeEndpoint,
+  ScreencastFramePayload,
+  ViewportBox,
+} from './types.js'
+import { CdpClient, type CdpClientOptions, type ScreencastHandle, type ScreencastOptions } from './cdp-client.js'
+import { type DiscoverChromeOptions, discoverRunningChromeEndpoints, toPublicDiscoveredEndpoint } from './discovery.js'
+import { BrowserCdpMeshBridge } from './mesh-bridge.js'
+import { ManagedBrowserProcessManager } from './process-manager.js'
+import { BrowserProfileStore } from './profile-store.js'
+import { authorizeBrowserCapability, type BrowserPolicyLike } from './rbac.js'
+import { captureAnnotatedRegion, inspectPoint, performLightInteraction } from './review-inspector.js'
+
+interface ActiveBrowserSession {
+  readonly sessionId: string
+  readonly ownerAccountId: string
+  readonly profileId?: string | undefined
+  readonly profileName: string
+  readonly mode: BrowserProfileMode
+  status: 'connecting' | 'connected' | 'closed' | 'error'
+  readonly client: CdpClient
+  activeTargetId?: string | undefined
+  activeUrl?: string | undefined
+  activeTitle?: string | undefined
+  readonly targetNodeId?: string | undefined
+  readonly meshDeviceId?: string | undefined
+  readonly meshZoneIds?: readonly string[] | undefined
+  readonly meshAccessLevel: BrowserMeshAccessLevel
+  browserVersion?: string | undefined
+  readonly managedInstanceId?: string | undefined
+  readonly managedPid?: number | undefined
+  readonly createdAt: string
+  error?: string | undefined
+}
+
+export interface BrowserCdpSessionServiceOptions {
+  readonly profileStore?: BrowserProfileStore | undefined
+  readonly processManager?: ManagedBrowserProcessManager | undefined
+  readonly meshAdapter?: MeshRegistryAdapter | undefined
+  readonly cdpClientFactory?: ((wsUrl: string, options?: CdpClientOptions) => CdpClient) | undefined
+  readonly discoverFn?: ((options?: DiscoverChromeOptions) => Promise<readonly DiscoveredChromeEndpoint[]>) | undefined
+  readonly fetchFn?: ((input: string, init?: RequestInit) => Promise<Response>) | undefined
+}
+
+function makeError(code: string, message: string, status = 400): Error & { code: string; status: number } {
+  const err = new Error(message) as Error & { code: string; status: number }
+  err.code = code
+  err.status = status
+  return err
+}
+
+function toPublicSession(session: ActiveBrowserSession): PublicBrowserSessionSummary {
+  return {
+    sessionId: session.sessionId,
+    profileId: session.profileId,
+    profileName: session.profileName,
+    mode: session.mode,
+    status: session.status,
+    activeTargetId: session.activeTargetId,
+    activeUrl: session.activeUrl,
+    activeTitle: session.activeTitle,
+    targetNodeId: session.targetNodeId,
+    meshDeviceId: session.meshDeviceId,
+    browserVersion: session.browserVersion,
+    managedPid: session.managedPid,
+    createdAt: session.createdAt,
+    error: session.error,
+  }
+}
+
+/**
+ * Central server-side orchestrator for `@cordisx/plugin-browser-cdp`.
+ * Connects/launches Chrome via CDP, proxies target/screencast/inspect/interact actions,
+ * projects active browsers into the host Mesh registry as abstract devices, and enforces RBAC.
+ */
+export class BrowserCdpSessionService {
+  readonly profileStore: BrowserProfileStore
+  readonly processManager: ManagedBrowserProcessManager
+  readonly meshBridge: BrowserCdpMeshBridge
+  private readonly cdpClientFactory: (wsUrl: string, options?: CdpClientOptions) => CdpClient
+  private readonly discoverFn: (options?: DiscoverChromeOptions) => Promise<readonly DiscoveredChromeEndpoint[]>
+  private readonly fetchFn: (input: string, init?: RequestInit) => Promise<Response>
+  private readonly sessions = new Map<string, ActiveBrowserSession>()
+  private readonly discoveredCache = new Map<string, DiscoveredChromeEndpoint>()
+
+  constructor(options: BrowserCdpSessionServiceOptions = {}) {
+    this.profileStore = options.profileStore ?? new BrowserProfileStore()
+    this.processManager = options.processManager ?? new ManagedBrowserProcessManager()
+    this.meshBridge = new BrowserCdpMeshBridge(options.meshAdapter)
+    this.cdpClientFactory = options.cdpClientFactory ?? ((url, opts) => new CdpClient(url, opts))
+    this.discoverFn = options.discoverFn ?? discoverRunningChromeEndpoints
+    this.fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init))
+
+    this.meshBridge.registerCapabilityHandler(async (action, params) => {
+      return await this.executeMeshCapabilityAction(action, params)
+    })
+  }
+
+  private async resolveDebuggerWsUrl(cdpUrl: string): Promise<string> {
+    const parsed = new URL(cdpUrl)
+    if (parsed.protocol === 'ws:' || parsed.protocol === 'wss:') {
+      return cdpUrl
+    }
+    const base = cdpUrl.replace(/\/+$/u, '')
+    const response = await this.fetchFn(`${base}/json/version`)
+    if (!response.ok) {
+      throw makeError('CDP_ENDPOINT_UNREACHABLE', `CDP endpoint returned HTTP ${response.status}`, 502)
+    }
+    const data = (await response.json()) as { webSocketDebuggerUrl?: string }
+    if (!data.webSocketDebuggerUrl) {
+      throw makeError('CDP_WS_URL_MISSING', 'CDP /json/version did not return webSocketDebuggerUrl', 502)
+    }
+    return data.webSocketDebuggerUrl
+  }
+
+  /** Run Mode 1a auto-discovery and cache internal WS endpoints server-side. */
+  async discoverLocalBrowsers(
+    options: DiscoverChromeOptions = {},
+  ): Promise<readonly PublicDiscoveredChromeEndpoint[]> {
+    const found = await this.discoverFn(options)
+    this.discoveredCache.clear()
+    for (const endpoint of found) {
+      this.discoveredCache.set(endpoint.id, endpoint)
+    }
+    return found.map(toPublicDiscoveredEndpoint)
+  }
+
+  listSessions(): readonly PublicBrowserSessionSummary[] {
+    return [...this.sessions.values()].map(toPublicSession)
+  }
+
+  getSessionSummary(sessionId: string): PublicBrowserSessionSummary | undefined {
+    const session = this.sessions.get(sessionId)
+    return session ? toPublicSession(session) : undefined
+  }
+
+  private requireSession(sessionId: string): ActiveBrowserSession {
+    const session = this.sessions.get(sessionId)
+    if (!session || session.status === 'closed') {
+      throw makeError('SESSION_NOT_FOUND', `Browser session "${sessionId}" is not active.`, 404)
+    }
+    return session
+  }
+
+  private syncMeshProjection(session: ActiveBrowserSession): void {
+    this.meshBridge.registerBrowserEndpoint({
+      sessionId: session.sessionId,
+      profileId: session.profileId,
+      displayName: session.profileName,
+      mode: session.mode,
+      zoneIds: session.meshZoneIds,
+      accessLevel: session.meshAccessLevel,
+      browserVersion: session.browserVersion,
+      activeUrl: session.activeUrl,
+      health: session.status === 'connected' ? 'online' : session.status === 'error' ? 'degraded' : 'offline',
+    })
+  }
+
+  /** Connect to an existing Chrome (Mode 1a/1b) or launch a managed Chrome (Mode 2). */
+  async startSession(input: {
+    readonly accountId: string
+    readonly policy: BrowserPolicyLike
+    readonly profileId?: string | undefined
+    readonly discoveredEndpointId?: string | undefined
+  }): Promise<PublicBrowserSessionSummary> {
+    const viewDecision = authorizeBrowserCapability(input.policy, 'view')
+    if (!viewDecision.allowed) {
+      throw makeError('FORBIDDEN', `Requires ${viewDecision.requiredScope ?? 'browser.view'}`, 403)
+    }
+
+    let profile: BrowserProfile | undefined
+    let wsUrl: string
+    let mode: BrowserProfileMode = 'auto-discover'
+    let profileName = 'Chrome CDP'
+    let managedInstanceId: string | undefined
+    let managedPid: number | undefined
+    let meshZoneIds: readonly string[] | undefined
+    let meshAccessLevel: BrowserMeshAccessLevel = 'comment-inspect'
+    let targetNodeId: string | undefined
+
+    if (input.discoveredEndpointId) {
+      const endpoint = this.discoveredCache.get(input.discoveredEndpointId)
+      if (!endpoint) {
+        throw makeError(
+          'DISCOVERED_ENDPOINT_NOT_FOUND',
+          'Discovered browser endpoint not found; please re-run auto-discovery.',
+          404,
+        )
+      }
+      wsUrl = endpoint.wsUrl
+      mode = 'auto-discover'
+      profileName = endpoint.browserName
+    } else {
+      if (!input.profileId) {
+        throw makeError('PROFILE_OR_ENDPOINT_REQUIRED', 'Specify profileId or discoveredEndpointId.', 400)
+      }
+      profile = await this.profileStore.getEffectiveProfile(input.accountId, input.profileId, input.policy)
+      if (!profile) {
+        throw makeError('PROFILE_NOT_FOUND', `Browser profile "${input.profileId}" not found.`, 404)
+      }
+      if (!profile.enabled) {
+        throw makeError('PROFILE_DISABLED', `Browser profile "${profile.id}" is disabled.`, 409)
+      }
+      mode = profile.mode
+      profileName = profile.name
+      meshZoneIds = profile.meshZoneIds
+      meshAccessLevel = profile.meshAccessLevel ?? 'disabled'
+      targetNodeId = profile.targetNodeId
+
+      if (profile.mode === 'auto-discover') {
+        const endpoints = await this.discoverFn({
+          extraUserDataDirs: profile.autoDiscoverPaths,
+          probePorts: profile.autoDiscoverPorts,
+        })
+        for (const ep of endpoints) {
+          this.discoveredCache.set(ep.id, ep)
+        }
+        const first = endpoints[0]
+        if (!first) {
+          throw makeError(
+            'NO_RUNNING_CHROME_FOUND',
+            'No running Chrome with remote debugging was discovered. Enable chrome://inspect/#remote-debugging first.',
+            404,
+          )
+        }
+        wsUrl = first.wsUrl
+      } else if (profile.mode === 'manual-cdp') {
+        if (!profile.cdpUrl) {
+          throw makeError('CDP_URL_REQUIRED', `Profile "${profile.id}" has no configured cdpUrl.`, 400)
+        }
+        wsUrl = await this.resolveDebuggerWsUrl(profile.cdpUrl)
+      } else {
+        const launched = await this.processManager.launch({
+          launchConfig: profile.launchConfig,
+          policy: input.policy,
+        })
+        wsUrl = launched.instance.wsUrl
+        managedInstanceId = launched.instance.instanceId
+        managedPid = launched.instance.pid
+      }
+    }
+
+    const sessionId = `bs-${randomUUID().slice(0, 12)}`
+    const client = this.cdpClientFactory(wsUrl)
+    try {
+      await client.connect()
+    } catch (err) {
+      if (managedInstanceId) {
+        await this.processManager.stop(managedInstanceId).catch(() => {})
+      }
+      throw makeError('CDP_CONNECT_FAILED', err instanceof Error ? err.message : 'Failed to connect CDP', 502)
+    }
+
+    const version = await client.getBrowserVersion().catch(() => ({ product: undefined }))
+    let targets = await client.listTargets().catch(() => [])
+    if (targets.length === 0) {
+      const createdId = await client.createTarget(profile?.launchConfig?.startUrl ?? 'about:blank').catch(() =>
+        undefined
+      )
+      if (createdId) {
+        targets = await client.listTargets(createdId).catch(() => [])
+      }
+    }
+    const primary = targets[0]
+    if (primary) {
+      await client.attachToTarget(primary.targetId).catch(() => {})
+    }
+
+    const session: ActiveBrowserSession = {
+      sessionId,
+      ownerAccountId: input.accountId,
+      profileId: profile?.id,
+      profileName,
+      mode,
+      status: 'connected',
+      client,
+      activeTargetId: primary?.targetId,
+      activeUrl: primary?.url,
+      activeTitle: primary?.title,
+      targetNodeId: targetNodeId ?? this.meshBridge.localNodeId,
+      meshDeviceId: `browser:${sessionId}`,
+      meshZoneIds,
+      meshAccessLevel,
+      browserVersion: version.product,
+      managedInstanceId,
+      managedPid,
+      createdAt: new Date().toISOString(),
+    }
+    this.sessions.set(sessionId, session)
+    this.syncMeshProjection(session)
+
+    client.once('close', () => {
+      if (session.status !== 'closed') {
+        session.status = 'closed'
+        this.meshBridge.unregisterBrowserEndpoint(sessionId)
+        this.sessions.delete(sessionId)
+      }
+    })
+
+    return toPublicSession(session)
+  }
+
+  async stopSession(sessionId: string): Promise<boolean> {
+    const session = this.sessions.get(sessionId)
+    if (!session) return false
+    session.status = 'closed'
+    this.sessions.delete(sessionId)
+    this.meshBridge.unregisterBrowserEndpoint(sessionId)
+    await session.client.close().catch(() => {})
+    if (session.managedInstanceId) {
+      await this.processManager.stop(session.managedInstanceId).catch(() => {})
+    }
+    return true
+  }
+
+  async listTargets(sessionId: string): Promise<readonly CdpTargetInfo[]> {
+    const session = this.requireSession(sessionId)
+    const targets = await session.client.listTargets(session.activeTargetId)
+    const active = targets.find(t => t.targetId === session.activeTargetId) ?? targets[0]
+    if (active) {
+      session.activeTargetId = active.targetId
+      session.activeUrl = active.url
+      session.activeTitle = active.title
+      this.syncMeshProjection(session)
+    }
+    return targets
+  }
+
+  async createTarget(sessionId: string, url = 'about:blank'): Promise<readonly CdpTargetInfo[]> {
+    const session = this.requireSession(sessionId)
+    const targetId = await session.client.createTarget(url)
+    session.activeTargetId = targetId
+    await session.client.activateTarget(targetId).catch(() => {})
+    await session.client.attachToTarget(targetId)
+    return await this.listTargets(sessionId)
+  }
+
+  async activateTarget(sessionId: string, targetId: string): Promise<readonly CdpTargetInfo[]> {
+    const session = this.requireSession(sessionId)
+    await session.client.activateTarget(targetId)
+    await session.client.attachToTarget(targetId)
+    session.activeTargetId = targetId
+    return await this.listTargets(sessionId)
+  }
+
+  async closeTarget(sessionId: string, targetId: string): Promise<readonly CdpTargetInfo[]> {
+    const session = this.requireSession(sessionId)
+    await session.client.closeTarget(targetId)
+    if (session.activeTargetId === targetId) {
+      session.activeTargetId = undefined
+    }
+    return await this.listTargets(sessionId)
+  }
+
+  async navigate(
+    sessionId: string,
+    input: {
+      readonly action: 'goto' | 'back' | 'forward' | 'reload'
+      readonly url?: string | undefined
+      readonly targetId?: string | undefined
+    },
+  ): Promise<{ readonly ok: true; readonly activeUrl?: string | undefined }> {
+    const session = this.requireSession(sessionId)
+    const targetId = input.targetId ?? session.activeTargetId
+    if (!targetId) throw makeError('NO_ACTIVE_TARGET', 'No active page target in browser session.', 409)
+
+    if (input.action === 'goto') {
+      if (!input.url) throw makeError('URL_REQUIRED', 'url is required for goto navigation.', 400)
+      const normalized = /^[a-zA-Z][a-zA-Z0-9+.-]*:/u.test(input.url) ? input.url : `https://${input.url}`
+      const parsed = new URL(normalized)
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:' && parsed.protocol !== 'about:') {
+        throw makeError('UNSUPPORTED_URL_SCHEME', 'Only http:, https:, and about: URLs are permitted.', 400)
+      }
+      await session.client.navigate(targetId, parsed.toString())
+      session.activeUrl = parsed.toString()
+      this.syncMeshProjection(session)
+    } else if (input.action === 'back') {
+      await session.client.goBack(targetId)
+    } else if (input.action === 'forward') {
+      await session.client.goForward(targetId)
+    } else {
+      await session.client.reload(targetId)
+    }
+
+    return { ok: true, activeUrl: session.activeUrl }
+  }
+
+  async setViewport(
+    sessionId: string,
+    viewport: { readonly width: number; readonly height: number; readonly targetId?: string | undefined },
+  ): Promise<void> {
+    const session = this.requireSession(sessionId)
+    const targetId = viewport.targetId ?? session.activeTargetId
+    if (!targetId) return
+    await session.client.setViewport(targetId, { width: viewport.width, height: viewport.height })
+  }
+
+  async inspect(
+    sessionId: string,
+    input: { readonly x: number; readonly y: number; readonly targetId?: string | undefined },
+  ): Promise<BrowserInspectResult> {
+    const session = this.requireSession(sessionId)
+    const targetId = input.targetId ?? session.activeTargetId
+    if (!targetId) throw makeError('NO_ACTIVE_TARGET', 'No active page target in browser session.', 409)
+    return await inspectPoint(session.client, targetId, input.x, input.y)
+  }
+
+  async screenshot(
+    sessionId: string,
+    input: {
+      readonly box?: ViewportBox | undefined
+      readonly format?: 'jpeg' | 'png' | 'webp' | undefined
+      readonly targetId?: string | undefined
+    } = {},
+  ): Promise<BrowserScreenshotResult> {
+    const session = this.requireSession(sessionId)
+    const targetId = input.targetId ?? session.activeTargetId
+    if (!targetId) throw makeError('NO_ACTIVE_TARGET', 'No active page target in browser session.', 409)
+    return await captureAnnotatedRegion(session.client, targetId, {
+      box: input.box,
+      format: input.format,
+    })
+  }
+
+  async interact(
+    sessionId: string,
+    action: BrowserLightInteractAction,
+    targetId?: string,
+  ): Promise<void> {
+    const session = this.requireSession(sessionId)
+    const resolvedTargetId = targetId ?? session.activeTargetId
+    if (!resolvedTargetId) throw makeError('NO_ACTIVE_TARGET', 'No active page target in browser session.', 409)
+    await performLightInteraction(session.client, resolvedTargetId, action)
+  }
+
+  async startScreencast(
+    sessionId: string,
+    onFrame: (frame: ScreencastFramePayload) => void | Promise<void>,
+    options: ScreencastOptions & { readonly targetId?: string | undefined } = {},
+  ): Promise<ScreencastHandle> {
+    const session = this.requireSession(sessionId)
+    const targetId = options.targetId ?? session.activeTargetId
+    if (!targetId) throw makeError('NO_ACTIVE_TARGET', 'No active page target in browser session.', 409)
+    return await session.client.startScreencast(targetId, sessionId, onFrame, options)
+  }
+
+  private async executeMeshCapabilityAction(
+    action: string,
+    params: Readonly<Record<string, unknown>>,
+  ): Promise<unknown> {
+    if (action === 'list-sessions') {
+      return { sessions: this.listSessions() }
+    }
+    const sessionId = typeof params.sessionId === 'string'
+      ? params.sessionId
+      : [...this.sessions.keys()][0]
+    if (!sessionId) {
+      throw makeError('SESSION_NOT_FOUND', 'No active browser session for Mesh capability call.', 404)
+    }
+    const targetId = typeof params.targetId === 'string' ? params.targetId : undefined
+
+    switch (action) {
+      case 'list-targets':
+        return { targets: await this.listTargets(sessionId) }
+      case 'inspect-point':
+        return await this.inspect(sessionId, {
+          x: Number(params.x ?? 0),
+          y: Number(params.y ?? 0),
+          targetId,
+        })
+      case 'screenshot':
+        return await this.screenshot(sessionId, {
+          box: params.box as ViewportBox | undefined,
+          targetId,
+        })
+      case 'navigate':
+        return await this.navigate(sessionId, {
+          action: 'goto',
+          url: String(params.url ?? ''),
+          targetId,
+        })
+      case 'go-back':
+        return await this.navigate(sessionId, { action: 'back', targetId })
+      case 'go-forward':
+        return await this.navigate(sessionId, { action: 'forward', targetId })
+      case 'reload':
+        return await this.navigate(sessionId, { action: 'reload', targetId })
+      case 'click':
+        await this.interact(sessionId, { kind: 'click', x: Number(params.x ?? 0), y: Number(params.y ?? 0) }, targetId)
+        return { ok: true }
+      case 'hover':
+        await this.interact(sessionId, { kind: 'hover', x: Number(params.x ?? 0), y: Number(params.y ?? 0) }, targetId)
+        return { ok: true }
+      case 'scroll':
+        await this.interact(
+          sessionId,
+          {
+            kind: 'scroll',
+            x: Number(params.x ?? 0),
+            y: Number(params.y ?? 0),
+            deltaX: Number(params.deltaX ?? 0),
+            deltaY: Number(params.deltaY ?? 0),
+          },
+          targetId,
+        )
+        return { ok: true }
+      case 'insert-text':
+        await this.interact(sessionId, { kind: 'insertText', text: String(params.text ?? '') }, targetId)
+        return { ok: true }
+      case 'stop-session':
+        return { stopped: await this.stopSession(sessionId) }
+      default:
+        throw makeError('UNKNOWN_MESH_ACTION', `Unsupported browser-cdp Mesh action "${action}".`, 400)
+    }
+  }
+
+  async close(): Promise<void> {
+    const ids = [...this.sessions.keys()]
+    await Promise.all(ids.map(id => this.stopSession(id)))
+    await this.processManager.stopAll()
+    this.meshBridge.dispose()
+  }
+}
