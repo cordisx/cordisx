@@ -1,0 +1,329 @@
+import type { ReactNode } from 'react'
+
+/** Connection strategy for a configured CDP browser profile. */
+export type BrowserProfileMode = 'auto-discover' | 'manual-cdp' | 'managed-launch'
+
+/** Config layer origin matching CordisX's 3-layer config model. */
+export type BrowserConfigLayer = 'default' | 'platform' | 'user'
+
+/** Mesh capability access level aligned with CordisX Mesh capabilities contract. */
+export type BrowserMeshAccessLevel =
+  | 'disabled'
+  | 'view-only'
+  | 'comment-inspect'
+  | 'interact'
+  | 'full-control'
+
+/** Viewport dimensions in CSS pixels. */
+export interface BrowserWindowSize {
+  readonly width: number
+  readonly height: number
+}
+
+/**
+ * Managed Chrome/Chromium launch configuration.
+ * Privileged fields (`runAsUser`, `executablePath`, privileged `extraArgs`)
+ * require platform-admin permission (`browser.launch-privileged` / `host.browser.launch-privileged` / `host.settings.platform`).
+ */
+export interface BrowserLaunchConfig {
+  readonly executablePath?: string | undefined
+  readonly runAsUser?: string | undefined
+  readonly userDataDir?: string | undefined
+  readonly profileDirectory?: string | undefined
+  readonly headless?: boolean | undefined
+  readonly proxyServer?: string | undefined
+  readonly noProxy?: string | undefined
+  readonly windowSize?: BrowserWindowSize | undefined
+  readonly extraArgs?: readonly string[] | undefined
+  readonly env?: Readonly<Record<string, string>> | undefined
+  readonly startUrl?: string | undefined
+}
+
+/** Multi-instance browser profile definition stored across default/platform/user layers. */
+export interface BrowserProfile {
+  readonly id: string
+  readonly name: string
+  readonly description?: string | undefined
+  readonly mode: BrowserProfileMode
+  readonly enabled: boolean
+  readonly targetNodeId?: string | undefined
+  readonly cdpUrl?: string | undefined
+  readonly autoDiscoverPaths?: readonly string[] | undefined
+  readonly autoDiscoverPorts?: readonly number[] | undefined
+  readonly launchConfig?: BrowserLaunchConfig | undefined
+  readonly meshZoneIds?: readonly string[] | undefined
+  readonly meshAccessLevel?: BrowserMeshAccessLevel | undefined
+  readonly updatedAt?: string | undefined
+}
+
+/** Public projection of a browser profile safe for frontend display (never exposes raw ws tokens or secret env values). */
+export interface PublicBrowserProfile {
+  readonly id: string
+  readonly name: string
+  readonly description?: string | undefined
+  readonly mode: BrowserProfileMode
+  readonly enabled: boolean
+  readonly targetNodeId?: string | undefined
+  readonly hasCdpUrl: boolean
+  readonly cdpHostLabel?: string | undefined
+  readonly autoDiscoverPaths?: readonly string[] | undefined
+  readonly autoDiscoverPorts?: readonly number[] | undefined
+  readonly launchConfig?: PublicBrowserLaunchConfig | undefined
+  readonly meshZoneIds?: readonly string[] | undefined
+  readonly meshAccessLevel: BrowserMeshAccessLevel
+  readonly layer: BrowserConfigLayer
+  readonly locked: boolean
+  readonly overridden: boolean
+  readonly updatedAt?: string | undefined
+}
+
+export interface PublicBrowserLaunchConfig {
+  readonly executablePath?: string | undefined
+  readonly runAsUser?: string | undefined
+  readonly userDataDir?: string | undefined
+  readonly profileDirectory?: string | undefined
+  readonly headless: boolean
+  readonly proxyServer?: string | undefined
+  readonly noProxy?: string | undefined
+  readonly windowSize?: BrowserWindowSize | undefined
+  readonly extraArgs?: readonly string[] | undefined
+  readonly envKeys?: readonly string[] | undefined
+  readonly startUrl?: string | undefined
+}
+
+/** A discovered local Chrome/Edge/Brave/Arc/Chromium CDP endpoint (server-internal). */
+export interface DiscoveredChromeEndpoint {
+  readonly id: string
+  readonly browserName: string
+  readonly browserVersion?: string | undefined
+  readonly source: 'devtools-active-port' | 'port-probe'
+  readonly userDataDir?: string | undefined
+  readonly host: string
+  readonly port: number
+  readonly wsPath: string
+  readonly wsUrl: string
+  readonly targetCount: number
+  readonly discoveredAt: string
+}
+
+/** Public frontend projection of a discovered endpoint (never exposes raw wsUrl or port to frontend). */
+export interface PublicDiscoveredChromeEndpoint {
+  readonly id: string
+  readonly browserName: string
+  readonly browserVersion?: string | undefined
+  readonly source: 'devtools-active-port' | 'port-probe'
+  readonly label: string
+  readonly targetCount: number
+  readonly discoveredAt: string
+}
+
+/** A single browser tab/page target returned by CDP. */
+export interface CdpTargetInfo {
+  readonly targetId: string
+  readonly type: string
+  readonly title: string
+  readonly url: string
+  readonly attached?: boolean | undefined
+  readonly active?: boolean | undefined
+}
+
+/** Bounding box in CSS viewport coordinates. */
+export interface ViewportBox {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+/** Result of inspecting a DOM element at viewport coordinates `(x, y)` via CDP. */
+export interface BrowserInspectResult {
+  readonly tagName: string
+  readonly id?: string | undefined
+  readonly className?: string | undefined
+  readonly selector: string
+  readonly textSnippet: string
+  readonly box: ViewportBox
+  readonly keyStyles: Readonly<Record<string, string>>
+  readonly sourceUrl?: string | undefined
+  readonly pageTitle?: string | undefined
+}
+
+/** Result of capturing a full or clipped viewport screenshot via CDP. */
+export interface BrowserScreenshotResult {
+  readonly format: 'jpeg' | 'png' | 'webp'
+  readonly dataUrl: string
+  readonly width?: number | undefined
+  readonly height?: number | undefined
+  readonly clip?: ViewportBox | undefined
+}
+
+/** Screencast frame pushed over WebSocket to the frontend canvas. */
+export interface ScreencastFramePayload {
+  readonly sessionId: string
+  readonly targetId: string
+  readonly data: string
+  readonly format: 'jpeg' | 'webp' | 'png'
+  readonly deviceWidth: number
+  readonly deviceHeight: number
+  readonly pageScaleFactor: number
+  readonly timestamp?: number | undefined
+  readonly seq: number
+}
+
+/** Light interaction command forwarded to CDP. */
+export type BrowserLightInteractAction =
+  | {
+    readonly kind: 'click'
+    readonly x: number
+    readonly y: number
+    readonly button?: 'left' | 'right' | 'middle' | undefined
+    readonly clickCount?: number | undefined
+  }
+  | {
+    readonly kind: 'hover'
+    readonly x: number
+    readonly y: number
+  }
+  | {
+    readonly kind: 'scroll'
+    readonly x: number
+    readonly y: number
+    readonly deltaX: number
+    readonly deltaY: number
+  }
+  | {
+    readonly kind: 'pressKey'
+    readonly key: 'Enter' | 'Escape' | 'Tab' | 'Backspace' | 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight'
+  }
+  | {
+    readonly kind: 'insertText'
+    readonly text: string
+  }
+
+/** Public summary of an active server-managed CDP session. */
+export interface PublicBrowserSessionSummary {
+  readonly sessionId: string
+  readonly profileId?: string | undefined
+  readonly profileName: string
+  readonly mode: BrowserProfileMode
+  readonly status: 'connecting' | 'connected' | 'closed' | 'error'
+  readonly activeTargetId?: string | undefined
+  readonly activeUrl?: string | undefined
+  readonly activeTitle?: string | undefined
+  readonly targetNodeId?: string | undefined
+  readonly meshDeviceId?: string | undefined
+  readonly browserVersion?: string | undefined
+  readonly managedPid?: number | undefined
+  readonly createdAt: string
+  readonly error?: string | undefined
+}
+
+/**
+ * Contract `cordisx.conversation-pane/v1` matching `@cordisx/plugin-conversations`.
+ */
+export const CONVERSATION_PANE_CONTRACT_V1 = 'cordisx.conversation-pane/v1'
+
+export interface ConversationPaneInstance {
+  readonly paneId: string
+  readonly type: string
+  readonly title: string
+  readonly targetNodeId?: string | undefined
+  readonly params: Readonly<Record<string, unknown>>
+  readonly scope: 'conversation' | 'global'
+}
+
+export interface ConversationPaneReviewComment {
+  readonly paneType: string
+  readonly paneTitle: string
+  readonly sourceUrl?: string | undefined
+  readonly targetNodeId?: string | undefined
+  readonly targetLabel?: string | undefined
+  readonly selector?: string | undefined
+  readonly domSnippet?: string | undefined
+  readonly computedStyles?: Readonly<Record<string, string>> | undefined
+  readonly bounds?: ViewportBox | undefined
+  readonly screenshotDataUrl?: string | undefined
+  readonly comment: string
+  readonly mode?: 'draft' | 'send' | undefined
+}
+
+export interface ConversationPaneRenderContext {
+  readonly pane: ConversationPaneInstance
+  readonly activeConversationId: string | null
+  readonly locale?: 'zh-CN' | 'en' | string | undefined
+  readonly updatePane: (
+    patch: Partial<Pick<ConversationPaneInstance, 'title' | 'targetNodeId' | 'params' | 'scope'>>,
+  ) => void
+  readonly closePane: () => void
+  readonly submitReviewComment: (payload: ConversationPaneReviewComment) => Promise<void>
+}
+
+export interface ConversationPaneProvider {
+  readonly type: string
+  readonly title: string
+  readonly description?: string | undefined
+  readonly icon: string
+  readonly group?: string | undefined
+  readonly order?: number | undefined
+  readonly keepAlive?: boolean | undefined
+  readonly supportsRemoteNode?: boolean | undefined
+  readonly supportsReviewComments?: boolean | undefined
+  readonly defaultScope?: 'conversation' | 'global' | undefined
+  readonly defaultParams?: Readonly<Record<string, unknown>> | undefined
+  readonly render: (ctx: ConversationPaneRenderContext) => ReactNode
+}
+
+export interface ConversationPaneRegistryV1 {
+  register(provider: ConversationPaneProvider): () => void
+  unregister?(type: string): void
+}
+
+/**
+ * Abstract Mesh device endpoint registration aligned with CordisX Mesh capabilities contract.
+ */
+export interface MeshDeviceEndpointRegistration {
+  readonly id: string
+  readonly displayName: string
+  readonly kind: 'browser' | (string & {})
+  readonly deviceClass: 'abstract' | 'physical'
+  readonly carrier: 'cdp' | (string & {})
+  readonly parentNodeId?: string | undefined
+  readonly zoneIds?: readonly string[] | undefined
+  readonly capabilityId: string
+  readonly health?: 'online' | 'degraded' | 'offline' | undefined
+  readonly metadata?: Readonly<Record<string, unknown>> | undefined
+}
+
+export interface MeshCapabilityInvokeContext {
+  readonly callerAccountId?: string | undefined
+  readonly callerNodeId?: string | undefined
+  readonly sourceZoneId?: string | undefined
+  readonly accessLevel: BrowserMeshAccessLevel
+}
+
+export interface MeshCapabilityHandler {
+  readonly capabilityId: string
+  readonly kind: string
+  readonly label: string
+  readonly version: string
+  readonly actions: readonly string[]
+  readonly invoke: (
+    action: string,
+    params: Readonly<Record<string, unknown>>,
+    context: MeshCapabilityInvokeContext,
+  ) => Promise<unknown>
+}
+
+export interface MeshRegistryAdapter {
+  readonly localNodeId?: string | undefined
+  registerMeshDeviceEndpoint(endpoint: MeshDeviceEndpointRegistration): void
+  unregisterMeshDeviceEndpoint(id: string): void
+  registerMeshCapabilityHandler?(handler: MeshCapabilityHandler): void
+  unregisterMeshCapabilityHandler?(capabilityId: string): void
+  invokeRemoteNodeCapability?(input: {
+    readonly nodeId: string
+    readonly capabilityId: string
+    readonly action: string
+    readonly params: Readonly<Record<string, unknown>>
+  }): Promise<unknown>
+}
