@@ -56,6 +56,17 @@ export interface EmptyStateProps extends Omit<React.HTMLAttributes<HTMLDivElemen
   readonly action?: React.ReactNode
 }
 
+export type LoadingStateVariant = 'fullscreen' | 'page' | 'panel' | 'inline'
+export type LoadingStateSize = 'sm' | 'md' | 'lg'
+
+export interface LoadingStateProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 'children'> {
+  readonly variant?: LoadingStateVariant
+  readonly size?: LoadingStateSize
+  readonly label?: React.ReactNode
+  readonly description?: React.ReactNode
+  readonly delayed?: boolean
+}
+
 export interface StatusBadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
   readonly tone?: 'neutral' | 'info' | 'success' | 'warning' | 'danger'
 }
@@ -502,6 +513,7 @@ function HostComponent<Props>(name: string): React.ComponentType<Props> {
 export const Button = HostComponent<ButtonProps>('Button')
 export const Card = HostComponent<CardProps>('Card')
 export const EmptyState = HostComponent<EmptyStateProps>('EmptyState')
+export const LoadingState = HostComponent<LoadingStateProps>('LoadingState')
 export const StatusBadge = HostComponent<StatusBadgeProps>('StatusBadge')
 export const FieldList = HostComponent<FieldListProps>('FieldList')
 export const Disclosure = HostComponent<DisclosureProps>('Disclosure')

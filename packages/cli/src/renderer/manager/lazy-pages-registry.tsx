@@ -1,4 +1,6 @@
 import { type ComponentType, createElement, lazy, type ReactNode, Suspense } from 'react'
+import { LoadingState } from '../host-ui/BrandLoader.js'
+import { managerCopy } from '../ui-copy.js'
 
 declare const __CX_STANDALONE__: boolean | undefined
 declare const __CX_NO_PREWARM_PAGES__: boolean | undefined
@@ -49,10 +51,25 @@ export function getRegisteredLazyManagerPageFiles(): ReadonlySet<string> {
   return registeredLazyPageFiles
 }
 
-export function ManagerPageSuspense({ children }: { readonly children: ReactNode }) {
+export function ManagerPageSuspense({
+  children,
+  locale,
+}: {
+  readonly children: ReactNode
+  readonly locale?: string
+}) {
+  const label = locale === undefined ? undefined : managerCopy(locale, 'manager.content.loading')
   return (
     <Suspense
-      fallback={<div className="cxr-page-loading" role="status" aria-busy="true" data-manager-page-loading="true" />}
+      fallback={
+        <LoadingState
+          variant="page"
+          delayed
+          className="cxr-page-loading"
+          data-manager-page-loading="true"
+          {...(label === undefined ? {} : { label })}
+        />
+      }
     >
       {children}
     </Suspense>

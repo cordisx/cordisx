@@ -2,6 +2,7 @@ import { useLayoutEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { HostThemeProjection } from '../renderer/host-theme.js'
+import { LoadingState } from '../renderer/host-ui/BrandLoader.js'
 import type { ManagerSnapshot } from '../renderer/manager.js'
 import { ManagerFrame } from '../renderer/manager/components/ManagerFrame.js'
 import { GuestShareLoadingSkeleton } from '../renderer/manager/components/GuestShareLoadingSkeleton.js'
@@ -114,23 +115,21 @@ function StartingManager({ document, state, shellProjection, reportRoute }: {
   const isGuestReadOnly = principal?.mode === 'guest-readonly' || router.route.kind === 'guest-share'
   const isAppRoute = router.route.kind === 'manager-content'
   useLayoutEffect(() => reportRoute(router.route), [reportRoute, router.route])
+  const browsePage = startingBrowsePage(router.route)
   const skeleton = (
-    <div
+    <LoadingState
+      variant={browsePage === undefined ? 'page' : 'panel'}
       className="cxr-standalone-loading"
-      role="status"
       aria-label={isAppRoute
         ? (zh ? '正在加载应用' : 'Loading application')
         : (zh ? '正在加载页面' : 'Loading page')}
-      aria-busy="true"
+      label={isAppRoute
+        ? (zh ? '正在加载应用…' : 'Loading application…')
+        : (zh ? '正在加载…' : 'Loading…')}
       data-manager-starting="true"
       {...(isAppRoute ? { 'data-manager-starting-app': 'true' } : {})}
-    >
-      <span aria-hidden="true" />
-      <span aria-hidden="true" />
-      <span aria-hidden="true" />
-    </div>
+    />
   )
-  const browsePage = startingBrowsePage(router.route)
   const content = state === 'loading'
     ? browsePage === undefined
       ? skeleton
@@ -257,6 +256,7 @@ export function createStandaloneStartup(document: Document): StandaloneStartupSu
     style.href = '/manager-host.css'
     ;(document.head ?? document.documentElement).append(style)
   }
+  document.getElementById('cordisx-boot-splash')?.remove()
   const seat = document.createElement('div')
   seat.className = 'cxr-root'
   seat.dataset.managerSurface = 'standalone'

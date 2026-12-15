@@ -14,16 +14,28 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/pwa-icon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <style>
-    :root { color-scheme: light dark; background-color: #f8fafc; color: #18212f; }
-    @media (prefers-color-scheme: dark) {
-      :root:not([data-theme="light"]) { color-scheme: dark; background-color: #17191d; color: #eef0f3; }
-    }
-    :root[data-theme="dark"] { color-scheme: dark; background-color: #17191d; color: #eef0f3; }
-    :root[data-theme="light"] { color-scheme: light; background-color: #f8fafc; color: #18212f; }
-    html, body { margin: 0; min-height: 100%; background-color: inherit; color: inherit; }
+    :root{color-scheme:light dark;background-color:#f8fafc;color:#18212f;--cx-bf:#11161f;--cx-bm:#4d5562;--cx-bb:#98a1ae}
+    @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){color-scheme:dark;background-color:#17191d;color:#eef0f3;--cx-bf:#f6f8fb;--cx-bm:#b8bec8;--cx-bb:#6c7380}}
+    :root[data-theme="dark"]{color-scheme:dark;background-color:#17191d;color:#eef0f3;--cx-bf:#f6f8fb;--cx-bm:#b8bec8;--cx-bb:#6c7380}
+    :root[data-theme="light"]{color-scheme:light;background-color:#f8fafc;color:#18212f}
+    html,body{margin:0;min-height:100%;background-color:inherit;color:inherit}
+    .cx-boot{position:fixed;inset:0;display:grid;place-items:center;background:inherit}
+    .cx-boot svg{width:52px;height:52px;overflow:visible;clip-path:circle(37% at 50% 50%)}
+    .cx-boot circle,.cx-boot path{fill:none;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+    .cx-boot circle{stroke:var(--cx-bm);stroke-width:2.85px}
+    .cx-boot path{transform-box:view-box;transform-origin:0 0}
+    .cx-bb{stroke:var(--cx-bb);stroke-width:2.65px;transform:scaleY(-.426);animation:cx-bb 3.4s linear -1.224s infinite}
+    .cx-bf{stroke:var(--cx-bf);stroke-width:3.05px;transform:scaleY(.426);animation:cx-bf 3.4s linear -1.224s infinite}
+    .cx-br .cx-bb{transform:scaleY(.426);animation-direction:reverse}
+    .cx-br .cx-bf{transform:scaleY(-.426);animation-direction:reverse}
+    @keyframes cx-bf{0%{stroke:var(--cx-bm);transform:scaleY(1)}25%{stroke:var(--cx-bf);transform:scaleY(.707)}50%{transform:scaleY(.002)}75%{stroke:var(--cx-bf);transform:scaleY(-.707)}100%{stroke:var(--cx-bm);transform:scaleY(-1)}}
+    @keyframes cx-bb{0%{stroke:var(--cx-bm);transform:scaleY(-1)}25%{stroke:var(--cx-bb);transform:scaleY(-.707)}50%{transform:scaleY(-.002)}75%{stroke:var(--cx-bb);transform:scaleY(.707)}100%{stroke:var(--cx-bm);transform:scaleY(1)}}
+    @media (prefers-reduced-motion:reduce){.cx-bb,.cx-bf{animation:none}}
   </style>
   <link id="cordisx-manager-startup-style" rel="stylesheet" href="/manager-host.css">
   <script defer src="/manager-standalone.js"></script>
 </head>
-<body></body>
+<body>
+  <div id="cordisx-boot-splash" class="cx-boot" role="status" aria-busy="true" aria-label="CordisX"><svg viewBox="0 0 100 100" role="presentation"><g transform="translate(50 50) rotate(45)"><path class="cx-bb" d="M-34 0A34 34 0 0 1 34 0"/></g><g class="cx-br" transform="translate(50 50) rotate(135)"><path class="cx-bb" d="M-34 0A34 34 0 0 1 34 0"/></g><circle cx="50" cy="50" r="34"/><g transform="translate(50 50) rotate(45)"><path class="cx-bf" d="M-34 0A34 34 0 0 1 34 0"/></g><g class="cx-br" transform="translate(50 50) rotate(135)"><path class="cx-bf" d="M-34 0A34 34 0 0 1 34 0"/></g></svg></div>
+</body>
 </html>

@@ -22,6 +22,7 @@ import type {
 import type { AgentConversationShellCommandContext as AgentConversationShellCommandContextV9 } from '@cordisx/protocol/agent-conversation-shell/v9'
 import type { AgentBootstrapCommandOrigin } from '@cordisx/protocol/agent-admission/v4'
 import * as React from 'react'
+import { LoadingState } from './host-ui/BrandLoader.js'
 import { AgentConversationCommandController } from './host-ui/conversation/commands.js'
 import { AgentConversationRenderer } from './host-ui/conversation/AgentConversationRenderer.js'
 import { immutableSnapshot } from './validation.js'
@@ -312,7 +313,7 @@ export class MountedConversation extends MountedConversationUpdates {
             >
               <style data-agent-conversation-styles="production">{AGENT_CONVERSATION_STATUS_STYLES}</style>
               <div className="cxa-runtime-status">
-                <p>{loadingLabel}</p>
+                <LoadingState variant="panel" label={loadingLabel} />
               </div>
             </section>
           }
@@ -432,7 +433,9 @@ export class MountedConversation extends MountedConversationUpdates {
       <section className="cxa-root" data-agent-conversation-runtime-state={state} role="status" aria-live="polite">
         <style data-agent-conversation-styles="production">{AGENT_CONVERSATION_STATUS_STYLES}</style>
         <div className="cxa-runtime-status">
-          <p>{label}</p>
+          {state === 'loading'
+            ? <LoadingState variant="panel" label={label} />
+            : <p>{label}</p>}
           {detail === undefined ? null : <p className="cxa-live-region">{detail}</p>}
         </div>
       </section>,

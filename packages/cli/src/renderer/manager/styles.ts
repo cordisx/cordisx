@@ -20,6 +20,7 @@ import managerAccountMenuCss from './manager-account-menu.css?inline'
 import searchCss from '../host-ui/search.css?inline'
 import actionGroupCss from '../host-ui/action-group.css?inline'
 import accountIdentityCss from '../host-ui/account-identity.css?inline'
+import brandLoaderCss from '../host-ui/brand-loader.css?inline'
 import { PLUGIN_CONSOLE_REACT_STYLES } from './components/PluginConsolePanel.styles.js'
 import { HOST_FORM_REACT_STYLES } from '../host-ui/HostForm.styles.js'
 import { HOST_COLLECTION_STYLES } from '../host-collection.js'
@@ -51,6 +52,7 @@ export const REACT_MANAGER_CORE_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_ST
     HOST_ICON_16PX_CSS,
     searchCss,
     actionGroupCss,
+    brandLoaderCss,
     managerNavigationCss,
     managerContentCss,
     managerRecordSummaryCss,

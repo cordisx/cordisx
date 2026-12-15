@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal, flushSync } from 'react-dom'
 import { ConfigProvider } from 'tdesign-react/es/config-provider/index.js'
 import type { DesktopWebManagerBinding } from '../desktop-web-manager-binding.js'
+import { LoadingState } from '../host-ui/BrandLoader.js'
 import { BrandMark } from '../host-ui/BrandMark.js'
 import type { ManagerModel } from '../manager.js'
 import { notificationCenterForDocument } from '../notifications/host.js'
@@ -371,13 +372,12 @@ export function DesktopWebManagerModal({
                   : null}
                 {connectionState === 'loading' && iframeSrc === undefined
                   ? (
-                    <div
+                    <LoadingState
+                      variant="page"
                       className="cxr-web-modal-loading"
-                      role="status"
                       data-cordisx-web-modal-loading="true"
-                    >
-                      <span>{isZh ? '正在连接 CordisX 网页管理端…' : 'Connecting to CordisX Web Manager…'}</span>
-                    </div>
+                      label={isZh ? '正在连接 CordisX 网页管理端…' : 'Connecting to CordisX Web Manager…'}
+                    />
                   )
                   : null}
                 {connectionState === 'unavailable'

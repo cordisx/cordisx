@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
 import type { ManagerIconToken } from '../icons.js'
+import { BrandLoaderMark } from './BrandLoader.js'
 import { HostIcon } from './HostIcon.js'
 import { EmptyStateIllustration, EmptyStateIllustrationStyles } from './EmptyStateIllustration.js'
 import type { EmptyStateFamily } from './empty-state-illustrations.js'
@@ -23,9 +24,11 @@ export function EmptyState({ icon, title, description, state = 'empty', action, 
   } | undefined
 }) {
   const layout = presentation ?? (family || illustration ? 'hero' : 'inline')
+  const useBrandLoader = state === 'loading' && illustration === undefined
+  const loaderSize = layout === 'hero' ? 'lg' : layout === 'compact' ? 'md' : 'sm'
   return (
     <>
-      {family ? <EmptyStateIllustrationStyles /> : null}
+      {family && !useBrandLoader ? <EmptyStateIllustrationStyles /> : null}
       <style>{EMPTY_STATE_STYLES}</style>
       <div
         className="cxh-empty-state"
@@ -34,7 +37,9 @@ export function EmptyState({ icon, title, description, state = 'empty', action, 
         role={state === 'error' ? 'alert' : 'status'}
         aria-busy={state === 'loading'}
       >
-        {family
+        {useBrandLoader
+          ? <BrandLoaderMark size={loaderSize} />
+          : family
           ? <EmptyStateIllustration family={family} compact={layout === 'compact'} search={state === 'search'} />
           : illustration
           ? <div className="cxh-empty-state-illustration">{illustration}</div>

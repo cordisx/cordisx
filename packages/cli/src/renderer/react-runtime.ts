@@ -29,6 +29,8 @@ import { FilterToolbar, SearchField } from './host-ui/PublicFilterToolbar.js'
 import searchCss from './host-ui/search.css?inline'
 import actionGroupCss from './host-ui/action-group.css?inline'
 import identityCss from './host-ui/account-identity.css?inline'
+import brandLoaderCss from './host-ui/brand-loader.css?inline'
+import { LoadingState } from './host-ui/BrandLoader.js'
 import { IdentityVisual } from './host-ui/PublicIdentityVisual.js'
 import type { PublicMarkdownEditor as PublicMarkdownEditorComponent } from './host-ui/PublicMarkdownEditor.js'
 import type {
@@ -153,6 +155,7 @@ export const SHARED_REACT_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_STYLES__
   : `${searchCss}
 ${actionGroupCss}
 ${identityCss}
+${brandLoaderCss}
 .cxr-ui-identity-visual{display:inline-flex;width:40px;height:40px;flex:0 0 40px}
 .cxr-ui-identity-visual[data-size="32"]{width:32px;height:32px;flex-basis:32px}
 .cxr-ui-filter-toolbar__filters{display:flex;min-width:0;align-items:center;gap:6px}
@@ -679,6 +682,7 @@ export interface SharedReactRuntime {
     Card: typeof Card
     Disclosure: (props: DisclosureProps) => React.ReactElement
     EmptyState: typeof EmptyState
+    LoadingState: typeof LoadingState
     FieldList: (props: FieldListProps) => React.ReactElement
     FilterToolbar: typeof FilterToolbar
     Heading: typeof Heading
@@ -804,6 +808,7 @@ export function installSharedReactRuntime(
       Card,
       Disclosure,
       EmptyState,
+      LoadingState,
       FieldList,
       FilterToolbar,
       Heading,
