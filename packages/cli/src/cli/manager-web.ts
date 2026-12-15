@@ -233,6 +233,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
     ...(options.env ? { env: options.env } : {}),
     ...(options.meshService ? { meshService: options.meshService } : {}),
     ...(options.readSharedSession ? { readSharedSession: options.readSharedSession } : {}),
+    ...(options.teamConfigLayerProvider ? { teamConfigLayerProvider: options.teamConfigLayerProvider } : {}),
     htmlUrls: resolveManagerWebAssetUrls({
       assetsRoot: assets,
       distAssetsBase: distAssets,
@@ -522,6 +523,10 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
       })
     const scopedReply = (value: unknown) => activeSession() ? json(response, 200, value) : revoked()
     try {
+      if (!(await authController.verifyActivePrincipal(session.principal))) {
+        return json(response, 401, { error: 'ACCOUNT_DISABLED' })
+      }
+      const policy = await authController.resolvePolicy(session.principal)
       if (
         await authController.handleAuthenticatedRoutes({
           request,
@@ -530,6 +535,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
           requestOrigin: effectiveOrigin,
           token,
           principal: session.principal,
+          policy,
           isLoopbackOwnerAllowed: authController.allowDirectSession(request, isPublicListener, publicOrigin),
           isPublicListener,
         })
@@ -569,6 +575,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
           response,
           url,
           principal: session.principal,
+          canManageModels: policy.can('host.models.manage'),
           usageOverview,
           activeSession,
           revoked,
@@ -578,15 +585,22 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
         if (isGuestPrincipal(session.principal)) {
           return json(response, 200, authController.guestStateProjection(owner, session.principal))
         }
+        const canQueryManagement = policy.isAdmin || policy.can('host.plugins.manage')
+        const canQueryServices = policy.isAdmin || policy.can('host.models.manage')
+        const canQueryConfigs = policy.isAdmin || policy.hasAnyPluginConfigAccess()
         const [management, services, rendererPlugins] = await Promise.allSettled([
-          scopedRequest({ kind: 'query' }),
-          scopedRequest({ kind: 'codex', operation: 'model-services:read', input: {} }),
-          scopedRequest({ kind: 'plugin-configuration', action: 'list' } as unknown as PluginManagementRpcOperation),
+          canQueryManagement ? scopedRequest({ kind: 'query' }) : Promise.resolve({ status: 'restricted' }),
+          canQueryServices
+            ? scopedRequest({ kind: 'codex', operation: 'model-services:read', input: {} })
+            : Promise.resolve({ status: 'restricted' }),
+          canQueryConfigs
+            ? scopedRequest({ kind: 'plugin-configuration', action: 'list' } as unknown as PluginManagementRpcOperation)
+            : Promise.resolve({ status: 'restricted' }),
         ])
         if (!activeSession()) return json(response, 401, { error: 'UNAUTHORIZED' })
         return json(response, 200, {
           owner: { appId: owner.appId, profileId: owner.profileId },
-          principal: toSessionPrincipalV1(session.principal),
+          principal: toSessionPrincipalV1(session.principal, policy.toSnapshot()),
           management: management.status === 'fulfilled' ? management.value : { status: 'unavailable' },
           services: services.status === 'fulfilled' ? services.value : { status: 'unavailable' },
           rendererPlugins: rendererPlugins.status === 'fulfilled' ? rendererPlugins.value : { status: 'unavailable' },
@@ -642,6 +656,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
           hostCode,
           bootstrapCache,
           homeDir: shellHomeDir,
+          policy,
           scopedReply,
           revoked,
         })
@@ -654,6 +669,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
           session,
           effectiveOrigin,
           isPublicListener,
+          policy,
           activeSession,
           retireSession: async preserveResume => await retireSession(token, preserveResume),
           revoked,
@@ -686,7 +702,12 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
             : Buffer.byteLength(JSON.stringify(input)) <= MANAGER_RENDERER_BINDING_WIRE_BYTES)
           || session.rendererOpen === undefined || options.rendererGateway === undefined
         ) return json(response, 400, { error: 'RENDERER_BINDING_UNAVAILABLE' })
-        const guestBindingDecision = authController.evaluateBinding(session.principal, input.channel, input.payload)
+        const guestBindingDecision = authController.evaluateBinding(
+          session.principal,
+          input.channel,
+          input.payload,
+          policy,
+        )
         if (!guestBindingDecision.allowed) {
           return json(response, 403, { error: guestBindingDecision.reason })
         }
@@ -832,6 +853,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
           input,
           response,
           session,
+          policy,
           activeSession,
           revoked,
           scopedRequest,

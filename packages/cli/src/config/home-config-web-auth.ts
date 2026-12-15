@@ -1,3 +1,4 @@
+import { ROLE_ID_PATTERN } from '../rbac-policy.js'
 import { nonEmptyString, record, rejectUnknownKeys } from './home-config-values.js'
 
 /** Deployer-configurable LAN/public web access listener and canonical share origin. */
@@ -25,15 +26,43 @@ export interface HomeConfigAuthInstance {
   readonly config?: HomeConfigAuthProviderConfig
 }
 
+/** Controls whether newly registered SSO users require admin approval or activate automatically. */
+export type HomeConfigAuthOnboardingApprovalMode = 'approval' | 'auto-approve'
+
+/** Backward-compatible combined onboarding mode (`'invite-only'` maps to `allowRegistration: false`). */
+export type HomeConfigAuthOnboardingMode = HomeConfigAuthOnboardingApprovalMode | 'invite-only'
+
+/** Admin-configurable global login & registration policy persisted under `HomeConfig.auth.onboardingPolicy`. */
+export interface HomeConfigAuthOnboardingPolicy {
+  readonly allowLogin: boolean
+  readonly allowRegistration: boolean
+  readonly approvalMode: HomeConfigAuthOnboardingApprovalMode
+  readonly mode: HomeConfigAuthOnboardingMode
+  readonly defaultRoleId: string
+  readonly requireApplicationNote: boolean
+}
+
+export const DEFAULT_AUTH_ONBOARDING_POLICY: HomeConfigAuthOnboardingPolicy = {
+  allowLogin: true,
+  allowRegistration: true,
+  approvalMode: 'approval',
+  mode: 'approval',
+  defaultRoleId: 'member',
+  requireApplicationNote: false,
+}
+
 /** Provider-agnostic Host Web authentication configuration. */
 export interface HomeConfigAuth {
   /** Concrete configured login instances (`type` references a registered `cordisx.auth-provider/v1` driver). */
   readonly instances?: readonly HomeConfigAuthInstance[]
   /** Legacy per-provider config map retained for zero-migration backward compatibility. */
   readonly providers?: Readonly<Record<string, HomeConfigAuthProviderConfig>>
+  readonly onboardingPolicy?: HomeConfigAuthOnboardingPolicy
 }
 
 const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/u
+const VALID_ONBOARDING_MODES = new Set<HomeConfigAuthOnboardingMode>(['approval', 'auto-approve', 'invite-only'])
+const VALID_APPROVAL_MODES = new Set<HomeConfigAuthOnboardingApprovalMode>(['approval', 'auto-approve'])
 
 function parseOptionalBoolean(value: unknown, label: string): boolean | undefined {
   if (value === undefined) return undefined
@@ -151,7 +180,7 @@ export function parseHomeConfigAuthInstance(
   let defaultRoleId: string | undefined
   if (input.defaultRoleId !== undefined) {
     const rawRole = nonEmptyString(input.defaultRoleId, `${label}.defaultRoleId`)
-    if (!PROVIDER_ID_PATTERN.test(rawRole)) {
+    if (!ROLE_ID_PATTERN.test(rawRole) || rawRole === 'admin') {
       throw new Error(`${label}.defaultRoleId is invalid: ${rawRole}`)
     }
     defaultRoleId = rawRole
@@ -170,9 +199,56 @@ export function parseHomeConfigAuthInstance(
   }
 }
 
+export function parseHomeConfigAuthOnboardingPolicy(
+  value: unknown,
+  label = 'config.auth.onboardingPolicy',
+): HomeConfigAuthOnboardingPolicy {
+  const input = record(value, label)
+  rejectUnknownKeys(
+    input,
+    ['allowLogin', 'allowRegistration', 'approvalMode', 'mode', 'defaultRoleId', 'requireApplicationNote'],
+    label,
+  )
+  const allowLogin = parseOptionalBoolean(input.allowLogin, `${label}.allowLogin`)
+    ?? DEFAULT_AUTH_ONBOARDING_POLICY.allowLogin
+  let legacyMode: HomeConfigAuthOnboardingMode | undefined
+  if (input.mode !== undefined) {
+    if (typeof input.mode !== 'string' || !VALID_ONBOARDING_MODES.has(input.mode as HomeConfigAuthOnboardingMode)) {
+      throw new Error(`${label}.mode must be approval, auto-approve, or invite-only`)
+    }
+    legacyMode = input.mode as HomeConfigAuthOnboardingMode
+  }
+  const explicitAllowRegistration = parseOptionalBoolean(input.allowRegistration, `${label}.allowRegistration`)
+  const allowRegistration = explicitAllowRegistration ?? (legacyMode === 'invite-only' ? false : true)
+  let approvalMode: HomeConfigAuthOnboardingApprovalMode = legacyMode === 'auto-approve' ? 'auto-approve' : 'approval'
+  if (input.approvalMode !== undefined) {
+    if (
+      typeof input.approvalMode !== 'string'
+      || !VALID_APPROVAL_MODES.has(input.approvalMode as HomeConfigAuthOnboardingApprovalMode)
+    ) {
+      throw new Error(`${label}.approvalMode must be approval or auto-approve`)
+    }
+    approvalMode = input.approvalMode as HomeConfigAuthOnboardingApprovalMode
+  }
+  const mode: HomeConfigAuthOnboardingMode = !allowRegistration ? 'invite-only' : approvalMode
+  let defaultRoleId = DEFAULT_AUTH_ONBOARDING_POLICY.defaultRoleId
+  if (input.defaultRoleId !== undefined) {
+    const rawRole = nonEmptyString(input.defaultRoleId, `${label}.defaultRoleId`).trim()
+    if (!ROLE_ID_PATTERN.test(rawRole) || rawRole === 'admin') {
+      throw new Error(`${label}.defaultRoleId must be a valid non-admin role id`)
+    }
+    defaultRoleId = rawRole
+  }
+  const requireApplicationNote = parseOptionalBoolean(
+    input.requireApplicationNote,
+    `${label}.requireApplicationNote`,
+  ) ?? DEFAULT_AUTH_ONBOARDING_POLICY.requireApplicationNote
+  return { allowLogin, allowRegistration, approvalMode, mode, defaultRoleId, requireApplicationNote }
+}
+
 export function parseHomeConfigAuth(value: unknown, label = 'config.auth'): HomeConfigAuth {
   const input = record(value, label)
-  rejectUnknownKeys(input, ['instances', 'providers'], label)
+  rejectUnknownKeys(input, ['instances', 'providers', 'onboardingPolicy'], label)
   let instances: HomeConfigAuthInstance[] | undefined
   if (input.instances !== undefined) {
     if (!Array.isArray(input.instances)) {
@@ -203,8 +279,12 @@ export function parseHomeConfigAuth(value: unknown, label = 'config.auth'): Home
       providers[providerId] = parseHomeConfigAuthProviderConfig(rawConfig, `${label}.providers.${providerId}`)
     }
   }
+  const onboardingPolicy = input.onboardingPolicy === undefined
+    ? undefined
+    : parseHomeConfigAuthOnboardingPolicy(input.onboardingPolicy, `${label}.onboardingPolicy`)
   return {
     ...(instances === undefined ? {} : { instances }),
     ...(providers === undefined ? {} : { providers }),
+    ...(onboardingPolicy === undefined ? {} : { onboardingPolicy }),
   }
 }

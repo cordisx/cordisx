@@ -10,6 +10,7 @@ const single = [
   'chat-execution',
   'model-usage',
   'accounts',
+  'roles',
   'auth-providers',
   'web-access',
   'share-links',
@@ -81,11 +82,16 @@ export function readManagerAddress(address: string): ManagerRoute | undefined {
       if (kind === 'catalog') return { kind: 'marketplace-plugin', identity: id }
       if (kind === 'auth-providers' && id === 'policy') return { kind: 'auth-global-policy' }
       if (kind === 'auth-providers' && safeId(id)) return { kind: 'auth-provider', providerId: id }
+      if (kind === 'accounts' && safeId(id)) return { kind: 'account-detail', accountId: id }
+      if (kind === 'roles' && safeId(id)) return { kind: 'role-detail', roleId: id }
     }
     if (parts.length === 3 && safeId(id)) {
       if (kind === 'plugin' && includes(pluginPages, leaf)) return { kind, pluginId: id, page: leaf }
       if (kind === 'bundle' && includes(bundlePages, leaf)) return { kind: 'plugin-bundle', bundleId: id, page: leaf }
       if (kind === 'mesh' && id === 'nodes' && leaf && safeId(leaf)) return { kind: 'mesh-node', nodeId: leaf }
+      if (kind === 'accounts' && (leaf === 'overview' || leaf === 'permissions')) {
+        return { kind: 'account-detail', accountId: id, tab: leaf }
+      }
     }
   } catch { /* Malformed escape, parameter or locator. */ }
   return unavailable

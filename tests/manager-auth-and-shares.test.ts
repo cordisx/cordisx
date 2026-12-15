@@ -636,7 +636,11 @@ describe('Host Account System, Feishu OAuth, LAN Security & Anonymous Share Link
         headers: { cookie: `cordisx_auth_state_feishu=${stateCookie}` },
       })
       expect(pendingRes.status).toBe(303)
-      expect(pendingRes.headers.get('location')).toBe('/login?status=pending')
+      expect(pendingRes.headers.get('location')).toBe('/access-request')
+      expect(extractCookieValue(pendingRes.headers.getSetCookie(), 'cordisx_access_request_session')).toMatch(
+        /^[a-f0-9]{64}$/u,
+      )
+      expect(extractCookieValue(pendingRes.headers.getSetCookie(), 'cordisx_auth_session')).toBeUndefined()
 
       // Allowlisted admin logs in immediately -> gets admin session cookie & 303 /
       mockUser = { open_id: 'ou_admin_boss', union_id: 'on_boss', name: 'Boss', tenant_key: 'tk_1' }

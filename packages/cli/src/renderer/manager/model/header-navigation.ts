@@ -11,6 +11,7 @@ export function managerHeaderBackRoute(
     route.kind === 'primary'
     || route.kind === 'chat-execution'
     || route.kind === 'accounts'
+    || route.kind === 'roles'
     || route.kind === 'auth-providers'
     || route.kind === 'web-access'
     || route.kind === 'share-links'
@@ -32,6 +33,8 @@ export function managerHeaderBackRoute(
     return { kind: 'primary', page: 'marketplace' }
   }
   if (route.kind === 'model-usage-pricing') return { kind: 'model-usage' }
+  if (route.kind === 'account-detail') return { kind: 'accounts' }
+  if (route.kind === 'role-detail') return { kind: 'roles' }
   if (route.kind === 'model-connection-create') return { kind: 'primary', page: 'model-services' }
   if (route.kind === 'about-acknowledgements') return { kind: 'primary', page: 'about' }
   if (route.kind === 'mesh-node') return { kind: 'mesh' }

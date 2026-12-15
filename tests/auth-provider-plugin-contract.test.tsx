@@ -676,7 +676,7 @@ describe('Extensible Auth Provider Plugin Contract (cordisx.auth-provider/v1) & 
           adminSessionToken = extractCookieValue(cbRes.headers.getSetCookie(), 'cordisx_auth_session') ?? ''
           expect(adminSessionToken).toMatch(/^[a-f0-9]{64}$/u)
         } else {
-          expect(cbRes.headers.get('location')).toBe('/login?status=pending')
+          expect(cbRes.headers.get('location')).toBe('/access-request')
         }
       }
 

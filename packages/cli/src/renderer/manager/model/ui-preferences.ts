@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import type { CordisXSessionPrincipalV1 } from '../../../cli/manager-auth-principal.js'
 import type { ManagerSettingsNavigationItemSnapshot } from '../../manager.js'
 
 export const MANAGER_UI_PREFERENCES_KEY = 'cordisx.manager.ui-preferences.v1'
@@ -7,6 +8,7 @@ const MAX_ID_LENGTH = 160
 const SAFE_PREF_ID = /^[\w@][\w@.:/-]{0,159}$/u
 
 export type ManagerThemePreference = 'system' | 'dark' | 'light'
+export type UiPreferenceLayer = 'default' | 'platform' | 'team' | 'user'
 
 export interface ManagerUiPreferences {
   readonly theme: ManagerThemePreference
@@ -20,6 +22,17 @@ export interface ManagerUiPreferences {
   readonly compactSidebarDefault: boolean
 }
 
+export type ManagerUiPreferenceKey = keyof ManagerUiPreferences
+
+export interface ManagerUiLayeredMeta {
+  readonly synced: boolean
+  readonly canManagePlatform: boolean
+  readonly provenance: Readonly<Record<ManagerUiPreferenceKey, UiPreferenceLayer>>
+  readonly locked: Readonly<Record<ManagerUiPreferenceKey, boolean>>
+  readonly lockedKeys: readonly string[]
+  readonly platformValues: ManagerUiPreferences
+}
+
 export const DEFAULT_MANAGER_UI_PREFERENCES: ManagerUiPreferences = Object.freeze({
   theme: 'system',
   appRailOrder: Object.freeze([]),
@@ -28,10 +41,64 @@ export const DEFAULT_MANAGER_UI_PREFERENCES: ManagerUiPreferences = Object.freez
   compactSidebarDefault: false,
 })
 
+const DEFAULT_LAYERED_META: ManagerUiLayeredMeta = Object.freeze({
+  synced: false,
+  canManagePlatform: false,
+  provenance: Object.freeze({
+    theme: 'default',
+    appRailOrder: 'default',
+    appRailFolded: 'default',
+    defaultLanding: 'default',
+    compactSidebarDefault: 'default',
+  }),
+  locked: Object.freeze({
+    theme: false,
+    appRailOrder: false,
+    appRailFolded: false,
+    defaultLanding: false,
+    compactSidebarDefault: false,
+  }),
+  lockedKeys: Object.freeze([]),
+  platformValues: DEFAULT_MANAGER_UI_PREFERENCES,
+})
+
+const PREFERENCE_KEYS: readonly ManagerUiPreferenceKey[] = [
+  'theme',
+  'appRailOrder',
+  'appRailFolded',
+  'defaultLanding',
+  'compactSidebarDefault',
+]
+
+interface LayeredApiPayload {
+  readonly effective?: unknown
+  readonly provenance?: Readonly<Record<string, unknown>>
+  readonly locked?: Readonly<Record<string, unknown>>
+  readonly lockedKeys?: readonly string[]
+  readonly layers?: {
+    readonly default?: unknown
+    readonly platform?: unknown
+    readonly team?: unknown
+    readonly user?: unknown
+  }
+  readonly canManagePlatform?: boolean
+}
+
+type PrincipalWindow = Window & {
+  readonly __cordisxSessionPrincipalV1?: CordisXSessionPrincipalV1
+}
+
 const listeners = new Set<() => void>()
+let cachedLayeredMeta: ManagerUiLayeredMeta = DEFAULT_LAYERED_META
+let hydratedWindows = new WeakSet<Window>()
 
 function emitChange(): void {
   for (const listener of listeners) listener()
+}
+
+export function resetManagerUiLayeredSyncCache(): void {
+  cachedLayeredMeta = DEFAULT_LAYERED_META
+  hydratedWindows = new WeakSet()
 }
 
 export function subscribeManagerUiPreferences(listener: () => void, win?: Window | null): () => void {
@@ -92,6 +159,56 @@ export function parseManagerUiPreferences(raw: unknown): ManagerUiPreferences {
     defaultLanding,
     compactSidebarDefault,
   })
+}
+
+function normalizeLayerName(value: unknown): UiPreferenceLayer {
+  return value === 'platform' || value === 'team' || value === 'user' ? value : 'default'
+}
+
+function parseLayeredMeta(payload: LayeredApiPayload): ManagerUiLayeredMeta {
+  const provenance: Record<ManagerUiPreferenceKey, UiPreferenceLayer> = {
+    theme: normalizeLayerName(payload.provenance?.theme),
+    appRailOrder: normalizeLayerName(payload.provenance?.appRailOrder),
+    appRailFolded: normalizeLayerName(payload.provenance?.appRailFolded),
+    defaultLanding: normalizeLayerName(payload.provenance?.defaultLanding),
+    compactSidebarDefault: normalizeLayerName(payload.provenance?.compactSidebarDefault),
+  }
+  const locked: Record<ManagerUiPreferenceKey, boolean> = {
+    theme: payload.locked?.theme === true,
+    appRailOrder: payload.locked?.appRailOrder === true,
+    appRailFolded: payload.locked?.appRailFolded === true,
+    defaultLanding: payload.locked?.defaultLanding === true,
+    compactSidebarDefault: payload.locked?.compactSidebarDefault === true,
+  }
+  const lockedKeys = Array.isArray(payload.lockedKeys)
+    ? Object.freeze(payload.lockedKeys.filter((k): k is string => typeof k === 'string'))
+    : Object.freeze([])
+  const rawPlatform = payload.layers?.platform
+  const platformValues = rawPlatform !== null && typeof rawPlatform === 'object' && !Array.isArray(rawPlatform)
+    ? parseManagerUiPreferences({ ...DEFAULT_MANAGER_UI_PREFERENCES, ...(rawPlatform as Record<string, unknown>) })
+    : parseManagerUiPreferences(payload.effective)
+  return Object.freeze({
+    synced: true,
+    canManagePlatform: payload.canManagePlatform === true,
+    provenance: Object.freeze(provenance),
+    locked: Object.freeze(locked),
+    lockedKeys,
+    platformValues,
+  })
+}
+
+function applyLayeredPayload(payload: LayeredApiPayload, storage?: Storage): ManagerUiPreferences {
+  const parsed = parseManagerUiPreferences(payload.effective)
+  cachedLayeredMeta = parseLayeredMeta(payload)
+  return writeManagerUiPreferences(parsed, storage)
+}
+
+function canSyncWithServer(win: Window | null | undefined): win is Window {
+  if (!win || typeof win.fetch !== 'function') return false
+  const principal = (win as PrincipalWindow).__cordisxSessionPrincipalV1
+  if (principal?.mode === 'guest-readonly') return false
+  const protocol = win.location?.protocol
+  return protocol === 'http:' || protocol === 'https:'
 }
 
 export function readManagerUiPreferences(storage?: Storage): ManagerUiPreferences {
@@ -204,43 +321,173 @@ export function moveAppRailId(
 
 export function useManagerUiPreferences(win?: Window | null): {
   readonly preferences: ManagerUiPreferences
+  readonly layeredMeta: ManagerUiLayeredMeta
   readonly updatePreferences: (
     patch: Partial<ManagerUiPreferences> | ((current: ManagerUiPreferences) => ManagerUiPreferences),
   ) => void
+  readonly resetPreferenceKey: (key: ManagerUiPreferenceKey) => Promise<void>
+  readonly updatePlatformPreferences: (patch: {
+    readonly values?: Partial<ManagerUiPreferences>
+    readonly lockedKeys?: readonly string[]
+  }) => Promise<boolean>
   readonly resetAppRail: () => void
   readonly resetAll: () => void
 } {
-  const [preferences, setPreferences] = useState<ManagerUiPreferences>(() => readManagerUiPreferences(safeStorage(win)))
+  const targetWin = win ?? (typeof window !== 'undefined' ? window : null)
+  const [preferences, setPreferences] = useState<ManagerUiPreferences>(() =>
+    readManagerUiPreferences(safeStorage(targetWin))
+  )
+  const [layeredMeta, setLayeredMeta] = useState<ManagerUiLayeredMeta>(() => cachedLayeredMeta)
 
   useEffect(() => {
-    const sync = () => setPreferences(readManagerUiPreferences(safeStorage(win)))
+    const sync = () => {
+      setPreferences(readManagerUiPreferences(safeStorage(targetWin)))
+      setLayeredMeta(cachedLayeredMeta)
+    }
     sync()
-    return subscribeManagerUiPreferences(sync, win)
-  }, [win])
+    return subscribeManagerUiPreferences(sync, targetWin)
+  }, [targetWin])
+
+  useEffect(() => {
+    if (!canSyncWithServer(targetWin) || hydratedWindows.has(targetWin)) return
+    hydratedWindows.add(targetWin)
+    let cancelled = false
+    void (async () => {
+      try {
+        const res = await targetWin.fetch('/api/config/layers/host.ui', { credentials: 'same-origin' })
+        if (!res.ok || cancelled) return
+        const payload = await res.json() as LayeredApiPayload
+        if (!cancelled && payload && typeof payload === 'object' && payload.effective) {
+          applyLayeredPayload(payload, safeStorage(targetWin))
+        }
+      } catch {
+        // Offline or non-Web host falls back cleanly to localStorage.
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [targetWin])
 
   const updatePreferences = useCallback(
     (patch: Partial<ManagerUiPreferences> | ((current: ManagerUiPreferences) => ManagerUiPreferences)) => {
-      const storage = safeStorage(win)
+      const storage = safeStorage(targetWin)
       const current = readManagerUiPreferences(storage)
-      const next = typeof patch === 'function' ? patch(current) : { ...current, ...patch }
-      const saved = writeManagerUiPreferences(next, storage)
+      const rawNext = typeof patch === 'function' ? patch(current) : { ...current, ...patch }
+      const changedValues: Record<string, unknown> = {}
+      const filteredNext: Record<string, unknown> = { ...current }
+      for (const key of PREFERENCE_KEYS) {
+        if (cachedLayeredMeta.locked[key]) continue
+        if (JSON.stringify(rawNext[key]) !== JSON.stringify(current[key])) {
+          filteredNext[key] = rawNext[key]
+          changedValues[key] = rawNext[key]
+        }
+      }
+      if (Object.keys(changedValues).length === 0) return
+      const saved = writeManagerUiPreferences(filteredNext as unknown as ManagerUiPreferences, storage)
+      setPreferences(saved)
+
+      if (cachedLayeredMeta.synced && canSyncWithServer(targetWin)) {
+        void (async () => {
+          try {
+            const res = await targetWin.fetch('/api/config/user/host.ui', {
+              method: 'PUT',
+              credentials: 'same-origin',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ values: changedValues }),
+            })
+            if (res.ok) {
+              const payload = await res.json() as LayeredApiPayload
+              if (payload.effective) applyLayeredPayload(payload, storage)
+            }
+          } catch {
+            // Keep optimistic localStorage value when offline.
+          }
+        })()
+      }
+    },
+    [targetWin],
+  )
+
+  const resetPreferenceKey = useCallback(
+    async (key: ManagerUiPreferenceKey): Promise<void> => {
+      const storage = safeStorage(targetWin)
+      if (cachedLayeredMeta.synced && canSyncWithServer(targetWin)) {
+        try {
+          const res = await targetWin.fetch(`/api/config/user/host.ui/${encodeURIComponent(key)}`, {
+            method: 'DELETE',
+            credentials: 'same-origin',
+          })
+          if (res.ok) {
+            const payload = await res.json() as LayeredApiPayload
+            if (payload.effective) {
+              applyLayeredPayload(payload, storage)
+              return
+            }
+          }
+        } catch {
+          // Fall back to local default reset.
+        }
+      }
+      const current = readManagerUiPreferences(storage)
+      const saved = writeManagerUiPreferences(
+        { ...current, [key]: DEFAULT_MANAGER_UI_PREFERENCES[key] },
+        storage,
+      )
       setPreferences(saved)
     },
-    [win],
+    [targetWin],
+  )
+
+  const updatePlatformPreferences = useCallback(
+    async (patch: {
+      readonly values?: Partial<ManagerUiPreferences>
+      readonly lockedKeys?: readonly string[]
+    }): Promise<boolean> => {
+      if (!canSyncWithServer(targetWin)) return false
+      const storage = safeStorage(targetWin)
+      try {
+        const res = await targetWin.fetch('/api/config/platform/host.ui', {
+          method: 'PUT',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(patch),
+        })
+        if (!res.ok) return false
+        const payload = await res.json() as LayeredApiPayload
+        if (payload.effective) applyLayeredPayload(payload, storage)
+        return true
+      } catch {
+        return false
+      }
+    },
+    [targetWin],
   )
 
   const resetAppRail = useCallback(() => {
+    if (cachedLayeredMeta.synced) {
+      void Promise.all([resetPreferenceKey('appRailOrder'), resetPreferenceKey('appRailFolded')])
+      return
+    }
     updatePreferences(current => ({
       ...current,
       appRailOrder: [],
       appRailFolded: [],
     }))
-  }, [updatePreferences])
+  }, [resetPreferenceKey, updatePreferences])
 
   const resetAll = useCallback(() => {
-    const saved = writeManagerUiPreferences(DEFAULT_MANAGER_UI_PREFERENCES, safeStorage(win))
+    const saved = writeManagerUiPreferences(DEFAULT_MANAGER_UI_PREFERENCES, safeStorage(targetWin))
     setPreferences(saved)
-  }, [win])
+  }, [targetWin])
 
-  return { preferences, updatePreferences, resetAppRail, resetAll }
+  return {
+    preferences,
+    layeredMeta,
+    updatePreferences,
+    resetPreferenceKey,
+    updatePlatformPreferences,
+    resetAppRail,
+    resetAll,
+  }
 }

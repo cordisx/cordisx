@@ -15,6 +15,7 @@ import type { ManagerSettingsNavigationItemSnapshot, ManagerSnapshot } from '../
 import { sortManagerSettingsNavigationItems } from '../../manager-settings-navigation.js'
 import { managerCopy } from '../../ui-copy.js'
 import { type ManagerRoute, type ManagerRouter, primaryFor } from '../model/routes.js'
+import { filterNavigationItemsByPolicy, useManagerPermissions } from '../model/rbac-client.js'
 import { projectAppRailItems, useManagerUiPreferences } from '../model/ui-preferences.js'
 import { AccountMenu } from './AccountMenu.js'
 import { StandaloneSettingsNavigation } from './StandaloneSettingsNavigation.js'
@@ -307,7 +308,12 @@ export function StandaloneNavigation({
     || (router.route.kind === 'primary' && router.route.page === 'about')
   )
   const inSettings = !applicationRoute && !about
-  const allItems = sortManagerSettingsNavigationItems(snapshot.settingsNavigationItems ?? [])
+  const rail = useRef<HTMLElement>(null)
+  const policy = useManagerPermissions(rail.current?.ownerDocument.defaultView)
+  const allItems = filterNavigationItemsByPolicy(
+    sortManagerSettingsNavigationItems(snapshot.settingsNavigationItems ?? []),
+    policy,
+  )
   const settingsItems = allItems.filter(item => item.placement === 'settings')
   const [mobileOpen, setMobileOpen] = useState(false)
   const [overflowOpen, setOverflowOpen] = useState(false)
@@ -316,8 +322,9 @@ export function StandaloneNavigation({
   )
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => readStoredSidebarWidth())
   const [resizingSidebar, setResizingSidebar] = useState(false)
-  const lastSettingsRoute = useRef<ManagerRoute>({ kind: 'primary', page: 'model-services' })
-  const rail = useRef<HTMLElement>(null)
+  const lastSettingsRoute = useRef<ManagerRoute>(
+    policy.can('host.models.manage') ? { kind: 'primary', page: 'model-services' } : { kind: 'appearance' },
+  )
   const menu = useRef<HTMLDivElement>(null)
   const drawerTrigger = useRef<HTMLButtonElement | null>(null)
   const overflowTrigger = useRef<HTMLButtonElement | null>(null)
@@ -592,6 +599,7 @@ export function StandaloneNavigation({
               locale={locale}
               route={router.route}
               settingsItems={settingsItems}
+              policy={policy}
               filters={filters}
               onFiltersChange={onFiltersChange}
               headingClassName={surface === 'standalone' ? 'cxr-heading' : 'cxr-column-heading'}

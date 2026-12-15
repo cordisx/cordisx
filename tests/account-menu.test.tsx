@@ -125,9 +125,12 @@ it('renders avatar, provider badge, and portal menu for signed-in multi-account 
       'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
     )
 
-    // Open portal menu
+    // Open portal menu (popover chunk loads lazily on first click)
     await act(async () => {
       trigger.click()
+    })
+    await vi.waitFor(() => {
+      expect(dom.window.document.body.querySelector('[data-account-menu-popover="true"]')).not.toBeNull()
     })
     const popover = dom.window.document.body.querySelector('[data-account-menu-popover="true"]')
     expect(popover).not.toBeNull()

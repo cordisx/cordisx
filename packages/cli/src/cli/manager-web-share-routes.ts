@@ -336,19 +336,21 @@ export async function handlePublicShareRoutes(input: {
   return false
 }
 
-/** Handle owner-only `/api/shares` and `/api/shares/:shareId` routes (403 for guests/non-admins). */
+/** Handle `/api/shares` and `/api/shares/:shareId` routes (403 unless admin or granted `host.shares.manage`). */
 export async function handleAuthenticatedShareRoutes(input: {
   readonly request: IncomingMessage
   readonly response: ServerResponse
   readonly url: URL
   readonly principal: ManagerPrincipal
+  readonly canManageShares?: boolean
   readonly ctx: ManagerWebShareRouteContext
 }): Promise<boolean> {
   const { request, response, url, principal, ctx } = input
   if (url.pathname !== '/api/shares' && !url.pathname.startsWith('/api/shares/')) {
     return false
   }
-  if (isGuestPrincipal(principal) || !isAdminPrincipal(principal)) {
+  const authorized = input.canManageShares ?? isAdminPrincipal(principal)
+  if (isGuestPrincipal(principal) || !authorized) {
     managerWebJson(response, 403, { error: 'FORBIDDEN' })
     return true
   }

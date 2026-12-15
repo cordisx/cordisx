@@ -151,7 +151,7 @@ export interface MessageEnvelopeDetailsV1 {
 export interface MessageEnvelopeSystemAccountV1 {
   readonly id: string
   readonly displayName?: string
-  readonly role?: 'admin' | 'member' | 'viewer'
+  readonly role?: string
   readonly avatarUrl?: string
   readonly authProvider?: string
 }
@@ -865,7 +865,7 @@ export function stampCordisXUserEnvelope(input: {
   readonly account: {
     readonly id: string
     readonly displayName?: string
-    readonly role?: 'admin' | 'member' | 'viewer'
+    readonly role?: string
     readonly avatarUrl?: string
     readonly authProvider?: string
   }

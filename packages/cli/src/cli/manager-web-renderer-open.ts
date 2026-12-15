@@ -19,6 +19,8 @@ import {
   resolveShellRequestLocale,
   updateManagerShellProjectionCache,
 } from './manager-shell-projection.js'
+import type { EvaluatedPermissionPolicy } from '../rbac-policy.js'
+import { filterShellProjectionByPolicy, policyBootstrapFilterKey } from './manager-web-rbac-guard.js'
 
 const rendererChannelAllowlist = new Set([
   'plugin-management',
@@ -73,6 +75,7 @@ export async function openManagerWebRenderer(
   activeSession: () => boolean,
   hostCode?: ManagerHostCodeReader,
   bootstrapCache?: ManagerRendererBootstrapCache,
+  policy?: EvaluatedPermissionPolicy,
 ) {
   if (session.rendererOpen) return await session.rendererOpen
   // Retirement must reconcile every attempted open, including one with a lost owner reply.
@@ -130,11 +133,22 @@ export async function openManagerWebRenderer(
       }
       const principal = session.principal ?? LOCAL_OWNER_PRINCIPAL
       const guest = isGuestPrincipal(principal)
+      const rbacFilteredPlugins = !guest && policy !== undefined && !policy.isAdmin
+        && !policy.isUnrestrictedPluginAccess()
+      const filteredGraphs = guest || rbacFilteredPlugins
       session.rendererCommands = result.commands === true
       session.rendererChannels = guest
         ? ([...result.channels] as string[]).filter(channel =>
           channel === 'platform-tasks' || channel === 'plugin-management' || channel === 'certified-trust'
         )
+        : policy && !policy.isAdmin
+        ? ([...result.channels] as string[]).filter(channel => {
+          if (channel === 'channel-credentials') return policy.can('host.channels.manage')
+          if (channel === 'permission-policy' || channel === 'permission-once') {
+            return policy.hasAnyPluginPermissionAccess()
+          }
+          return true
+        })
         : [...result.channels] as string[]
       if (session.rendererCommands) {
         session.graphs = createManagerRendererGraphSession({
@@ -145,8 +159,11 @@ export async function openManagerWebRenderer(
           isCurrent: activeSession,
           forbiddenSecrets: [token, gateway.instanceToken, privateHandle.grant],
           ...(guest ? { allowedPluginIds: GUEST_ALLOWED_PLUGIN_IDS } : {}),
+          ...(rbacFilteredPlugins ? { isPluginAllowed: pluginId => policy.canAccessPlugin(pluginId) } : {}),
         })
-        const filteredSetKey = guest ? [...GUEST_ALLOWED_PLUGIN_IDS].sort().join(',') : '*'
+        const filteredSetKey = policy
+          ? policyBootstrapFilterKey(principal, policy)
+          : (guest ? [...GUEST_ALLOWED_PLUGIN_IDS].sort().join(',') : '*')
         session.rendererBootstrap = createManagerRendererBootstrap({
           ...(hostCode ? { hostCode } : {}),
           ...(bootstrapCache ? { bootstrapCache } : {}),
@@ -158,8 +175,8 @@ export async function openManagerWebRenderer(
           isCurrent: async () => activeSession() && await owner.isCurrent().catch(() => false) && activeSession(),
           signal: session.controller.signal,
           forbiddenSecrets: [token, gateway.instanceToken, privateHandle.grant],
-          ...(guest ? { allowFilteredGraphs: true } : {}),
-          ...(guest
+          ...(filteredGraphs ? { allowFilteredGraphs: true } : {}),
+          ...(guest || !session.rendererChannels.includes('permission-policy')
               || (managerOrigin.startsWith('http://')
                 && !/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::|$)/u.test(managerOrigin))
             ? { allowOptionalPermissionKey: true }
@@ -180,6 +197,7 @@ export async function openManagerWebRenderer(
 function buildBootstrapPayload(
   built: Awaited<ReturnType<ReturnType<typeof createManagerRendererBootstrap>['prepare']>>,
   principal: ManagerPrincipal,
+  policy?: EvaluatedPermissionPolicy,
 ) {
   const immutableBundleUrl = built.shared?.staticBundle !== undefined && built.bootstrapConfig !== undefined
     ? `/api/renderer/bundle/${built.shared.staticBundle.digest}.js`
@@ -192,7 +210,7 @@ function buildBootstrapPayload(
       ? { bootstrapConfig: built.bootstrapConfig }
       : {}),
     initialGraphs: built.initialGraphs,
-    principal: toSessionPrincipalV1(principal),
+    principal: toSessionPrincipalV1(principal, policy?.toSnapshot()),
   }
 }
 
@@ -213,6 +231,7 @@ export async function handleManagerWebRendererOpenHttp(params: {
   readonly hostCode: ManagerHostCodeReader
   readonly bootstrapCache?: ManagerRendererBootstrapCache
   readonly homeDir: string | undefined
+  readonly policy?: EvaluatedPermissionPolicy
   readonly scopedReply: (value: unknown) => void
   readonly revoked: () => void
 }): Promise<boolean> {
@@ -247,6 +266,7 @@ export async function handleManagerWebRendererOpenHttp(params: {
         activeSession,
         params.hostCode,
         params.bootstrapCache,
+        params.policy,
       )
     if (!activeSession()) {
       params.revoked()
@@ -280,7 +300,7 @@ export async function handleManagerWebRendererOpenHttp(params: {
             if (!activeSession() || !await session.rendererBootstrap.isSessionCurrent() || !activeSession()) {
               throw new Error('renderer-session-unavailable')
             }
-            combinedBootstrap = buildBootstrapPayload(built, principal)
+            combinedBootstrap = buildBootstrapPayload(built, principal, params.policy)
           } catch {
             await params.retireSession?.()
             json(response, 503, { error: 'RENDERER_UNAVAILABLE' })
@@ -289,7 +309,10 @@ export async function handleManagerWebRendererOpenHttp(params: {
         }
       }
     }
-    const shellProjection = await projectionPromise
+    const rawShellProjection = await projectionPromise
+    const shellProjection = params.policy
+      ? filterShellProjectionByPolicy(rawShellProjection, params.policy)
+      : rawShellProjection
     if (!activeSession()) {
       params.revoked()
       return true
@@ -298,7 +321,7 @@ export async function handleManagerWebRendererOpenHttp(params: {
       status: 'ok',
       profileId: owner.profileId,
       channels: session.rendererChannels,
-      principal: toSessionPrincipalV1(principal),
+      principal: toSessionPrincipalV1(principal, params.policy?.toSnapshot()),
       // Public opaque identity is distinct from the private owner grant.
       ...(session.rendererCommands
         ? { commands: true, rendererId: handle.rendererId, generation: handle.ownerGeneration }
@@ -425,6 +448,7 @@ export async function handleManagerWebRendererBootstrapHttp(params: {
   readonly session: OpenSession
   readonly effectiveOrigin: string
   readonly isPublicListener: boolean
+  readonly policy?: EvaluatedPermissionPolicy
   readonly activeSession: () => boolean
   readonly retireSession: (preserveResume?: boolean) => Promise<boolean>
   readonly revoked: () => void
@@ -494,7 +518,7 @@ export async function handleManagerWebRendererBootstrapHttp(params: {
     if (!activeSession() || !await session.rendererBootstrap.isSessionCurrent() || !activeSession()) {
       throw new Error('renderer-session-unavailable')
     }
-    json(response, 200, buildBootstrapPayload(built, session.principal ?? LOCAL_OWNER_PRINCIPAL))
+    json(response, 200, buildBootstrapPayload(built, session.principal ?? LOCAL_OWNER_PRINCIPAL, params.policy))
     return true
   } catch {
     await retireSession()

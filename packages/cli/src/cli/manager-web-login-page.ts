@@ -217,16 +217,22 @@ export function renderLoginPageHtml(input: {
   readonly next?: string
   readonly status?: string
   readonly error?: string
+  readonly loginDisabled?: boolean
+  readonly registrationDisabled?: boolean
 }): string {
   const isAddMode = input.mode === 'add'
-  const statusBanner = input.status === 'pending'
+  const statusBanner = input.loginDisabled
+    ? `<div class="notice notice-warn" role="status" data-login-status="login-disabled">管理员已暂停外部账号登录，请稍后再试或联系管理员。</div>`
+    : input.status === 'pending'
     ? `<div class="notice notice-warn" role="status" data-login-status="pending">已提交注册申请，请管理员在「账号管理」中审批通过。</div>`
     : input.status === 'disabled'
-    ? `<div class="notice notice-err" role="alert" data-login-status="disabled">当前账号已被禁用或暂未开放自助注册，请联系管理员。</div>`
+    ? `<div class="notice notice-err" role="alert" data-login-status="disabled">该账号已被管理员停用，请联系管理员恢复访问权限。</div>`
     : input.status === 'login-disabled'
     ? `<div class="notice notice-warn" role="status" data-login-status="login-disabled">管理员已暂停外部账号登录，请联系管理员。</div>`
     : input.status === 'logged-out'
     ? `<div class="notice" role="status" data-login-status="logged-out">已安全退出登录。</div>`
+    : input.registrationDisabled
+    ? `<div class="notice" role="status" data-login-status="registration-disabled">当前仅限已有账号登录，暂未开放新用户注册。</div>`
     : ''
   const errorBanner = input.error
     ? `<div class="notice notice-err" role="alert" data-login-error="${escapeHtml(input.error)}">${
@@ -234,8 +240,12 @@ export function renderLoginPageHtml(input: {
         ? '登录状态校验失败，请重新发起登录。'
         : input.error === 'LOGIN_DISABLED'
         ? '该登录方式已被管理员禁用，当前无法登录。'
+        : input.error === 'login_disabled'
+        ? '管理员已暂停外部账号登录，请稍后再试或联系管理员。'
         : input.error === 'REGISTRATION_DISABLED'
         ? '该登录方式已关闭新用户注册，仅限已有账号登录。'
+        : input.error === 'registration_disabled' || input.error === 'invite_only'
+        ? '当前已关闭新用户注册，仅限已有账号登录。'
         : input.error === 'provider_not_configured' || input.error === 'provider_not_found'
         ? '管理员尚未完成该登录方式的配置。'
         : input.error === 'org_not_allowed'
@@ -251,7 +261,9 @@ export function renderLoginPageHtml(input: {
   if (isAddMode) startParams.set('mode', 'add')
   if (input.next && input.next !== '/') startParams.set('next', input.next)
   const startQuery = startParams.size > 0 ? `?${startParams.toString()}` : ''
-  const providerSection = input.providers.length > 0
+  const providerSection = input.loginDisabled
+    ? ''
+    : input.providers.length > 0
     ? `<div class="provider-list" data-auth-provider-list="true">${
       input.providers
         .map(provider => {
@@ -268,7 +280,7 @@ export function renderLoginPageHtml(input: {
           }/start${startQuery}" data-auth-provider-button="${
             escapeHtml(provider.id)
           }"${colorAttr}>${iconHtml}<span>使用 ${escapeHtml(provider.label)} ${
-            isAddMode ? '添加账号' : '登录 / 注册'
+            isAddMode ? '添加账号' : input.registrationDisabled ? '登录' : '登录 / 注册'
           }</span></a>`
         })
         .join('')
