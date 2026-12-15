@@ -1,0 +1,659 @@
+/* Governed monochrome stylesheet for @cordisx/plugin-mobile-adb.
+ * Consumes CordisX Host theme tokens with crisp monochrome Light & Dark fallbacks
+ * and projects --td-* tokens so TDesign primitives never leak raw #0052d9 blue.
+ */
+
+.cxm-root {
+  --cxm-bg: var(--cx-bg, #ffffff);
+  --cxm-surface: var(--cx-surface, #f7f7f8);
+  --cxm-surface-hover: var(--cx-surface-hover, #efefef);
+  --cxm-surface-elevated: var(--cx-surface-elevated, #ffffff);
+  --cxm-border: var(--cx-border, rgba(17, 17, 19, 0.1));
+  --cxm-border-strong: var(--cx-border-strong, rgba(17, 17, 19, 0.18));
+  --cxm-text: var(--cx-text, #141416);
+  --cxm-text-muted: var(--cx-text-muted, #65656d);
+  --cxm-accent: var(--cx-accent, #18181b);
+  --cxm-accent-fg: var(--cx-accent-fg, #ffffff);
+  --cxm-highlight-stroke: var(--cx-text, #18181b);
+  --cxm-highlight-fill: rgba(24, 24, 27, 0.08);
+  --cxm-phone-bezel: rgba(17, 17, 19, 0.14);
+  --cxm-radius: var(--cx-action-radius, 8px);
+  --cxm-shadow: 0 8px 28px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.08);
+  --td-brand-color: var(--cxm-accent);
+  --td-brand-color-hover: var(--cxm-accent);
+  --td-brand-color-active: var(--cxm-accent);
+  --td-brand-color-focus: var(--cxm-border-strong);
+  --td-brand-color-light: var(--cxm-surface-hover);
+  --td-text-color-primary: var(--cxm-text);
+  --td-text-color-secondary: var(--cxm-text-muted);
+  --td-text-color-disabled: rgba(20, 20, 22, 0.42);
+  --td-text-color-anti: var(--cxm-accent-fg);
+  --td-bg-color-container: var(--cxm-surface-elevated);
+  --td-bg-color-container-hover: var(--cxm-surface-hover);
+  --td-bg-color-secondarycontainer: var(--cxm-surface);
+  --td-border-level-1-color: var(--cxm-border);
+  --td-border-level-2-color: var(--cxm-border-strong);
+  --td-radius-default: var(--cxm-radius);
+  color: var(--cxm-text);
+  font-family: var(
+    --cx-font-sans,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Inter",
+    "PingFang SC",
+    sans-serif
+  );
+}
+
+.cxm-root[data-theme="dark"],
+[data-theme="dark"] .cxm-root,
+.cx-dark .cxm-root {
+  --cxm-bg: var(--cx-bg, #111113);
+  --cxm-surface: var(--cx-surface, #1a1a1e);
+  --cxm-surface-hover: var(--cx-surface-hover, #242429);
+  --cxm-surface-elevated: var(--cx-surface-elevated, #202025);
+  --cxm-border: var(--cx-border, rgba(255, 255, 255, 0.1));
+  --cxm-border-strong: var(--cx-border-strong, rgba(255, 255, 255, 0.2));
+  --cxm-text: var(--cx-text, #f4f4f6);
+  --cxm-text-muted: var(--cx-text-muted, #9a9aa5);
+  --cxm-accent: var(--cx-accent, #f4f4f6);
+  --cxm-accent-fg: var(--cx-accent-fg, #111113);
+  --cxm-highlight-stroke: #f4f4f6;
+  --cxm-highlight-fill: rgba(244, 244, 246, 0.12);
+  --cxm-phone-bezel: rgba(255, 255, 255, 0.18);
+  --cxm-shadow: 0 10px 32px rgba(0, 0, 0, 0.45), 0 1px 4px rgba(0, 0, 0, 0.35);
+  --td-brand-color: #f4f4f6;
+  --td-brand-color-hover: #ffffff;
+  --td-brand-color-active: #e4e4e7;
+  --td-brand-color-focus: rgba(255, 255, 255, 0.24);
+  --td-brand-color-light: #242429;
+  --td-text-color-primary: #f4f4f6;
+  --td-text-color-secondary: #a1a1aa;
+  --td-text-color-placeholder: #71717a;
+  --td-text-color-disabled: rgba(244, 244, 246, 0.48);
+  --td-text-color-anti: #111113;
+  --td-bg-color-container: #1a1a1e;
+  --td-bg-color-container-hover: #242429;
+  --td-bg-color-secondarycontainer: #16161a;
+  --td-bg-color-component: #242429;
+  --td-bg-color-component-hover: #2c2c33;
+  --td-bg-color-specialcomponent: #1a1a1e;
+  --td-border-level-1-color: rgba(255, 255, 255, 0.12);
+  --td-border-level-2-color: rgba(255, 255, 255, 0.2);
+}
+
+/* Monochrome TDesign segmented control override inside plugin surface */
+.cxm-root .t-radio-group--filled {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--cxm-bg);
+  border: 1px solid var(--cxm-border);
+  border-radius: var(--cxm-radius);
+  padding: 2px;
+}
+
+.cxm-root .t-radio-group--filled .t-radio-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 9px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--cxm-text-muted);
+  border-radius: 6px;
+}
+
+.cxm-root .t-radio-group--filled .t-radio-button.t-is-checked {
+  color: var(--cxm-accent-fg);
+  background: var(--cxm-accent);
+}
+
+.cxm-root .t-radio-group--filled .t-radio-button.t-is-disabled {
+  color: var(--cxm-text-muted);
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+
+.cxm-root .t-radio-group--filled .t-radio-group__bg-block {
+  background: var(--cxm-accent);
+  border-radius: 6px;
+}
+
+.cxm-segmented-option-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Right-pane Android ADB container */
+.cxm-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 440px;
+  background: var(--cxm-bg);
+  border-left: 1px solid var(--cxm-border);
+  overflow: hidden;
+}
+
+.cxm-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--cxm-surface);
+  border-bottom: 1px solid var(--cxm-border);
+}
+
+.cxm-picker-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--cxm-text-muted);
+}
+
+.cxm-picker-wrap--device {
+  flex: 1 1 160px;
+  min-width: 136px;
+}
+
+.cxm-select {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--cxm-border);
+  border-radius: var(--cxm-radius);
+  background: var(--cxm-surface-elevated);
+  color: var(--cxm-text);
+  font-size: 12px;
+  outline: none;
+  max-width: 100%;
+}
+
+.cxm-select:focus {
+  border-color: var(--cxm-border-strong);
+}
+
+.cxm-select--node {
+  min-width: 120px;
+  max-width: 184px;
+}
+
+.cxm-select--device {
+  width: 100%;
+  min-width: 130px;
+}
+
+.cxm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--cxm-border);
+  border-radius: 6px;
+  background: var(--cxm-surface-elevated);
+  color: var(--cxm-text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cxm-badge--active {
+  color: var(--cxm-text);
+  border-color: var(--cxm-border-strong);
+}
+
+.cxm-mode-switch-wrap {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+}
+
+.cxm-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--cxm-border);
+  border-radius: var(--cxm-radius);
+  background: var(--cxm-surface-elevated);
+  color: var(--cxm-text);
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.cxm-icon-btn:hover:not(:disabled) {
+  background: var(--cxm-surface-hover);
+  border-color: var(--cxm-border-strong);
+}
+
+.cxm-icon-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.cxm-icon-btn--ghost {
+  border-color: transparent;
+  background: transparent;
+}
+
+.cxm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--cxm-border-strong);
+  border-radius: var(--cxm-radius);
+  background: var(--cxm-surface-elevated);
+  color: var(--cxm-text);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cxm-btn:hover:not(:disabled) {
+  background: var(--cxm-surface-hover);
+}
+
+.cxm-btn--primary {
+  border-color: var(--cxm-accent);
+  background: var(--cxm-accent);
+  color: var(--cxm-accent-fg);
+}
+
+.cxm-btn--primary:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.cxm-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Phone-proportioned centered canvas stage */
+.cxm-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 280px;
+  background: var(--cxm-surface);
+  overflow: hidden;
+  user-select: none;
+}
+
+.cxm-stage[data-mode="review"] {
+  cursor: crosshair;
+}
+
+.cxm-stage[data-mode="interact"] {
+  cursor: pointer;
+}
+
+.cxm-phone-frame {
+  position: absolute;
+  pointer-events: none;
+  border: 1.5px solid var(--cxm-phone-bezel);
+  border-radius: 20px;
+  background: var(--cxm-bg);
+  box-shadow: var(--cxm-shadow);
+  z-index: 1;
+}
+
+.cxm-canvas {
+  position: absolute;
+  display: block;
+  border-radius: 14px;
+  image-rendering: auto;
+  z-index: 2;
+}
+
+/* Android UI Widget Hover Highlight & Drag Selection Box */
+.cxm-highlight-box {
+  position: absolute;
+  pointer-events: none;
+  border: 1.5px solid var(--cxm-highlight-stroke);
+  background: var(--cxm-highlight-fill);
+  border-radius: 4px;
+  z-index: 4;
+}
+
+.cxm-highlight-tag {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 4px);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 300px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--cxm-accent);
+  color: var(--cxm-accent-fg);
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cxm-selection-box {
+  position: absolute;
+  pointer-events: none;
+  border: 1.5px dashed var(--cxm-highlight-stroke);
+  background: var(--cxm-highlight-fill);
+  border-radius: 4px;
+  z-index: 5;
+}
+
+/* Live Visual Operation Effects Overlay (aligned with @pane-action-visualizer) */
+.cxm-effects-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 6;
+}
+
+.cxm-swipe-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: var(--cxm-accent);
+}
+
+.cxm-swipe-trail {
+  animation: cxm-swipe-fade 900ms ease-out forwards;
+}
+
+.cxm-swipe-origin {
+  fill: var(--cxm-accent);
+  opacity: 0.72;
+}
+
+.cxm-swipe-line {
+  stroke: currentColor;
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  stroke-dasharray: 5 3;
+}
+
+.cxm-tap-ripple {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  transform: translate(-50%, -50%);
+}
+
+.cxm-tap-ripple-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  border: 2px solid var(--cxm-accent);
+  animation: cxm-ripple-expand 650ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.cxm-tap-ripple-ring--inner {
+  inset: 6px;
+  border-style: dashed;
+  animation-delay: 120ms;
+}
+
+.cxm-tap-ripple-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--cxm-accent);
+  transform: translate(-50%, -50%);
+}
+
+.cxm-action-pill {
+  position: absolute;
+  transform: translateX(-50%);
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--cxm-border-strong);
+  background: var(--cxm-accent);
+  color: var(--cxm-accent-fg);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: var(--cxm-shadow);
+}
+
+@keyframes cxm-ripple-expand {
+  0% {
+    opacity: 0.92;
+    transform: scale(0.35);
+  }
+
+  100% {
+    opacity: 0;
+    transform: scale(1.45);
+  }
+}
+
+@keyframes cxm-swipe-fade {
+  0% {
+    opacity: 0.95;
+  }
+
+  70% {
+    opacity: 0.8;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Local Native React Comment Popover (100% native Chinese IME) */
+.cxm-popover {
+  position: absolute;
+  z-index: 12;
+  width: 312px;
+  max-width: calc(100% - 20px);
+  padding: 12px;
+  border: 1px solid var(--cxm-border-strong);
+  border-radius: 10px;
+  background: var(--cxm-surface-elevated);
+  box-shadow: var(--cxm-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cxm-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cxm-popover-selector {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cxm-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cxm-popover-meta {
+  font-size: 11px;
+  color: var(--cxm-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cxm-popover-textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 8px 10px;
+  border: 1px solid var(--cxm-border-strong);
+  border-radius: var(--cxm-radius);
+  background: var(--cxm-bg);
+  color: var(--cxm-text);
+  font-size: 13px;
+  line-height: 1.45;
+  resize: vertical;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.cxm-popover-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* Light interaction text bar & wireless connect bar */
+.cxm-interact-bar,
+.cxm-wireless-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  background: var(--cxm-surface);
+  border-top: 1px solid var(--cxm-border);
+}
+
+.cxm-text-input {
+  flex: 1 1 auto;
+  min-width: 120px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--cxm-border);
+  border-radius: var(--cxm-radius);
+  background: var(--cxm-surface-elevated);
+  color: var(--cxm-text);
+  font-size: 12px;
+  outline: none;
+}
+
+.cxm-text-input:focus {
+  border-color: var(--cxm-border-strong);
+}
+
+/* Compact bottom Android navigation bar */
+.cxm-nav-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 7px 10px;
+  background: var(--cxm-surface);
+  border-top: 1px solid var(--cxm-border);
+}
+
+.cxm-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--cxm-border);
+  border-radius: var(--cxm-radius);
+  background: var(--cxm-surface-elevated);
+  color: var(--cxm-text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.cxm-nav-btn:hover:not(:disabled) {
+  background: var(--cxm-surface-hover);
+  border-color: var(--cxm-border-strong);
+}
+
+.cxm-nav-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.cxm-nav-btn--wireless {
+  margin-left: auto;
+}
+
+.cxm-nav-btn--active {
+  background: var(--cxm-accent);
+  color: var(--cxm-accent-fg);
+  border-color: var(--cxm-accent);
+}
+
+/* Calm Empty / Disabled States */
+.cxm-empty-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  color: var(--cxm-text-muted);
+  box-sizing: border-box;
+}
+
+.cxm-empty-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--cxm-text);
+}
+
+.cxm-empty-desc {
+  margin: 0;
+  max-width: 360px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.cxm-empty-actions {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.cxm-toast {
+  position: absolute;
+  right: 12px;
+  bottom: 52px;
+  z-index: 16;
+  max-width: 300px;
+  padding: 7px 11px;
+  border-radius: var(--cxm-radius);
+  border: 1px solid var(--cxm-border-strong);
+  background: var(--cxm-accent);
+  color: var(--cxm-accent-fg);
+  font-size: 12px;
+  box-shadow: var(--cxm-shadow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cxm-tap-ripple-ring,
+  .cxm-swipe-trail {
+    animation: none;
+  }
+}

@@ -1,0 +1,92 @@
+{
+  "name": "@cordisx/plugin-mobile-adb",
+  "version": "0.1.0",
+  "description": "Standalone CordisX Android ADB Right-Side Review & Light-Interaction Pane plugin (USB & wireless ADB device control, uiautomator widget hit-testing, native Chinese-IME review comments, and live tap/swipe visual overlays across Mesh nodes)",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./ui": {
+      "types": "./dist/ui/index.d.ts",
+      "default": "./dist/ui/index.js"
+    },
+    "./styles.css": "./dist/ui/mobile-adb.css",
+    "./cordisx.plugin.json": "./cordisx.plugin.json"
+  },
+  "files": [
+    "dist",
+    "assets",
+    "cordisx.plugin.json",
+    "README.md",
+    "LICENSE",
+    "CORDISX-INDEPENDENT-PLUGIN-EXCEPTION.md"
+  ],
+  "cordisx": {
+    "plugin": {
+      "id": "mobile-adb",
+      "contract": "cordisx.conversation-pane/v1",
+      "paneType": "mobile-adb",
+      "entry": "./dist/index.js",
+      "uiEntry": "./dist/ui/index.js",
+      "styles": "./dist/ui/mobile-adb.css"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-styles.mjs",
+    "check": "npm run typecheck && npm run check:package",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "check:package": "node scripts/check-package-contents.mjs"
+  },
+  "engines": {
+    "node": ">=22.19"
+  },
+  "license": "AGPL-3.0-or-later",
+  "homepage": "https://cordisx.github.io/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cordisx/cordisx.git",
+    "directory": "packages/plugin-mobile-adb"
+  },
+  "bugs": {
+    "url": "https://github.com/cordisx/cordisx/issues"
+  },
+  "keywords": [
+    "cordisx",
+    "cordisx-plugin",
+    "mobile-adb",
+    "android",
+    "adb",
+    "uiautomator",
+    "review-comments",
+    "mesh"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "peerDependencies": {
+    "cordisx": ">=1.2.0",
+    "react": "^19.0.0",
+    "tdesign-react": "^1.18.0"
+  },
+  "peerDependenciesMeta": {
+    "cordisx": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "tdesign-react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.1",
+    "@types/react": "^19.2.18",
+    "typescript": "^5.9.2"
+  }
+}

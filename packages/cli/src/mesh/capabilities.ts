@@ -50,6 +50,7 @@ const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 export const HIGH_PRIVILEGE_CAPABILITY_IDS: ReadonlySet<string> = new Set([
   'desktop-cua',
   'browser-cdp',
+  'mobile-adb',
   'terminal-pty',
   'mobile-screen',
 ])

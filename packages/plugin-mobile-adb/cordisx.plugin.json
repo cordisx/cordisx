@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "mobile-adb",
+  "name": "@cordisx/plugin-mobile-adb",
+  "version": "0.1.0",
+  "kind": "plugin",
+  "displayName": "安卓手机 (ADB)",
+  "displayNameEn": "Android Mobile (ADB)",
+  "description": "Standalone Android ADB right-side pane for USB & wireless device inspection, uiautomator widget review comments, live tap/swipe visual overlays, and fail-closed light interaction across local and Mesh remote nodes.",
+  "icon": "./assets/mobile-adb.svg",
+  "conversationPane": {
+    "contract": "cordisx.conversation-pane/v1",
+    "type": "mobile-adb",
+    "title": "安卓手机",
+    "titleEn": "Android Mobile",
+    "icon": "host:smartphone",
+    "supportsRemoteNode": true,
+    "supportsReviewComments": true,
+    "entry": "./dist/ui/index.js"
+  },
+  "meshCapability": {
+    "id": "mobile-adb",
+    "kind": "mobile",
+    "carrier": "adb"
+  }
+}

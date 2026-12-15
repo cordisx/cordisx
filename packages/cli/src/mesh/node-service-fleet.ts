@@ -14,6 +14,7 @@ import {
   MeshCapabilityManager,
   type MeshDeviceEndpointRegistration,
 } from './capabilities.js'
+import { createMobileAdbCapabilityAdapter, type MobileAdbAdapterOptions } from './adb-capability-adapter.js'
 import { createDesktopCuaCapabilityAdapter, type DesktopCuaAdapterOptions } from './cua-capability-adapter.js'
 import type { MeshGossipEngine } from './gossip-engine.js'
 import type { FetchLike, MeshPeerHttpClient } from './http-client.js'
@@ -90,23 +91,38 @@ export interface MeshNodeServiceOptions {
   readonly resolveUpstreamAuth?: MeshModelProxyUpstreamAuthResolver
   readonly cuaAdapterOptions?: DesktopCuaAdapterOptions
   readonly disableBuiltinCuaAdapter?: boolean
+  readonly adbAdapterOptions?: MobileAdbAdapterOptions
+  readonly disableBuiltinAdbAdapter?: boolean
   readonly includeGlobalCapabilities?: boolean
   readonly capabilityHandlers?: readonly MeshCapabilityHandler[]
   readonly deviceEndpoints?: readonly MeshDeviceEndpointRegistration[]
 }
 
-export function createNodeCapabilityManager(options: MeshNodeServiceOptions): MeshCapabilityManager {
+export function createNodeCapabilityManager(
+  options: MeshNodeServiceOptions,
+  runtimeHooks: { readonly getParentNodeId?: () => string | undefined } = {},
+): MeshCapabilityManager {
   const initialHandlers = [
     ...(options.disableBuiltinCuaAdapter ? [] : [createDesktopCuaCapabilityAdapter(options.cuaAdapterOptions)]),
     ...(options.capabilityHandlers ?? []),
   ]
-  return new MeshCapabilityManager(options.homeDir, {
+  const manager = new MeshCapabilityManager(options.homeDir, {
     ...(options.includeGlobalCapabilities !== undefined
       ? { includeGlobalRegistries: options.includeGlobalCapabilities }
       : {}),
     initialHandlers,
     ...(options.deviceEndpoints ? { initialEndpoints: options.deviceEndpoints } : {}),
   })
+  if (!options.disableBuiltinAdbAdapter && !manager.getHandler('mobile-adb')) {
+    const adbAdapter = createMobileAdbCapabilityAdapter({
+      ...(runtimeHooks.getParentNodeId ? { getParentNodeId: runtimeHooks.getParentNodeId } : {}),
+      registerEndpoint: ep => manager.registerDeviceEndpoint(ep),
+      unregisterEndpoint: id => manager.unregisterDeviceEndpoint(id),
+      ...options.adbAdapterOptions,
+    })
+    manager.registerHandler(adbAdapter)
+  }
+  return manager
 }
 
 export async function enrichNodeCapabilitiesWithDevices(

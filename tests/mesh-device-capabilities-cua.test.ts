@@ -78,6 +78,7 @@ async function startMeshNode(options: {
     homeDir,
     autoInitIfPresent: false,
     includeGlobalCapabilities: options.includeGlobalCapabilities ?? false,
+    disableBuiltinAdbAdapter: true,
     ...(options.disableBuiltinCuaAdapter ? { disableBuiltinCuaAdapter: true } : {}),
     ...(options.cuaRunner ? { cuaAdapterOptions: { runner: options.cuaRunner, probeCacheTtlMs: 0 } } : {}),
     ...(options.capabilityHandlers ? { capabilityHandlers: options.capabilityHandlers } : {}),
