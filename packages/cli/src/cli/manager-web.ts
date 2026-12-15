@@ -20,6 +20,7 @@ import {
 } from './manager-auth-principal.js'
 import type { AuthProviderRegistry } from './manager-auth-providers.js'
 import { createManagerWebAuthController } from './manager-web-auth-controller.js'
+import { handlePublicBrandingRoutes } from './manager-web-branding-routes.js'
 import type { StartManagerWebOptions } from './manager-web-options.js'
 import { handleManagerWebServiceRoutes } from './manager-web-service-routes.js'
 import { handleManagerWebUsageRoutes } from './manager-web-usage-routes.js'
@@ -339,6 +340,24 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
         url,
         requestOrigin: effectiveOrigin,
         isPublicListener,
+      })
+    ) return
+    if (
+      await handlePublicBrandingRoutes({
+        request,
+        response,
+        url,
+        assetsRoots: [assets, distAssets],
+        ...(authController.layeredConfig ? { engine: authController.layeredConfig.engine } : {}),
+        ...(authController.brandingIconStore ? { iconStore: authController.brandingIconStore } : {}),
+        resolveOptionalPrincipal: req => {
+          const tok = authController.extractSessionToken(req, url.pathname)
+          const p = tok
+            ? (getSessionByToken(tok)?.principal ?? authController.getValidAuthGrant(tok)?.principal)
+            : undefined
+          return p && !isPrincipalExpired(p) && !isGuestPrincipal(p) ? p : undefined
+        },
+        resolvePolicy: authController.resolvePolicy,
       })
     ) return
     if (await devChannel.read(request, response, url, publicOrigin, sessions)) return

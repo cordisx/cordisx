@@ -84,6 +84,19 @@ export type LayeredConfigMutationValidation =
   }
 
 const SAFE_PREF_ID = /^[\w@][\w@.:/-]{0,159}$/u
+export const BRANDING_ICON_ID_PATTERN = /^[a-f0-9]{16,64}\.(?:png|webp|svg)$/u
+export const MAX_BRANDING_APP_NAME_LENGTH = 64
+
+function isValidBrandingAppName(value: unknown): boolean {
+  if (typeof value !== 'string') return false
+  if (/[\r\n\u0000-\u001f\u007f]/u.test(value)) return false
+  const trimmed = value.trim()
+  return trimmed.length > 0 && trimmed.length <= MAX_BRANDING_APP_NAME_LENGTH
+}
+
+function normalizeBrandingAppName(value: unknown): string {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : 'CordisX'
+}
 
 function isStringArray(value: unknown, maxItems = 64): value is readonly string[] {
   return Array.isArray(value)
@@ -196,10 +209,30 @@ export const HOST_PLATFORM_CONFIG_NAMESPACE: LayeredConfigNamespaceSpec = Object
   }),
 })
 
+/** Canonical Host PWA & Web branding namespace (`host.branding`). */
+export const HOST_BRANDING_CONFIG_NAMESPACE: LayeredConfigNamespaceSpec = Object.freeze({
+  namespace: 'host.branding',
+  keys: Object.freeze({
+    appName: Object.freeze({
+      defaultValue: 'CordisX',
+      scope: 'user-overridable' as const,
+      validate: isValidBrandingAppName,
+      normalize: normalizeBrandingAppName,
+    }),
+    iconId: Object.freeze({
+      defaultValue: null as string | null,
+      scope: 'user-overridable' as const,
+      validate: (value: unknown) =>
+        value === null || (typeof value === 'string' && BRANDING_ICON_ID_PATTERN.test(value)),
+    }),
+  }),
+})
+
 export const BUILTIN_LAYERED_CONFIG_NAMESPACES: ReadonlyMap<string, LayeredConfigNamespaceSpec> = new Map([
   [HOST_UI_CONFIG_NAMESPACE.namespace, HOST_UI_CONFIG_NAMESPACE],
   [HOST_MODELS_CONFIG_NAMESPACE.namespace, HOST_MODELS_CONFIG_NAMESPACE],
   [HOST_PLATFORM_CONFIG_NAMESPACE.namespace, HOST_PLATFORM_CONFIG_NAMESPACE],
+  [HOST_BRANDING_CONFIG_NAMESPACE.namespace, HOST_BRANDING_CONFIG_NAMESPACE],
 ])
 
 /** Reserved no-op `team` layer provider so future org/team layers plug in cleanly with zero rewrite. */

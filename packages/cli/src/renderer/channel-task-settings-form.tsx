@@ -10,6 +10,13 @@ import { ChannelSettingsDraft } from './channel-settings-draft.js'
 import { registerChannelTaskDefaultsForm } from './channel-task-defaults-review.js'
 import { PermissionRuleCard, ScopeRuleCard } from './channel-task-rule-cards.js'
 import chatExecutionCss from './manager/manager-chat-execution.css?inline'
+
+declare const __CORDISX_STANDALONE_EXTERNAL_STYLES__: boolean | undefined
+
+const INLINE_CHAT_EXECUTION_CSS = typeof __CORDISX_STANDALONE_EXTERNAL_STYLES__ !== 'undefined'
+    && __CORDISX_STANDALONE_EXTERNAL_STYLES__
+  ? ''
+  : chatExecutionCss
 import {
   type ChannelTaskConfig,
   type ChannelTaskPatch,
@@ -520,9 +527,9 @@ export function ChannelTaskSettingsForm(props: {
         if (valid && dirty && !conflict) void persistValue(value, event.nativeEvent)
       }}
     >
-      {hasExternalHostStyles(typeof document === 'undefined' ? undefined : document)
+      {!INLINE_CHAT_EXECUTION_CSS || hasExternalHostStyles(typeof document === 'undefined' ? undefined : document)
         ? null
-        : <style>{chatExecutionCss}</style>}
+        : <style>{INLINE_CHAT_EXECUTION_CSS}</style>}
       <HostSchemaFormPage
         form={{
           identity: `channel-task-${formRevision}`,

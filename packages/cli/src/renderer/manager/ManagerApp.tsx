@@ -458,6 +458,20 @@ export function ManagerApp(
   const { guestReadOnly } = useGuestReadOnlySession(triggerSeat.ownerDocument.defaultView, snapshot, router)
   const permissionsPolicy = useManagerPermissions(triggerSeat.ownerDocument.defaultView)
   const { preferences: uiPreferences } = useManagerUiPreferences(triggerSeat.ownerDocument.defaultView)
+  const brandingWindow = standaloneMode ? triggerSeat.ownerDocument.defaultView : null
+  useEffect(() => {
+    if (!brandingWindow) return
+    let disposed = false
+    let unsubscribe: (() => void) | undefined
+    void import('./model/branding-core.js').then((mod) => {
+      if (disposed) return
+      unsubscribe = mod.mountManagerBrandingHeadSync(brandingWindow)
+    })
+    return () => {
+      disposed = true
+      unsubscribe?.()
+    }
+  }, [brandingWindow])
   useLayoutEffect(() => {
     if (!standaloneMode) return
     applyManagerThemePreference(triggerSeat.ownerDocument, uiPreferences.theme)
