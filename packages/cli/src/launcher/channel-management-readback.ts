@@ -23,8 +23,7 @@ export async function channelPolicySet(store: ChannelConversationStore, value: u
     state.policy = policy
     state.policyRevision += 1
   })
-  const state = store.snapshot()
-  return { revision: state.policyRevision, policy: state.policy }
+  return store.policySnapshot()
 }
 export function channelPolicyReadback(state: ChannelConversationState) {
   return { revision: state.policyRevision, policy: state.policy }

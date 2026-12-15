@@ -257,4 +257,105 @@ describe('historical resource SDK acquisition and consumption', () => {
       await service.dispose()
     }
   })
+  it('throttles authorize and progress callbacks across multi-hundred-chunk downloads', async () => {
+    const fileItem = {
+      message_id: 'om_big',
+      chat_id: 'oc_chat',
+      msg_type: 'file',
+      body: { content: '{"file_key":"big_key","file_name":"archive.tar.gz"}' },
+    }
+    const sdk = channel(vi.fn(async () => ({ code: 0, data: { items: [fileItem] } })))
+    const chunk = Buffer.alloc(16 * 1024, 9)
+    sdk.download.mockImplementationOnce(async () => ({
+      getReadableStream: () =>
+        Readable.from((function*() {
+          for (let i = 0; i < 300; i += 1) yield chunk
+        })()),
+    }))
+    const service = new ChannelHistoricalResources()
+    const authorize = vi.fn()
+    const progress = vi.fn()
+    try {
+      const result = await service.read(
+        source,
+        'om_big',
+        0,
+        true,
+        'session',
+        sdk.value,
+        authorize,
+        undefined,
+        undefined,
+        progress,
+      )
+      expect(result).toMatchObject({
+        status: 'ok',
+        resource: { state: 'ready', attachment: { size: 300 * 16 * 1024, name: 'archive.tar.gz' } },
+      })
+      // Bounded throttled invocations, never O(300 chunks).
+      expect(authorize.mock.calls.length).toBeLessThan(20)
+      expect(progress.mock.calls.length).toBeLessThan(15)
+    } finally {
+      await service.dispose()
+    }
+  })
+  it('reports scoped preparing status while downloading and clears it on abort', async () => {
+    const fileItem = {
+      message_id: 'om_stream',
+      chat_id: 'oc_chat',
+      msg_type: 'file',
+      body: { content: '{"file_key":"stream_key","file_name":"bundle.tar.gz"}' },
+    }
+    const sdk = channel(vi.fn(async () => ({ code: 0, data: { items: [fileItem] } })))
+    const chunk = Buffer.alloc(16 * 1024, 5)
+    const stream = new Readable({ read() {} })
+    sdk.download.mockImplementationOnce(async () => ({ getReadableStream: () => stream }))
+    const service = new ChannelHistoricalResources()
+    const controller = new AbortController()
+    try {
+      const refetch = service.read(
+        source,
+        'om_stream',
+        0,
+        true,
+        'session',
+        sdk.value,
+        () => {},
+        undefined,
+        controller.signal,
+      )
+      stream.push(chunk)
+      await vi.waitFor(async () => {
+        const status = await service.read(source, 'om_stream', 0, false, 'session', sdk.value, () => {})
+        expect(status).toMatchObject({
+          status: 'ok',
+          resource: { state: 'preparing', bytesReceived: chunk.length },
+        })
+        expect(JSON.stringify(status)).not.toContain('/tmp/')
+        expect(JSON.stringify(status)).not.toContain('stream_key')
+      })
+      // Other callers and actors stay isolated from in-flight status.
+      expect(await service.read(source, 'om_stream', 0, false, 'other-session', sdk.value, () => {}))
+        .toMatchObject({ resource: { state: 'not-prepared' } })
+      expect(
+        await service.read(
+          { ...source, actor: { ...source.actor!, userId: 'ou_other' } },
+          'om_stream',
+          0,
+          false,
+          'session',
+          sdk.value,
+          () => {},
+        ),
+      ).toMatchObject({ resource: { state: 'not-prepared' } })
+
+      controller.abort()
+      await expect(refetch).rejects.toThrow('HISTORICAL_RESOURCE_TIMEOUT')
+      expect(stream.destroyed).toBe(true)
+      expect(await service.read(source, 'om_stream', 0, false, 'session', sdk.value, () => {}))
+        .toMatchObject({ resource: { state: 'not-prepared' } })
+    } finally {
+      await service.dispose()
+    }
+  })
 })

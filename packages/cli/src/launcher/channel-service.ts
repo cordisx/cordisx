@@ -777,8 +777,7 @@ export function createLocalChannelService(input: {
             name: 'displayName' in connection && typeof connection.displayName === 'string'
               ? connection.displayName
               : connection.ref.accountId,
-            state: current.runtime.snapshot().accounts.find(account => key(account.ref) === key(connection.ref))
-              ?.connectionState ?? 'disabled',
+            state: current.runtime.accountConnectionState(connection.ref),
           })),
         conversations: ref => current.directory.conversations(ref),
         remoteHistory: (ref, request) => channelRemoteHistory(ref, request, current.directory.channel(ref)),

@@ -99,13 +99,14 @@ export async function channelHistoricalResourcesRpc(input: Record<string, unknow
     actor: source.actor,
   }
   let timer: ReturnType<typeof setTimeout> | undefined
-  const progress = () => {
-    authorize()
+  const refreshProgress = () => {
+    if (expired) throw new Error('HISTORICAL_RESOURCE_TIMEOUT')
     timer?.refresh()
   }
   const work = async () => {
     const result = await current.readMessage!(targetEvent, messageId)
-    progress()
+    authorize()
+    refreshProgress()
     if (result.status !== 'ok') return result
     const resource = await current.historicalResource!(
       targetEvent,
@@ -116,7 +117,7 @@ export async function channelHistoricalResourcesRpc(input: Record<string, unknow
       authorize,
       range,
       controller.signal,
-      progress,
+      refreshProgress,
     )
     authorize()
     return resource

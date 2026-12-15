@@ -23,10 +23,11 @@ export async function visibleConnections(
   return visible
 }
 
-function currentConnectionState(
-  adapter: StoredAdapterState,
+export function currentConnectionState(
+  adapter: StoredAdapterState | undefined,
   active: ActiveConnection | undefined,
 ): ChannelRuntimeSnapshot['accounts'][number]['connectionState'] {
+  if (adapter === undefined) return 'disabled'
   if (adapter.connectionState !== 'ready') return adapter.connectionState
   if (active?.generation !== adapter.generation) return 'unavailable'
   try {
