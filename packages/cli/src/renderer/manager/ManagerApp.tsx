@@ -100,6 +100,8 @@ function Content(
     AccountDetailPage,
     AccountsPage,
     AcknowledgementsPage,
+    ApiKeyDetailPage,
+    ApiKeysPage,
     AppearancePage,
     AuthProvidersPage,
     AuthProviderDetailPage,
@@ -288,6 +290,10 @@ function Content(
         ? <AuthProviderDetailPage providerId={current.providerId} locale={locale} router={route} {...notifProps} />
         : current.kind === 'auth-global-policy'
         ? <AuthGlobalPolicyPage locale={locale} router={route} {...notifProps} />
+        : current.kind === 'api-keys'
+        ? <ApiKeysPage locale={locale} router={route} {...notifProps} />
+        : current.kind === 'api-key-detail'
+        ? <ApiKeyDetailPage keyId={current.keyId} locale={locale} router={route} {...notifProps} />
         : current.kind === 'web-access'
         ? <WebAccessPage locale={locale} {...notifProps} />
         : current.kind === 'share-links'

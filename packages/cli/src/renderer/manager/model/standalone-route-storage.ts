@@ -60,7 +60,8 @@ function safeRoute(value: unknown): ManagerRoute | undefined {
     (route.kind === 'marketplace-sources' || route.kind === 'notification-rules'
       || route.kind === 'chat-execution'
       || route.kind === 'about-acknowledgements' || route.kind === 'accounts'
-      || route.kind === 'auth-providers' || route.kind === 'auth-global-policy' || route.kind === 'web-access'
+      || route.kind === 'auth-providers' || route.kind === 'auth-global-policy' || route.kind === 'api-keys'
+      || route.kind === 'web-access'
       || route.kind === 'share-links' || route.kind === 'appearance' || route.kind === 'model-usage'
       || route.kind === 'model-usage-pricing' || route.kind === 'mesh' || route.kind === 'mesh-topology'
       || route.kind === 'model-defaults')

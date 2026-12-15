@@ -89,7 +89,11 @@ export function StandaloneSettingsNavigation({
     || policy.hasAnyPluginConfigAccess()
     || policy.hasAnyPluginPermissionAccess()
   const canManageAccounts = policy.isAdmin || policy.can('host.accounts.manage')
+<<<<<<< HEAD
   const canManageMesh = policy.isAdmin || policy.can('host.mesh.manage') || policy.can('host.settings.platform')
+=======
+  const canUseApiKeys = policy.roleId !== 'guest'
+>>>>>>> f1c75227 (feat(auth,ui): implement Platform Admin and User Personal API Keys with unified Settings UI)
   const canManagePlatform = policy.isAdmin || policy.can('host.settings.platform') || canManageAccounts
   const canViewDiagnostics = canManagePlugins
   const zh = locale.toLowerCase().startsWith('zh')
@@ -107,6 +111,7 @@ export function StandaloneSettingsNavigation({
       accounts: '账号管理',
       roles: '角色组',
       authProviders: '登录方式',
+      apiKeys: 'API 密钥',
       connectionsGroup: '连接',
       mesh: '节点与设备',
       meshTopology: '拓扑概览',
@@ -131,6 +136,7 @@ export function StandaloneSettingsNavigation({
       accounts: 'Accounts',
       roles: 'Role groups',
       authProviders: 'Sign-in methods',
+      apiKeys: 'API keys',
       connectionsGroup: 'Connections',
       mesh: 'Nodes & devices',
       meshTopology: 'Topology overview',
@@ -155,10 +161,11 @@ export function StandaloneSettingsNavigation({
   const authProvidersActive = route.kind === 'auth-providers'
     || route.kind === 'auth-provider'
     || route.kind === 'auth-global-policy'
+  const apiKeysActive = route.kind === 'api-keys' || route.kind === 'api-key-detail'
   const webAccessActive = route.kind === 'web-access'
   const notificationsActive = route.kind === 'notification-rules'
   const primary = appearanceActive || modelUsageActive || meshActive || meshTopologyActive || chatExecutionActive
-      || shareLinksActive || accountsActive || rolesActive || authProvidersActive || webAccessActive
+      || shareLinksActive || accountsActive || rolesActive || authProvidersActive || apiKeysActive || webAccessActive
       || notificationsActive
       || route.kind === 'manager-content'
     ? undefined
@@ -375,7 +382,7 @@ export function StandaloneSettingsNavigation({
           )
           : null}
 
-        {canManageAccounts || pluginItemsByGroup.accounts.length > 0
+        {canManageAccounts || canUseApiKeys || pluginItemsByGroup.accounts.length > 0
           ? (
             <div className="cxr-nav-group" role="group" aria-label={copy.accountsGroup} data-settings-group="accounts">
               <div className="cxr-nav-group-label">{copy.accountsGroup}</div>
@@ -403,14 +410,25 @@ export function StandaloneSettingsNavigation({
                     {item({
                       key: 'auth-providers',
                       label: copy.authProviders,
-                      icon: 'permissions',
-                      surfaceToken: 'host:key',
+                      icon: 'host:log-in',
+                      surfaceToken: 'host:log-in',
                       dataTab: 'auth-providers',
                       active: authProvidersActive ? 'current' : undefined,
                       onClick: () => onSelect({ kind: 'auth-providers' }),
                     })}
                   </>
                 )
+                : null}
+              {canUseApiKeys
+                ? item({
+                  key: 'api-keys',
+                  label: copy.apiKeys,
+                  icon: 'host:key',
+                  surfaceToken: 'host:key',
+                  dataTab: 'api-keys',
+                  active: apiKeysActive ? 'current' : undefined,
+                  onClick: () => onSelect({ kind: 'api-keys' }),
+                })
                 : null}
               {renderPluginEntries(pluginItemsByGroup.accounts)}
             </div>

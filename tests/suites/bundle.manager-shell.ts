@@ -52,6 +52,7 @@ export async function verifyManagerShell(context: Awaited<ReturnType<typeof veri
       'accounts',
       'roles',
       'auth-providers',
+      'api-keys',
       'mesh',
       'mesh-topology',
       'plugins',

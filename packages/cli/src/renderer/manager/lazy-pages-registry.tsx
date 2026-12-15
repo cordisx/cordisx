@@ -125,6 +125,14 @@ export const MANAGER_LAZY_PAGES = Object.freeze({
     pageFile: 'AuthGlobalPolicyPage.tsx',
     loader: async () => (await import('./pages/AuthGlobalPolicyPage.js')).AuthGlobalPolicyPage,
   }),
+  ApiKeysPage: defineLazyManagerPage({
+    pageFile: 'ApiKeysPage.tsx',
+    loader: async () => (await import('./pages/ApiKeysPage.js')).ApiKeysPage,
+  }),
+  ApiKeyDetailPage: defineLazyManagerPage({
+    pageFile: 'ApiKeyDetailPage.tsx',
+    loader: async () => (await import('./pages/ApiKeyDetailPage.js')).ApiKeyDetailPage,
+  }),
   ChatExecutionPage: defineLazyManagerPage({
     pageFile: 'ChatExecutionPage.tsx',
     loader: async () => (await import('./pages/ChatExecutionPage.js')).ChatExecutionPage,

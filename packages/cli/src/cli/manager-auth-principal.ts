@@ -79,6 +79,7 @@ const GUEST_BLOCKED_API_EXACT = new Set([
   '/api/auth/switch',
   '/api/auth/logout',
   '/api/auth/settings',
+  '/api/auth/api-keys',
   '/api/mesh',
   '/api/renderer/shell-cache',
   '/api/renderer/attachments',
@@ -88,6 +89,7 @@ const GUEST_BLOCKED_API_PREFIXES = [
   '/api/shares/',
   '/api/accounts/',
   '/api/auth/settings/',
+  '/api/auth/api-keys/',
   '/api/rbac/',
   '/api/config/',
   '/api/usage/',
@@ -148,9 +150,12 @@ export function toSessionPrincipalV1(
       ...(permissions ? { permissions } : {}),
     })
   }
+  const canManageShares = permissions
+    ? permissions.isAdmin || permissions.capabilities.includes('host.shares.manage')
+    : true
   return Object.freeze({
     mode: 'owner' as const,
-    canManageShares: true,
+    canManageShares,
     ...(principal.accountId !== 'local-owner'
       ? {
         account: Object.freeze({
@@ -159,9 +164,9 @@ export function toSessionPrincipalV1(
           displayName: principal.displayName ?? 'Owner',
           ...(principal.avatarUrl ? { avatarUrl: principal.avatarUrl } : {}),
         }),
-        ...(permissions ? { permissions } : {}),
       }
       : {}),
+    ...(permissions ? { permissions } : {}),
   })
 }
 

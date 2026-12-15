@@ -1,0 +1,162 @@
+.cxak-tabs-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.cxak-boundary-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 14px;
+  border: 1px solid var(--cx-border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--cx-text) 3.5%, var(--cx-surface));
+  color: var(--cx-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.cxak-boundary-note .cordisx-host-icon {
+  margin-top: 2px;
+  flex: none;
+  color: var(--cx-text);
+}
+
+.cxak-boundary-note code {
+  border: 1px solid color-mix(in srgb, var(--cx-border) 80%, transparent);
+  border-radius: 4px;
+  padding: 0 4px;
+  background: var(--cx-surface);
+  color: var(--cx-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+}
+
+.cxak-switch-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.cxak-scope-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--cx-border);
+  border-radius: 8px;
+  background: var(--cx-surface);
+}
+
+.cxak-scope-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cxak-scope-option-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cxak-scope-option-label {
+  color: var(--cx-text);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
+.cxak-scope-option-desc {
+  color: var(--cx-muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.cxak-reveal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cxak-reveal-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-warning, #d97706) 40%, var(--cx-border));
+  border-radius: 8px;
+  background: color-mix(
+    in srgb,
+    var(--cx-warning, #d97706) 8%,
+    var(--cx-surface)
+  );
+  color: var(--cx-text);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.cxak-reveal-warning .cordisx-host-icon {
+  margin-top: 2px;
+  flex: none;
+  color: var(--cx-warning, #d97706);
+}
+
+.cxak-code-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--cx-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--cx-text) 4%, var(--cx-surface));
+}
+
+.cxak-code-text {
+  min-width: 0;
+  flex: 1;
+  color: var(--cx-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  user-select: all;
+  white-space: pre-wrap;
+}
+
+.cxak-reveal-label {
+  margin: 0 0 4px;
+  color: var(--cx-muted);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.cxak-scopes-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 16px;
+}
+
+.cxak-usage-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.cxak-dialog-form .cxf-section {
+  border: 0;
+  background: transparent;
+}
+
+.cxak-dialog-form .cxf-form-grid {
+  border: 0;
+  background: transparent;
+}

@@ -49,6 +49,8 @@ export type ManagerRoute =
   | { readonly kind: 'auth-providers' }
   | { readonly kind: 'auth-provider'; readonly providerId: string; readonly providerLabel?: string }
   | { readonly kind: 'auth-global-policy' }
+  | { readonly kind: 'api-keys' }
+  | { readonly kind: 'api-key-detail'; readonly keyId: string; readonly name?: string }
   | { readonly kind: 'web-access' }
   | { readonly kind: 'share-links' }
   | { readonly kind: 'appearance' }

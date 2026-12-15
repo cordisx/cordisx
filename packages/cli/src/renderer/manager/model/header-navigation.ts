@@ -13,6 +13,7 @@ export function managerHeaderBackRoute(
     || route.kind === 'accounts'
     || route.kind === 'roles'
     || route.kind === 'auth-providers'
+    || route.kind === 'api-keys'
     || route.kind === 'web-access'
     || route.kind === 'share-links'
     || route.kind === 'appearance'
@@ -36,6 +37,7 @@ export function managerHeaderBackRoute(
   if (route.kind === 'model-usage-pricing') return { kind: 'model-usage' }
   if (route.kind === 'account-detail') return { kind: 'accounts' }
   if (route.kind === 'role-detail') return { kind: 'roles' }
+  if (route.kind === 'api-key-detail') return { kind: 'api-keys' }
   if (route.kind === 'model-connection-create' || route.kind === 'model-defaults') {
     return { kind: 'primary', page: 'model-services' }
   }

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { type ApiKeyAuthResult, ApiKeyStore, authenticateApiKeyRequest } from '../auth/api-keys.js'
 import { BrandingIconStore } from '../config/branding-icon-store.js'
 import type { ConfigLayerProvider } from '../config/layered-config.js'
 import { createHostLayeredConfigSystem } from '../config/layered-config-store.js'
@@ -25,6 +26,7 @@ import {
 } from './manager-auth-principal.js'
 import { discoverDynamicPermissionCatalog } from './manager-permission-catalog.js'
 import { ManagerRbacStore } from './manager-rbac-store.js'
+import { handleAuthenticatedApiKeyRoutes } from './manager-web-api-key-routes.js'
 import { handleAuthenticatedBrandingRoutes } from './manager-web-branding-routes.js'
 import { handleAuthenticatedLayeredConfigRoutes } from './manager-web-config-routes.js'
 import { resolveShellRequestLocale } from './manager-shell-projection.js'
@@ -528,6 +530,7 @@ export function createManagerWebGovernanceExtension(options: {
 }) {
   const rbacStore = options.homeDir ? new ManagerRbacStore(options.homeDir) : undefined
   const brandingIconStore = options.homeDir ? new BrandingIconStore(options.homeDir) : undefined
+  const apiKeyStore = options.homeDir ? new ApiKeyStore(options.homeDir) : undefined
   const layeredConfig = options.homeDir
     ? createHostLayeredConfigSystem({
       homeDir: options.homeDir,
@@ -539,11 +542,20 @@ export function createManagerWebGovernanceExtension(options: {
       ...(options.accountStore ? { accountStore: options.accountStore } : {}),
       ...(rbacStore ? { rbacStore } : {}),
     })
+  const authenticateApiKey = (request: IncomingMessage): Promise<ApiKeyAuthResult | undefined> =>
+    authenticateApiKeyRequest({
+      request,
+      apiKeyStore,
+      ...(options.accountStore ? { accountStore: options.accountStore } : {}),
+      resolveOwnerPolicy: resolvePolicy,
+    })
   return {
     rbacStore,
+    apiKeyStore,
     layeredConfig,
     brandingIconStore,
     resolvePolicy,
+    authenticateApiKey,
     async handleRoutes(input: {
       readonly request: IncomingMessage
       readonly response: ServerResponse
@@ -551,6 +563,12 @@ export function createManagerWebGovernanceExtension(options: {
       readonly principal: ManagerPrincipal
       readonly policy: EvaluatedPermissionPolicy
     }): Promise<boolean> {
+      if (
+        await handleAuthenticatedApiKeyRoutes({
+          ...input,
+          ...(apiKeyStore ? { apiKeyStore } : {}),
+        })
+      ) return true
       if (
         await handleAuthenticatedRbacRoutes({
           ...input,

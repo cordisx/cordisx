@@ -451,7 +451,7 @@ describe('RBAC Secondary Detail Pages, Role Groups, Navigation Filtering & Layer
       })
       const accountsGroup = container.querySelector('[data-settings-group="accounts"]')!
       const tabsInAccounts = [...accountsGroup.querySelectorAll('[data-tab]')].map(el => el.getAttribute('data-tab'))
-      expect(tabsInAccounts).toEqual(['accounts', 'roles', 'auth-providers'])
+      expect(tabsInAccounts).toEqual(['accounts', 'roles', 'auth-providers', 'api-keys'])
 
       await act(async () => {
         root.unmount()

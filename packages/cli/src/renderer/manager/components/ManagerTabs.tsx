@@ -5,6 +5,7 @@ export interface ManagerTab<T extends string> {
   readonly id: T
   readonly label: string
   readonly icon: ManagerIconToken
+  readonly surfaceToken?: string
 }
 
 export function ManagerTabs<T extends string>({ label, tabs, value, onChange }: {
@@ -24,7 +25,11 @@ export function ManagerTabs<T extends string>({ label, tabs, value, onChange }: 
           aria-selected={value === tab.id}
           onClick={() => onChange(tab.id)}
         >
-          <HostIcon token={tab.icon} state={value === tab.id ? 'active' : 'default'} />
+          <HostIcon
+            token={tab.icon}
+            {...(tab.surfaceToken ? { surfaceToken: tab.surfaceToken } : {})}
+            state={value === tab.id ? 'active' : 'default'}
+          />
           <span>{tab.label}</span>
         </button>
       ))}

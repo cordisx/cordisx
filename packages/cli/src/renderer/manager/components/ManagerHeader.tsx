@@ -80,6 +80,14 @@ function title(route: ManagerRoute, snapshot: ManagerSnapshot, unresolvedTitle?:
   if (route.kind === 'auth-global-policy') {
     return productLocale(locale) === 'zh-CN' ? '全局登录与注册策略' : 'Login & registration policy'
   }
+  if (route.kind === 'api-keys') {
+    return productLocale(locale) === 'zh-CN'
+      ? 'API 密钥'
+      : 'API keys'
+  }
+  if (route.kind === 'api-key-detail') {
+    return route.name ?? unresolvedTitle ?? route.keyId
+  }
   if (route.kind === 'web-access') {
     return productLocale(locale) === 'zh-CN'
       ? '对外访问'
@@ -289,12 +297,24 @@ function ManagerBreadcrumbs({ route, navigate, heading, model, snapshot }: {
       />
     )
   }
+  if (route.kind === 'api-key-detail') {
+    const apiKeysLabel = productLocale(snapshot.localization.locale) === 'zh-CN' ? 'API 密钥' : 'API keys'
+    return (
+      <HostBreadcrumbs
+        segments={[
+          { key: 'api-keys', label: apiKeysLabel, onActivate: () => navigate({ kind: 'api-keys' }) },
+          { key: route.keyId, label: heading },
+        ]}
+      />
+    )
+  }
   if (
     route.kind === 'notification-rules'
     || route.kind === 'chat-execution'
     || route.kind === 'accounts'
     || route.kind === 'roles'
     || route.kind === 'auth-providers'
+    || route.kind === 'api-keys'
     || route.kind === 'web-access'
     || route.kind === 'share-links'
     || route.kind === 'appearance'
@@ -487,7 +507,9 @@ export function ManagerHeader({
     : router.route.kind === 'roles'
     ? <HostIcon token="host:layers" surfaceToken="host:layers" />
     : router.route.kind === 'auth-providers'
-    ? <HostIcon token="permissions" surfaceToken="host:key" />
+    ? <HostIcon token="host:log-in" surfaceToken="host:log-in" />
+    : router.route.kind === 'api-keys'
+    ? <HostIcon token="host:key" surfaceToken="host:key" />
     : router.route.kind === 'web-access'
     ? <HostIcon token="host:globe" surfaceToken="host:globe" />
     : router.route.kind === 'share-links'
