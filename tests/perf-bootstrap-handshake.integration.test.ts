@@ -266,7 +266,7 @@ describe('Wave 2 Track A: warm bootstrap cache, immutable static bundle & combin
         expect(open1.status).toBe(200)
         const setCookies = open1.headers.getSetCookie?.() ?? []
         const cookieHeader = setCookies.map(c => c.split(';')[0]).join('; ')
-        expect(cookieHeader).toContain('cordisx_auth_session=')
+        expect(cookieHeader).toMatch(/cordisx_auth_session_[a-f0-9]{8}=/u)
         const open1Json = await open1.json() as {
           bootstrap?: { immutableBundleUrl?: string }
         }

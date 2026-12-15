@@ -37,9 +37,10 @@ const RENDERER_GRANT = 'b'.repeat(64)
 const INSTANCE_TOKEN = 'c'.repeat(64)
 
 function extractCookieValue(setCookieHeaders: readonly string[], name: string): string | undefined {
+  const scopedPrefix = new RegExp(`^${name}(?:_[a-f0-9]{8})?=`)
   for (const header of setCookieHeaders) {
     const first = header.split(';')[0]?.trim() ?? ''
-    if (first.startsWith(`${name}=`)) return first.slice(name.length + 1)
+    if (scopedPrefix.test(first)) return first.slice(first.indexOf('=') + 1)
   }
   return undefined
 }
@@ -334,7 +335,7 @@ describe('Host Account System, Feishu OAuth, LAN Security & Anonymous Share Link
       expect(redeemRes.headers.get('referrer-policy')).toBe('no-referrer')
       expect(redeemRes.headers.get('cache-control')).toBe('no-store')
       const setCookies = redeemRes.headers.getSetCookie()
-      const guestCookieHeader = setCookies.find(item => item.startsWith('cordisx_share_session=')) ?? ''
+      const guestCookieHeader = setCookies.find(item => /^cordisx_share_session_[a-f0-9]{8}=/u.test(item)) ?? ''
       expect(guestCookieHeader).toContain('HttpOnly')
       expect(guestCookieHeader).toContain('SameSite=Lax')
       expect(guestCookieHeader).toContain('Secure')

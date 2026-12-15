@@ -17,84 +17,49 @@ import {
   handleAuthSettingsRoute,
 } from './manager-auth-instances.js'
 import type { AuthProviderRegistry } from './manager-auth-providers.js'
+import {
+  AUTH_KEYRING_COOKIE_NAME,
+  AUTH_SESSION_COOKIE_NAME,
+  buildAuthKeyringCookie,
+  buildAuthModeCookie,
+  buildAuthNextCookie,
+  buildAuthSessionCookie,
+  buildClearAuthKeyringCookie,
+  buildClearAuthSessionCookie,
+  buildClearScopedAndOwnedLegacyCookies,
+  createManagerWebCookieNames,
+  deriveCookieScopeSuffix,
+  isSecureRequest,
+  type ManagerWebCookieNames,
+  type OwnedLegacyCookies,
+  parseCookies,
+} from './manager-web-cookies.js'
 import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-http.js'
 import { renderLoginPageHtml, sendHtmlPage } from './manager-web-login-page.js'
 
-export const AUTH_SESSION_COOKIE_NAME = 'cordisx_auth_session'
-export const AUTH_KEYRING_COOKIE_NAME = 'cordisx_auth_keyring'
-export const SHARE_SESSION_COOKIE_NAME = 'cordisx_share_session'
-export const RENDERER_SESSION_COOKIE_NAME = 'cordisx_renderer_session'
-const AUTH_MODE_COOKIE_NAME = 'cordisx_auth_mode'
-const AUTH_NEXT_COOKIE_NAME = 'cordisx_auth_next'
-
-export function parseCookies(cookieHeader: string | string[] | undefined): ReadonlyMap<string, string> {
-  const map = new Map<string, string>()
-  const raw = Array.isArray(cookieHeader) ? cookieHeader.join('; ') : cookieHeader
-  if (!raw) return map
-  for (const part of raw.split(';')) {
-    const eq = part.indexOf('=')
-    if (eq <= 0) continue
-    const key = part.slice(0, eq).trim()
-    const val = part.slice(eq + 1).trim()
-    if (key && !map.has(key)) map.set(key, val)
-  }
-  return map
-}
-
-export function isSecureRequest(request: IncomingMessage, publicOrigin?: string): boolean {
-  if (publicOrigin?.startsWith('https://')) return true
-  const proto = request.headers['x-forwarded-proto']
-  if (typeof proto === 'string' && proto.split(',')[0]?.trim().toLowerCase() === 'https') return true
-  return (request.socket as { encrypted?: boolean })?.encrypted === true
-}
-
-export function buildAuthSessionCookie(token: string, secure: boolean, maxAgeSeconds?: number): string {
-  const parts = [
-    `${AUTH_SESSION_COOKIE_NAME}=${token}`,
-    'HttpOnly',
-    'SameSite=Lax',
-    'Path=/',
-  ]
-  if (maxAgeSeconds !== undefined) parts.push(`Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`)
-  if (secure) parts.push('Secure')
-  return parts.join('; ')
-}
-
-export function buildClearAuthSessionCookie(secure: boolean): string {
-  return buildAuthSessionCookie('', secure, 0)
-}
-
-export function buildAuthKeyringCookie(keyringId: string, secure: boolean, maxAgeSeconds?: number): string {
-  const parts = [
-    `${AUTH_KEYRING_COOKIE_NAME}=${keyringId}`,
-    'HttpOnly',
-    'SameSite=Lax',
-    'Path=/',
-  ]
-  if (maxAgeSeconds !== undefined) parts.push(`Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`)
-  if (secure) parts.push('Secure')
-  return parts.join('; ')
-}
-
-export function buildClearAuthKeyringCookie(secure: boolean): string {
-  return buildAuthKeyringCookie('', secure, 0)
-}
-
-export function buildShareSessionCookie(token: string, secure: boolean, maxAgeSeconds?: number): string {
-  const parts = [
-    `${SHARE_SESSION_COOKIE_NAME}=${token}`,
-    'HttpOnly',
-    'SameSite=Lax',
-    'Path=/',
-  ]
-  if (maxAgeSeconds !== undefined) parts.push(`Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`)
-  if (secure) parts.push('Secure')
-  return parts.join('; ')
-}
-
-export function buildClearShareSessionCookie(secure: boolean): string {
-  return buildShareSessionCookie('', secure, 0)
-}
+export {
+  AUTH_KEYRING_COOKIE_NAME,
+  AUTH_MODE_COOKIE_NAME,
+  AUTH_NEXT_COOKIE_NAME,
+  AUTH_SESSION_COOKIE_NAME,
+  buildAuthKeyringCookie,
+  buildAuthSessionCookie,
+  buildClearAuthKeyringCookie,
+  buildClearAuthSessionCookie,
+  buildClearRendererSessionCookie,
+  buildClearShareSessionCookie,
+  buildRendererSessionCookie,
+  buildShareSessionCookie,
+  createManagerWebCookieNames,
+  deriveCookieScopeSuffix,
+  isSecureRequest,
+  type ManagerWebCookieNames,
+  type OwnedLegacyCookies,
+  parseCookies,
+  RENDERER_SESSION_COOKIE_NAME,
+  scopedCookieName,
+  SHARE_SESSION_COOKIE_NAME,
+} from './manager-web-cookies.js'
 
 /** Validate a post-auth redirect target as a strict same-origin relative path. */
 export function sanitizeAuthNextPath(raw: string | null | undefined): string {
@@ -119,54 +84,14 @@ export function sanitizeAuthNextPath(raw: string | null | undefined): string {
   }
 }
 
-function buildAuthNextCookie(providerId: string, next: string, secure: boolean, maxAgeSeconds = 600): string {
-  const parts = [
-    `${AUTH_NEXT_COOKIE_NAME}=${next ? encodeURIComponent(next) : ''}`,
-    'HttpOnly',
-    'SameSite=Lax',
-    `Path=/api/auth/providers/${encodeURIComponent(providerId)}`,
-    `Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`,
-  ]
-  if (secure) parts.push('Secure')
-  return parts.join('; ')
-}
-
-function readAuthNextCookie(request: IncomingMessage): string {
-  const raw = parseCookies(request.headers.cookie).get(AUTH_NEXT_COOKIE_NAME)
+function readAuthNextCookie(request: IncomingMessage, cookieName: string): string {
+  const raw = parseCookies(request.headers.cookie).get(cookieName)
   if (!raw) return '/'
   try {
     return sanitizeAuthNextPath(decodeURIComponent(raw))
   } catch {
     return '/'
   }
-}
-
-function buildAuthModeCookie(providerId: string, mode: string, secure: boolean, maxAgeSeconds = 600): string {
-  const parts = [
-    `${AUTH_MODE_COOKIE_NAME}=${mode}`,
-    'HttpOnly',
-    'SameSite=Lax',
-    `Path=/api/auth/providers/${encodeURIComponent(providerId)}`,
-    `Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`,
-  ]
-  if (secure) parts.push('Secure')
-  return parts.join('; ')
-}
-
-export function buildRendererSessionCookie(token: string, secure: boolean, maxAgeSeconds?: number): string {
-  const parts = [
-    `${RENDERER_SESSION_COOKIE_NAME}=${token}`,
-    'HttpOnly',
-    'SameSite=Lax',
-    'Path=/api/renderer/',
-  ]
-  if (maxAgeSeconds !== undefined) parts.push(`Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`)
-  if (secure) parts.push('Secure')
-  return parts.join('; ')
-}
-
-export function buildClearRendererSessionCookie(secure: boolean): string {
-  return buildRendererSessionCookie('', secure, 0)
 }
 
 function sendAuthBlockedResponse(input: {
@@ -200,7 +125,6 @@ function sendAuthBlockedResponse(input: {
     }),
   )
 }
-
 function redirect303(response: ServerResponse, location: string, cookies?: readonly string[]): void {
   const headers: Record<string, string | string[]> = {
     location,
@@ -228,6 +152,8 @@ export interface BrowserSignedInAccountSummary {
 export interface ManagerWebAuthOptions {
   readonly homeDir: string | undefined
   readonly profileId: string
+  readonly cookieNames?: ManagerWebCookieNames
+  readonly inspectOwnedLegacyCookies?: (request: IncomingMessage) => OwnedLegacyCookies
   readonly accountStore: ManagerAccountStore | undefined
   readonly authProviderRegistry: AuthProviderRegistry
   readonly ensureAuthProvidersLoaded?: () => Promise<void>
@@ -289,6 +215,18 @@ async function loadWebAuthHomeConfig(homeDir: string | undefined, env?: NodeJS.P
   }
 }
 
+function resolveCookieNames(auth: ManagerWebAuthOptions): ManagerWebCookieNames {
+  if (auth.cookieNames) return auth.cookieNames
+  if (auth.cookieSuffix?.trim()) return createManagerWebCookieNames(auth.cookieSuffix)
+  return createManagerWebCookieNames(
+    deriveCookieScopeSuffix({
+      homeDir: auth.homeDir,
+      profileId: auth.profileId,
+      origin: auth.getPublicOrigin() ?? auth.requestOrigin,
+    }),
+  )
+}
+
 function buildHostContextForProvider(input: {
   readonly providerId: string
   readonly instanceId?: string
@@ -298,6 +236,7 @@ function buildHostContextForProvider(input: {
   readonly fullConfig?: HomeConfig
 }) {
   const publicOrigin = input.auth.getPublicOrigin() ?? input.webAccess?.publicOrigin ?? input.auth.requestOrigin
+  const cookieNames = resolveCookieNames(input.auth)
   return buildAuthProviderHostContext({
     providerId: input.providerId,
     ...(input.instanceId ? { instanceId: input.instanceId } : {}),
@@ -305,7 +244,7 @@ function buildHostContextForProvider(input: {
     profileId: input.auth.profileId,
     publicOrigin,
     secure: isSecureRequest(input.request, publicOrigin),
-    ...(input.auth.cookieSuffix ? { cookieSuffix: input.auth.cookieSuffix } : {}),
+    ...(cookieNames.suffix ? { cookieSuffix: cookieNames.suffix } : {}),
     env: input.auth.env ?? process.env,
     ...(input.auth.authProviderFetch ? { fetchImpl: input.auth.authProviderFetch } : {}),
     ...(input.auth.authProviderApiBaseUrl ? { apiBaseUrl: input.auth.authProviderApiBaseUrl } : {}),
@@ -341,13 +280,20 @@ export async function handlePublicAuthRoutes(input: {
   readonly auth: ManagerWebAuthOptions
 }): Promise<boolean> {
   const { request, response, url, auth } = input
+  const cookieNames = resolveCookieNames(auth)
 
   if (request.method === 'GET' && url.pathname === '/api/auth/continue') {
     const next = sanitizeAuthNextPath(url.searchParams.get('next'))
     const secure = isSecureRequest(request, auth.getPublicOrigin() ?? auth.requestOrigin)
+    const legacyOwned = auth.inspectOwnedLegacyCookies?.(request)
     // Clear only the temporary renderer cookie; keep cordisx_share_session so
     // Browser Back to /share/:shareId stays authorized without losing access.
-    const clearCookies = [buildClearRendererSessionCookie(secure)]
+    const clearCookies = buildClearScopedAndOwnedLegacyCookies({
+      names: cookieNames,
+      secure,
+      legacyOwned,
+      rendererSession: true,
+    })
     const interactive = await auth.hasInteractiveSession?.(request)
     if (interactive) {
       redirect303(response, next, clearCookies)
@@ -448,11 +394,11 @@ export async function handlePublicAuthRoutes(input: {
         if (started.stateCookie) cookies.push(started.stateCookie)
         if (started.cookies) cookies.push(...started.cookies)
         if (url.searchParams.get('mode') === 'add') {
-          cookies.push(buildAuthModeCookie(instance.id, 'add', hostCtx.secure, 600))
+          cookies.push(buildAuthModeCookie(instance.id, 'add', hostCtx.secure, 600, cookieNames.authMode))
         }
         const next = sanitizeAuthNextPath(url.searchParams.get('next'))
         if (next !== '/') {
-          cookies.push(buildAuthNextCookie(instance.id, next, hostCtx.secure, 600))
+          cookies.push(buildAuthNextCookie(instance.id, next, hostCtx.secure, 600, cookieNames.authNext))
         }
         redirect303(response, started.redirectUrl, cookies.length > 0 ? cookies : undefined)
       } catch {
@@ -462,9 +408,9 @@ export async function handlePublicAuthRoutes(input: {
     }
 
     // action === 'callback'
-    const clearModeCookie = buildAuthModeCookie(instance.id, '', hostCtx.secure, 0)
-    const clearNextCookie = buildAuthNextCookie(instance.id, '', hostCtx.secure, 0)
-    const nextTarget = readAuthNextCookie(request)
+    const clearModeCookie = buildAuthModeCookie(instance.id, '', hostCtx.secure, 0, cookieNames.authMode)
+    const clearNextCookie = buildAuthNextCookie(instance.id, '', hostCtx.secure, 0, cookieNames.authNext)
+    const nextTarget = readAuthNextCookie(request, cookieNames.authNext)
     if (!instance.enabled || !provider.isEnabled(providerConfig)) {
       const described = await describeRegisteredProviders({ request, auth, cfg, includeConfig: false })
       const enabledProviders = described
@@ -579,19 +525,40 @@ export async function handlePublicAuthRoutes(input: {
         displayName: account.displayName,
         ...(account.avatarUrl ? { avatarUrl: account.avatarUrl } : {}),
       }
+    const legacyOwned = auth.inspectOwnedLegacyCookies?.(request)
     const minted = await auth.mintAccountSession(principal, {
       providerId: instance.id,
       subject: cb.identity.subject,
     })
     const keyringId = await auth.addGrantToBrowserKeyring?.(request, minted.token, account.accountId)
-    const sessionCookie = buildAuthSessionCookie(minted.token, hostCtx.secure, AUTH_GRANT_MAX_AGE_SECONDS)
+    const sessionCookie = buildAuthSessionCookie(
+      minted.token,
+      hostCtx.secure,
+      AUTH_GRANT_MAX_AGE_SECONDS,
+      cookieNames.authSession,
+    )
     const responseCookies = [
       ...(cb.clearCookies ?? []),
       clearModeCookie,
       clearNextCookie,
       sessionCookie,
-      ...(keyringId ? [buildAuthKeyringCookie(keyringId, hostCtx.secure, AUTH_GRANT_MAX_AGE_SECONDS)] : []),
-      buildClearRendererSessionCookie(hostCtx.secure),
+      ...(legacyOwned?.authSession && cookieNames.authSession !== AUTH_SESSION_COOKIE_NAME
+        ? [buildClearAuthSessionCookie(hostCtx.secure, AUTH_SESSION_COOKIE_NAME)]
+        : []),
+      ...(keyringId
+        ? [
+          buildAuthKeyringCookie(keyringId, hostCtx.secure, AUTH_GRANT_MAX_AGE_SECONDS, cookieNames.authKeyring),
+          ...(legacyOwned?.authKeyring && cookieNames.authKeyring !== AUTH_KEYRING_COOKIE_NAME
+            ? [buildClearAuthKeyringCookie(hostCtx.secure, AUTH_KEYRING_COOKIE_NAME)]
+            : []),
+        ]
+        : []),
+      ...buildClearScopedAndOwnedLegacyCookies({
+        names: cookieNames,
+        secure: hostCtx.secure,
+        legacyOwned,
+        rendererSession: true,
+      }),
     ]
     redirect303(response, nextTarget, responseCookies)
     return true
@@ -613,6 +580,7 @@ export async function handleAuthenticatedAuthRoutes(input: {
   readonly retireRendererSession?: () => Promise<void>
 }): Promise<boolean> {
   const { request, response, url, principal, auth } = input
+  const cookieNames = resolveCookieNames(auth)
 
   if (request.method === 'GET' && url.pathname === '/api/auth/me') {
     if (isGuestPrincipal(principal)) {
@@ -692,11 +660,18 @@ export async function handleAuthenticatedAuthRoutes(input: {
         managerWebJson(response, 403, { error: 'FORBIDDEN' })
         return true
       }
+      const legacyOwned = auth.inspectOwnedLegacyCookies?.(request)
       await (input.retireRendererSession ?? input.retireCurrentSession)()
-      response.setHeader('set-cookie', [
-        buildClearAuthSessionCookie(secure),
-        buildClearRendererSessionCookie(secure),
-      ])
+      response.setHeader(
+        'set-cookie',
+        buildClearScopedAndOwnedLegacyCookies({
+          names: cookieNames,
+          secure,
+          legacyOwned,
+          authSession: true,
+          rendererSession: true,
+        }),
+      )
       managerWebJson(response, 200, { ok: true, mode: 'loopback-owner' })
       return true
     }
@@ -705,6 +680,7 @@ export async function handleAuthenticatedAuthRoutes(input: {
       managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
       return true
     }
+    const legacyOwned = auth.inspectOwnedLegacyCookies?.(request)
     const switched = await auth.switchBrowserAccount(request, accountId)
     if (!switched.ok) {
       managerWebJson(response, 403, { error: switched.error })
@@ -712,9 +688,20 @@ export async function handleAuthenticatedAuthRoutes(input: {
     }
     await (input.retireRendererSession ?? input.retireCurrentSession)()
     response.setHeader('set-cookie', [
-      buildAuthSessionCookie(switched.grantToken, secure, AUTH_GRANT_MAX_AGE_SECONDS),
-      buildAuthKeyringCookie(switched.keyringId, secure, AUTH_GRANT_MAX_AGE_SECONDS),
-      buildClearRendererSessionCookie(secure),
+      buildAuthSessionCookie(switched.grantToken, secure, AUTH_GRANT_MAX_AGE_SECONDS, cookieNames.authSession),
+      ...(legacyOwned?.authSession && cookieNames.authSession !== AUTH_SESSION_COOKIE_NAME
+        ? [buildClearAuthSessionCookie(secure, AUTH_SESSION_COOKIE_NAME)]
+        : []),
+      buildAuthKeyringCookie(switched.keyringId, secure, AUTH_GRANT_MAX_AGE_SECONDS, cookieNames.authKeyring),
+      ...(legacyOwned?.authKeyring && cookieNames.authKeyring !== AUTH_KEYRING_COOKIE_NAME
+        ? [buildClearAuthKeyringCookie(secure, AUTH_KEYRING_COOKIE_NAME)]
+        : []),
+      ...buildClearScopedAndOwnedLegacyCookies({
+        names: cookieNames,
+        secure,
+        legacyOwned,
+        rendererSession: true,
+      }),
     ])
     managerWebJson(response, 200, { ok: true, accountId: switched.accountId })
     return true
@@ -734,6 +721,7 @@ export async function handleAuthenticatedAuthRoutes(input: {
       : undefined
     const logoutAll = bodyObj?.all === true
     const secure = isSecureRequest(request, auth.getPublicOrigin())
+    const legacyOwned = auth.inspectOwnedLegacyCookies?.(request)
 
     if (auth.revokeBrowserGrants) {
       const result = await auth.revokeBrowserGrants(request, {
@@ -745,20 +733,39 @@ export async function handleAuthenticatedAuthRoutes(input: {
         await (input.retireRendererSession ?? input.retireCurrentSession)()
         if (result.nextGrantToken) {
           response.setHeader('set-cookie', [
-            buildAuthSessionCookie(result.nextGrantToken, secure, AUTH_GRANT_MAX_AGE_SECONDS),
-            ...(result.keyringId
-              ? [buildAuthKeyringCookie(result.keyringId, secure, AUTH_GRANT_MAX_AGE_SECONDS)]
+            buildAuthSessionCookie(result.nextGrantToken, secure, AUTH_GRANT_MAX_AGE_SECONDS, cookieNames.authSession),
+            ...(legacyOwned?.authSession && cookieNames.authSession !== AUTH_SESSION_COOKIE_NAME
+              ? [buildClearAuthSessionCookie(secure, AUTH_SESSION_COOKIE_NAME)]
               : []),
-            buildClearRendererSessionCookie(secure),
+            ...(result.keyringId
+              ? [
+                buildAuthKeyringCookie(result.keyringId, secure, AUTH_GRANT_MAX_AGE_SECONDS, cookieNames.authKeyring),
+                ...(legacyOwned?.authKeyring && cookieNames.authKeyring !== AUTH_KEYRING_COOKIE_NAME
+                  ? [buildClearAuthKeyringCookie(secure, AUTH_KEYRING_COOKIE_NAME)]
+                  : []),
+              ]
+              : []),
+            ...buildClearScopedAndOwnedLegacyCookies({
+              names: cookieNames,
+              secure,
+              legacyOwned,
+              rendererSession: true,
+            }),
           ])
           managerWebJson(response, 200, { loggedOut: true, nextAccountId: result.nextAccountId })
           return true
         }
-        response.setHeader('set-cookie', [
-          buildClearAuthSessionCookie(secure),
-          ...(result.remainingCount === 0 ? [buildClearAuthKeyringCookie(secure)] : []),
-          buildClearRendererSessionCookie(secure),
-        ])
+        response.setHeader(
+          'set-cookie',
+          buildClearScopedAndOwnedLegacyCookies({
+            names: cookieNames,
+            secure,
+            legacyOwned,
+            authSession: true,
+            authKeyring: result.remainingCount === 0,
+            rendererSession: true,
+          }),
+        )
         managerWebJson(response, 200, {
           loggedOut: true,
           nextAccountId: null,
@@ -771,11 +778,17 @@ export async function handleAuthenticatedAuthRoutes(input: {
     }
 
     await input.retireCurrentSession()
-    response.setHeader('set-cookie', [
-      buildClearAuthSessionCookie(secure),
-      buildClearAuthKeyringCookie(secure),
-      buildClearRendererSessionCookie(secure),
-    ])
+    response.setHeader(
+      'set-cookie',
+      buildClearScopedAndOwnedLegacyCookies({
+        names: cookieNames,
+        secure,
+        legacyOwned,
+        authSession: true,
+        authKeyring: true,
+        rendererSession: true,
+      }),
+    )
     managerWebJson(response, 200, { loggedOut: true })
     return true
   }

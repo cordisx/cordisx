@@ -34,6 +34,14 @@ function mergeCookies(jar: Map<string, string>, setCookieHeaders: readonly strin
   }
 }
 
+function getScopedCookieFromJar(jar: Map<string, string>, baseName: string): string | undefined {
+  const pattern = new RegExp(`^${baseName}(?:_[a-f0-9]{8})?$`)
+  for (const [k, v] of jar.entries()) {
+    if (pattern.test(k)) return v
+  }
+  return undefined
+}
+
 function cookieHeader(jar: Map<string, string>): string {
   return [...jar.entries()].map(([k, v]) => `${k}=${v}`).join('; ')
 }
@@ -174,7 +182,7 @@ describe('Manager Web cordisx-user Envelope Stamping & Account Identity Binding'
   }
 
   async function openBindingSession(baseUrl: string, jar: Map<string, string>) {
-    let token = jar.get('cordisx_auth_session')
+    let token = getScopedCookieFromJar(jar, 'cordisx_auth_session')
     if (token) {
       // Ensure auth grant is materialized into an active web session (as browser reload does after /api/auth/switch)
       const meRes = await fetch(`${baseUrl}/api/auth/me`, {
@@ -521,7 +529,7 @@ describe('Manager Web cordisx-user Envelope Stamping & Account Identity Binding'
       const redeemRes = await fetch(`${web.publicListenerOrigin!}/s/${shareToken}`, { redirect: 'manual' })
       expect(redeemRes.status).toBe(303)
       mergeCookies(guestJar, redeemRes.headers.getSetCookie())
-      const guestToken = guestJar.get('cordisx_share_session')!
+      const guestToken = getScopedCookieFromJar(guestJar, 'cordisx_share_session')!
       expect(guestToken).toBeTruthy()
 
       const guestPost = await fetch(`${baseUrl}/api/accounts/${memberAccount.accountId}/identities`, {

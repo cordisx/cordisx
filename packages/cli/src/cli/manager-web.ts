@@ -223,6 +223,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
     profileId: owner.profileId,
     ...(options.webAccess ? { webAccess: options.webAccess } : {}),
     getPublicOrigin: () => publicOrigin ?? options.webAccess?.publicOrigin ?? publicListenerOrigin,
+    getLocalOrigin: () => managerOrigin || undefined,
     ...(options.authProviderRegistry ? { authProviderRegistry: options.authProviderRegistry } : {}),
     ...(options.authProviderPluginDirs ? { authProviderPluginDirs: options.authProviderPluginDirs } : {}),
     ...(options.discoverAuthPlugins !== undefined ? { discoverAuthPlugins: options.discoverAuthPlugins } : {}),
