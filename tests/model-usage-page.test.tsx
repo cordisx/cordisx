@@ -419,4 +419,85 @@ describe('ModelUsagePage and Settings route integration', () => {
       dom.window.close()
     }
   })
+
+  it('formats long gateway/FakeModel model prefixes cleanly while preserving full raw ID in tooltips and filters', async () => {
+    const dom = attachDom('zh-CN')
+    const container = dom.window.document.getElementById('root')!
+    const root = createRoot(container)
+    const rawTerra = 'fm-de2e6585b57af6e4463ecf59/aiden/aiden-local-fakemodel-admin/gpt-6.1-terra'
+    const rawSol = 'fm-aiden::fm-1dfff787aee618c2e446c911/aiden/aiden-fengzili-4188/gpt-6.1-sol'
+    const gatewayOverview = sampleOverview({
+      byModel: [
+        {
+          model: rawTerra,
+          providerIds: ['fm-aiden'],
+          totalTokens: 600_000,
+          inputTokens: 500_000,
+          cachedInputTokens: 300_000,
+          outputTokens: 100_000,
+          reasoningTokens: 20_000,
+          cacheHitRate: 0.6,
+          turns: 12,
+          sessions: 2,
+          share: 0.6,
+        },
+        {
+          model: rawSol,
+          providerIds: ['fm-aiden'],
+          totalTokens: 400_000,
+          inputTokens: 320_000,
+          cachedInputTokens: 160_000,
+          outputTokens: 80_000,
+          reasoningTokens: 0,
+          cacheHitRate: 0.5,
+          turns: 8,
+          sessions: 2,
+          share: 0.4,
+        },
+      ],
+      availableFilters: {
+        providers: [{ id: 'fm-aiden', label: 'fm-aiden' }],
+        models: [rawTerra, rawSol],
+      },
+    })
+    const calls: UsageOverviewQuery[] = []
+    const loadOverview = vi.fn(async (query: UsageOverviewQuery) => {
+      calls.push(query)
+      return gatewayOverview
+    })
+    try {
+      await act(async () => {
+        root.render(<ModelUsagePage snapshot={makeSnapshot('zh-CN')} loadOverview={loadOverview} />)
+      })
+      const terraTitle = container.querySelector(`[data-usage-model-row="${rawTerra}"] .cxmu-cell-title`)
+      const terraMeta = container.querySelector(`[data-usage-model-row="${rawTerra}"] .cxmu-cell-meta`)
+      const solTitle = container.querySelector(`[data-usage-model-row="${rawSol}"] .cxmu-cell-title`)
+      expect(terraTitle?.textContent).toBe('gpt-6.1-terra')
+      expect(terraTitle?.getAttribute('title')).toBe(rawTerra)
+      expect(terraMeta?.textContent).toBe('fm-aiden · aiden-local-fakemodel-admin')
+      expect(solTitle?.textContent).toBe('gpt-6.1-sol')
+      expect(solTitle?.getAttribute('title')).toBe(rawSol)
+
+      // Model dropdown renders clean short names while keeping exact raw value
+      const options = [...container.querySelectorAll<HTMLOptionElement>('[data-usage-model-filter] option')]
+      expect(options.map(o => [o.value, o.textContent])).toEqual([
+        ['', '全部模型'],
+        [rawTerra, 'gpt-6.1-terra'],
+        [rawSol, 'gpt-6.1-sol'],
+      ])
+
+      // Clicking row filters by exact raw model ID and shows clean chip label
+      await act(async () => {
+        container.querySelector<HTMLTableRowElement>(`[data-usage-model-row="${rawTerra}"]`)?.click()
+      })
+      expect(calls.at(-1)).toEqual({ range: '7d', model: rawTerra })
+      expect(container.querySelector('[data-usage-clear-model="true"]')?.textContent).toContain('gpt-6.1-terra')
+      expect(container.querySelector('[data-usage-clear-model="true"]')?.getAttribute('title')).toBe(rawTerra)
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      dom.window.close()
+    }
+  })
 })

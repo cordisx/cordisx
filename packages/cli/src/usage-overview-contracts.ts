@@ -7,6 +7,8 @@ export interface UsageOverviewQuery {
   readonly providerId?: string
   readonly model?: string
   readonly refresh?: boolean
+  /** Standard `Date.prototype.getTimezoneOffset()` minutes (`UTC - local`, e.g. `-480` for UTC+8). */
+  readonly tzOffsetMinutes?: number
 }
 
 export interface UsageOverviewCoverage {
@@ -138,6 +140,14 @@ export function sanitizeUsageFilterParam(raw: string | null | undefined): string
   if (trimmed.length === 0) return undefined
   if (!SAFE_FILTER_PATTERN.test(trimmed)) return null
   return trimmed
+}
+
+export function parseUsageTzOffsetMinutes(raw: string | null | undefined): number | null | undefined {
+  if (raw === null || raw === undefined || raw === '') return undefined
+  if (!/^-?\d{1,4}$/u.test(raw)) return null
+  const value = Number(raw)
+  if (!Number.isInteger(value) || value < -840 || value > 840) return null
+  return value
 }
 
 export function formatUsageProviderLabel(providerId: string, runtime?: string): string {

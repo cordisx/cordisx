@@ -44,3 +44,61 @@ export function formatRelativeActivity(isoTimestamp: string, locale: string, now
   if (diffDay < 14) return zh ? `${diffDay} 天前` : `${diffDay}d ago`
   return formatShortDate(new Date(parsed).toISOString().slice(0, 10))
 }
+
+const OPAQUE_GATEWAY_SEGMENT_RE = /^(?:[a-z0-9._-]+::)?fm-[0-9a-f]{8,}$/iu
+
+export interface FormattedModelName {
+  readonly name: string
+  readonly qualifier?: string
+}
+
+/**
+ * Formats long gateway/FakeModel slugs (e.g.
+ * `fm-de2e6585b57af6e4463ecf59/aiden/aiden-local-fakemodel-admin/gpt-6.1-terra` or
+ * `fm-aiden::fm-1dfff787.../aiden/aiden-fengzili-4188/gpt-6.1-sol`) into a crisp
+ * primary model name plus a concise human-readable qualifier while preserving the
+ * raw model ID for exact filtering and hover tooltips.
+ */
+export function formatDisplayModelName(rawModel: string): FormattedModelName {
+  const trimmed = rawModel.trim()
+  if (!trimmed) return { name: 'unknown' }
+  if (!trimmed.includes('/')) {
+    const colonIdx = trimmed.indexOf('::')
+    if (colonIdx > 0 && colonIdx < trimmed.length - 2) {
+      return {
+        name: trimmed.slice(colonIdx + 2),
+        qualifier: trimmed.slice(0, colonIdx),
+      }
+    }
+    return { name: trimmed }
+  }
+  const segments = trimmed.split('/').map(s => s.trim()).filter(Boolean)
+  if (segments.length <= 1) return { name: segments[0] ?? trimmed }
+  const name = segments.at(-1)!
+  const meaningfulPrefix = segments.slice(0, -1).filter(seg => !OPAQUE_GATEWAY_SEGMENT_RE.test(seg))
+  // Collapse redundant leading vendor segment when the next segment already starts with it
+  // (e.g. `['aiden', 'aiden-local-fakemodel-admin']` -> `aiden-local-fakemodel-admin`).
+  const compactPrefix = meaningfulPrefix.length >= 2
+      && meaningfulPrefix[1]!.toLowerCase().startsWith(`${meaningfulPrefix[0]!.toLowerCase()}-`)
+    ? meaningfulPrefix.slice(1)
+    : meaningfulPrefix
+  const qualifier = compactPrefix.join(' / ')
+  return qualifier ? { name, qualifier } : { name }
+}
+
+export function buildModelOptionLabels(models: readonly string[]): ReadonlyMap<string, string> {
+  const parsed = models.map(raw => ({ raw, formatted: formatDisplayModelName(raw) }))
+  const nameCounts = new Map<string, number>()
+  for (const entry of parsed) {
+    nameCounts.set(entry.formatted.name, (nameCounts.get(entry.formatted.name) ?? 0) + 1)
+  }
+  const labels = new Map<string, string>()
+  for (const { raw, formatted } of parsed) {
+    const duplicate = (nameCounts.get(formatted.name) ?? 0) > 1
+    labels.set(
+      raw,
+      duplicate && formatted.qualifier ? `${formatted.name} (${formatted.qualifier})` : formatted.name,
+    )
+  }
+  return labels
+}

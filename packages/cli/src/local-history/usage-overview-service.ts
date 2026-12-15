@@ -62,8 +62,8 @@ function cutoffMsForRange(range: UsageOverviewRange, nowMs: number): number | un
   return undefined
 }
 
-function utcDateKey(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 10)
+function shiftedDateKey(ms: number, tzOffsetMinutes: number): string {
+  return new Date(ms - tzOffsetMinutes * 60_000).toISOString().slice(0, 10)
 }
 
 function buildDateSequence(startDate: string, endDate: string): string[] {
@@ -74,7 +74,7 @@ function buildDateSequence(startDate: string, endDate: string): string[] {
   if (days > 90) return []
   const dates: string[] = []
   for (let offset = 0; offset <= days; offset += 1) {
-    dates.push(utcDateKey(startMs + offset * DAY_MS))
+    dates.push(new Date(startMs + offset * DAY_MS).toISOString().slice(0, 10))
   }
   return dates
 }
@@ -102,6 +102,7 @@ export function aggregateUsageOverview(input: {
 }): UsageOverviewResponse {
   const { observations, query, coverage, nowMs } = input
   const cutoffMs = cutoffMsForRange(query.range, nowMs)
+  const tzOffsetMinutes = query.tzOffsetMinutes ?? 0
 
   // Deduplicate observations by canonical key, preferring the entry with higher total tokens or newer timestamp.
   const dedupedByKey = new Map<string, SessionUsageObservation>()
@@ -219,10 +220,11 @@ export function aggregateUsageOverview(input: {
       if (b.maxTimestampMs > sessMaxMs) sessMaxMs = b.maxTimestampMs
       sessModelTokens.set(b.model, (sessModelTokens.get(b.model) ?? 0) + bTotal)
 
-      let day = byDayMap.get(b.date)
+      const bucketDate = shiftedDateKey(b.maxTimestampMs, tzOffsetMinutes)
+      let day = byDayMap.get(bucketDate)
       if (!day) {
         day = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, turns: 0, sessions: new Set() }
-        byDayMap.set(b.date, day)
+        byDayMap.set(bucketDate, day)
       }
       day.inputTokens += b.inputTokens
       day.cachedInputTokens += b.cachedInputTokens
@@ -351,8 +353,8 @@ export function aggregateUsageOverview(input: {
   const observedDates = [...byDayMap.keys()].sort()
   let orderedDates: string[]
   if (cutoffMs !== undefined) {
-    const startDate = utcDateKey(cutoffMs)
-    const endDate = utcDateKey(nowMs)
+    const startDate = shiftedDateKey(cutoffMs, tzOffsetMinutes)
+    const endDate = shiftedDateKey(nowMs, tzOffsetMinutes)
     const seq = buildDateSequence(startDate, endDate)
     const union = new Set([...seq, ...observedDates])
     orderedDates = [...union].sort()
@@ -574,7 +576,7 @@ export class UsageOverviewService {
   }
 
   async getOverview(query: UsageOverviewQuery): Promise<UsageOverviewResponse> {
-    const cacheKey = `${query.range}|${query.providerId ?? ''}|${query.model ?? ''}`
+    const cacheKey = `${query.range}|${query.providerId ?? ''}|${query.model ?? ''}|${query.tzOffsetMinutes ?? 0}`
     const nowMs = this.now()
     if (!query.refresh) {
       const cached = this.responseCache.get(cacheKey)

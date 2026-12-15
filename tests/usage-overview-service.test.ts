@@ -430,6 +430,58 @@ describe('UsageOverviewService multi-dimensional aggregation & deduplication', (
       const agyModel = await service.getOverview({ range: '7d', model: 'gemini-2.5-pro' })
       expect(agyModel.summary.totalTokens).toBe(1250)
       expect(agyModel.byProvider).toHaveLength(1)
+
+      // Timezone-aware daily bucketing (e.g. UTC+8 -> tzOffsetMinutes = -480):
+      // Codex turn-1 is at 2026-12-14T10:00Z (= 2026-12-14 18:00 CST) -> 2026-12-14
+      // Add a session at 2026-12-13T22:35Z (= 2026-12-14 06:35 CST) -> buckets on 2026-12-13 in UTC, 2026-12-14 in UTC+8!
+      const cstId = '22222222-3333-4444-5555-666666666666'
+      await writeFile(
+        path.join(codexHome, 'sessions', '2026', '12', '14', `rollout-2026-12-14T06-35-04-${cstId}.jsonl`),
+        jsonLines([
+          {
+            timestamp: '2026-12-13T22:35:04.000Z',
+            type: 'session_meta',
+            payload: { id: cstId, cwd: '/workspace/cordisx', model_provider: 'fm-aiden', source: 'cli' },
+          },
+          {
+            timestamp: '2026-12-13T22:35:05.000Z',
+            type: 'turn_context',
+            payload: { model: 'fm-de2e6585b57af6e4463ecf59/aiden/aiden-local-fakemodel-admin/gpt-6.1-terra' },
+          },
+          {
+            timestamp: '2026-12-13T22:35:22.000Z',
+            type: 'event_msg',
+            payload: {
+              type: 'token_count',
+              info: {
+                total_token_usage: {
+                  input_tokens: 1000,
+                  cached_input_tokens: 400,
+                  cache_write_input_tokens: 0,
+                  output_tokens: 200,
+                  reasoning_output_tokens: 40,
+                  total_tokens: 1200,
+                },
+                last_token_usage: {
+                  input_tokens: 1000,
+                  cached_input_tokens: 400,
+                  cache_write_input_tokens: 0,
+                  output_tokens: 200,
+                  reasoning_output_tokens: 40,
+                  total_tokens: 1200,
+                },
+              },
+            },
+          },
+        ]),
+      )
+      const utcView = await service.getOverview({ range: '7d', refresh: true, tzOffsetMinutes: 0 })
+      expect(utcView.byDay.find(d => d.date === '2026-12-13')?.totalTokens).toBe(1200)
+      expect(utcView.byDay.find(d => d.date === '2026-12-14')?.totalTokens).toBe(1200)
+
+      const cstView = await service.getOverview({ range: '7d', tzOffsetMinutes: -480 })
+      expect(cstView.byDay.find(d => d.date === '2026-12-13')?.totalTokens).toBe(0)
+      expect(cstView.byDay.find(d => d.date === '2026-12-14')?.totalTokens).toBe(2400)
     } finally {
       service.close()
       catalog.close()
@@ -493,12 +545,25 @@ describe('UsageOverviewService multi-dimensional aggregation & deduplication', (
       })
       expect(badRangeRes.status()).toBe(400)
 
+      // Invalid tzOffsetMinutes rejected -> 400
+      const badTzRes = makeMockResponse()
+      await handleManagerWebUsageRoutes({
+        request: { method: 'GET' } as IncomingMessage,
+        response: badTzRes.response,
+        url: new URL('http://127.0.0.1/api/usage/overview?range=7d&tzOffsetMinutes=9999'),
+        principal: LOCAL_OWNER_PRINCIPAL,
+        usageOverview: service,
+        activeSession: () => true,
+        revoked: () => {},
+      })
+      expect(badTzRes.status()).toBe(400)
+
       // Valid GET for owner -> 200 JSON
       const okRes = makeMockResponse()
       await handleManagerWebUsageRoutes({
         request: { method: 'GET' } as IncomingMessage,
         response: okRes.response,
-        url: new URL('http://127.0.0.1/api/usage/overview?range=30d&refresh=1'),
+        url: new URL('http://127.0.0.1/api/usage/overview?range=30d&tzOffsetMinutes=-480&refresh=1'),
         principal: LOCAL_OWNER_PRINCIPAL,
         usageOverview: service,
         activeSession: () => true,

@@ -5,7 +5,13 @@ import type {
   UsageOverviewSessionRow,
 } from '../../../../usage-overview-contracts.js'
 import { managerCopy } from '../../../ui-copy.js'
-import { formatCompactTokens, formatExactTokens, formatPercent, formatRelativeActivity } from './formatters.js'
+import {
+  formatCompactTokens,
+  formatDisplayModelName,
+  formatExactTokens,
+  formatPercent,
+  formatRelativeActivity,
+} from './formatters.js'
 
 export type UsageDimensionTab = 'model' | 'provider' | 'project' | 'sessions'
 
@@ -93,8 +99,9 @@ export function UsageBreakdownTable({
                 <tbody>
                   {topSessions.map(row => {
                     const interactive = canOpenSession && onOpenSession !== undefined
+                    const displayModel = formatDisplayModelName(row.model)
                     const metaParts = [
-                      row.model,
+                      displayModel.name,
                       row.providerLabel,
                       row.project || undefined,
                     ].filter(Boolean)
@@ -161,6 +168,13 @@ export function UsageBreakdownTable({
                   {dimension === 'model'
                     ? byModel.map(row => {
                       const selected = activeModel === row.model
+                      const display = formatDisplayModelName(row.model)
+                      const subtitleParts = [
+                        ...row.providerIds,
+                        ...(display.qualifier && !row.providerIds.includes(display.qualifier)
+                          ? [display.qualifier]
+                          : []),
+                      ]
                       return (
                         <tr
                           key={row.model}
@@ -178,9 +192,9 @@ export function UsageBreakdownTable({
                         >
                           <td>
                             <div className="cxmu-cell-primary">
-                              <span className="cxmu-cell-title" title={row.model}>{row.model}</span>
-                              <span className="cxmu-cell-meta">
-                                {row.providerIds.join(', ')}
+                              <span className="cxmu-cell-title" title={row.model}>{display.name}</span>
+                              <span className="cxmu-cell-meta" title={row.model}>
+                                {subtitleParts.join(' · ')}
                               </span>
                             </div>
                           </td>

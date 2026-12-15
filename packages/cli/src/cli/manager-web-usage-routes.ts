@@ -1,6 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { UsageOverviewService } from '../local-history/usage-overview-service.js'
-import { parseUsageOverviewRange, sanitizeUsageFilterParam } from '../usage-overview-contracts.js'
+import {
+  parseUsageOverviewRange,
+  parseUsageTzOffsetMinutes,
+  sanitizeUsageFilterParam,
+} from '../usage-overview-contracts.js'
 import { isGuestPrincipal, type ManagerPrincipal } from './manager-auth-principal.js'
 import { managerWebJson as json } from './manager-web-http.js'
 
@@ -32,11 +36,13 @@ export async function handleManagerWebUsageRoutes(params: {
   const range = parseUsageOverviewRange(url.searchParams.get('range'))
   const providerId = sanitizeUsageFilterParam(url.searchParams.get('providerId'))
   const model = sanitizeUsageFilterParam(url.searchParams.get('model'))
+  const tzOffsetMinutes = parseUsageTzOffsetMinutes(url.searchParams.get('tzOffsetMinutes'))
   const refreshRaw = url.searchParams.get('refresh')
   if (
     range === undefined
     || providerId === null
     || model === null
+    || tzOffsetMinutes === null
     || (refreshRaw !== null && refreshRaw !== '' && refreshRaw !== '0' && refreshRaw !== '1' && refreshRaw !== 'true')
   ) {
     json(response, 400, { error: 'INVALID_REQUEST' })
@@ -48,6 +54,7 @@ export async function handleManagerWebUsageRoutes(params: {
     range,
     ...(providerId ? { providerId } : {}),
     ...(model ? { model } : {}),
+    ...(tzOffsetMinutes !== undefined ? { tzOffsetMinutes } : {}),
     ...(refresh ? { refresh: true } : {}),
   })
   if (!activeSession()) {

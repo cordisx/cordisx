@@ -11,7 +11,13 @@ import { HostIcon } from '../../host-ui/HostIcon.js'
 import type { ManagerSnapshot } from '../../manager.js'
 import { managerCopy } from '../../ui-copy.js'
 import type { ManagerRouter } from '../model/routes.js'
-import { formatCompactTokens, formatExactTokens, formatPercent } from './model-usage/formatters.js'
+import {
+  buildModelOptionLabels,
+  formatCompactTokens,
+  formatDisplayModelName,
+  formatExactTokens,
+  formatPercent,
+} from './model-usage/formatters.js'
 import { UsageBreakdownTable, type UsageDimensionTab } from './model-usage/UsageBreakdownTable.js'
 import { UsageTrendChart } from './model-usage/UsageTrendChart.js'
 
@@ -34,7 +40,10 @@ async function defaultLoadUsageOverview(
   query: UsageOverviewQuery,
   signal: AbortSignal,
 ): Promise<UsageOverviewResponse> {
-  const params = new URLSearchParams({ range: query.range })
+  const params = new URLSearchParams({
+    range: query.range,
+    tzOffsetMinutes: String(query.tzOffsetMinutes ?? new Date().getTimezoneOffset()),
+  })
   if (query.providerId) params.set('providerId', query.providerId)
   if (query.model) params.set('model', query.model)
   if (query.refresh) params.set('refresh', '1')
@@ -141,6 +150,7 @@ export function ModelUsagePage({
 
   const availableProviders = data?.availableFilters.providers ?? []
   const availableModels = data?.availableFilters.models ?? []
+  const modelOptionLabels = useMemo(() => buildModelOptionLabels(availableModels), [availableModels])
   const showProviderSelect = availableProviders.length > 1 || providerId !== undefined
   const showModelSelect = availableModels.length > 1 || model !== undefined
   const hasActiveFilter = providerId !== undefined || model !== undefined
@@ -149,6 +159,11 @@ export function ModelUsagePage({
     if (!providerId) return undefined
     return availableProviders.find(item => item.id === providerId)?.label ?? providerId
   }, [availableProviders, providerId])
+
+  const activeModelLabel = useMemo(() => {
+    if (!model) return undefined
+    return modelOptionLabels.get(model) ?? formatDisplayModelName(model).name
+  }, [model, modelOptionLabels])
 
   const summary = data?.summary
   const isEmpty = !loading && !error && data !== null && summary !== undefined
@@ -204,8 +219,8 @@ export function ModelUsagePage({
               >
                 <option value="">{t('usage.filter.modelAll')}</option>
                 {availableModels.map(item => (
-                  <option key={item} value={item}>
-                    {item}
+                  <option key={item} value={item} title={item}>
+                    {modelOptionLabels.get(item) ?? item}
                   </option>
                 ))}
               </select>
@@ -251,10 +266,11 @@ export function ModelUsagePage({
                   type="button"
                   className="cxmu-filter-chip"
                   data-usage-clear-model="true"
+                  title={model}
                   onClick={() => setModel(undefined)}
                 >
                   <span>
-                    {t('usage.filter.model')}: {model}
+                    {t('usage.filter.model')}: {activeModelLabel}
                   </span>
                   <span className="cxmu-filter-chip-close" aria-hidden="true">×</span>
                 </button>
