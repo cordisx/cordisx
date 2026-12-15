@@ -2,6 +2,7 @@ import type { ProductCopyCatalog } from './types.js'
 
 export const MANAGER_NAVIGATION_COPY = {
   'manager.nav.model-services': { en: 'Model services', 'zh-CN': '模型服务' },
+  'manager.nav.model-usage': { en: 'Usage overview', 'zh-CN': '消耗概览' },
   'manager.nav.plugins': { en: 'Plugins', 'zh-CN': '插件' },
   'manager.nav.plugin-bundles': { en: 'Plugin bundles', 'zh-CN': '插件包' },
   'manager.nav.extension-points': { en: 'Extension points', 'zh-CN': '扩展点' },

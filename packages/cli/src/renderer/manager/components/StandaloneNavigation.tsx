@@ -66,6 +66,7 @@ function rememberableSettingsRoute(snapshot: ManagerSnapshot, route: ManagerRout
   if (
     route.kind === 'notification-rules'
     || route.kind === 'chat-execution'
+    || route.kind === 'model-usage'
     || route.kind === 'marketplace-sources'
     || route.kind === 'accounts'
     || route.kind === 'appearance'
@@ -76,6 +77,7 @@ function rememberableSettingsRoute(snapshot: ManagerSnapshot, route: ManagerRout
     return route
   }
   if (route.kind === 'marketplace-source-edit') return { kind: 'marketplace-sources' }
+  if (route.kind === 'model-usage-pricing') return { kind: 'model-usage' }
   const page = primaryFor(route)
   return page === 'about' ? { kind: 'primary', page: 'model-services' } : { kind: 'primary', page }
 }

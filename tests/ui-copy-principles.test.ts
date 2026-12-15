@@ -105,6 +105,7 @@ describe('Host UI catalog and production React composition', () => {
         'MarketplacePage',
         'MarketplaceSourceEditPage',
         'MarketplaceSourcesPage',
+        'ModelUsagePage',
         'RoutesPage',
         'ExtensionPointsPage',
       ]

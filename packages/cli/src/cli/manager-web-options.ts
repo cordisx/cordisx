@@ -1,5 +1,6 @@
 import type { HomeConfigWebAccess } from '../config/home-config-web-auth.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
+import type { LocalMultiRuntimeHistoryCatalog, UsageOverviewService } from '../local-history/index.js'
 import type { MeshNodeService } from '../mesh/node-service.js'
 import type { AuthProviderRegistry } from './manager-auth-providers.js'
 import type { ManagerRecoveryStore } from './manager-recovery-store.js'
@@ -41,4 +42,8 @@ export interface StartManagerWebOptions {
   readonly meshService?: MeshNodeService
   /** Optional Host read-only session reader for `/s/:token.json` anonymous share JSON exports. */
   readonly readSharedSession?: ReadSharedSessionFn | undefined
+  /** Optional shared multi-runtime history catalog for usage analytics. */
+  readonly localHistory?: LocalMultiRuntimeHistoryCatalog | undefined
+  /** Optional pre-configured usage overview service (useful for tests). */
+  readonly usageOverview?: UsageOverviewService | undefined
 }

@@ -105,6 +105,8 @@ function Content(
     MarketplaceSourcesPage,
     ModelConnectionCreatePage,
     ModelServicesPage,
+    ModelUsagePage,
+    ModelUsagePricingPage,
     NavigationDetailPage,
     NotificationRulesPage,
     PermissionDetailPage,
@@ -240,6 +242,10 @@ function Content(
         )
         : current.kind === 'appearance'
         ? <AppearancePage snapshot={snapshot} />
+        : current.kind === 'model-usage'
+        ? <ModelUsagePage snapshot={snapshot} router={route} />
+        : current.kind === 'model-usage-pricing'
+        ? <ModelUsagePricingPage snapshot={snapshot} />
         : current.page === 'plugins' || current.page === 'plugin-bundles'
         ? <PluginsPage model={model} snapshot={snapshot} router={route} />
         : current.page === 'marketplace'

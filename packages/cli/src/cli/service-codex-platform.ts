@@ -962,6 +962,7 @@ export function createServiceCodexPlatform(input: {
       }
       : {}),
     ...(input.realtimeHub ? { realtimeHub: input.realtimeHub } : {}),
+    ...(localHistory ? { localHistory } : {}),
     getFleet: () => fleet,
     sshWorkspaceStatuses: () => paired.statuses(),
     close: async () => {

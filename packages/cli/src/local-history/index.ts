@@ -34,3 +34,28 @@ export type {
   TailReadOptions,
   TailReadResult,
 } from './types.js'
+export {
+  scanAidenSessionUsage,
+  scanAntigravityTranscriptUsage,
+  scanClaudeTranscriptUsage,
+  scanCodexRolloutUsage,
+  scanTranscriptUsage,
+  type SessionUsageBucket,
+  type SessionUsageObservation,
+} from './usage-overview-scanner.js'
+export {
+  aggregateUsageOverview,
+  UsageOverviewService,
+  type UsageOverviewServiceOptions,
+} from './usage-overview-service.js'
+export {
+  computeTokenCostUsdOrCurrency,
+  CostEstimateAccumulator,
+  GLOBAL_PLATFORM_PRICING_REGISTRY,
+  HomeUsagePricingLoader,
+  lookupOfficialModelPricing,
+  OFFICIAL_MODEL_PRICING_CATALOG,
+  type OfficialModelPriceEntry,
+  PlatformPricingRegistry,
+  resolvePlatformModelPricing,
+} from './usage-pricing.js'

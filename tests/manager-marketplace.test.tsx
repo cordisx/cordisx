@@ -441,7 +441,7 @@ describe('React Manager Marketplace', () => {
       await fixture.render(<Harness />)
       const settingsNav = fixture.element('nav[aria-label="Settings"]')
       expect(fixture.document.querySelector('nav[aria-label="Plugin Store"]')).toBeNull()
-      expect(groupTabs('Models')).toEqual(['model-services'])
+      expect(groupTabs('Models')).toEqual(['model-services', 'model-usage'])
       expect(groupTabs('Plugins')).toEqual(['plugins'])
       expect(groupTabs('Notifications')).toEqual(['notification-rules'])
       expect(groupTabs('Manage')).toEqual(['accounts', 'extension-points', 'routes'])

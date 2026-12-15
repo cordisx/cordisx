@@ -129,6 +129,14 @@ export const MANAGER_LAZY_PAGES = Object.freeze({
     pageFile: 'ModelServicesPage.tsx',
     loader: async () => (await import('./pages/ModelServicesPage.js')).ModelServicesPage,
   }),
+  ModelUsagePage: defineLazyManagerPage({
+    pageFile: 'ModelUsagePage.tsx',
+    loader: async () => (await import('./pages/ModelUsagePage.js')).ModelUsagePage,
+  }),
+  ModelUsagePricingPage: defineLazyManagerPage({
+    pageFile: 'ModelUsagePricingPage.tsx',
+    loader: async () => (await import('./pages/ModelUsagePricingPage.js')).ModelUsagePricingPage,
+  }),
   NavigationDetailPage: defineLazyManagerPage({
     pageFile: 'NavigationDetailPage.tsx',
     loader: async () => (await import('./pages/NavigationDetailPage.js')).NavigationDetailPage,

@@ -28,6 +28,7 @@ const preservedRendererStyles = [
   'renderer/manager/manager-chat-execution.css',
   'renderer/manager/manager-accounts.css',
   'renderer/manager/manager-appearance.css',
+  'renderer/manager/manager-model-usage.css',
   'renderer/manager/manager-record-summary.css',
   'renderer/manager/manager-catalog.css',
   'renderer/manager/manager-details.css',

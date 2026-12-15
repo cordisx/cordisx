@@ -60,6 +60,12 @@ function title(route: ManagerRoute, snapshot: ManagerSnapshot, unresolvedTitle?:
       ? '界面与导航'
       : 'Interface & Navigation'
   }
+  if (route.kind === 'model-usage') {
+    return managerCopy(locale, 'manager.nav.model-usage')
+  }
+  if (route.kind === 'model-usage-pricing') {
+    return productLocale(locale) === 'zh-CN' ? '计价规则' : 'Pricing rules'
+  }
   if (route.kind === 'guest-share') return ''
   if (route.kind === 'unavailable') return managerCopy(locale, 'manager.content.failed')
   if (route.kind === 'manager-content') {
@@ -203,8 +209,25 @@ function ManagerBreadcrumbs({ route, navigate, heading, model, snapshot }: {
       />
     )
   }
-  if (route.kind === 'notification-rules' || route.kind === 'accounts' || route.kind === 'appearance') {
+  if (
+    route.kind === 'notification-rules' || route.kind === 'accounts' || route.kind === 'appearance'
+    || route.kind === 'model-usage'
+  ) {
     return <h2>{heading}</h2>
+  }
+  if (route.kind === 'model-usage-pricing') {
+    return (
+      <HostBreadcrumbs
+        segments={[
+          {
+            key: 'model-usage',
+            label: managerCopy(snapshot.localization.locale, 'manager.nav.model-usage'),
+            onActivate: () => navigate({ kind: 'model-usage' }),
+          },
+          { key: 'pricing', label: heading },
+        ]}
+      />
+    )
   }
   if (route.kind === 'marketplace-source-edit') {
     return (
@@ -354,6 +377,8 @@ export function ManagerHeader({
     ? <HostIcon token="host:people" surfaceToken="host:people" />
     : router.route.kind === 'appearance'
     ? <HostIcon token="overview" />
+    : router.route.kind === 'model-usage'
+    ? <HostIcon token="host:analytics" surfaceToken="host:analytics" />
     : router.route.kind === 'primary'
     ? router.route.page === 'about'
       ? <BrandMark />

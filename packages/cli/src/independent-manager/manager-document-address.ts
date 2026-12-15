@@ -8,6 +8,7 @@ const primary = ['plugins', 'model-services', 'marketplace', 'about', 'extension
 const single = [
   'notification-rules',
   'chat-execution',
+  'model-usage',
   'accounts',
   'appearance',
   'model-connection-create',
@@ -68,6 +69,7 @@ export function readManagerAddress(address: string): ManagerRoute | undefined {
     }
     if (!id || id.length > 1024 || /[\p{Cc}]/u.test(id)) return unavailable
     if (parts.length === 2) {
+      if (kind === 'model-usage' && id === 'pricing') return { kind: 'model-usage-pricing' }
       if (kind === 'point' && safeId(id)) return { kind: 'extension-point', pointId: id }
       if ((kind === 'route' || kind === 'page') && safeId(id)) return { kind, qualifiedId: id }
       if (kind === 'catalog') return { kind: 'marketplace-plugin', identity: id }
