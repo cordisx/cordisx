@@ -65,6 +65,7 @@ const UI_EXPORTS = [
   'Card',
   'Disclosure',
   'EmptyState',
+  'LoadingState',
   'FieldList',
   'FilterToolbar',
   'Heading',

@@ -52,9 +52,13 @@ describe('Manager shared list states', () => {
       await fixture.render(<ModelServicesPage registry={source} locale="en" onCreate={onCreate} />)
       const status = fixture.element('[data-empty-state]')
       expect(status.dataset.emptyState).toBe(kind)
-      expect(status.querySelector('[data-empty-family="model-services"] svg')?.getAttribute('viewBox')).toBe(
-        '0 0 320 180',
-      )
+      if (kind === 'loading') {
+        expect(status.querySelector('.cxh-brand-loader svg')?.getAttribute('viewBox')).toBe('0 0 100 100')
+      } else {
+        expect(status.querySelector('[data-empty-family="model-services"] svg')?.getAttribute('viewBox')).toBe(
+          '0 0 320 180',
+        )
+      }
       expect(status.textContent).toContain(text)
       expect(status.querySelector('button')?.textContent === 'Add model connection').toBe(create)
       expect(fixture.document.querySelector('.cxr-empty')).toBeNull()
@@ -91,11 +95,12 @@ describe('Manager shared list states', () => {
     source.management = catalog as never
     try {
       await fixture.render(<ModelServicesPage registry={source} locale="en" onCreate={vi.fn()} />)
-      const scene = fixture.element('[data-empty-family="model-services"] svg')
+      expect(fixture.element('[data-empty-state="loading"] .cxh-brand-loader svg')).not.toBeNull()
       expect(fixture.element('[data-empty-state="loading"]').textContent).toContain('Loading model services…')
       expect(fixture.element('[data-empty-state="loading"]').querySelector('button')).toBeNull()
       await act(async () => complete([]))
-      expect(fixture.element('[data-empty-family="model-services"] svg')).toBe(scene)
+      const scene = fixture.element('[data-empty-family="model-services"] svg')
+      expect(scene.getAttribute('viewBox')).toBe('0 0 320 180')
       let pending!: Promise<void>
       await act(async () => {
         pending = source.refresh()
@@ -307,9 +312,13 @@ describe('Manager shared list states', () => {
         )
         const status = fixture.element('[data-empty-state]')
         expect(status.dataset.emptyState).toBe(kind)
-        expect(status.querySelector('[data-empty-family="marketplace"] svg')?.getAttribute('viewBox')).toBe(
-          '0 0 320 180',
-        )
+        if (kind === 'loading') {
+          expect(status.querySelector('.cxh-brand-loader svg')?.getAttribute('viewBox')).toBe('0 0 100 100')
+        } else {
+          expect(status.querySelector('[data-empty-family="marketplace"] svg')?.getAttribute('viewBox')).toBe(
+            '0 0 320 180',
+          )
+        }
         if (kind === 'loading') expect(status.querySelector('button')).toBeNull()
         else {
           await fixture.click('[data-empty-state] button')

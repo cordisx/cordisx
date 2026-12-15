@@ -3,6 +3,7 @@ import type { ChatExecutionReadbackV1 } from '@cordisx/protocol/chat-execution-s
 import type { ManagerModel } from '../../manager.js'
 import type { NotificationCenter } from '../../notifications/model.js'
 import { ChatExecutionForm } from '../../chat-execution-form.js'
+import { LoadingState } from '../../host-ui/BrandLoader.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
 import { RuntimeApprovalsPanel } from './RuntimeApprovalsPanel.js'
@@ -88,7 +89,11 @@ export function ChatExecutionPage(
               }}
             />
           )
-          : <div className="cxce-loading-card" role="status">{zh ? '正在读取…' : 'Loading…'}</div>}
+          : (
+            <div className="cxce-loading-card">
+              <LoadingState variant="inline" label={zh ? '正在读取…' : 'Loading…'} />
+            </div>
+          )}
       </section>
       {model.runtimeApprovals && <RuntimeApprovalsPanel run={model.runtimeApprovals} locale={locale} />}
       {model.channelTaskDefaults && <ChannelTaskDefaultsPanel run={model.channelTaskDefaults} locale={locale} />}

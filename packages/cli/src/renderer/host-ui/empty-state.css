@@ -134,3 +134,37 @@
 .cxh-empty-illustration[data-empty-search] * {
   animation: none;
 }
+
+.cxh-empty-state[data-empty-state="loading"] {
+  align-items: center;
+}
+
+.cxh-empty-state[data-empty-state="loading"][data-empty-presentation="hero"] {
+  justify-content: center;
+  min-height: 220px;
+  padding-block: 40px;
+  gap: 16px;
+}
+
+.cxh-empty-state[data-empty-state="loading"][data-empty-presentation="hero"]
+  .cxh-empty-state-title {
+  color: var(--color-text-tertiary, var(--cx-muted));
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.cxh-empty-state[data-empty-state="loading"][data-empty-presentation="compact"] {
+  justify-content: center;
+  flex-direction: column;
+  min-height: 160px;
+  padding-block: 32px;
+  gap: 12px;
+  text-align: center;
+}
+
+.cxh-empty-state[data-empty-state="loading"][data-empty-presentation="compact"]
+  .cxh-empty-state-title {
+  color: var(--color-text-tertiary, var(--cx-muted));
+  font-size: 13px;
+  line-height: 20px;
+}

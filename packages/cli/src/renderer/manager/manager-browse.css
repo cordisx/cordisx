@@ -25,12 +25,13 @@
   align-content: start;
 }
 
-.cxr-browse-results:has(> [data-empty-presentation="hero"]) {
+.cxr-browse-results:has(> :is([data-empty-presentation="hero"], .cxh-loading-state)) {
   display: flex;
   flex-direction: column;
 }
 
-.cxr-browse-results > [data-empty-presentation="hero"] {
+.cxr-browse-results
+  > :is([data-empty-presentation="hero"], .cxh-loading-state) {
   flex: none;
   width: 100%;
   margin-block: auto;

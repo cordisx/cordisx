@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { LoadingState } from '../../host-ui/BrandLoader.js'
 import type { HomeConfigAuthProviderConfig, HomeConfigWebAccess } from '../../../config/home-config-web-auth.js'
 import type { AccountRole, ManagerAccountRecord } from '../../../cli/manager-account-store.js'
 import type { AuthProviderConfigFieldDescriptor, AuthProviderKind } from '../../../cli/manager-auth-providers.js'
@@ -498,9 +499,11 @@ export function AccountsPage(
   if (loading) {
     return (
       <section className="cxr-page cxacc-page" data-manager-accounts-page="true">
-        <div className="cxacc-loading-card" role="status">
-          {zh ? '正在读取账号与分享配置…' : 'Loading accounts & shares…'}
-        </div>
+        <LoadingState
+          variant="page"
+          className="cxacc-loading-state"
+          label={zh ? '正在读取账号与分享配置…' : 'Loading accounts & shares…'}
+        />
       </section>
     )
   }

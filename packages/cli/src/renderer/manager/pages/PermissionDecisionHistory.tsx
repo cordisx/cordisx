@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
+import { LoadingState } from '../../host-ui/BrandLoader.js'
 import type { PermissionDecisionHistoryItem } from '../../../permission-decision-history.js'
 import { BrowserPermissionHistoryBinding } from '../../permission-history-binding.js'
 import type { ManagerModel, ManagerPermissionSnapshot } from '../../manager.js'
@@ -85,7 +86,9 @@ export function PermissionDecisionHistory({ permission, locale, model, refreshKe
         {chinese ? '刷新' : 'Refresh'}
       </Button>
       <p>{chinese ? '记录服务收到的权限决定。' : 'Decisions received by the service are recorded here.'}</p>
-      {state.status === 'loading' ? <p>{chinese ? '正在读取…' : 'Loading…'}</p> : null}
+      {state.status === 'loading'
+        ? <LoadingState variant="inline" label={chinese ? '正在读取…' : 'Loading…'} />
+        : null}
       {state.status === 'unavailable'
         ? <p role="status">{chinese ? '暂时无法读取授权来源。' : 'Authorization source is unavailable.'}</p>
         : null}

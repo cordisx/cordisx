@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
+import { LoadingState } from '../../host-ui/BrandLoader.js'
 import type { PluginAuthorizationHistoryItem } from '../../../permission-decision-history.js'
 import { projectPermissionCapabilityName } from '../../../permission-locales.js'
 import { BrowserPermissionHistoryBinding } from '../../permission-history-binding.js'
@@ -51,7 +52,7 @@ export function PluginAuthorizationHistory({ pluginId, locale, model }: {
         {zh ? '刷新' : 'Refresh'}
       </Button>
       <p>{zh ? '来源表示服务收到请求的客户端。' : 'The source is the client that sent the request to the service.'}</p>
-      {state.status === 'loading' ? <p>{zh ? '正在读取…' : 'Loading…'}</p> : null}
+      {state.status === 'loading' ? <LoadingState variant="inline" label={zh ? '正在读取…' : 'Loading…'} /> : null}
       {state.status === 'unavailable'
         ? <p role="status">{zh ? '暂时无法读取记录。' : 'History is unavailable.'}</p>
         : null}

@@ -6,6 +6,7 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { CordisXIconToken } from '../../../contracts.js'
+import { LoadingState } from '../../host-ui/BrandLoader.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
 import { HostSurfaceIcon } from '../../host-ui/HostSurfaceIcon.js'
 import { IconButton } from '../../host-ui/IconButton.js'
@@ -531,7 +532,13 @@ function ManagerCollectionHost({ registry }: { readonly registry: HostManagerCol
         aria-label={registry.localized(currentView?.label ?? registration.label, 'results:label')}
       >
         {snapshot.state === 'loading'
-          ? <div className="cxr-manager-collection-state" role="status">{registry.options.hostCopy('loading')}</div>
+          ? (
+            <LoadingState
+              variant="panel"
+              className="cxr-manager-collection-state"
+              label={registry.options.hostCopy('loading')}
+            />
+          )
           : snapshot.state === 'error'
           ? (
             <div className="cxr-manager-collection-state" role="alert">
