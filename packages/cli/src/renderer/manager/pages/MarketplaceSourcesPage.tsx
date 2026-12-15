@@ -34,7 +34,10 @@ export function MarketplaceSourcesPage({
   }
   if (pluginManagement === undefined || managementSnapshot === undefined) {
     return (
-      <section className="cxr-page cxr-empty-page">
+      <section
+        className="cxr-page cxr-empty-page cxr-settings-column cxr-settings-column--browse"
+        data-settings-layout="browse"
+      >
         <EmptyState
           family="marketplace-sources"
           icon="marketplace"
@@ -89,7 +92,10 @@ export function MarketplaceSourcesPage({
     }
   }
   return (
-    <section className="cxr-page cxr-browse-page cxr-source-management-page">
+    <section
+      className="cxr-page cxr-browse-page cxr-source-management-page cxr-settings-column cxr-settings-column--browse"
+      data-settings-layout="browse"
+    >
       <MarketplaceSourceManager
         locale={locale}
         sources={sources}

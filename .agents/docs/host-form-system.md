@@ -69,8 +69,53 @@ presentation. They never grant component, CSS, DOM, SVG, callback, or portal
 access. Manager forms and nested array editors use the same resolver.
 
 Object recursion derives stable field paths; explicit `cordisxForm.group`
-metadata alone selects a group. Host semantic icons decorate authoritative
-labels and actions. Product code does not infer page chrome from schema nesting.
+metadata alone selects a group. Standard form field rows place crisp semantic
+icons on the **left** of the field label (`font-weight: 550–600`) paired with
+concise descriptions:
+
+- In Schemastery / `HostForm` (`mode === 'menu'`), the left-side field icon
+  button itself acts as the `Field actions` menu trigger (`Use default`,
+  `Rollback field`, `Copy path`) — never a stray trailing `···` button on the
+  right of the label.
+- In declarative `SchemaForm` (`mode === 'static'`), fields that explicitly
+  supply an accurate semantic `icon` render that icon on the left of the label;
+  fields without an explicit icon render clean text with no placeholder gear
+  icon.
+- Segmented radio toggle controls (`.cxf-segmented` / `SchemaFormFieldOptionV1`)
+  support optional leading icons (`option.icon` + `.cxf-segmented-option-label`,
+  `14px` icon, `5px` gap) to the left of each option label.
+
+### First-class layered, section, and custom-control extensions
+
+All Settings form sections — including layered admin/user preference forms,
+branding/asset editors, and model defaults — **MUST** render through
+`SchemaForm` rather than hand-writing raw `.cxf-form-grid` rows. `SchemaForm`
+exposes structured first-class slots so every section shares identical
+typography, spacing, validation, left-side icons, and responsive geometry:
+
+- `renderGroupHeaderActions`: section-level header actions rendered on the
+  right of `.cxf-section-heading` (for example `LayeredScopeSwitch` or a
+  section-level Reset button).
+- `renderGroupLead`: an optional leading banner rendered inside `.cxf-form-grid`
+  above the group's field rows with a hairline divider (for example a live
+  branding preview strip).
+- `fieldBadges`: inline metadata pills (`SchemaFormFieldBadgeV1`, tones
+  `'neutral' | 'accent' | 'warning' | 'danger'`) rendered beside matching field
+  labels (for example `个人覆盖`, `平台已锁定`).
+- `fieldLabelActions`: compact inline actions rendered right after matching
+  field labels and badges (for example a single-field reset `IconButton`).
+- `fieldControlTrailers`: compact inline trailers rendered beside matching field
+  controls in `.cxf-control-seat` (for example an admin Lock `Switch`).
+- `type: 'custom'` + `renderFieldControls`: embeds specialized controls (such
+  as icon uploaders or compound selectors) inside the exact same `.cxf-item` /
+  `.cxf-control-seat` row geometry with semantic left-side icons, badges, and
+  trailers.
+- `LayeredScopeSwitch` (`renderer/host-ui/LayeredScopeSwitch.tsx`): the single
+  shared admin scope toggle (`个人偏好` / `Personal` with `host:user` icon vs.
+  `平台默认` / `Platform default` with `host:globe` icon), hiding itself when
+  `canManagePlatform` is false.
+
+Product code does not infer page chrome from schema nesting.
 
 ## Ownership and custom renderers
 
@@ -81,11 +126,29 @@ configuration runtime owns generation fencing, cancellation, and disposal.
 A custom renderer does not gain a form root, another field, a secret, or an
 external portal. A late successful mount after disposal is disposed immediately.
 
-## Draft, validation, and transaction state
+## Draft, validation, and real-time auto-save
 
-Committed snapshots are immutable. Each open form owns draft operations keyed
-by canonical field path. Typing changes the draft only. Save validates and
-submits one revision-fenced mutation; Reset restores the saved snapshot.
+Committed snapshots are immutable. Standard Settings and configuration forms
+(`SchemaForm` and `HostForm`) use **real-time auto-save by default** without a
+permanent bottom Reset / Save confirmation footer bar:
+
+- **Discrete controls** (Switch, Checkbox, Radio, Select, Multi-Select, Date,
+  Time, Color, TagInput, Array subpage commit, field-default/rollback actions)
+  persist immediately on change whenever the visible form values pass
+  validation.
+- **Continuous text and numeric inputs** (Input, InputNumber, Slider, Textarea,
+  JSON editor) debounce auto-save (~550ms after typing stops) and flush
+  immediately on field `blur` or `Enter` in single-line inputs.
+- **Validation guard**: invalid drafts stay visible in place with inline
+  validation errors and never corrupt persisted configuration.
+- **Non-blocking & serialized**: background auto-save does not lock text inputs
+  or drop focus; concurrent edits serialize cleanly so the latest valid state is
+  persisted. Save failures and revision conflicts surface via Toast or inline
+  error banners without layout-shifting confirmation chrome.
+- **Opt-in confirmation mode**: callers that genuinely require explicit
+  confirmation for multi-step or destructive workflows may opt into the
+  dirty-aware Reset / Save bar via `confirmActions` (`SchemaForm`) or
+  `saveMode="manual"` (`HostForm`).
 
 ```text
 pristine -> dirty -> validating -> saving -> saved
@@ -113,9 +176,22 @@ saving. A form does not implement a second persistence or restart path.
 
 HostFieldRow gives labels, help, and errors stable IDs and associates them with
 the real React control. Required, invalid, disabled, and read-only states remain
-accessible. Textarea and array/JSON editors use full control width; compact
-numeric and choice controls respect narrow layouts. Keyboard order follows the
-Host layout, with visible focus and labelled action buttons.
+accessible. Configuration form bodies (`.cxf-form-body`), action footers
+(`.cxf-form-actions`), and ALL Settings pages (`.cxr-settings-column`, both
+`data-settings-layout="form"` and `data-settings-layout="browse"`) share ONE
+unified centered content column (`--cx-settings-max-width: 1000px`, aliased as
+`--cx-settings-max-width-form` and `--cx-settings-max-width-browse`) with ONE
+symmetric standalone horizontal padding (`--cx-settings-column-padding-inline: 24px`)
+owned exclusively by the Settings column container so switching across any two
+Settings tabs causes zero horizontal margin jump. Inside that unified container,
+CSS `@container cxr-settings-column` responsive tiers (wide `>= 900px`, medium
+`640–899px`, narrow `< 640px`) smoothly adapt form rows and browse grids as the
+resizable Settings sidebar is dragged or the viewport narrows. Textarea and
+array/JSON editors use full control width; compact numeric and choice controls
+respect narrow layouts. Read-only copyable inputs (`copyable: true`) render a
+compact rounded-square icon-only copy button with an accessible name and
+tooltip. Keyboard order follows the Host layout, with visible focus and labelled
+action buttons.
 
 Nested array editors preserve the parent transaction. Their Host-owned dialog
 or page stack manages cancellation and return focus. No nested form saves a
@@ -198,8 +274,21 @@ export function BoardConfig() {
 Keep invalid edits in the draft and use `snapshot.valid`/`issues` to control
 submission. `onValidationChange` also reports initial and externally changed
 values. Switch `identity` when editing another record or immutable game package.
-SchemaForm owns no save operation, page header, footer or outer scroll region.
-The caller owns persistence and layout. Only synchronous Schemastery validation
+Declarative `SchemaForm` callers (`fields` prop) additionally support:
+
+- **Conditional field visibility (`visibleWhen`)**: either a declarative rule
+  (`{ field, equals?, notEquals? }`) or a predicate `(values) => boolean`.
+  Hidden fields are omitted from rendering, validation, and empty groups.
+- **Structured section status pills (`group.badge`)**: `{ label, tone?: 'success' | 'neutral' | 'warning' | 'danger' }`
+  rendered cleanly beside the section title instead of inline parenthetical
+  status strings.
+- **Real-time auto-save by default**: standard Settings forms omit the manual
+  Reset / Save footer bar (`confirmActions` defaults to `false`). Discrete
+  controls persist immediately; text and numeric inputs debounce (~550ms) and
+  flush on `blur` / `Enter` only when valid. Explicit confirmation footers are
+  strictly opt-in (`confirmActions: true`).
+
+Only synchronous Schemastery validation
 is supported; asynchronous validators produce an explicit validation error.
 Remote game metadata must first pass a bounded data-only schema validator and be
 compiled through trusted factories; never construct executable Schemastery

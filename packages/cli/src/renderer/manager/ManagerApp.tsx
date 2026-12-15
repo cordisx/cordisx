@@ -5,6 +5,7 @@ import { Button } from 'tdesign-react/es/button/index.js'
 import { ConfigProvider } from 'tdesign-react/es/config-provider/index.js'
 import type { MarketplaceModel } from '../marketplace.js'
 import type { ManagerModel, ManagerSnapshot } from '../manager.js'
+import { HostThemeProjection } from '../host-theme.js'
 import { BrandMark } from '../host-ui/BrandMark.js'
 import { createBrandMarkElement } from '../host-ui/BrandMark.js'
 import { LoadingState } from '../host-ui/BrandLoader.js'
@@ -96,6 +97,9 @@ function Content(
     AccountsPage,
     AcknowledgementsPage,
     AppearancePage,
+    AuthProvidersPage,
+    AuthProviderDetailPage,
+    AuthGlobalPolicyPage,
     ChatExecutionPage,
     ExtensionPointDetailPage,
     ExtensionPointsPage,
@@ -116,6 +120,8 @@ function Content(
     PluginDetailPage,
     PluginsPage,
     RoutesPage,
+    ShareLinksPage,
+    WebAccessPage,
   } = MANAGER_LAZY_PAGES
   const current = route.route
   if (current.kind === 'guest-share') {
@@ -238,6 +244,45 @@ function Content(
         : current.kind === 'accounts'
         ? (
           <AccountsPage
+            locale={snapshot.localization.locale}
+            {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
+          />
+        )
+        : current.kind === 'auth-providers'
+        ? (
+          <AuthProvidersPage
+            locale={snapshot.localization.locale}
+            router={route}
+            {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
+          />
+        )
+        : current.kind === 'auth-provider'
+        ? (
+          <AuthProviderDetailPage
+            providerId={current.providerId}
+            locale={snapshot.localization.locale}
+            router={route}
+            {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
+          />
+        )
+        : current.kind === 'auth-global-policy'
+        ? (
+          <AuthGlobalPolicyPage
+            locale={snapshot.localization.locale}
+            router={route}
+            {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
+          />
+        )
+        : current.kind === 'web-access'
+        ? (
+          <WebAccessPage
+            locale={snapshot.localization.locale}
+            {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
+          />
+        )
+        : current.kind === 'share-links'
+        ? (
+          <ShareLinksPage
             locale={snapshot.localization.locale}
             {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
           />
@@ -757,12 +802,26 @@ export function ManagerApp(
     standaloneDevProbePending,
     transitionWaitExpired,
   ])
+  const managerFrame = useRef<HTMLDivElement>(null)
   const attach = useMemo(
     () => () =>
       triggerSeat.ownerDocument.querySelector<HTMLElement>('[data-cordisx-react-manager]')
         ?? triggerSeat.ownerDocument.body,
     [triggerSeat],
   )
+  useLayoutEffect(() => {
+    const doc = triggerSeat.ownerDocument
+    const root = doc.querySelector<HTMLElement>('[data-cordisx-react-manager]')
+    if (root !== null) root.classList.add('cxh-tdesign-root')
+    const target = managerFrame.current
+    if (target === null) return
+    const theme = new HostThemeProjection(doc)
+    const detach = theme.attach(target)
+    return () => {
+      detach()
+      theme.dispose()
+    }
+  }, [open, triggerSeat, workspaceMode, workspaceVisited])
   const header = (
     <ManagerHeader
       router={router}
@@ -860,6 +919,7 @@ export function ManagerApp(
                 />
               )}
             header={guestReadOnly ? null : header}
+            frameRef={managerFrame}
             mainRef={managerMain}
             onClose={closeManager}
           >

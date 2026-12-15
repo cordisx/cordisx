@@ -577,4 +577,92 @@ describe('Host Reicon normalized backend', () => {
     ]
     for (const source of negatives) expect(importedModules(source).filter(isIconLibrary), source).toEqual([])
   })
+
+  it('compiles Reicon <circle> and <line> primitives so filled host:user keeps its head and outline PinTack keeps its needle', () => {
+    const dom = new JSDOM('<!doctype html>')
+    try {
+      const userFilled = renderHostSurfaceIconSvg(dom.window.document, 'host:user', {
+        theme: 'dark',
+        size: 16,
+        variant: 'filled',
+      })
+      expect(userFilled.resolution.fallback).toBe('none')
+      expect(userFilled.svg.querySelectorAll('path')).toHaveLength(2)
+
+      const chevron = renderHostSurfaceIconSvg(dom.window.document, 'host:chevron-right', {
+        theme: 'light',
+        size: 16,
+      })
+      expect(chevron.resolution.fallback).toBe('none')
+      expect(chevron.svg.querySelectorAll('path').length).toBeGreaterThanOrEqual(1)
+
+      const loaderRegular = renderHostSurfaceIconSvg(dom.window.document, 'host:loader', {
+        theme: 'light',
+        size: 16,
+        variant: 'regular',
+      })
+      expect(loaderRegular.resolution.fallback).toBe('none')
+      expect(loaderRegular.svg.querySelectorAll('path')).toHaveLength(8)
+
+      const pinRegular = renderHostSurfaceIconSvg(dom.window.document, 'host:pin', {
+        theme: 'light',
+        size: 16,
+        variant: 'regular',
+      })
+      expect(pinRegular.resolution.fallback).toBe('none')
+      expect(pinRegular.svg.querySelectorAll('path')).toHaveLength(2)
+
+      const filterRegular = renderHostSurfaceIconSvg(dom.window.document, 'host:filter', {
+        theme: 'dark',
+        size: 16,
+        variant: 'regular',
+      })
+      expect(filterRegular.resolution.fallback).toBe('none')
+      expect(filterRegular.svg.querySelectorAll('path').length).toBeGreaterThanOrEqual(1)
+
+      const turnControl = resolveBuiltinReiconDescriptor('agent.turn-control', 'regular', 'default')
+      const shieldCheck = renderHostSurfaceIconSvg(dom.window.document, 'host:shield-check', {
+        theme: 'light',
+        size: 16,
+        variant: 'regular',
+      })
+      expect(isNormalizedVectorDescriptor(turnControl)).toBe(true)
+      expect(turnControl.paths).toHaveLength(shieldCheck.svg.querySelectorAll('path').length)
+
+      const modelServicesRegular = renderHostSurfaceIconSvg(dom.window.document, 'host:model-services', {
+        theme: 'dark',
+        size: 16,
+        variant: 'regular',
+      })
+      const modelServicesFilled = renderHostSurfaceIconSvg(dom.window.document, 'host:model-services', {
+        theme: 'dark',
+        size: 16,
+        variant: 'filled',
+      })
+      const reasoningRegular = resolveBuiltinReiconDescriptor('agent.reasoning', 'regular', 'default')
+      expect(modelServicesRegular.resolution.fallback).toBe('none')
+      expect(modelServicesFilled.resolution.fallback).toBe('none')
+      expect(modelServicesRegular.svg.querySelectorAll('path').length).toBeGreaterThanOrEqual(1)
+      expect(modelServicesFilled.svg.querySelectorAll('path').length).toBeGreaterThanOrEqual(1)
+      expect(modelServicesRegular.svg.querySelector('path')?.getAttribute('d')).not.toBe(
+        renderHostIconSvg(dom.window.document, 'agent.reasoning', { theme: 'dark', size: 16 }).svg
+          .querySelector('path')
+          ?.getAttribute('d'),
+      )
+      expect(isNormalizedVectorDescriptor(reasoningRegular)).toBe(true)
+
+      const chevronUp = resolveBuiltinReiconDescriptor('control.chevron-up', 'regular', 'default')
+      const chevronDown = resolveBuiltinReiconDescriptor('control.chevron-down', 'regular', 'default')
+      expect(isNormalizedVectorDescriptor(chevronUp)).toBe(true)
+      expect(isNormalizedVectorDescriptor(chevronDown)).toBe(true)
+      expect(chevronUp.paths).toHaveLength(1)
+      expect(chevronDown.paths).toHaveLength(1)
+      expect(chevronUp.paths[0]?.paint).toBe('stroke')
+      expect(chevronDown.paths[0]?.paint).toBe('stroke')
+      expect(chevronUp.paths[0]?.commands).toHaveLength(3)
+      expect(chevronDown.paths[0]?.commands).toHaveLength(3)
+    } finally {
+      dom.window.close()
+    }
+  })
 })

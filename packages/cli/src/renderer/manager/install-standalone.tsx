@@ -22,7 +22,7 @@ export function installStandaloneManager(document: Document, model: ManagerModel
     throw new Error('Standalone Manager stylesheet must be the fixed same-origin asset')
   }
   const rootSeat = document.createElement('div')
-  rootSeat.className = 'cxr-root'
+  rootSeat.className = 'cxr-root cxh-tdesign-root'
   rootSeat.dataset.cordisxReactManager = 'true'
   rootSeat.dataset.managerSurface = 'standalone'
   const startup = options.standaloneStyleHref === undefined ? undefined : standaloneStartupFor(document)

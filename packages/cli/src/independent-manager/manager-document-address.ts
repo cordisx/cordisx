@@ -10,6 +10,9 @@ const single = [
   'chat-execution',
   'model-usage',
   'accounts',
+  'auth-providers',
+  'web-access',
+  'share-links',
   'appearance',
   'mesh',
   'model-connection-create',
@@ -66,6 +69,8 @@ export function readManagerAddress(address: string): ManagerRoute | undefined {
     if (parts.length === 1) {
       if (includes(primary, kind)) return { kind: 'primary', page: kind }
       if (includes(single, kind)) return { kind }
+      if (kind === 'access-sharing') return { kind: 'web-access' }
+      if (kind === 'notifications') return { kind: 'notification-rules' }
       if (kind === 'add-source') return { kind: 'marketplace-source-edit' }
     }
     if (!id || id.length > 1024 || /[\p{Cc}]/u.test(id)) return unavailable
@@ -74,6 +79,8 @@ export function readManagerAddress(address: string): ManagerRoute | undefined {
       if (kind === 'point' && safeId(id)) return { kind: 'extension-point', pointId: id }
       if ((kind === 'route' || kind === 'page') && safeId(id)) return { kind, qualifiedId: id }
       if (kind === 'catalog') return { kind: 'marketplace-plugin', identity: id }
+      if (kind === 'auth-providers' && id === 'policy') return { kind: 'auth-global-policy' }
+      if (kind === 'auth-providers' && safeId(id)) return { kind: 'auth-provider', providerId: id }
     }
     if (parts.length === 3 && safeId(id)) {
       if (kind === 'plugin' && includes(pluginPages, leaf)) return { kind, pluginId: id, page: leaf }

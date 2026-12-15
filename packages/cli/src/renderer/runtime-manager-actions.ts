@@ -387,6 +387,8 @@ export const createRuntimeManagerSnapshot = (runtimeScope: RuntimeClosureScope):
         const settingsGroupSite = `manager-settings-navigation:${registration.qualifiedId}:settings-group`
         const settingsGroup = item.settingsGroup === undefined
           ? undefined
+          : typeof item.settingsGroup === 'string'
+          ? item.settingsGroup.trim()
           : (nextSettingsNavigationSites.set(settingsGroupSite, registration.owner),
             runtimeScope.i18nService?.resolveFor(registration.owner, item.settingsGroup, settingsGroupSite).text
               ?? item.settingsGroup.fallback

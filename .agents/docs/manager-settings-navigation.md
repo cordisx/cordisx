@@ -163,6 +163,80 @@ withdrawal. Snapshot `manager.content.mounted` and `activeRoute` describe that
 controlled mount; they do not expose the child container as a general route
 target or grant plugins Manager DOM authority.
 
+## Standalone Settings sidebar IA and built-in group extension
+
+In the standalone Web Manager and desktop Settings column, the left Settings
+navigation organizes top-level configuration destinations into six fixed
+built-in groups, with a fallback **Plugin settings / 插件设置** group rendered
+only when an uncategorized third-party plugin registers a Settings page without
+matching a built-in group:
+
+1. **Interface / 界面** (`interface`, alias `appearance`):
+   - **Interface & Navigation / 界面与导航** (`/manager/appearance`)
+   - Plugin Settings entries targeting `settingsGroup: 'interface'` (for example
+     Conversations' **对话界面**).
+2. **Models / 模型** (`models`):
+   - **Model services / 模型服务** (`/manager/model-services`)
+   - Additional Model group entries (such as **消耗概览**).
+3. **Sessions / 会话** (`sessions`, aliases `session`, `conversations`):
+   - **Execution & approvals / 执行与审批** (`/manager/chat-execution`)
+   - **Share links / 链接管理** (`/manager/share-links`)
+4. **Accounts / 账号** (`accounts`):
+   - **Accounts / 账号管理** (`/manager/accounts`)
+   - **Sign-in methods / 登录方式** (`/manager/auth-providers`)
+5. **Connections / 连接** (`connections`, aliases `connection`, `devices`, `mesh`; hidden when empty):
+   - Device, node interconnection, and remote-connector destinations (e.g.
+     **节点集群** `/manager/mesh`, plus future computer, phone, server, and
+     remote-desktop connectors targeting `settingsGroup: 'connections'`).
+6. **Plugins / 插件** (`plugins`):
+   - **Installed / 已安装** (`/manager/plugins`)
+   - **Store / 商店** (`/manager/marketplace`)
+7. **General / 通用** (`general`, legacy aliases `notifications` and `management`):
+   - **External access / 对外访问** (`/manager/web-access`; legacy
+     `/manager/access-sharing` redirects here)
+   - **Notification rules / 通知规则** (`/manager/notification-rules`)
+   - **Extension points / 扩展点** (`/manager/extension-points`)
+   - **Routes / 路由** (`/manager/routes`)
+8. _(Only when non-empty)_ **Plugin settings / 插件设置** (`plugin-settings`):
+   - Settings-placed plugin entries whose `settingsGroup` is omitted or does not
+     match one of the built-in groups above.
+
+Top-level Settings routes render their section icon and title in the Host header
+without a `Back` button, keep their page modules lazy-loaded through
+`defineLazyManagerPage` (`lazy-pages-registry.tsx`), and share ONE unified
+centered content column via `.cxr-settings-column` (`container-name:
+cxr-settings-column`, `--cx-settings-max-width: 1000px`,
+`--cx-settings-column-padding-inline: 24px` in standalone, `12px` below `720px`)
+so left and right margins stay identical (`0.0px` jump) across every Settings
+tab. The left Settings navigation column is resizable via a vertical drag handle
+(`220px` default, `180px`–`360px` range, double-click resets to default,
+persisted in `localStorage`) and collapses cleanly alongside the App Rail:
+
+- **Form mode** (`.cxr-settings-column--form`, `data-settings-layout="form"`):
+  for pure configuration form pages (`界面与导航`, `对话界面`, `登录方式`,
+  `对外访问`, `执行与审批`, plugin `配置管理`, `关于`). Settings forms use
+  iconless `SchemaForm` / `HostForm` with real-time auto-save by default and
+  zero hand-rolled HTML controls.
+- **Browse mode** (`.cxr-settings-column--browse`, `data-settings-layout="browse"`):
+  unified item-list, catalog, and analytics layout mode established by
+  **Model services (`模型服务`)** and **Installed plugins (`已安装`)**. All
+  entity-list and directory pages (`模型服务`, `消耗概览`, `账号管理`,
+  `链接管理`, `已安装`, `商店`, `通知规则`, `扩展点`, `路由`, plugin/marketplace
+  detail views) use this mode with `SearchToolbar`, `ManagerBrowseResults`,
+  unified Host collection cards, shared TDesign/Host controls, and `EmptyState`.
+  Browse grids adapt cleanly to the column container width via
+  `@container cxr-settings-column`: wide (`>= 900px`) multi-column grid and
+  side-by-side toolbar, medium (`640–899px`) compact 2-column grid, and narrow
+  (`< 640px`) single-column stack with wrapped toolbar actions. No Settings page
+  adds extra conflicting outer horizontal padding or stretches unboundedly on
+  wide viewports.
+
+Plugins placing a configuration page inside Settings declare
+`placement: 'settings'` and may target a built-in group via `settingsGroup`
+(accepting canonical IDs `'interface'`, `'models'`, `'sessions'`, `'accounts'`,
+`'connections'`, `'plugins'`, `'general'`, or localized text resolving to those
+names/aliases).
+
 ## Deterministic navigation projection
 
 The current visual projection is:

@@ -19,7 +19,10 @@ export function NavigationDetailPage(
     return <EmptyState icon="routes" family="routes" presentation="compact" title={'导航记录已不存在'} />
   }
   return (
-    <section className="cxr-page cxr-grid">
+    <section
+      className="cxr-page cxr-grid cxr-settings-column cxr-settings-column--browse"
+      data-settings-layout="browse"
+    >
       <section className="cxr-section">
         <h3>归属</h3>
         <p>{item.owner}</p>

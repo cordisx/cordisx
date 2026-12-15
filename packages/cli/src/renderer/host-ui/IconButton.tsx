@@ -5,12 +5,13 @@ import type { ManagerIconToken } from '../icons.js'
 
 export interface IconButtonProps extends Omit<ButtonProps, 'children' | 'content' | 'icon' | 'shape' | 'title'> {
   readonly icon: ManagerIconToken
+  readonly surfaceToken?: string
   readonly label: string
   readonly description?: string
 }
 
 export const IconButton = forwardRef<HTMLElement, IconButtonProps>(function IconButton(
-  { icon, label, description, className, tag, href, ...props },
+  { icon, surfaceToken, label, description, className, tag, href, ...props },
   ref,
 ) {
   const selected = props['aria-pressed'] === true
@@ -28,7 +29,13 @@ export const IconButton = forwardRef<HTMLElement, IconButtonProps>(function Icon
       aria-label={label}
       aria-description={description}
       title={title}
-      icon={<HostIcon token={icon} {...(selected ? { state: 'active' as const } : {})} />}
+      icon={
+        <HostIcon
+          token={icon}
+          {...(surfaceToken === undefined ? {} : { surfaceToken })}
+          {...(selected ? { state: 'active' as const } : {})}
+        />
+      }
       data-cordisx-no-drag="true"
     />
   )

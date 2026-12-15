@@ -15,7 +15,7 @@ describe('Host React form behavior through TDesign controls', () => {
       field('name', { required: true, description: 'Public display name' }),
       field('count', { type: 'natural', value: 2, min: 0 }),
     ]
-    await act(async () => root.render(<HostForm model={manager} plugin={plugin(fields)} />))
+    await act(async () => root.render(<HostForm saveMode="manual" model={manager} plugin={plugin(fields)} />))
     expect(input('name').closest('.t-input')).not.toBeNull()
     expect(input('name').getAttribute('aria-required')).toBe('true')
     const label = dom.window.document.getElementById(input('name').getAttribute('aria-labelledby')!)
@@ -53,6 +53,7 @@ describe('Host React form behavior through TDesign controls', () => {
     await act(async () =>
       root.render(
         <HostForm
+          saveMode="manual"
           model={manager}
           plugin={plugin([
             field('name', { required: true, value: 'saved' }),
@@ -64,14 +65,16 @@ describe('Host React form behavior through TDesign controls', () => {
     expect(input('name').value).toBe('saved')
     expect(input('count').value).toBe('7')
     expect(dom.window.document.querySelector('[data-plugin-config-form]')?.getAttribute('data-state')).toBe('pristine')
-    await act(async () => root.render(<HostForm model={manager} plugin={plugin(fields, 3, false)} />))
+    await act(async () => root.render(<HostForm saveMode="manual" model={manager} plugin={plugin(fields, 3, false)} />))
     expect(input('name').disabled).toBe(false)
     await edit('name', 'local preview draft')
     await submit()
     expect(update).toHaveBeenCalledTimes(1)
     expect(dom.window.document.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true)
     await act(async () =>
-      root.render(<HostForm model={manager} plugin={plugin([field('name', { disabled: true })], 4)} />)
+      root.render(
+        <HostForm saveMode="manual" model={manager} plugin={plugin([field('name', { disabled: true })], 4)} />,
+      )
     )
     expect(input('name').disabled).toBe(true)
   })
@@ -81,6 +84,7 @@ describe('Host React form behavior through TDesign controls', () => {
     await act(async () =>
       root.render(
         <HostForm
+          saveMode="manual"
           model={model(update)}
           plugin={plugin([
             field('choice', {
@@ -127,6 +131,7 @@ describe('Host React form behavior through TDesign controls', () => {
     await act(async () =>
       root.render(
         <HostForm
+          saveMode="manual"
           model={model(update)}
           plugin={plugin([
             field('count', { type: 'number', value: 5 }),
@@ -148,11 +153,12 @@ describe('Host React form behavior through TDesign controls', () => {
     const update = vi.fn(async () => undefined)
     const manager = model(update)
     const initial = [field('name'), field('count', { type: 'natural', value: 2 })]
-    await act(async () => root.render(<HostForm model={manager} plugin={plugin(initial)} />))
+    await act(async () => root.render(<HostForm saveMode="manual" model={manager} plugin={plugin(initial)} />))
     await edit('name', 'my unsaved name')
     await act(async () =>
       root.render(
         <HostForm
+          saveMode="manual"
           model={manager}
           plugin={plugin([field('name', { value: 'other name' }), field('count', { type: 'natural', value: 8 })], 2)}
         />,
@@ -182,11 +188,13 @@ describe('Host React form behavior through TDesign controls', () => {
       })
     )
     const manager = model(update)
-    await act(async () => root.render(<HostForm model={manager} plugin={plugin([field('name')])} />))
+    await act(async () => root.render(<HostForm saveMode="manual" model={manager} plugin={plugin([field('name')])} />))
     await edit('name', 'pending draft')
     await submit()
     await act(async () =>
-      root.render(<HostForm model={manager} plugin={plugin([field('name', { value: 'remote' })], 2)} />)
+      root.render(
+        <HostForm saveMode="manual" model={manager} plugin={plugin([field('name', { value: 'remote' })], 2)} />,
+      )
     )
     expect(input('name').value).toBe('pending draft')
     await act(async () => reject(new Error('revision conflict')))
@@ -200,12 +208,15 @@ describe('Host React form behavior through TDesign controls', () => {
     const update = vi.fn(async () => undefined)
     const manager = model(update)
     await act(async () =>
-      root.render(<HostForm model={manager} plugin={{ ...plugin([field('name')]), source: 'first' }} />)
+      root.render(
+        <HostForm saveMode="manual" model={manager} plugin={{ ...plugin([field('name')]), source: 'first' }} />,
+      )
     )
     await edit('name', 'retained value')
     await act(async () =>
       root.render(
         <HostForm
+          saveMode="manual"
           model={manager}
           plugin={{ ...plugin([field('name', { disabled: true })], 2), source: 'second' }}
         />,
@@ -226,10 +237,10 @@ describe('Host React form behavior through TDesign controls', () => {
   it('stops a pending edit when field authority changes at the same revision', async () => {
     const update = vi.fn(async () => undefined)
     const manager = model(update)
-    await act(async () => root.render(<HostForm model={manager} plugin={plugin([field('name')])} />))
+    await act(async () => root.render(<HostForm saveMode="manual" model={manager} plugin={plugin([field('name')])} />))
     await edit('name', 'keep this draft')
     await act(async () =>
-      root.render(<HostForm model={manager} plugin={plugin([field('name', { disabled: true })])} />)
+      root.render(<HostForm saveMode="manual" model={manager} plugin={plugin([field('name', { disabled: true })])} />)
     )
     expect(input('name').value).toBe('keep this draft')
     expect(input('name').disabled).toBe(true)
@@ -251,11 +262,12 @@ describe('Host React form behavior through TDesign controls', () => {
         dependencies: [],
       },
     }
-    await act(async () => root.render(<HostForm model={manager} plugin={installed} />))
+    await act(async () => root.render(<HostForm saveMode="manual" model={manager} plugin={installed} />))
     await edit('name', 'generation one draft')
     await act(async () =>
       root.render(
         <HostForm
+          saveMode="manual"
           model={manager}
           plugin={{
             ...installed,
@@ -274,10 +286,16 @@ describe('Host React form behavior through TDesign controls', () => {
   it('does not apply an old draft to a field whose schema changed', async () => {
     const update = vi.fn(async () => undefined)
     const manager = model(update)
-    await act(async () => root.render(<HostForm model={manager} plugin={plugin([field('name')])} />))
+    await act(async () => root.render(<HostForm saveMode="manual" model={manager} plugin={plugin([field('name')])} />))
     await edit('name', 'unsaved text')
     await act(async () =>
-      root.render(<HostForm model={manager} plugin={plugin([field('name', { type: 'number', value: 1 })], 2)} />)
+      root.render(
+        <HostForm
+          saveMode="manual"
+          model={manager}
+          plugin={plugin([field('name', { type: 'number', value: 1 })], 2)}
+        />,
+      )
     )
     expect(input('name').value).toBe('unsaved text')
     const review = [...dom.window.document.querySelectorAll<HTMLButtonElement>('button')].find(button =>
@@ -290,7 +308,7 @@ describe('Host React form behavior through TDesign controls', () => {
 
   it('warns before refreshing a dirty standalone plugin form without storing its values', async () => {
     dom.window.document.getElementById('root')!.setAttribute('data-manager-surface', 'standalone')
-    await act(async () => root.render(<HostForm model={model()} plugin={plugin([field('name')])} />))
+    await act(async () => root.render(<HostForm saveMode="manual" model={model()} plugin={plugin([field('name')])} />))
     const unchanged = new dom.window.Event('beforeunload', { cancelable: true })
     dom.window.dispatchEvent(unchanged)
     expect(unchanged.defaultPrevented).toBe(false)
@@ -319,5 +337,46 @@ describe('Host React form behavior through TDesign controls', () => {
     expect(validate(field('date', { role: 'datetime' }), 'bad', 'en')).toBe('Enter a valid date and time')
     expect(validate(field('color', { role: 'color' }), '#112233', 'en')).toBeUndefined()
     expect(validate(field('choice', { choices: [{ label: 'One', value: 1 }] }), undefined, 'en')).toBeUndefined()
+  })
+
+  it('auto-saves by default without a Save/Reset footer bar, flushing discrete switches immediately and text on blur', async () => {
+    const update = vi.fn(async () => undefined)
+    const manager = model(update)
+    const fields = [
+      field('enabled', { type: 'boolean', role: 'switch', value: false }),
+      field('name', { required: true, value: 'initial' }),
+    ]
+    await act(async () => root.render(<HostForm model={manager} plugin={plugin(fields)} autoSaveDebounceMs={40} />))
+
+    // Zero manual Save/Reset confirmation buttons in default auto-save mode
+    expect(dom.window.document.querySelector('button[type="submit"]')).toBeNull()
+    expect(dom.window.document.querySelector('button[type="reset"]')).toBeNull()
+
+    // Discrete switch saves immediately
+    await act(async () => {
+      dom.window.document.querySelector<HTMLElement>('[data-config-path="enabled"] .t-switch')!.click()
+      await Promise.resolve()
+    })
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(update).toHaveBeenLastCalledWith('fixture', 1, [{ op: 'set', path: ['enabled'], value: true }])
+
+    // Invalid required draft blocks persistence and reveals inline error
+    await edit('name', '')
+    await act(async () => {
+      input('name').dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(input('name').getAttribute('aria-invalid')).toBe('true')
+
+    // Valid text edit flushes immediately on blur
+    await edit('name', 'auto-saved-value')
+    expect(update).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      input('name').dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(update).toHaveBeenCalledTimes(2)
+    expect(update).toHaveBeenLastCalledWith('fixture', 1, [{ op: 'set', path: ['name'], value: 'auto-saved-value' }])
   })
 })

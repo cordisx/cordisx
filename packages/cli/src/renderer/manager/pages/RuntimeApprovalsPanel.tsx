@@ -49,33 +49,41 @@ export function RuntimeApprovalsPanel(
   const run = useRef(props.run)
   run.current = props.run
   const zh = props.locale.startsWith('zh')
+  const refreshList = async (targetHandle: object, signal?: AbortSignal) => {
+    if (inflight.current || signal?.aborted) return
+    inflight.current = true
+    try {
+      const result = await run.current({ kind: 'list' }, targetHandle)
+      if (result.status !== 'applied' || !Array.isArray(result.runtimeApprovals)) throw new Error('unavailable')
+      if (!signal?.aborted) {
+        setItems(result.runtimeApprovals)
+        setUnavailable(false)
+      }
+    } catch {
+      if (!signal?.aborted) setUnavailable(true)
+    } finally {
+      inflight.current = false
+    }
+  }
   useEffect(() => {
     if (!root.current) return
     const controller = new AbortController()
     const panel = registerRuntimeApprovalPanel(root.current, controller.signal)
     setHandle(panel.handle)
-    const refresh = async () => {
-      if (inflight.current || controller.signal.aborted) return
-      inflight.current = true
-      try {
-        const result = await run.current({ kind: 'list' }, panel.handle)
-        if (result.status !== 'applied' || !Array.isArray(result.runtimeApprovals)) throw new Error('unavailable')
-        if (!controller.signal.aborted) {
-          setItems(result.runtimeApprovals)
-          setUnavailable(false)
-        }
-      } catch {
-        if (!controller.signal.aborted) setUnavailable(true)
-      } finally {
-        inflight.current = false
-      }
+    void refreshList(panel.handle, controller.signal)
+    const revalidate = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      void refreshList(panel.handle, controller.signal)
     }
-    void refresh()
-    const timer = setInterval(() => void refresh(), 5_000)
+    const timer = setInterval(() => void refreshList(panel.handle, controller.signal), 5_000)
+    window.addEventListener('focus', revalidate)
+    document.addEventListener('visibilitychange', revalidate)
     return () => {
       controller.abort()
       panel.close()
       clearInterval(timer)
+      window.removeEventListener('focus', revalidate)
+      document.removeEventListener('visibilitychange', revalidate)
     }
   }, [])
   const decide = async (operation: Answer, event: Event) => {
@@ -127,18 +135,15 @@ export function RuntimeApprovalsPanel(
     <section ref={root} className="cxce-section cxce-approvals" data-runtime-approvals-panel="true">
       <header className="cxce-section-header">
         <div className="cxce-section-title-group">
-          <span className="cxce-section-icon" aria-hidden="true">
-            <HostIcon token="control.check" size={14} />
-          </span>
           <h2>{zh ? '运行时审批' : 'Runtime approvals'}</h2>
+          {pendingCount > 0
+            ? (
+              <span className="cxce-section-badge">
+                {zh ? `${pendingCount} 项待处理` : `${pendingCount} pending`}
+              </span>
+            )
+            : null}
         </div>
-        {pendingCount > 0
-          ? (
-            <span className="cxce-section-badge">
-              {zh ? `${pendingCount} 项待处理` : `${pendingCount} pending`}
-            </span>
-          )
-          : null}
       </header>
       {unavailable && (
         <p className="cxce-inline-notice" data-tone="warning" role="status">

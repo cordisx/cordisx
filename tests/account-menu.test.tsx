@@ -137,7 +137,7 @@ it('renders avatar, provider badge, and portal menu for signed-in multi-account 
     expect(popover?.textContent).toContain('切换账号')
     expect(popover?.textContent).toContain('Bob')
     expect(popover?.textContent).toContain('添加账号')
-    expect(popover?.textContent).toContain('管理账号与分享')
+    expect(popover?.textContent).toContain('账号管理')
     expect(popover?.textContent).toContain('退出登录')
 
     // Click manage accounts

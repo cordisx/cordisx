@@ -99,7 +99,9 @@ it('isolates nested drafts and active actions, blocks hidden root saves, and res
 
 it('keeps the plugin root Form outside child pages and blocks direct root submit until children close', async () => {
   const update = vi.fn(async () => undefined)
-  await act(async () => root.render(<HostForm model={model(update)} plugin={plugin(formPageFields())} />))
+  await act(async () =>
+    root.render(<HostForm saveMode="manual" model={model(update)} plugin={plugin(formPageFields())} />)
+  )
   await edit('name', 'root draft')
   const form = dom.window.document.querySelector('form')!
   await open(form, '="items"')
@@ -121,14 +123,16 @@ it('retains a nested item draft when another client updates the plugin revision'
   const update = vi.fn(async () => undefined)
   const manager = model(update)
   dom.window.document.getElementById('root')!.setAttribute('data-manager-surface', 'standalone')
-  await act(async () => root.render(<HostForm model={manager} plugin={plugin(formPageFields())} />))
+  await act(async () => root.render(<HostForm saveMode="manual" model={manager} plugin={plugin(formPageFields())} />))
   const form = dom.window.document.querySelector('form')!
   await open(form, '="items"')
   await typeChild('unsaved nested item')
   const unload = new dom.window.Event('beforeunload', { cancelable: true })
   dom.window.dispatchEvent(unload)
   expect(unload.defaultPrevented).toBe(true)
-  await act(async () => root.render(<HostForm model={manager} plugin={plugin(formPageFields(), 2)} />))
+  await act(async () =>
+    root.render(<HostForm saveMode="manual" model={manager} plugin={plugin(formPageFields(), 2)} />)
+  )
   expect(childName().value).toBe('unsaved nested item')
   await finish(true)
   await submit()

@@ -77,10 +77,16 @@ export type CordisXConfigFormIcon =
   | 'host:save'
   | 'host:reset'
 
+export interface CordisXConfigFormGroupBadge {
+  readonly label: string
+  readonly tone?: 'success' | 'neutral' | 'warning' | 'danger'
+}
+
 export interface CordisXConfigFormGroupSnapshot {
   readonly id: string
   readonly title?: string
   readonly description?: string
+  readonly badge?: CordisXConfigFormGroupBadge
   readonly icon?: CordisXConfigFormIcon
 }
 
@@ -128,7 +134,11 @@ export interface CordisXConfigFormSchemaNode {
   readonly min?: number
   readonly max?: number
   readonly step?: number
-  readonly choices?: readonly { readonly label: string; readonly value: CordisXJsonScalar }[]
+  readonly choices?: readonly {
+    readonly label: string
+    readonly value: CordisXJsonScalar
+    readonly icon?: string
+  }[]
   readonly arrayItemType?: 'string' | 'number' | 'natural' | 'boolean'
   readonly presenter?: CordisXConfigFormPresenter
   readonly fields?: readonly { readonly key: string; readonly schema: CordisXConfigFormSchemaNode }[]
@@ -169,7 +179,11 @@ export interface CordisXConfigFieldSnapshot {
   readonly min?: number
   readonly max?: number
   readonly step?: number
-  readonly choices?: readonly { readonly label: string; readonly value: CordisXJsonScalar }[]
+  readonly choices?: readonly {
+    readonly label: string
+    readonly value: CordisXJsonScalar
+    readonly icon?: string
+  }[]
   /** Scalar element type for a bounded primitive array. */
   readonly arrayItemType?: 'string' | 'number' | 'natural' | 'boolean'
   /** Closed Host-owned presenter request; no renderer authority is conveyed. */
@@ -180,6 +194,8 @@ export interface CordisXConfigFieldSnapshot {
   readonly arrayItemDefault?: CordisXJsonValue
   /** Host-validated semantic icon. No URL, SVG, CSS, or DOM is accepted. */
   readonly icon?: CordisXConfigFormIcon
+  /** Optional Host surface icon token for declarative SchemaForm fields (e.g. 'host:routes', 'host:sidebar-collapse'). */
+  readonly surfaceIcon?: `host:${string}`
   readonly group?: CordisXConfigFormGroupSnapshot
 }
 

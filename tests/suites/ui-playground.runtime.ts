@@ -489,8 +489,12 @@ export function registerRuntimeTests() {
         dom.window.document.querySelector<HTMLElement>('[data-config-path="notificationRules"] .cxf-array-row')
           ?.dataset.hostArrayItemId,
       ).toBe(createdRowId)
-      ;[...dom.window.document.querySelectorAll<HTMLButtonElement>('.cxf-form-action-buttons button')].find(button =>
-        button.textContent?.includes('重置')
+      dom.window.document.querySelector<HTMLButtonElement>(
+        '[data-config-path="notificationRules"] [data-host-form-action="field-actions"]',
+      )?.click()
+      await new Promise(resolve => setTimeout(resolve, 10))
+      ;[...dom.window.document.querySelectorAll<HTMLElement>('.t-dropdown__item')].find(item =>
+        item.textContent?.includes('回滚此字段修改')
       )?.click()
       await new Promise(resolve => setTimeout(resolve, 10))
       expect(configFormState()).toBe('pristine')

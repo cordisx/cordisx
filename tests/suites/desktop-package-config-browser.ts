@@ -286,7 +286,7 @@ export async function draftDesktopConfig(page: CdpClient, label: string): Promis
     input.dispatchEvent(new Event('change', { bubbles: true }));
   })()`)
   await vi.waitFor(async () => {
-    expect(await page.evaluate(`!document.querySelector('${form} button[type=submit]').disabled`)).toBe(true)
+    expect(await page.evaluate(`document.querySelector('${form}')?.dataset.state`)).toBe('dirty')
   }, { timeout: 10_000 })
 }
 
@@ -296,7 +296,10 @@ export async function editDesktopConfig(page: CdpClient, label: string): Promise
 }
 
 export async function submitDesktopConfig(page: CdpClient): Promise<void> {
-  await page.evaluate(`document.querySelector('${form} button[type=submit]').click()`)
+  await page.evaluate(`(() => {
+    const input = document.querySelector('${form} [data-config-path=label] input');
+    if (input) input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+  })()`)
 }
 
 /** Hold a real busy reply in transit while the peer adoption reaches this page. */
@@ -407,10 +410,6 @@ export async function verifyDesktopArrayUpdate(
   await page.send('Input.insertText', { text: 'one' })
   await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
   await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
-  await vi.waitFor(async () => {
-    expect(await page.evaluate(`!document.querySelector('${form} button[type=submit]').disabled`)).toBe(true)
-  }, { timeout: 10_000 })
-  await submitDesktopConfig(page)
   await expectDesktopConfigApplied(page, desktop, store, 5, 'retained draft', ['one'])
   await vi.waitFor(async () => {
     expect(await other.evaluate('globalThis.__desktopConfigValue')).toEqual({
@@ -425,7 +424,7 @@ export async function expectDesktopConfigConflict(page: CdpClient, label: string
   await vi.waitFor(async () => {
     expect(await page.evaluate(`document.querySelector('${form}')?.dataset.state`)).toBe('conflict')
     expect(await page.evaluate(`document.querySelector('${form} [data-config-path=label] input')?.value`)).toBe(label)
-    expect(await page.evaluate(`document.querySelector('${form} button[type=submit]')?.disabled`)).toBe(true)
+    expect(await page.evaluate(`document.querySelector('${form} button[type=submit]')`)).toBeNull()
     expect(
       await page.evaluate(`globalThis.__cordisxRuntime.snapshot().plugins.find(p => p.id === '${pluginId}')
       ?.configuration.value`),

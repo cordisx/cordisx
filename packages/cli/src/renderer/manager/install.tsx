@@ -58,7 +58,7 @@ export function installReactCordisXManager(
   ;(document.head ?? document.documentElement).append(style)
 
   const rootSeat = document.createElement('div')
-  rootSeat.className = 'cxr-root'
+  rootSeat.className = 'cxr-root cxh-tdesign-root'
   rootSeat.dataset.cordisxReactManager = 'true'
   rootSeat.dataset.managerSurface = 'modal'
 

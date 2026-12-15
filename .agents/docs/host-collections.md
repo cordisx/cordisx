@@ -5,6 +5,28 @@ primitive landed independently, and the Manager call sites consume it only
 after the formal TDesign form, Marketplace source, Settings navigation, and
 CLIProxy Provider UI merges.
 
+## Unified Manager item-list standard
+
+**Model services (`模型服务`)** and **Installed plugins (`已安装`)** define the
+canonical visual and layout standard for Manager entity-list and collection
+pages:
+
+- **Container**: `.cxr-page.cxr-browse-page.cxr-settings-column.cxr-settings-column--browse`
+  with `data-settings-layout="browse"` sharing the unified Settings column width
+  (`--cx-settings-max-width: 1000px` and ONE symmetric standalone horizontal
+  padding `--cx-settings-column-padding-inline: 24px`).
+- **Toolbar & scroll boundary**: top `SearchToolbar` (search input + icon-only
+  actions/refresh) remains fixed above the single scroll owner
+  (`ManagerBrowseResults`).
+- **Cards & empty states**: rounded surface-raised cards with a leading semantic
+  icon/avatar badge, bold title + compact status pills, muted monospace metadata,
+  and shared TDesign/Host trailing controls, falling back to a centered Host
+  `EmptyState` for empty and no-match states.
+- **Applies to**: `模型服务`, `已安装`, `商店`, `账号管理`, `链接管理`,
+  `通知规则`, `扩展点`, `路由`, and any future Host or plugin entity-list
+  collection page (never raw hand-rolled HTML controls or mismatched outer
+  paddings).
+
 ## Product contract
 
 `createHostCollection()` is the single Host-owned renderer for dynamic Manager

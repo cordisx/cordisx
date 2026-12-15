@@ -138,7 +138,7 @@ describe('Manager-owned notification surfaces', () => {
         />,
       )
       await fixture.click('[data-cordisx-manager-trigger]')
-      await fixture.click('[data-plugins-view="marketplace"]')
+      await fixture.click('[data-tab="marketplace"]')
       await fixture.click('[data-marketplace-plugin="example"] [aria-label="Install"]')
       expect(pending[0]?.signal.aborted).toBe(false)
 

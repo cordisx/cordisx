@@ -11,7 +11,6 @@ import ArrangeSquare2 from 'reicon/icons/ArrangeSquare2'
 import ArrowDownSquare from 'reicon/icons/ArrowDownSquare'
 import ArrowLeft from 'reicon/icons/ArrowLeft'
 import ArrowRight from 'reicon/icons/ArrowRight'
-import ArrowUp from 'reicon/icons/ArrowUp'
 import ArrowUpRightSquare from 'reicon/icons/ArrowUpRightSquare'
 import AlertTriangle from 'reicon/icons/AlertTriangle'
 import ArchiveBox from 'reicon/icons/ArchiveBox'
@@ -24,9 +23,10 @@ import Chart from 'reicon/icons/Chart'
 import Check from 'reicon/icons/Check'
 import CheckCircle from 'reicon/icons/CheckCircle'
 import ChevronDown from 'reicon/icons/ChevronDown'
+import ChevronRight from 'reicon/icons/ChevronRight'
+import ChevronUp from 'reicon/icons/ChevronUp'
 import Clock2 from 'reicon/icons/Clock2'
 import Component from 'reicon/icons/Component'
-import CommandSquare from 'reicon/icons/CommandSquare'
 import Copy from 'reicon/icons/Copy'
 import Crown from 'reicon/icons/Crown'
 import DiagramTree from 'reicon/icons/DiagramTree'
@@ -34,10 +34,12 @@ import DocumentText from 'reicon/icons/DocumentText'
 import Edit from 'reicon/icons/Edit'
 import Export from 'reicon/icons/Export'
 import File from 'reicon/icons/File'
+import Filter from 'reicon/icons/Filter'
 import Floppy from 'reicon/icons/Floppy'
 import Folder from 'reicon/icons/Folder'
 import FolderOpen from 'reicon/icons/FolderOpen'
 import Frame from 'reicon/icons/Frame'
+import Globe from 'reicon/icons/Globe'
 import History from 'reicon/icons/History'
 import HandHeart from 'reicon/icons/HandHeart'
 import InfoCircle from 'reicon/icons/InfoCircle'
@@ -49,6 +51,8 @@ import Logout4 from 'reicon/icons/Logout4'
 import Loader from 'reicon/icons/Loader'
 import Login from 'reicon/icons/Login'
 import MinusCircle from 'reicon/icons/MinusCircle'
+import Monitor from 'reicon/icons/Monitor'
+import Moon from 'reicon/icons/Moon'
 import MoreH from 'reicon/icons/MoreH'
 import Nodes from 'reicon/icons/Nodes'
 import Palette from 'reicon/icons/Palette'
@@ -65,15 +69,20 @@ import Rocket from 'reicon/icons/Rocket'
 import Route from 'reicon/icons/Route'
 import Search from 'reicon/icons/Search'
 import Send from 'reicon/icons/Send'
+import Server2 from 'reicon/icons/Server2'
+import ServerCloud from 'reicon/icons/ServerCloud'
 import Settings from 'reicon/icons/Settings'
 import Share from 'reicon/icons/Share'
+import ShieldCheck from 'reicon/icons/ShieldCheck'
 import Shop from 'reicon/icons/Shop'
 import SidebarLeft from 'reicon/icons/SidebarLeft'
 import SidebarRight from 'reicon/icons/SidebarRight'
 import Sparkles from 'reicon/icons/Sparkles'
 import Star from 'reicon/icons/Star'
+import Sun from 'reicon/icons/Sun'
 import Tag from 'reicon/icons/Tag'
 import Trash2 from 'reicon/icons/Trash2'
+import User from 'reicon/icons/User'
 import UserSearch from 'reicon/icons/UserSearch'
 import Undo from 'reicon/icons/Undo'
 import Verified from 'reicon/icons/Verified'
@@ -117,7 +126,7 @@ const REICON_GLYPHS = Object.freeze(
     'action.share': Share,
     'action.submit': Send,
     'agent.reasoning': Sparkles,
-    'agent.turn-control': CommandSquare,
+    'agent.turn-control': ShieldCheck,
     'content.acknowledgements': HandHeart,
     'content.calendar': Calendar,
     'content.clock': Clock2,
@@ -133,7 +142,7 @@ const REICON_GLYPHS = Object.freeze(
     'control.chevron-down': ChevronDown,
     'control.chevron-left': ArrowLeft,
     'control.chevron-right': ArrowRight,
-    'control.chevron-up': ArrowUp,
+    'control.chevron-up': ChevronUp,
     'control.minus': MinusCircle,
     'control.plus': Add,
     'navigation.about': InfoCircle,
@@ -163,18 +172,25 @@ export const BUILTIN_HOST_SURFACE_ICON_KEYS = [
   'host:bell',
   'host:bolt',
   'host:chat',
+  'host:chevron-right',
+  'host:cluster',
   'host:delete',
   'host:dice',
   'host:edit',
   'host:file',
+  'host:filter',
   'host:fit',
   'host:folder-open',
+  'host:globe',
   'host:hierarchy',
   'host:link',
   'host:log-out',
   'host:loader',
   'host:log-in',
   'host:marketplace',
+  'host:model-services',
+  'host:monitor',
+  'host:moon',
   'host:nodes',
   'host:people',
   'host:pin',
@@ -182,8 +198,11 @@ export const BUILTIN_HOST_SURFACE_ICON_KEYS = [
   'host:people-search',
   'host:restore',
   'host:search',
+  'host:shield-check',
   'host:sidebar-collapse',
   'host:sidebar-expand',
+  'host:sun',
+  'host:user',
 ] as const
 
 export type BuiltinHostSurfaceIconKey = typeof BUILTIN_HOST_SURFACE_ICON_KEYS[number]
@@ -199,18 +218,25 @@ const HOST_SURFACE_GLYPHS = Object.freeze(
     'host:bell': Bell,
     'host:bolt': Bolt,
     'host:chat': Chat,
+    'host:chevron-right': ChevronRight,
+    'host:cluster': Server2,
     'host:delete': Trash2,
     'host:dice': Dice,
     'host:edit': Edit,
     'host:file': File,
+    'host:filter': Filter,
     'host:fit': Frame,
     'host:folder-open': FolderOpen,
+    'host:globe': Globe,
     'host:hierarchy': DiagramTree,
     'host:link': Link,
     'host:log-out': Logout4,
     'host:loader': Loader,
     'host:log-in': Login,
     'host:marketplace': Shop,
+    'host:model-services': ServerCloud,
+    'host:monitor': Monitor,
+    'host:moon': Moon,
     'host:nodes': Nodes,
     'host:people': People,
     'host:pin': PinTack,
@@ -218,8 +244,11 @@ const HOST_SURFACE_GLYPHS = Object.freeze(
     'host:people-search': UserSearch,
     'host:restore': ArchiveUp,
     'host:search': Search,
+    'host:shield-check': ShieldCheck,
     'host:sidebar-collapse': SidebarLeft,
     'host:sidebar-expand': SidebarRight,
+    'host:sun': Sun,
+    'host:user': User,
   } as const satisfies Readonly<Record<BuiltinHostSurfaceIconKey, IconFunction>>,
 )
 
@@ -413,6 +442,197 @@ function compileFragment(fragment: string): NormalizedVectorDescriptor {
       ...(attrs.opacity === undefined ? {} : { opacity: Number(attrs.opacity) }),
       commands,
     })
+  }
+  for (const match of fragment.matchAll(/<circle\b([^>]*)\/?>(?:<\/circle>)?/g)) {
+    const attrs = attributes(match[1] ?? '')
+    const cx = Number(attrs.cx ?? 0)
+    const cy = Number(attrs.cy ?? 0)
+    const r = Number(attrs.r)
+    if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r) || r <= 0) {
+      throw new Error('Reicon circle lacks valid geometry')
+    }
+    const k = r * 0.5522847498307936
+    const commands: NormalizedVectorCommand[] = [
+      { op: 'move', x: cx, y: cy - r },
+      { op: 'cubic', x1: cx + k, y1: cy - r, x2: cx + r, y2: cy - k, x: cx + r, y: cy },
+      { op: 'cubic', x1: cx + r, y1: cy + k, x2: cx + k, y2: cy + r, x: cx, y: cy + r },
+      { op: 'cubic', x1: cx - k, y1: cy + r, x2: cx - r, y2: cy + k, x: cx - r, y: cy },
+      { op: 'cubic', x1: cx - r, y1: cy - k, x2: cx - k, y2: cy - r, x: cx, y: cy - r },
+      { op: 'close' },
+    ]
+    if (attrs.fill !== undefined && attrs.fill !== 'none') {
+      paths.push({
+        paint: 'fill',
+        ...(attrs.opacity === undefined ? {} : { opacity: Number(attrs.opacity) }),
+        commands,
+      })
+    } else {
+      paths.push({
+        paint: 'stroke',
+        strokeWidth: Number(attrs['stroke-width'] ?? 1.5),
+        lineCap: (attrs['stroke-linecap'] ?? 'butt') as 'butt' | 'round' | 'square',
+        lineJoin: (attrs['stroke-linejoin'] ?? 'miter') as 'miter' | 'round' | 'bevel',
+        ...(attrs.opacity === undefined ? {} : { opacity: Number(attrs.opacity) }),
+        commands,
+      })
+    }
+  }
+  for (const match of fragment.matchAll(/<line\b([^>]*)\/?>(?:<\/line>)?/g)) {
+    const attrs = attributes(match[1] ?? '')
+    const x1 = Number(attrs.x1)
+    const y1 = Number(attrs.y1)
+    const x2 = Number(attrs.x2)
+    const y2 = Number(attrs.y2)
+    if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) {
+      throw new Error('Reicon line lacks valid geometry')
+    }
+    paths.push({
+      paint: 'stroke',
+      strokeWidth: Number(attrs['stroke-width'] ?? 1.5),
+      lineCap: (attrs['stroke-linecap'] ?? 'butt') as 'butt' | 'round' | 'square',
+      lineJoin: (attrs['stroke-linejoin'] ?? 'miter') as 'miter' | 'round' | 'bevel',
+      ...(attrs.opacity === undefined ? {} : { opacity: Number(attrs.opacity) }),
+      commands: [
+        { op: 'move', x: x1, y: y1 },
+        { op: 'line', x: x2, y: y2 },
+      ],
+    })
+  }
+  for (const match of fragment.matchAll(/<ellipse\b([^>]*)\/?>(?:<\/ellipse>)?/g)) {
+    const attrs = attributes(match[1] ?? '')
+    const cx = Number(attrs.cx ?? 0)
+    const cy = Number(attrs.cy ?? 0)
+    const rx = Number(attrs.rx)
+    const ry = Number(attrs.ry)
+    if (
+      !Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(rx) || !Number.isFinite(ry) || rx <= 0 || ry <= 0
+    ) {
+      throw new Error('Reicon ellipse lacks valid geometry')
+    }
+    const kx = rx * 0.5522847498307936
+    const ky = ry * 0.5522847498307936
+    const commands: NormalizedVectorCommand[] = [
+      { op: 'move', x: cx, y: cy - ry },
+      { op: 'cubic', x1: cx + kx, y1: cy - ry, x2: cx + rx, y2: cy - ky, x: cx + rx, y: cy },
+      { op: 'cubic', x1: cx + rx, y1: cy + ky, x2: cx + kx, y2: cy + ry, x: cx, y: cy + ry },
+      { op: 'cubic', x1: cx - kx, y1: cy + ry, x2: cx - rx, y2: cy + ky, x: cx - rx, y: cy },
+      { op: 'cubic', x1: cx - rx, y1: cy - ky, x2: cx - kx, y2: cy - ry, x: cx, y: cy - ry },
+      { op: 'close' },
+    ]
+    if (attrs.fill !== undefined && attrs.fill !== 'none') {
+      paths.push({
+        paint: 'fill',
+        ...(attrs.opacity === undefined ? {} : { opacity: Number(attrs.opacity) }),
+        commands,
+      })
+    } else {
+      paths.push({
+        paint: 'stroke',
+        strokeWidth: Number(attrs['stroke-width'] ?? 1.5),
+        lineCap: (attrs['stroke-linecap'] ?? 'butt') as 'butt' | 'round' | 'square',
+        lineJoin: (attrs['stroke-linejoin'] ?? 'miter') as 'miter' | 'round' | 'bevel',
+        ...(attrs.opacity === undefined ? {} : { opacity: Number(attrs.opacity) }),
+        commands,
+      })
+    }
+  }
+  for (const match of fragment.matchAll(/<rect\b([^>]*)\/?>(?:<\/rect>)?/g)) {
+    const attrs = attributes(match[1] ?? '')
+    const x = Number(attrs.x ?? 0)
+    const y = Number(attrs.y ?? 0)
+    const width = Number(attrs.width)
+    const height = Number(attrs.height)
+    if (
+      !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0
+      || height <= 0
+    ) {
+      throw new Error('Reicon rect lacks valid geometry')
+    }
+    const rawRx = attrs.rx !== undefined ? Number(attrs.rx) : attrs.ry !== undefined ? Number(attrs.ry) : 0
+    const rawRy = attrs.ry !== undefined ? Number(attrs.ry) : rawRx
+    const rx = Math.max(0, Math.min(Number.isFinite(rawRx) ? rawRx : 0, width / 2))
+    const ry = Math.max(0, Math.min(Number.isFinite(rawRy) ? rawRy : 0, height / 2))
+    const commands: NormalizedVectorCommand[] = rx === 0 && ry === 0
+      ? [
+        { op: 'move', x, y },
+        { op: 'line', x: x + width, y },
+        { op: 'line', x: x + width, y: y + height },
+        { op: 'line', x, y: y + height },
+        { op: 'close' },
+      ]
+      : (() => {
+        const kx = rx * 0.5522847498307936
+        const ky = ry * 0.5522847498307936
+        return [
+          { op: 'move', x: x + rx, y },
+          { op: 'line', x: x + width - rx, y },
+          { op: 'cubic', x1: x + width - rx + kx, y1: y, x2: x + width, y2: y + ry - ky, x: x + width, y: y + ry },
+          { op: 'line', x: x + width, y: y + height - ry },
+          {
+            op: 'cubic',
+            x1: x + width,
+            y1: y + height - ry + ky,
+            x2: x + width - rx + kx,
+            y2: y + height,
+            x: x + width - rx,
+            y: y + height,
+          },
+          { op: 'line', x: x + rx, y: y + height },
+          { op: 'cubic', x1: x + rx - kx, y1: y + height, x2: x, y2: y + height - ry + ky, x, y: y + height - ry },
+          { op: 'line', x, y: y + ry },
+          { op: 'cubic', x1: x, y1: y + ry - ky, x2: x + rx - kx, y2: y, x: x + rx, y },
+          { op: 'close' },
+        ]
+      })()
+    if (attrs.fill !== undefined && attrs.fill !== 'none') {
+      paths.push({
+        paint: 'fill',
+        ...(attrs.opacity === undefined ? {} : { opacity: Number(attrs.opacity) }),
+        commands,
+      })
+    } else {
+      paths.push({
+        paint: 'stroke',
+        strokeWidth: Number(attrs['stroke-width'] ?? 1.5),
+        lineCap: (attrs['stroke-linecap'] ?? 'butt') as 'butt' | 'round' | 'square',
+        lineJoin: (attrs['stroke-linejoin'] ?? 'miter') as 'miter' | 'round' | 'bevel',
+        ...(attrs.opacity === undefined ? {} : { opacity: Number(attrs.opacity) }),
+        commands,
+      })
+    }
+  }
+  for (const match of fragment.matchAll(/<polygon\b([^>]*)\/?>(?:<\/polygon>)?/g)) {
+    const attrs = attributes(match[1] ?? '')
+    const values = (attrs.points ?? '').trim().split(/[\s,]+/).filter(Boolean).map(Number)
+    if (values.length < 6 || values.length % 2 !== 0 || values.some(value => !Number.isFinite(value))) {
+      throw new Error('Reicon polygon lacks valid geometry')
+    }
+    const commands: NormalizedVectorCommand[] = []
+    for (let index = 0; index < values.length; index += 2) {
+      commands.push({
+        op: index === 0 ? 'move' : 'line',
+        x: values[index]!,
+        y: values[index + 1]!,
+      })
+    }
+    commands.push({ op: 'close' })
+    if (attrs.fill !== undefined && attrs.fill !== 'none') {
+      paths.push({
+        paint: 'fill',
+        ...(attrs['fill-rule'] === undefined ? {} : { fillRule: attrs['fill-rule'] as 'nonzero' | 'evenodd' }),
+        ...(attrs.opacity === undefined ? {} : { opacity: Number(attrs.opacity) }),
+        commands,
+      })
+    } else {
+      paths.push({
+        paint: 'stroke',
+        strokeWidth: Number(attrs['stroke-width'] ?? 1.5),
+        lineCap: (attrs['stroke-linecap'] ?? 'butt') as 'butt' | 'round' | 'square',
+        lineJoin: (attrs['stroke-linejoin'] ?? 'miter') as 'miter' | 'round' | 'bevel',
+        ...(attrs.opacity === undefined ? {} : { opacity: Number(attrs.opacity) }),
+        commands,
+      })
+    }
   }
   const descriptor: NormalizedVectorDescriptor = {
     format: 'cordisx.normalized-vector',

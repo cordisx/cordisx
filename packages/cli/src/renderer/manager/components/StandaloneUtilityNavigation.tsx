@@ -56,7 +56,13 @@ export function StandaloneUtilityNavigation({
   const browse = route.kind === 'primary' && route.page === 'marketplace'
   const sources = route.kind === 'marketplace-sources' || route.kind === 'marketplace-source-edit'
   const mainStore: ManagerRoute = { kind: 'primary', page: 'marketplace' }
-  const button = (name: string, icon: ManagerIconToken, action: () => void, state?: 'current' | boolean) => (
+  const button = (
+    name: string,
+    icon: ManagerIconToken,
+    action: () => void,
+    state?: 'current' | boolean,
+    surfaceToken?: string,
+  ) => (
     <button
       key={name}
       type="button"
@@ -65,7 +71,7 @@ export function StandaloneUtilityNavigation({
       {...(typeof state === 'boolean' ? { 'aria-pressed': state } : {})}
       onClick={action}
     >
-      <HostIcon token={icon} />
+      <HostIcon token={icon} {...(surfaceToken === undefined ? {} : { surfaceToken })} />
       <span>{name}</span>
     </button>
   )
@@ -87,7 +93,9 @@ export function StandaloneUtilityNavigation({
       }}
     >
       <ManagerColumnHeader
-        leading={<HostIcon token={section === 'marketplace' ? 'marketplace' : 'models-read'} />}
+        leading={section === 'marketplace'
+          ? <HostIcon token="marketplace" />
+          : <HostIcon token="models-read" surfaceToken="host:model-services" />}
         heading={<h1 className="cxr-nav-title">{section === 'marketplace' ? copy.marketplace : copy.models}</h1>}
         actions={onCollapse === undefined
           ? undefined
@@ -135,6 +143,7 @@ export function StandaloneUtilityNavigation({
                 'models-read',
                 () => onSelect({ kind: 'primary', page: 'model-services' }),
                 route.kind === 'primary' && route.page === 'model-services' ? 'current' : undefined,
+                'host:model-services',
               )}
               {button(
                 copy.execution,

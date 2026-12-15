@@ -283,7 +283,11 @@ export function MarketplacePluginPage({
     ) === true
 
   return (
-    <section className="cxr-page" data-marketplace-plugin-detail={plugin.id}>
+    <section
+      className="cxr-page cxr-settings-column cxr-settings-column--browse"
+      data-settings-layout="browse"
+      data-marketplace-plugin-detail={plugin.id}
+    >
       <section
         className="cxr-plugin-identity cxr-marketplace-identity"
         aria-label={[copy.identityLabel, ...trustLabels].join(' · ')}

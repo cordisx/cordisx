@@ -16,8 +16,12 @@ function initialHistory(storage?: Storage, standaloneStorage?: Storage): readonl
     if (
       restored.kind === 'primary'
       || restored.kind === 'appearance'
+      || restored.kind === 'chat-execution'
       || restored.kind === 'accounts'
       || restored.kind === 'model-usage'
+      || restored.kind === 'auth-providers'
+      || restored.kind === 'web-access'
+      || restored.kind === 'share-links'
       || restored.kind === 'notification-rules'
     ) {
       return [restored]

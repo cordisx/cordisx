@@ -4,7 +4,12 @@ import { Button } from 'tdesign-react/es/button/index.js'
 import { ConfigProvider } from 'tdesign-react/es/config-provider/index.js'
 import type { SchemaFormOptionsV1, SchemaFormSnapshotV1 } from '@cordisx/protocol/schema-form/v1'
 import type { CordisXConfigFieldSnapshot } from '../../contracts.js'
-import type { DeclarativeSchemaFormOptionsV1, SchemaFormActionPropsV1, SchemaFormFieldV1 } from '../../ui.js'
+import type {
+  DeclarativeSchemaFormOptionsV1,
+  SchemaFormActionPropsV1,
+  SchemaFormFieldV1,
+  SchemaFormVisibleWhenV1,
+} from '../../ui.js'
 import type { SchemaNode } from '../configuration/model.js'
 import { fields as projectSchemaFields } from '../configuration/form-presentation.js'
 import { assertPath, ownValue, setAtPath } from '../configuration/values.js'
@@ -18,26 +23,44 @@ import { hasExternalHostStyles, HOST_TDESIGN_REACT_STYLES } from './tdesign-styl
 import type { SemanticIconKey } from '../../icon-theme-contracts.js'
 import type { HostFormChoiceIcons, HostFormChoiceLabels } from './HostRadioChoices.js'
 
-function isDeclarativeFieldVisible(
-  field: SchemaFormFieldV1,
-  allFields: readonly SchemaFormFieldV1[],
+function resolveDeclarativeValues(
+  declarativeFields: readonly SchemaFormFieldV1[],
   value: Readonly<Record<string, unknown>>,
-): boolean {
-  const rule = field.visibleWhen
-  if (!rule) return true
-  const targetPath = rule.field.split('.')
-  let targetValue = ownValue(value, targetPath)
-  if (targetValue === undefined) {
-    const targetField = allFields.find(item => item.key === rule.field)
-    if (targetField && Object.hasOwn(targetField, 'defaultValue')) {
-      targetValue = targetField.defaultValue
+): Record<string, unknown> {
+  let resolved: Record<string, unknown> = value as Record<string, unknown>
+  for (const field of declarativeFields) {
+    if (!Object.hasOwn(field, 'defaultValue')) continue
+    const path = field.key.split('.')
+    assertPath(path)
+    if (ownValue(resolved, path) === undefined) {
+      resolved = setAtPath(resolved, path, field.defaultValue, false) as Record<string, unknown>
     }
   }
-  if (Object.hasOwn(rule, 'equals')) return targetValue === rule.equals
-  if (Object.hasOwn(rule, 'notEquals')) return targetValue !== rule.notEquals
-  if (Array.isArray(rule.in)) return rule.in.includes(targetValue as string | number | boolean)
-  if (rule.truthy !== undefined) return Boolean(targetValue) === rule.truthy
+  return resolved
+}
+
+function evaluateVisibleWhen(
+  rule: SchemaFormVisibleWhenV1 | undefined,
+  resolvedValues: Readonly<Record<string, unknown>>,
+): boolean {
+  if (rule === undefined) return true
+  if (typeof rule === 'function') return Boolean(rule(resolvedValues))
+  const path = rule.field.split('.')
+  assertPath(path)
+  const actual = ownValue(resolvedValues, path)
+  if (Object.hasOwn(rule, 'equals') && !Object.is(actual, rule.equals)) return false
+  if (Object.hasOwn(rule, 'notEquals') && Object.is(actual, rule.notEquals)) return false
+  if (Array.isArray(rule.in) && !rule.in.includes(actual as string | number | boolean)) return false
+  if (rule.truthy !== undefined && Boolean(actual) !== rule.truthy) return false
   return true
+}
+
+function filterVisibleDeclarativeFields(
+  declarativeFields: readonly SchemaFormFieldV1[],
+  value: Readonly<Record<string, unknown>>,
+): readonly SchemaFormFieldV1[] {
+  const resolvedValues = resolveDeclarativeValues(declarativeFields, value)
+  return declarativeFields.filter(field => evaluateVisibleWhen(field.visibleWhen, resolvedValues))
 }
 
 function projectDeclarativeFields(
@@ -46,9 +69,9 @@ function projectDeclarativeFields(
   identity: string,
 ): {
   readonly projected: CordisXConfigFieldSnapshot[]
-  readonly visibleSources: SchemaFormFieldV1[]
+  readonly visibleSources: readonly SchemaFormFieldV1[]
 } {
-  const visibleSources = declarativeFields.filter(field => isDeclarativeFieldVisible(field, declarativeFields, value))
+  const visibleSources = filterVisibleDeclarativeFields(declarativeFields, value)
   const projected = visibleSources.map(field => {
     const path = field.key.split('.')
     assertPath(path)
@@ -66,10 +89,16 @@ function projectDeclarativeFields(
       ? (field.role ?? 'switch')
       : field.type === 'radio'
       ? 'radio'
+      : field.type === 'custom'
+      ? (field.role ?? 'custom')
       : field.secret === true
       ? 'password'
       : field.role
-    const choices = field.options?.map(option => ({ label: option.label, value: option.value }))
+    const choices = field.options?.map(option => ({
+      label: option.label,
+      value: option.value,
+      ...(option.icon === undefined ? {} : { icon: option.icon }),
+    }))
     const step = field.step ?? (field.type === 'integer' ? 1 : undefined)
     return {
       namespace: identity,
@@ -89,7 +118,7 @@ function projectDeclarativeFields(
       ...(field.max === undefined ? {} : { max: field.max }),
       ...(step === undefined ? {} : { step }),
       ...(choices === undefined ? {} : { choices }),
-      ...(field.icon === undefined ? {} : { icon: field.icon }),
+      ...(field.icon === undefined ? {} : { surfaceIcon: field.icon }),
       ...(field.group === undefined ? {} : { group: field.group }),
     }
   })
@@ -107,7 +136,7 @@ export function declarativeSchemaFormSnapshot(
   for (let index = 0; index < projected.length; index += 1) {
     const field = projected[index]!
     const source = visibleSources[index]!
-    if (field.readOnly === true) continue
+    if (field.readOnly === true || source.type === 'custom') continue
     let message = hostFormValidationIssueText(field, field.value, locale)
     if (
       message === undefined
@@ -206,6 +235,7 @@ interface HostSchemaFormInternalExtras {
   readonly choiceIcons?: Readonly<Record<string, HostFormChoiceIcons>>
   readonly choiceLabels?: Readonly<Record<string, HostFormChoiceLabels>>
   readonly fieldPaths?: readonly string[]
+  readonly fieldActions?: 'static' | 'menu'
 }
 
 export type HostSchemaFormOptions =
@@ -298,6 +328,19 @@ function SchemaFormFooter({
   )
 }
 
+function isDiscreteSchemaField(field: CordisXConfigFieldSnapshot): boolean {
+  if (field.type === 'boolean' || field.type === 'array') return true
+  if (field.choices !== undefined && field.choices.length > 0) return true
+  return field.role === 'radio'
+    || field.role === 'custom'
+    || field.role === 'checkbox'
+    || field.role === 'switch'
+    || field.role === 'date'
+    || field.role === 'datetime'
+    || field.role === 'time'
+    || field.role === 'color'
+}
+
 /** Public embedded body; field projection, presenters, validation and nested editors are Host-owned. */
 function SchemaFormImpl(props: HostSchemaFormOptions) {
   const {
@@ -312,17 +355,26 @@ function SchemaFormImpl(props: HostSchemaFormOptions) {
     choiceIcons,
     choiceLabels,
     fieldPaths,
+    fieldActions,
     baseline: providedBaseline,
     onChange,
     onValidationChange,
     onSubmit,
     onReset,
     saving = false,
+    confirmActions = false,
+    autoSaveDebounceMs = 550,
     hideFooter = false,
     submitLabel,
     resetLabel,
     statusMessage,
     dirty: providedDirty,
+    renderGroupHeaderActions,
+    renderGroupLead,
+    fieldBadges,
+    fieldLabelActions,
+    fieldControlTrailers,
+    renderFieldControls,
   } = props
   const declarativeFields = props.fields
   const schema = props.schema
@@ -330,18 +382,97 @@ function SchemaFormImpl(props: HostSchemaFormOptions) {
   const initial = useRef({ identity, value: structuredClone(value) })
   if (initial.current.identity !== identity) initial.current = { identity, value: structuredClone(value) }
   const baseline = providedBaseline ?? initial.current.value
-  const effectiveDisabled = disabled || saving
+  const autoSaveEnabled = onSubmit !== undefined && confirmActions !== true
+  const effectiveDisabled = disabled || (confirmActions === true && saving)
+
+  const onSubmitRef = useRef(onSubmit)
+  useLayoutEffect(() => {
+    onSubmitRef.current = onSubmit
+  }, [onSubmit])
+  const identityRef = useRef(identity)
+  identityRef.current = identity
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const pendingAutoSaveRef = useRef<SchemaFormSnapshotV1 | undefined>(undefined)
+  const inFlightAutoSaveRef = useRef(false)
+  const queuedAutoSaveRef = useRef<SchemaFormSnapshotV1 | undefined>(undefined)
+
+  const clearAutoSaveTimer = () => {
+    if (autoSaveTimerRef.current !== undefined) {
+      clearTimeout(autoSaveTimerRef.current)
+      autoSaveTimerRef.current = undefined
+    }
+  }
+
+  useEffect(() => () => {
+    clearAutoSaveTimer()
+    pendingAutoSaveRef.current = undefined
+    queuedAutoSaveRef.current = undefined
+  }, [identity])
+
+  const runAutoSave = (candidate: SchemaFormSnapshotV1) => {
+    if (!autoSaveEnabled || !candidate.valid || onSubmitRef.current === undefined) return
+    if (inFlightAutoSaveRef.current) {
+      queuedAutoSaveRef.current = candidate
+      return
+    }
+    pendingAutoSaveRef.current = undefined
+    queuedAutoSaveRef.current = undefined
+    inFlightAutoSaveRef.current = true
+    const activeIdentity = identityRef.current
+    void Promise.resolve(onSubmitRef.current(candidate))
+      .catch(() => undefined)
+      .finally(() => {
+        inFlightAutoSaveRef.current = false
+        if (identityRef.current !== activeIdentity) {
+          queuedAutoSaveRef.current = undefined
+          return
+        }
+        const queued = queuedAutoSaveRef.current
+        queuedAutoSaveRef.current = undefined
+        if (queued !== undefined && queued.valid) {
+          runAutoSave(queued)
+        }
+      })
+  }
+
+  const flushPendingAutoSave = () => {
+    if (!autoSaveEnabled) return
+    const pending = pendingAutoSaveRef.current
+    if (autoSaveTimerRef.current === undefined || pending === undefined) return
+    clearAutoSaveTimer()
+    pendingAutoSaveRef.current = undefined
+    if (pending.valid) runAutoSave(pending)
+  }
 
   const computeSnapshot = (candidate: Readonly<Record<string, unknown>>): SchemaFormSnapshotV1 =>
     declarativeFields !== undefined
       ? declarativeSchemaFormSnapshot(declarativeFields, candidate, locale, identity)
       : schemaFormSnapshot(schema!, candidate, locale)
 
-  const changeField = (path: readonly string[], next: unknown) => {
+  const changeField = (path: readonly string[], next: unknown, discrete = false) => {
     if (effectiveDisabled) return
     assertPath(path)
     const draft = setAtPath(value, path, next, false) as Record<string, unknown>
-    onChange(computeSnapshot(draft))
+    const nextSnapshot = computeSnapshot(draft)
+    onChange(nextSnapshot)
+    if (!autoSaveEnabled) return
+    clearAutoSaveTimer()
+    if (!nextSnapshot.valid) {
+      pendingAutoSaveRef.current = undefined
+      queuedAutoSaveRef.current = undefined
+      return
+    }
+    if (discrete) {
+      runAutoSave(nextSnapshot)
+      return
+    }
+    pendingAutoSaveRef.current = nextSnapshot
+    autoSaveTimerRef.current = setTimeout(() => {
+      autoSaveTimerRef.current = undefined
+      const latest = pendingAutoSaveRef.current
+      pendingAutoSaveRef.current = undefined
+      if (latest !== undefined && latest.valid) runAutoSave(latest)
+    }, autoSaveDebounceMs)
   }
   const id = useId()
   const projected = useMemo(() => {
@@ -389,34 +520,55 @@ function SchemaFormImpl(props: HostSchemaFormOptions) {
   const renderFieldRow = (field: CordisXConfigFieldSnapshot) => {
     const pathKey = field.path.join('.')
     const matchingIssue = snapshot.issues.find(issue => JSON.stringify(issue.path) === JSON.stringify(field.path))
+    const sharedProps = {
+      field,
+      ...(fieldIcons?.[pathKey] === undefined ? {} : { iconOverride: fieldIcons[pathKey] }),
+      ...(choiceIcons?.[pathKey] === undefined ? {} : { choiceIcons: choiceIcons[pathKey] }),
+      ...(choiceLabels?.[pathKey] === undefined ? {} : { choiceLabels: choiceLabels[pathKey] }),
+      ...(choiceLabels === undefined ? {} : { nestedChoiceLabels: choiceLabels }),
+      ...(fieldBadges?.[pathKey] === undefined ? {} : { badges: fieldBadges[pathKey] }),
+      ...(fieldLabelActions?.[pathKey] === undefined ? {} : { labelAction: fieldLabelActions[pathKey] }),
+      ...(fieldControlTrailers?.[pathKey] === undefined ? {} : { controlTrailer: fieldControlTrailers[pathKey] }),
+      ...(renderFieldControls?.[pathKey] === undefined ? {} : { renderFieldControl: renderFieldControls[pathKey] }),
+      value: field.value,
+      locale,
+      changed: field.readOnly !== true
+        && JSON.stringify(field.value) !== JSON.stringify(ownValue(baseline, field.path)),
+      disabled: effectiveDisabled,
+      ...(renderArrayItemCards?.[pathKey] === undefined
+        ? {}
+        : { renderArrayItemCard: renderArrayItemCards[pathKey] }),
+      ...(renderArrayEmptyStates?.[pathKey] === undefined
+        ? {}
+        : { renderArrayEmptyState: renderArrayEmptyStates[pathKey] }),
+      ...(renderArrayItemSupplement === undefined ? {} : { renderArrayItemSupplement }),
+      idPrefix: `${id}-${identity}`,
+      ...(matchingIssue?.message ? { issueText: matchingIssue.message } : {}),
+      onChange: (next: unknown) => {
+        changeField(field.path, next, isDiscreteSchemaField(field))
+      },
+    }
+    if (declarativeFields !== undefined || fieldActions === 'static') {
+      return (
+        <HostFieldRow
+          key={`${identity}/${JSON.stringify(field.path)}`}
+          {...sharedProps}
+          fieldActions="static"
+        />
+      )
+    }
     return (
       <HostFieldRow
         key={`${identity}/${JSON.stringify(field.path)}`}
-        field={field}
-        {...(fieldIcons?.[pathKey] === undefined ? {} : { iconOverride: fieldIcons[pathKey] })}
-        {...(choiceIcons?.[pathKey] === undefined ? {} : { choiceIcons: choiceIcons[pathKey] })}
-        {...(choiceLabels?.[pathKey] === undefined ? {} : { choiceLabels: choiceLabels[pathKey] })}
-        {...(choiceLabels === undefined ? {} : { nestedChoiceLabels: choiceLabels })}
-        value={field.value}
-        locale={locale}
-        changed={field.readOnly !== true
-          && JSON.stringify(field.value) !== JSON.stringify(ownValue(baseline, field.path))}
-        disabled={effectiveDisabled}
+        {...sharedProps}
         fieldActions="menu"
-        {...(renderArrayItemCards?.[pathKey] === undefined
-          ? {}
-          : { renderArrayItemCard: renderArrayItemCards[pathKey] })}
-        {...(renderArrayEmptyStates?.[pathKey] === undefined
-          ? {}
-          : { renderArrayEmptyState: renderArrayEmptyStates[pathKey] })}
-        {...(renderArrayItemSupplement === undefined ? {} : { renderArrayItemSupplement })}
         onUseDefault={() => {
           if (field.hasDefault === true && field.readOnly !== true) {
-            changeField(field.path, structuredClone(field.defaultValue))
+            changeField(field.path, structuredClone(field.defaultValue), true)
           }
         }}
         onRollback={() => {
-          if (field.readOnly !== true) changeField(field.path, structuredClone(ownValue(baseline, field.path)))
+          if (field.readOnly !== true) changeField(field.path, structuredClone(ownValue(baseline, field.path)), true)
         }}
         onCopyPath={() => {
           const clipboard = window.navigator.clipboard
@@ -424,37 +576,97 @@ function SchemaFormImpl(props: HostSchemaFormOptions) {
             void clipboard.writeText(pathKey).catch(() => undefined)
           }
         }}
-        idPrefix={`${id}-${identity}`}
-        {...(matchingIssue?.message ? { issueText: matchingIssue.message } : {})}
-        onChange={next => {
-          changeField(field.path, next)
-        }}
       />
     )
   }
 
   const body = (
-    <div className="cxf-form-body">
+    <div
+      className="cxf-form-body"
+      onBlurCapture={flushPendingAutoSave}
+      onKeyDownCapture={event => {
+        if (event.key === 'Enter' && event.target instanceof HTMLElement && event.target.tagName === 'INPUT') {
+          flushPendingAutoSave()
+        }
+      }}
+    >
       {hasGroups
-        ? groups.map(([groupId, group]) => (
-          <section key={groupId} className="cxf-section" data-schema-form-group={groupId}>
-            {group.title === undefined && group.description === undefined
-              ? null
-              : (
-                <header className="cxf-section-heading">
-                  {group.title === undefined ? null : <h3>{group.title}</h3>}
-                  {group.description === undefined ? null : <p>{group.description}</p>}
-                </header>
-              )}
-            <div className="cxf-form-grid">
-              {group.fields.map(renderFieldRow)}
-            </div>
-          </section>
-        ))
-        : (
+        ? groups.map(([groupId, group]) => {
+          const headerActions = renderGroupHeaderActions?.[groupId]
+          const groupLead = renderGroupLead?.[groupId]
+          const hasHeading = group.title !== undefined
+            || group.description !== undefined
+            || group.badge !== undefined
+            || headerActions !== undefined
+          return (
+            <section key={groupId} className="cxf-section" data-schema-form-group={groupId}>
+              {!hasHeading
+                ? null
+                : (
+                  <header className="cxf-section-heading" data-has-actions={String(headerActions !== undefined)}>
+                    <div className="cxf-section-heading-main">
+                      {group.title === undefined && group.badge === undefined
+                        ? null
+                        : (
+                          <div className="cxf-section-title-row">
+                            {group.title === undefined ? null : <h3>{group.title}</h3>}
+                            {group.badge === undefined
+                              ? null
+                              : (
+                                <span
+                                  className="cxf-section-badge"
+                                  data-tone={group.badge.tone ?? 'neutral'}
+                                >
+                                  {group.badge.label}
+                                </span>
+                              )}
+                          </div>
+                        )}
+                      {group.description === undefined ? null : <p>{group.description}</p>}
+                    </div>
+                    {headerActions === undefined ? null : <div className="cxf-section-actions">{headerActions}</div>}
+                  </header>
+                )}
+              <div className="cxf-form-grid">
+                {groupLead === undefined
+                  ? null
+                  : (
+                    <div className="cxf-group-lead" data-schema-form-group-lead={groupId}>
+                      {groupLead}
+                    </div>
+                  )}
+                {group.fields.map(renderFieldRow)}
+              </div>
+            </section>
+          )
+        })
+        : renderGroupHeaderActions?.default === undefined && renderGroupLead?.default === undefined
+        ? (
           <div className="cxf-form-grid">
             {visibleFields.map(renderFieldRow)}
           </div>
+        )
+        : (
+          <section className="cxf-section">
+            {renderGroupHeaderActions?.default === undefined
+              ? null
+              : (
+                <header className="cxf-section-heading" data-has-actions="true">
+                  <div className="cxf-section-heading-main" />
+                  <div className="cxf-section-actions">{renderGroupHeaderActions.default}</div>
+                </header>
+              )}
+            <div className="cxf-form-grid">
+              {renderGroupLead?.default === undefined
+                ? null
+                : (
+                  <div className="cxf-group-lead" data-schema-form-group-lead="default">
+                    {renderGroupLead.default}
+                  </div>
+                )}
+              {visibleFields.map(renderFieldRow)}
+            </div>
+          </section>
         )}
       {snapshot.issues.filter(issue => issue.path.length === 0).map((issue, index) => (
         <p key={index} role="alert" className="cxf-error">{issue.message}</p>
@@ -477,7 +689,7 @@ function SchemaFormImpl(props: HostSchemaFormOptions) {
     void onSubmit(snapshot)
   }
 
-  const builtInFooter = onSubmit !== undefined && !hideFooter
+  const builtInFooter = onSubmit !== undefined && confirmActions === true && !hideFooter
     ? (
       <SchemaFormFooter
         locale={locale}

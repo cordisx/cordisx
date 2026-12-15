@@ -442,21 +442,24 @@ describe('React Manager Marketplace', () => {
       const settingsNav = fixture.element('nav[aria-label="Settings"]')
       expect(fixture.document.querySelector('nav[aria-label="Plugin Store"]')).toBeNull()
       expect(groupTabs('Models')).toEqual(['model-services', 'model-usage'])
-      expect(groupTabs('Plugins')).toEqual(['plugins'])
-      expect(groupTabs('Notifications')).toEqual(['notification-rules'])
-      expect(groupTabs('Manage')).toEqual(['accounts', 'extension-points', 'routes'])
-      expect(settingsNav.querySelectorAll('[data-tab="marketplace"]')).toHaveLength(0)
-      expect(settingsNav.querySelector('[data-tab="plugins"]')?.getAttribute('aria-current')).toBe('page')
+      expect(groupTabs('Sessions')).toEqual(['chat-execution', 'share-links'])
+      expect(groupTabs('Accounts')).toEqual(['accounts', 'auth-providers'])
+      expect(groupTabs('Connections')).toEqual(['mesh'])
+      expect(groupTabs('Plugins')).toEqual(['plugins', 'marketplace'])
+      expect(groupTabs('General')).toEqual(['web-access', 'notification-rules', 'extension-points', 'routes'])
+      expect(settingsNav.querySelectorAll('[data-tab="marketplace"]')).toHaveLength(1)
+      expect(settingsNav.querySelector('[data-tab="marketplace"]')?.getAttribute('aria-current')).toBe('page')
+      expect(settingsNav.querySelector('[data-tab="plugins"]')?.getAttribute('aria-current')).toBeNull()
       expect(settingsNav.querySelector('[aria-label="Official only"]')).toBeNull()
       expect(settingsNav.querySelector('[aria-label="Certified only"]')).toBeNull()
       expect(settingsNav.querySelector('[aria-label="Manage sources"]')).toBeNull()
 
-      await fixture.click(navItem('Manage', 'extension-points'))
+      await fixture.click(navItem('General', 'extension-points'))
       expect(router.navigate).toHaveBeenLastCalledWith({ kind: 'primary', page: 'extension-points' })
       expect(settingsNav.querySelector('[data-tab="extension-points"]')?.getAttribute('aria-current')).toBe('page')
       expect(settingsNav.querySelector('[data-tab="plugins"]')?.getAttribute('aria-current')).toBeNull()
 
-      await fixture.click(navItem('Manage', 'routes'))
+      await fixture.click(navItem('General', 'routes'))
       expect(router.navigate).toHaveBeenLastCalledWith({ kind: 'primary', page: 'routes' })
       expect(settingsNav.querySelector('[data-tab="routes"]')?.getAttribute('aria-current')).toBe('page')
 
@@ -464,7 +467,7 @@ describe('React Manager Marketplace', () => {
       expect(router.navigate).toHaveBeenLastCalledWith({ kind: 'primary', page: 'model-services' })
       expect(settingsNav.querySelector('[data-tab="model-services"]')?.getAttribute('aria-current')).toBe('page')
 
-      await fixture.click(navItem('Notifications', 'notification-rules'))
+      await fixture.click(navItem('General', 'notification-rules'))
       expect(router.navigate).toHaveBeenLastCalledWith({ kind: 'notification-rules' })
       expect(settingsNav.querySelector('[data-tab="notification-rules"]')?.getAttribute('aria-current')).toBe('page')
 
@@ -472,9 +475,10 @@ describe('React Manager Marketplace', () => {
       expect(router.navigate).toHaveBeenLastCalledWith({ kind: 'primary', page: 'plugins' })
       expect(settingsNav.querySelector('[data-tab="plugins"]')?.getAttribute('aria-current')).toBe('page')
 
-      await fixture.click('[data-plugins-view="marketplace"]')
+      await fixture.click(navItem('Plugins', 'marketplace'))
       expect(router.navigate).toHaveBeenLastCalledWith({ kind: 'primary', page: 'marketplace' })
-      expect(settingsNav.querySelector('[data-tab="plugins"]')?.getAttribute('aria-current')).toBe('page')
+      expect(settingsNav.querySelector('[data-tab="marketplace"]')?.getAttribute('aria-current')).toBe('page')
+      expect(settingsNav.querySelector('[data-tab="plugins"]')?.getAttribute('aria-current')).toBeNull()
 
       expect(titles()).toEqual(['Official Only', 'Trusted Booster', 'Community Certified', 'Exact Match'])
       expect(fixture.element(storeAction('Official only')).getAttribute('aria-pressed')).toBe('false')
@@ -498,7 +502,7 @@ describe('React Manager Marketplace', () => {
 
       await fixture.click(storeAction('Manage sources'))
       expect(router.navigate).toHaveBeenLastCalledWith({ kind: 'marketplace-sources' })
-      expect(settingsNav.querySelector('[data-tab="plugins"]')?.getAttribute('aria-current')).toBe('page')
+      expect(settingsNav.querySelector('[data-tab="marketplace"]')?.getAttribute('aria-current')).toBe('page')
     } finally {
       await fixture.dispose()
       marketplace.dispose()

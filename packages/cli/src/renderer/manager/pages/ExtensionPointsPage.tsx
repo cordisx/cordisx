@@ -17,7 +17,10 @@ export function ExtensionPointsPage(
     )
   )
   return (
-    <section className="cxr-page cxr-browse-page">
+    <section
+      className="cxr-page cxr-browse-page cxr-settings-column cxr-settings-column--browse"
+      data-settings-layout="browse"
+    >
       <ManagerBrowseSearch
         kind="extension-points"
         locale={snapshot.localization.locale}

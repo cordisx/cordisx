@@ -127,7 +127,14 @@ it('consolidates bottom rail utilities into one Settings entry while preserving 
     expect(settingsPanel.textContent).not.toContain('全部插件')
     expect(settingsPanel.textContent).not.toContain('商店来源')
     expect(settingsPanel.textContent).toContain('通知规则')
-    expect(settingsPanel.textContent).toContain('管理')
+    expect(settingsPanel.textContent).toContain('通用')
+    expect(settingsPanel.textContent).toContain('账号管理')
+    expect(settingsPanel.textContent).toContain('登录方式')
+    expect(settingsPanel.textContent).toContain('执行与审批')
+    expect(settingsPanel.textContent).toContain('链接管理')
+    expect(settingsPanel.textContent).toContain('对外访问')
+    expect(settingsPanel.textContent).toContain('已安装')
+    expect(settingsPanel.textContent).toContain('商店')
     expect(settingsPanel.textContent).not.toContain('first:page')
     expect(settingsPanel.textContent).not.toContain('关于 CordisX')
 
@@ -135,19 +142,24 @@ it('consolidates bottom rail utilities into one Settings entry while preserving 
     expect(pluginGroup).not.toBeNull()
     expect(
       [...pluginGroup.querySelectorAll<HTMLButtonElement>('.cxr-nav-destination')].map(b => b.getAttribute('data-tab')),
-    ).toEqual(['plugins'])
+    ).toEqual(['plugins', 'marketplace'])
 
     const navTabs = [...settingsPanel.querySelectorAll<HTMLButtonElement>('.cxr-nav-destination')]
     expect(navTabs.map(b => b.getAttribute('data-tab')).filter(Boolean)).toEqual([
       'appearance',
       'model-services',
       'model-usage',
-      'plugins',
-      'notification-rules',
+      'chat-execution',
+      'share-links',
       'accounts',
+      'auth-providers',
+      'mesh',
+      'plugins',
+      'marketplace',
+      'web-access',
+      'notification-rules',
       'extension-points',
       'routes',
-      'mesh',
     ])
     const pluginsTab = settingsPanel.querySelector<HTMLButtonElement>('[data-tab="plugins"]')!
     expect(pluginsTab.getAttribute('aria-current')).toBe('page')
@@ -240,7 +252,7 @@ it('consolidates bottom rail utilities into one Settings entry while preserving 
     expect(dom.window.document.querySelector('[data-tab="notification-rules"]')?.getAttribute('aria-current'))
       .toBe('page')
 
-    // Marketplace routes keep the unified Plugins Settings entry active, and Desktop pane mode expands the app rail on app pages.
+    // Marketplace routes keep the dedicated Store Settings entry active, and Desktop pane mode expands the app rail on app pages.
     const storeRouter = { ...router, route: { kind: 'primary', page: 'marketplace' } as const }
     await act(async () =>
       root.render(
@@ -253,7 +265,8 @@ it('consolidates bottom rail utilities into one Settings entry while preserving 
         />,
       )
     )
-    expect(dom.window.document.querySelector('[data-tab="plugins"]')?.getAttribute('aria-current')).toBe('page')
+    expect(dom.window.document.querySelector('[data-tab="marketplace"]')?.getAttribute('aria-current')).toBe('page')
+    expect(dom.window.document.querySelector('[data-tab="plugins"]')?.getAttribute('aria-current')).toBeNull()
     expect(dom.window.document.querySelector('.cxr-standalone-navigation')?.getAttribute('data-rail-expanded'))
       .toBeNull()
 
@@ -585,4 +598,137 @@ it('matches main header icon with left settings sidebar icon across all settings
     await act(async () => root.unmount())
     dom.window.close()
   }
+})
+
+it('defines unified 1000px Settings column width, resizable sidebar, and adaptive container tiers', () => {
+  const contentCss = readFileSync(
+    new URL('../packages/cli/src/renderer/manager/manager-content.css', import.meta.url),
+    'utf8',
+  )
+  const standaloneCss = readFileSync(
+    new URL('../packages/cli/src/renderer/manager/manager-standalone.css', import.meta.url),
+    'utf8',
+  )
+  const browseCss = readFileSync(
+    new URL('../packages/cli/src/renderer/manager/manager-browse.css', import.meta.url),
+    'utf8',
+  )
+  expect(contentCss).toContain('--cx-settings-max-width: 1000px;')
+  expect(contentCss).toContain('--cx-settings-max-width-form: var(--cx-settings-max-width);')
+  expect(contentCss).toContain('--cx-settings-max-width-browse: var(--cx-settings-max-width);')
+  expect(contentCss).toContain('--cx-settings-column-padding-inline: 24px;')
+  expect(contentCss).toContain('container-type: inline-size;')
+  expect(contentCss).toContain('container-name: cxr-settings-column;')
+  expect(contentCss).toContain('.cxr-settings-column--form')
+  expect(contentCss).toContain('.cxr-settings-column--browse')
+  expect(standaloneCss).toContain('--cx-settings-sidebar-width, 220px')
+  expect(standaloneCss).toContain('.cxr-settings-resize-handle')
+  expect(browseCss).toContain('@container cxr-settings-column (min-width: 900px)')
+  expect(browseCss).toContain('@container cxr-settings-column (min-width: 640px) and (max-width: 899px)')
+  expect(browseCss).toContain('@container cxr-settings-column (max-width: 639px)')
+})
+
+it('supports keyboard resizing and double-click reset on the Settings sidebar resizer', async () => {
+  const dom = new JSDOM(
+    '<!doctype html><html><body><div class="cxr-dialog"><div id="root"></div></div></body></html>',
+    {
+      url: 'http://127.0.0.1:19645/manager/appearance',
+    },
+  )
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    Element: dom.window.Element,
+    Node: dom.window.Node,
+    MutationObserver: dom.window.MutationObserver,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })
+  const root = createRoot(dom.window.document.getElementById('root')!)
+  const router: ManagerRouter = {
+    route: { kind: 'appearance' },
+    navigate: vi.fn(),
+    replace: vi.fn(),
+    openDetail: vi.fn(),
+    back: vi.fn(),
+  }
+  const snap = {
+    version: '1.0.0',
+    plugins: [],
+    registrations: [],
+    commands: [],
+    navigation: { routes: [], pages: [], outlets: [] },
+    localization: { locale: 'zh-CN', direction: 'ltr', version: 1 },
+    localeCatalogs: [],
+    localizationDiagnostics: [],
+    permissions: [],
+    settingsNavigationItems: [],
+  } as unknown as ManagerSnapshot
+  try {
+    await act(async () => root.render(<StandaloneNavigation snapshot={snap} router={router} />))
+    const resizer = dom.window.document.querySelector<HTMLElement>('[data-settings-sidebar-resizer="true"]')!
+    expect(resizer).not.toBeNull()
+    expect(resizer.getAttribute('aria-valuenow')).toBe('220')
+
+    await act(async () => {
+      resizer.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    })
+    expect(resizer.getAttribute('aria-valuenow')).toBe('232')
+    expect(dom.window.localStorage.getItem('cordisx.manager.settings-sidebar-width.v1')).toBe('232')
+
+    await act(async () => {
+      resizer.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true }))
+    })
+    expect(resizer.getAttribute('aria-valuenow')).toBe('220')
+    expect(dom.window.localStorage.getItem('cordisx.manager.settings-sidebar-width.v1')).toBe('220')
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
+it('round-trips /manager/auth-providers/:id secondary detail routes with parent back navigation', async () => {
+  const { readManagerAddress } = await import('../packages/cli/src/independent-manager/manager-document-address.js')
+  const { managerAddress } = await import('../packages/cli/src/renderer/manager/model/browser-route.js')
+  const { managerHeaderBackRoute } = await import('../packages/cli/src/renderer/manager/model/header-navigation.js')
+
+  const parsed = readManagerAddress('/manager/auth-providers/feishu-corp')
+  expect(parsed).toEqual({ kind: 'auth-provider', providerId: 'feishu-corp' })
+  expect(
+    managerAddress(
+      { kind: 'auth-provider', providerId: 'feishu-corp', providerLabel: '公司飞书' },
+      {
+        version: '1.0.0',
+        plugins: [],
+        registrations: [],
+        commands: [],
+        navigation: { routes: [], pages: [], outlets: [] },
+        localization: { locale: 'zh-CN', direction: 'ltr', version: 1 },
+        localeCatalogs: [],
+        localizationDiagnostics: [],
+        permissions: [],
+      } as unknown as ManagerSnapshot,
+    ),
+  ).toBe('/manager/auth-providers/feishu-corp')
+  expect(managerHeaderBackRoute({ kind: 'auth-provider', providerId: 'feishu-corp' })).toEqual({
+    kind: 'auth-providers',
+  })
+  expect(readManagerAddress('/manager/auth-providers/policy')).toEqual({ kind: 'auth-global-policy' })
+  expect(
+    managerAddress(
+      { kind: 'auth-global-policy' },
+      {
+        version: '1.0.0',
+        plugins: [],
+        registrations: [],
+        commands: [],
+        navigation: { routes: [], pages: [], outlets: [] },
+        localization: { locale: 'zh-CN', direction: 'ltr', version: 1 },
+        localeCatalogs: [],
+        localizationDiagnostics: [],
+        permissions: [],
+      } as unknown as ManagerSnapshot,
+    ),
+  ).toBe('/manager/auth-providers/policy')
+  expect(managerHeaderBackRoute({ kind: 'auth-global-policy' })).toEqual({ kind: 'auth-providers' })
 })

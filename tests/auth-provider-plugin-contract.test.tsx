@@ -447,12 +447,14 @@ describe('Extensible Auth Provider Plugin Contract (cordisx.auth-provider/v1) & 
         value: { clipboard: undefined, userAgent: dom.window.navigator.userAgent },
       })
 
-      const { AccountsPage } = await import('../packages/cli/src/renderer/manager/pages/AccountsPage.js')
+      const { AuthProviderDetailPage } = await import(
+        '../packages/cli/src/renderer/manager/pages/AuthProviderDetailPage.js'
+      )
       const container = dom.window.document.getElementById('root')!
       const root = createRoot(container)
       try {
         await act(async () => {
-          root.render(<AccountsPage locale="zh-CN" />)
+          root.render(<AuthProviderDetailPage providerId="oidc-test" locale="zh-CN" />)
         })
         await act(async () => {
           await Promise.resolve()
@@ -461,15 +463,15 @@ describe('Extensible Auth Provider Plugin Contract (cordisx.auth-provider/v1) & 
         // Acme OIDC provider group renders automatically in SchemaForm
         expect(container.querySelector('[data-schema-form-group="provider-oidc-test"]')).not.toBeNull()
         // visibleWhen: discoveryMode === 'issuer' -> issuerUrl visible, tokenEndpoint hidden!
-        expect(container.querySelector('[data-config-path="providers.oidc-test.issuerUrl"]')).not.toBeNull()
-        expect(container.querySelector('[data-config-path="providers.oidc-test.tokenEndpoint"]')).toBeNull()
+        expect(container.querySelector('[data-config-path="issuerUrl"]')).not.toBeNull()
+        expect(container.querySelector('[data-config-path="tokenEndpoint"]')).toBeNull()
         // secret field renders password input, copyable readOnly field renders copy button
         const secretInput = container.querySelector<HTMLInputElement>(
-          '[data-config-path="providers.oidc-test.clientSecret"] input',
+          '[data-config-path="clientSecret"] input',
         )
         expect(secretInput?.type).toBe('password')
         expect(
-          container.querySelector('[data-config-path="providers.oidc-test.jwksHint"] .cxf-copyable-input-btn'),
+          container.querySelector('[data-config-path="jwksHint"] .cxf-copyable-input-btn'),
         ).not.toBeNull()
       } finally {
         await act(async () => root.unmount())

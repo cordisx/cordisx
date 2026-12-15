@@ -85,6 +85,14 @@ export const MANAGER_LAZY_PAGES = Object.freeze({
     pageFile: 'AccountsPage.tsx',
     loader: async () => (await import('./pages/AccountsPage.js')).AccountsPage,
   }),
+  ShareLinksPage: defineLazyManagerPage({
+    pageFile: 'ShareLinksPage.tsx',
+    loader: async () => (await import('./pages/ShareLinksPage.js')).ShareLinksPage,
+  }),
+  WebAccessPage: defineLazyManagerPage({
+    pageFile: 'WebAccessPage.tsx',
+    loader: async () => (await import('./pages/WebAccessPage.js')).WebAccessPage,
+  }),
   AcknowledgementsPage: defineLazyManagerPage({
     pageFile: 'AcknowledgementsPage.tsx',
     loader: async () => (await import('./pages/AcknowledgementsPage.js')).AcknowledgementsPage,
@@ -92,6 +100,18 @@ export const MANAGER_LAZY_PAGES = Object.freeze({
   AppearancePage: defineLazyManagerPage({
     pageFile: 'AppearancePage.tsx',
     loader: async () => (await import('./pages/AppearancePage.js')).AppearancePage,
+  }),
+  AuthProvidersPage: defineLazyManagerPage({
+    pageFile: 'AuthProvidersPage.tsx',
+    loader: async () => (await import('./pages/AuthProvidersPage.js')).AuthProvidersPage,
+  }),
+  AuthProviderDetailPage: defineLazyManagerPage({
+    pageFile: 'AuthProviderDetailPage.tsx',
+    loader: async () => (await import('./pages/AuthProviderDetailPage.js')).AuthProviderDetailPage,
+  }),
+  AuthGlobalPolicyPage: defineLazyManagerPage({
+    pageFile: 'AuthGlobalPolicyPage.tsx',
+    loader: async () => (await import('./pages/AuthGlobalPolicyPage.js')).AuthGlobalPolicyPage,
   }),
   ChatExecutionPage: defineLazyManagerPage({
     pageFile: 'ChatExecutionPage.tsx',

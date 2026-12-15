@@ -50,7 +50,7 @@ export function AboutPage(
   const locale = productLocale(snapshot.localization.locale)
   const copy = ABOUT_COPY[locale]
   return (
-    <section className="cxr-page">
+    <section className="cxr-page cxr-settings-column cxr-settings-column--form" data-settings-layout="form">
       <div className="cxr-about-identity">
         <AnimatedBrandMark />
         <div className="cxr-about-copy">

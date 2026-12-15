@@ -12,7 +12,13 @@
 
 .cxf-form-body {
   display: grid;
+  width: 100%;
   min-width: 0;
+  max-width: var(
+    --cx-settings-max-width-form,
+    var(--cx-settings-max-width, 1000px)
+  );
+  margin-inline: auto;
   align-content: start;
   grid-auto-rows: max-content;
   gap: 1.35rem;
@@ -29,17 +35,69 @@
   padding: 0 4px;
 }
 
+.cxf-section-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .cxf-section-heading h3 {
   margin: 0;
+  color: var(--cx-text, #edf0f4);
   font-size: 14px;
   font-weight: 650;
   line-height: 20px;
 }
 
+.cxf-section-badge {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--cx-border, #353a42);
+  border-radius: 999px;
+  padding: 1px 8px;
+  background: color-mix(in srgb, var(--cx-text) 5%, transparent);
+  color: var(--cx-muted, #9ca5b5);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.cxf-section-badge[data-tone="success"] {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-success, #2ba471) 42%,
+    var(--cx-border, #353a42)
+  );
+  background: color-mix(in srgb, var(--cx-success, #2ba471) 12%, transparent);
+  color: var(--cx-success, #2ba471);
+}
+
+.cxf-section-badge[data-tone="warning"] {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-warning, #e37318) 44%,
+    var(--cx-border, #353a42)
+  );
+  background: color-mix(in srgb, var(--cx-warning, #e37318) 12%, transparent);
+  color: var(--cx-warning, #e37318);
+}
+
+.cxf-section-badge[data-tone="danger"] {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-danger, #e34d59) 42%,
+    var(--cx-border, #353a42)
+  );
+  background: color-mix(in srgb, var(--cx-danger, #e34d59) 12%, transparent);
+  color: var(--cx-danger, #e34d59);
+}
+
 .cxf-section-heading p {
   margin: 3px 0 0;
   color: var(--cx-muted, #9ca5b5);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
 }
 
@@ -56,7 +114,7 @@
 .cxf-item {
   display: grid;
   min-width: 0;
-  grid-template-columns: minmax(0, 1fr) minmax(14rem, min(52%, 28rem));
+  grid-template-columns: minmax(0, 1fr) minmax(14rem, min(48%, 24rem));
   grid-template-areas: "label control" "help ." "error error";
   align-items: center;
   gap: 4px 20px;
@@ -92,7 +150,7 @@
   align-items: center;
   gap: 6px;
   color: var(--cx-text, #edf0f4);
-  font-weight: 600;
+  font-weight: 560;
   line-height: var(--cxf-field-title-line-height, 24px);
 }
 
@@ -102,7 +160,6 @@
 }
 
 .cxf-required {
-  order: 2;
   color: var(--td-error-color, var(--cx-danger, #e34d59));
   font-weight: 700;
   line-height: var(--cxf-field-title-line-height, 24px);
@@ -240,22 +297,23 @@
 
 .cxf-copyable-input-btn.t-button {
   display: inline-flex;
+  width: 32px;
+  min-width: 32px;
   height: 32px;
   flex: none;
   align-items: center;
-  gap: 5px;
+  justify-content: center;
   border-color: var(--cx-border, #353a42);
   border-radius: 8px;
-  padding: 0 10px;
+  padding: 0;
   background: transparent;
-  color: var(--cx-text, #eef0f3);
-  font-size: 12px;
-  font-weight: 500;
+  color: var(--cx-muted, #9ca5b5);
 }
 
 .cxf-copyable-input-btn.t-button:hover:not(:disabled, .t-is-disabled) {
   border-color: color-mix(in srgb, var(--cx-text) 24%, var(--cx-border));
   background: var(--cx-hover, rgb(255 255 255 / 8%));
+  color: var(--cx-text, #eef0f3);
 }
 
 .cxf-copyable-input-btn.t-button[data-copied="true"] {
@@ -350,7 +408,27 @@
 }
 
 .cxf-segmented.t-radio-group .t-radio-button .t-radio-button__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   color: inherit;
+}
+
+.cxf-segmented-option-label {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  line-height: 1;
+}
+
+.cxf-segmented.t-radio-group
+  :is(.cxf-segmented-option-label, .cxf-choice-label, .t-radio-button__label)
+  :is(.cordisx-host-icon, .t-icon) {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  font-size: 14px;
 }
 
 .cxf-segmented.t-radio-group
@@ -546,6 +624,12 @@
 
 .cxf-form-actions {
   display: flex;
+  width: 100%;
+  max-width: var(
+    --cx-settings-max-width-form,
+    var(--cx-settings-max-width, 1000px)
+  );
+  margin-inline: auto;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;

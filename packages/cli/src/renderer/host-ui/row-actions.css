@@ -1,0 +1,115 @@
+[data-row-actions-host] {
+  position: relative;
+}
+
+.cxh-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  border-radius: var(--cx-control-radius, 8px);
+}
+
+.cxh-row-actions[data-reveal="hover"] {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+  width: auto;
+  max-width: calc(100% - 56px);
+  justify-content: flex-end;
+  border: 1px solid color-mix(in srgb, var(--cx-border) 78%, transparent);
+  padding: 2px 4px;
+  background: color-mix(
+    in srgb,
+    var(--cx-surface-raised, var(--cx-surface)) 94%,
+    transparent
+  );
+  box-shadow: 0 2px 10px rgb(0 0 0 / 12%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+[data-row-actions-host]:hover .cxh-row-actions[data-reveal="hover"],
+[data-row-actions-host]:focus-within .cxh-row-actions[data-reveal="hover"],
+.cxh-row-actions[data-reveal="hover"][data-menu-open="true"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.cxh-row-actions[data-reveal="always"] {
+  position: static;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.cxh-row-actions .cxh-row-action-btn,
+.cxh-row-actions .cxr-ui-icon-action {
+  display: inline-grid;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  flex: none;
+  place-items: center;
+  border: 0;
+  border-inline-start: 0;
+  border-radius: var(--cx-control-radius, 8px);
+  padding: 0;
+  background: transparent;
+  color: var(--cx-muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.cxh-row-actions .cxh-row-action-btn:hover:not(:disabled),
+.cxh-row-actions .cxr-ui-icon-action:hover:not(:disabled) {
+  background: var(--cx-hover);
+  color: var(--cx-text);
+}
+
+.cxh-row-actions .cxh-row-action-btn[data-tone="danger"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cx-danger) 12%, transparent);
+  color: var(--cx-danger);
+}
+
+.cxh-row-actions .cxh-row-action-btn[data-copied="true"],
+.cxh-row-actions .cxh-row-action-btn[data-tone="success"] {
+  color: var(--cx-success);
+}
+
+.cxh-row-actions .cxh-row-action-btn:focus-visible,
+.cxh-row-actions .cxr-ui-icon-action:focus-visible {
+  outline: 2px solid var(--cx-focus);
+  outline-offset: -2px;
+}
+
+.cxh-row-actions .cxh-row-action-btn:disabled,
+.cxh-row-actions .cxr-ui-icon-action:disabled {
+  cursor: default;
+  opacity: var(--cx-disabled, 0.42);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .cxh-row-actions[data-reveal="hover"] {
+    position: static;
+    transform: none;
+    max-width: none;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cxh-row-actions[data-reveal="hover"],
+  .cxh-row-actions .cxh-row-action-btn,
+  .cxh-row-actions .cxr-ui-icon-action {
+    transition: none;
+  }
+}

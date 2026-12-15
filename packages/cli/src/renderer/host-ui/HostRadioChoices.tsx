@@ -2,12 +2,20 @@ import { Radio, RadioGroup } from 'tdesign-react/es/radio/index.js'
 import { Tooltip } from 'tdesign-react/es/tooltip/index.js'
 import type { CordisXConfigFieldSnapshot } from '../../contracts.js'
 import type { SemanticIconKey } from '../../icon-theme-contracts.js'
+import { hostSurfaceIconKey } from '../icons.js'
 import { HostIcon } from './HostIcon.js'
 
-export type HostFormChoiceIcons = Readonly<Record<string, SemanticIconKey>>
+export type HostFormChoiceIcons = Readonly<Record<string, SemanticIconKey | string>>
 export type HostFormChoiceLabels = Readonly<Record<string, string>>
 
 export { HOST_RADIO_CHOICE_STYLES } from './HostRadioChoices.styles.js'
+
+function renderChoiceIcon(token: string) {
+  if (token.startsWith('host:')) {
+    return <HostIcon token={hostSurfaceIconKey(token) ?? token} surfaceToken={token} size={14} />
+  }
+  return <HostIcon token={token} size={14} />
+}
 
 export function HostRadioChoices({ field, value, onChange, icons, labels }: {
   readonly field: CordisXConfigFieldSnapshot
@@ -28,7 +36,7 @@ export function HostRadioChoices({ field, value, onChange, icons, labels }: {
       onChange={next => onChange(field.choices?.[Number(next)]?.value)}
     >
       {field.choices?.map((choice, index) => {
-        const icon = typeof choice.value === 'string' ? icons?.[choice.value] : undefined
+        const icon = choice.icon ?? (typeof choice.value === 'string' ? icons?.[choice.value] : undefined)
         const label = typeof choice.value === 'string' ? labels?.[choice.value] ?? choice.label : choice.label
         return (
           <Tooltip key={index} content={choice.label} placement="top">
@@ -37,8 +45,8 @@ export function HostRadioChoices({ field, value, onChange, icons, labels }: {
               aria-label={choice.label}
               data-choice-value={typeof choice.value === 'string' ? choice.value : undefined}
             >
-              <span className="cxf-choice-label">
-                {icon === undefined ? null : <HostIcon token={icon} size={15} />}
+              <span className="cxf-segmented-option-label cxf-choice-label">
+                {icon === undefined ? null : renderChoiceIcon(icon)}
                 <span className="cxf-choice-text">{label}</span>
               </span>
             </Radio.Button>

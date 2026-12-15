@@ -2,7 +2,6 @@ import { ManagerBrowseResults } from '../components/ManagerBrowseResults.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
 import { managerCopy } from '../../ui-copy.js'
 import { ManagerBrowseSearch } from '../components/ManagerBrowseSearch.js'
-import { PluginsViewSwitch } from '../components/PluginsViewSwitch.js'
 import { useMemo, useState } from 'react'
 import type { PluginManagementSnapshot } from '../../../management/contracts.js'
 import type { MarketplaceModel } from '../../marketplace.js'
@@ -167,7 +166,11 @@ export function MarketplacePage(
     else await navigator.clipboard.writeText(href)
   }
   return (
-    <section className="cxr-page cxr-browse-page cxr-marketplace" data-marketplace-discovery-page="true">
+    <section
+      className="cxr-page cxr-browse-page cxr-marketplace cxr-settings-column cxr-settings-column--browse"
+      data-settings-layout="browse"
+      data-marketplace-discovery-page="true"
+    >
       <ManagerBrowseSearch
         kind="marketplace"
         locale={snapshot.localization.locale}
@@ -199,7 +202,6 @@ export function MarketplacePage(
             />
           </>
         }
-        trailing={<PluginsViewSwitch view="marketplace" locale={snapshot.localization.locale} router={router} />}
       />
       <ManagerBrowseResults className="cxr-marketplace-grid" role="list">
         {results.map(result => {

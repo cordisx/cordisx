@@ -155,10 +155,10 @@ describe('React Manager localization', () => {
       const dialog = dom.window.document.querySelector<HTMLElement>('[data-cordisx-manager-modal] [role="dialog"]')!
       expect(dialog.getAttribute('aria-label')).toBe('CordisX Plugin Manager')
       expect(dialog.querySelector('.cxr-header [aria-label="Close CordisX Manager"]')).not.toBeNull()
-      expect(dialog.querySelector('[data-tab="plugins"]')?.textContent).toBe('Plugins')
+      expect(dialog.querySelector('[data-tab="plugins"]')?.textContent).toBe('Installed')
       expect(dialog.querySelector('[data-tab="plugin-bundles"]')).toBeNull()
-      expect(dialog.querySelector('[data-tab="marketplace"]')).toBeNull()
-      expect(dialog.querySelector('[data-plugins-view="marketplace"]')?.getAttribute('aria-label')).toBe('Plugin Store')
+      expect(dialog.querySelector('[data-tab="marketplace"]')?.textContent).toBe('Store')
+      expect(dialog.querySelector('[data-plugins-view-switch]')).toBeNull()
       expect(dialog.querySelector('[data-unified-plugins-page="true"]')).not.toBeNull()
       expect(dialog.querySelector('.cxr-heading')?.textContent).toBe('Plugins')
       expect(dialog.querySelector('[data-plugin-origin="local-dev"]')?.textContent).toContain('Local development')

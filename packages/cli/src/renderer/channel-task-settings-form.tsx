@@ -407,24 +407,52 @@ export function ChannelTaskSettingsForm(props: {
     [props.locale, readback.projects],
   )
   const formRelease = useRef<(() => void) | undefined>(undefined)
-  const run = async (save: boolean, event?: Event) => {
-    if (lock.current || props.signal.aborted || save && (!valid || !dirty || conflict)) return
+  const lastTrustedEventRef = useRef<Event | undefined>(undefined)
+  const untrustedInteractionRef = useRef(false)
+  const pendingReviewRef = useRef<
+    { readonly kind: 'save'; readonly config: ChannelTaskConfig; readonly expectedRevision: number } | undefined
+  >(undefined)
+  const queuedSaveRef = useRef<{ readonly value: Record<string, unknown>; readonly event?: Event } | undefined>(
+    undefined,
+  )
+  const captureInteraction = (event: Event) => {
+    if (!event.isTrusted) {
+      untrustedInteractionRef.current = true
+      lastTrustedEventRef.current = undefined
+      queueMicrotask(() => {
+        untrustedInteractionRef.current = false
+      })
+      return
+    }
+    if (untrustedInteractionRef.current) return
+    lastTrustedEventRef.current = event
+    queueMicrotask(() => {
+      if (lastTrustedEventRef.current === event) lastTrustedEventRef.current = undefined
+    })
+  }
+  const persistValue = async (targetValue: Record<string, unknown>, event?: Event) => {
+    if (props.signal.aborted) return
+    const current = draft.snapshot()
+    if (current.conflict || JSON.stringify(targetValue) === JSON.stringify(current.baseline)) return
+    if (lock.current) {
+      queuedSaveRef.current = { value: targetValue, ...(event === undefined ? {} : { event }) }
+      return
+    }
+    const normalized = clean(targetValue)
+    const payload = props.initial.config ? parseChannelTaskConfig(normalized) : parseChannelTaskPatch(normalized)
+    pendingReviewRef.current = props.initial.config
+      ? { kind: 'save', config: payload as ChannelTaskConfig, expectedRevision: current.revision }
+      : undefined
     lock.current = true
     setBusy(true)
     try {
-      const normalized = clean(value)
-      const payload = save
-        ? props.initial.config ? parseChannelTaskConfig(normalized) : parseChannelTaskPatch(normalized)
-        : undefined
-      const latest = !save ? await props.read() : props.reviewHandle
-        ? await props.save(payload!, revision, event)
-        : await props.save(payload!, revision)
+      const latest = props.reviewHandle
+        ? await props.save(payload, current.revision, event)
+        : await props.save(payload, current.revision)
       if (props.signal.aborted) return
       setReadback(latest)
-      if (save) {
-        draft.commit(formValue(latest), latest.revision)
-        props.onResult({ status: 'applied', code: 'SAVED' })
-      } else draft.refresh(formValue(latest), latest.revision)
+      draft.commit(formValue(latest), latest.revision)
+      props.onResult({ status: 'applied', code: 'SAVED' })
     } catch (error) {
       if (props.signal.aborted) return
       const code = error instanceof Error && /^[A-Z_]+$/u.test(error.message)
@@ -432,6 +460,32 @@ export function ChannelTaskSettingsForm(props: {
         : 'TASK_SETTINGS_UNAVAILABLE'
       if (code === 'REVISION_CONFLICT') draft.markConflict()
       props.onResult({ status: code === 'REVISION_CONFLICT' ? 'conflict' : 'rejected', code })
+    } finally {
+      pendingReviewRef.current = undefined
+      lock.current = false
+      if (!props.signal.aborted) setBusy(false)
+      const queued = queuedSaveRef.current
+      queuedSaveRef.current = undefined
+      if (queued !== undefined && !props.signal.aborted && !draft.snapshot().conflict) {
+        void persistValue(queued.value, queued.event)
+      }
+    }
+  }
+  const refresh = async () => {
+    if (lock.current || props.signal.aborted) return
+    lock.current = true
+    setBusy(true)
+    try {
+      const latest = await props.read()
+      if (props.signal.aborted) return
+      setReadback(latest)
+      draft.refresh(formValue(latest), latest.revision)
+    } catch (error) {
+      if (props.signal.aborted) return
+      const code = error instanceof Error && /^[A-Z_]+$/u.test(error.message)
+        ? error.message
+        : 'TASK_SETTINGS_UNAVAILABLE'
+      props.onResult({ status: 'rejected', code })
     } finally {
       lock.current = false
       if (!props.signal.aborted) setBusy(false)
@@ -443,16 +497,27 @@ export function ChannelTaskSettingsForm(props: {
         formRelease.current?.()
         formRelease.current = form && props.reviewHandle && props.initial.config
           ? registerChannelTaskDefaultsForm(props.reviewHandle, form, () => {
-            if (props.signal.aborted || !valid || !dirty || conflict) return undefined
-            return { kind: 'save', config: parseChannelTaskConfig(clean(value)), expectedRevision: revision }
+            if (pendingReviewRef.current) return pendingReviewRef.current
+            const current = draft.snapshot()
+            if (
+              props.signal.aborted || !valid || current.conflict
+              || JSON.stringify(current.value) === JSON.stringify(current.baseline)
+            ) return undefined
+            return {
+              kind: 'save',
+              config: parseChannelTaskConfig(clean(current.value)),
+              expectedRevision: current.revision,
+            }
           })
           : undefined
       }}
       className="cxr-channel-execution-form"
       data-channel-task-form={props.initial.config ? 'defaults' : 'chat'}
+      onClickCapture={event => captureInteraction(event.nativeEvent)}
+      onKeyDownCapture={event => captureInteraction(event.nativeEvent)}
       onSubmit={event => {
         event.preventDefault()
-        void run(true, event.nativeEvent)
+        if (valid && dirty && !conflict) void persistValue(value, event.nativeEvent)
       }}
     >
       {hasExternalHostStyles(typeof document === 'undefined' ? undefined : document)
@@ -569,52 +634,32 @@ export function ChannelTaskSettingsForm(props: {
             } else normalizeSelection(candidate, previous, false)
             draft.change(candidate)
             setValid(next.valid)
+            if (next.valid && !draft.snapshot().conflict) {
+              void persistValue(candidate, lastTrustedEventRef.current)
+            }
           },
           onValidationChange: snapshot => setValid(snapshot.valid),
         }}
-        footer={
-          <div className="cxf-form-actions">
-            <span className="cxf-status" role="status">
-              {conflict
-                ? zh ? '配置已变化，请重新读取。' : 'Settings changed. Refresh.'
-                : dirty
-                ? zh ? '有未保存修改' : 'Unsaved changes'
-                : zh
-                ? '对话空闲后应用。'
-                : 'Applies while idle.'}
-            </span>
-            <div className="cxf-form-action-buttons">
-              <Button
-                type="button"
-                variant="outline"
-                icon={<HostIcon token="action.refresh" />}
-                disabled={busy}
-                onClick={() => void run(false)}
-              >
-                {zh ? '重新读取' : 'Refresh'}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                icon={<HostIcon token="action.reset" />}
-                disabled={busy || !dirty}
-                onClick={() => draft.reset()}
-              >
-                {zh ? '撤销修改' : 'Undo'}
-              </Button>
-              <Button
-                type="submit"
-                theme="primary"
-                icon={<HostIcon token="action.save" />}
-                loading={busy}
-                disabled={busy || !dirty || !valid || conflict}
-              >
-                {zh ? '保存' : 'Save'}
-              </Button>
-            </div>
-          </div>
-        }
+        footer={undefined}
       />
+      {conflict && (
+        <div className="cxce-inline-notice cxce-conflict-bar" data-tone="warning" role="status">
+          <HostIcon token="status.warning" size={15} />
+          <span className="cxf-status">
+            {zh ? '配置已变化，请重新读取以同步最新状态。' : 'Settings changed. Refresh to sync the latest state.'}
+          </span>
+          <Button
+            tag="button"
+            type="button"
+            size="small"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void refresh()}
+          >
+            {zh ? '重新读取' : 'Refresh'}
+          </Button>
+        </div>
+      )}
     </form>
   )
 }

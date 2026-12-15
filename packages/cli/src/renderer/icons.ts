@@ -181,6 +181,7 @@ const HOST_SURFACE_ICON_MAP: Readonly<Record<string, SemanticIconKey>> = Object.
   'host:refresh': 'action.refresh',
   'host:reset': 'action.reset',
   'host:review': 'control.check',
+  'host:routes': 'navigation.routes',
   'host:settings': 'action.settings',
   'host:save': 'action.save',
   'host:clock': 'content.clock',

@@ -412,7 +412,7 @@ function AccountMenuPopover({
               onClick={onManageAccounts}
             >
               <HostIcon token="people" surfaceToken="host:people" size={16} />
-              <span className="cxr-account-menu-item-label">{zh ? '管理账号与分享' : 'Accounts & shares'}</span>
+              <span className="cxr-account-menu-item-label">{zh ? '账号管理' : 'Accounts'}</span>
             </button>
           )
           : null}

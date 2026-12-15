@@ -47,13 +47,34 @@ function title(route: ManagerRoute, snapshot: ManagerSnapshot, unresolvedTitle?:
   }
   if (route.kind === 'chat-execution') {
     return productLocale(locale) === 'zh-CN'
-      ? '执行配置与审批'
-      : 'Execution settings and approvals'
+      ? '执行与审批'
+      : 'Execution & approvals'
   }
   if (route.kind === 'accounts') {
     return productLocale(locale) === 'zh-CN'
-      ? '账号与分享'
-      : 'Accounts & Shares'
+      ? '账号管理'
+      : 'Accounts'
+  }
+  if (route.kind === 'auth-providers') {
+    return productLocale(locale) === 'zh-CN'
+      ? '登录方式'
+      : 'Sign-in methods'
+  }
+  if (route.kind === 'auth-provider') {
+    return route.providerLabel ?? unresolvedTitle ?? route.providerId
+  }
+  if (route.kind === 'auth-global-policy') {
+    return productLocale(locale) === 'zh-CN' ? '全局登录与注册策略' : 'Login & registration policy'
+  }
+  if (route.kind === 'web-access') {
+    return productLocale(locale) === 'zh-CN'
+      ? '对外访问'
+      : 'External access'
+  }
+  if (route.kind === 'share-links') {
+    return productLocale(locale) === 'zh-CN'
+      ? '链接管理'
+      : 'Share links'
   }
   if (route.kind === 'appearance') {
     return productLocale(locale) === 'zh-CN'
@@ -215,9 +236,30 @@ function ManagerBreadcrumbs({ route, navigate, heading, model, snapshot }: {
       />
     )
   }
+  if (route.kind === 'auth-provider' || route.kind === 'auth-global-policy') {
+    return (
+      <HostBreadcrumbs
+        segments={[
+          {
+            key: 'auth-providers',
+            label: productLocale(snapshot.localization.locale) === 'zh-CN' ? '登录方式' : 'Sign-in methods',
+            onActivate: () => navigate({ kind: 'auth-providers' }),
+          },
+          { key: route.kind === 'auth-provider' ? route.providerId : 'policy', label: heading },
+        ]}
+      />
+    )
+  }
   if (
-    route.kind === 'notification-rules' || route.kind === 'accounts' || route.kind === 'appearance'
-    || route.kind === 'model-usage' || route.kind === 'mesh'
+    route.kind === 'notification-rules'
+    || route.kind === 'chat-execution'
+    || route.kind === 'accounts'
+    || route.kind === 'auth-providers'
+    || route.kind === 'web-access'
+    || route.kind === 'share-links'
+    || route.kind === 'appearance'
+    || route.kind === 'model-usage'
+    || route.kind === 'mesh'
   ) {
     return <h2>{heading}</h2>
   }
@@ -275,7 +317,7 @@ function ManagerBreadcrumbs({ route, navigate, heading, model, snapshot }: {
     }
     : route.kind === 'route' || route.kind === 'page'
     ? { label: managerCopy(snapshot.localization.locale, 'manager.nav.routes'), page: 'routes' as const }
-    : route.kind === 'model-connection-create' || route.kind === 'chat-execution'
+    : route.kind === 'model-connection-create'
     ? {
       label: managerCopy(snapshot.localization.locale, 'manager.nav.model-services'),
       page: 'model-services' as const,
@@ -393,10 +435,18 @@ export function ManagerHeader({
     )
     : router.route.kind === 'notification-rules'
     ? <HostIcon token="host:bell" surfaceToken="host:bell" />
+    : router.route.kind === 'chat-execution'
+    ? <HostIcon token="host:shield-check" surfaceToken="host:shield-check" />
     : router.route.kind === 'accounts'
     ? <HostIcon token="host:people" surfaceToken="host:people" />
+    : router.route.kind === 'auth-providers'
+    ? <HostIcon token="permissions" surfaceToken="host:key" />
+    : router.route.kind === 'web-access'
+    ? <HostIcon token="host:globe" surfaceToken="host:globe" />
+    : router.route.kind === 'share-links'
+    ? <HostIcon token="host:link" surfaceToken="host:link" />
     : router.route.kind === 'appearance'
-    ? <HostIcon token="overview" />
+    ? <HostIcon token="content.palette" surfaceToken="host:palette" />
     : router.route.kind === 'model-usage'
     ? <HostIcon token="host:analytics" surfaceToken="host:analytics" />
     : router.route.kind === 'mesh' || router.route.kind === 'mesh-node'
@@ -404,6 +454,8 @@ export function ManagerHeader({
     : router.route.kind === 'primary'
     ? router.route.page === 'about'
       ? <BrandMark />
+      : router.route.page === 'model-services'
+      ? <HostIcon token="models-read" surfaceToken="host:model-services" />
       : <HostIcon token={primaryIcon(router.route)!} />
     : contributionIcon !== undefined
     ? <HostBrandIcon icon={contributionIcon} />

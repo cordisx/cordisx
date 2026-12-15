@@ -49,6 +49,7 @@ export function HostCopyableInput({
       <Button
         tag="button"
         type="button"
+        shape="square"
         variant="outline"
         className="cxf-copyable-input-btn"
         aria-label={copyLabel}
@@ -57,9 +58,7 @@ export function HostCopyableInput({
         disabled={!value}
         icon={<HostIcon token={copied ? 'control.check' : 'copy'} size={14} />}
         onClick={handleCopy}
-      >
-        {copyLabel}
-      </Button>
+      />
     </div>
   )
 }

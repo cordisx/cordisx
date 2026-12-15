@@ -5,7 +5,6 @@ import type { NotificationCenter } from '../../notifications/model.js'
 import { ChatExecutionForm } from '../../chat-execution-form.js'
 import { LoadingState } from '../../host-ui/BrandLoader.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
-import { HostIcon } from '../../host-ui/HostIcon.js'
 import { RuntimeApprovalsPanel } from './RuntimeApprovalsPanel.js'
 import { ChannelTaskDefaultsPanel } from './ChannelTaskDefaultsPanel.js'
 
@@ -43,16 +42,12 @@ export function ChatExecutionPage(
     return () => lifetime.abort()
   }, [workflow])
   return (
-    <section className="cxr-page cxce-page" data-chat-creation-defaults-page="true">
+    <section
+      className="cxr-page cxce-page cxr-settings-column cxr-settings-column--form"
+      data-settings-layout="form"
+      data-chat-creation-defaults-page="true"
+    >
       <section className="cxce-section cxce-execution-defaults">
-        <header className="cxce-section-header">
-          <div className="cxce-section-title-group">
-            <span className="cxce-section-icon" aria-hidden="true">
-              <HostIcon token="turns-control" size={14} />
-            </span>
-            <h2>{zh ? '默认对话执行策略' : 'Default chat execution policy'}</h2>
-          </div>
-        </header>
         {!workflow || state?.error
           ? (
             <EmptyState

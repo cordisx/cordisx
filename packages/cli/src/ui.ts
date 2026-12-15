@@ -593,26 +593,52 @@ export interface SchemaFormFieldOptionV1 {
   readonly label: string
   readonly description?: string
   readonly disabled?: boolean
+  /** Optional semantic leading icon rendered to the left of the option label (e.g. 'host:user', 'host:globe', 'host:sun'). */
+  readonly icon?: IconName | string
+}
+
+export interface SchemaFormFieldGroupBadgeV1 {
+  readonly label: string
+  readonly tone?: 'success' | 'neutral' | 'warning' | 'danger'
 }
 
 export interface SchemaFormFieldGroupV1 {
   readonly id: string
   readonly title?: string
   readonly description?: string
+  readonly badge?: SchemaFormFieldGroupBadgeV1
+  /** @deprecated Ignored in standard form rows; icons are reserved for navigation, headers, badges, and actions. */
   readonly icon?: CordisXConfigFormIcon
 }
 
-export interface SchemaFormFieldVisibilityV1 {
+export interface SchemaFormVisibilityRuleV1 {
   readonly field: string
-  readonly equals?: string | number | boolean
-  readonly notEquals?: string | number | boolean
+  readonly equals?: unknown
+  readonly notEquals?: unknown
   readonly in?: readonly (string | number | boolean)[]
   readonly truthy?: boolean
 }
 
+export type SchemaFormFieldVisibilityV1 = SchemaFormVisibilityRuleV1
+
+export type SchemaFormVisibleWhenV1 =
+  | SchemaFormVisibilityRuleV1
+  | ((values: Readonly<Record<string, unknown>>) => boolean)
+
+export interface SchemaFormFieldBadgeV1 {
+  readonly label: string
+  readonly tone?: 'neutral' | 'accent' | 'warning' | 'danger'
+}
+
+export interface SchemaFormCustomControlContextV1 {
+  readonly value: unknown
+  readonly disabled: boolean
+  readonly onChange: (next: unknown) => void
+}
+
 export interface SchemaFormFieldV1 {
   readonly key: string
-  readonly type: 'boolean' | 'string' | 'number' | 'integer' | 'enum' | 'select' | 'radio'
+  readonly type: 'boolean' | 'string' | 'number' | 'integer' | 'enum' | 'select' | 'radio' | 'custom'
   readonly label: string
   readonly description?: string
   readonly placeholder?: string
@@ -627,9 +653,11 @@ export interface SchemaFormFieldV1 {
   readonly max?: number
   readonly step?: number
   readonly options?: readonly SchemaFormFieldOptionV1[]
-  readonly icon?: CordisXConfigFormIcon
+  /** Declarative or callback conditional visibility evaluated against current form values. */
+  readonly visibleWhen?: SchemaFormVisibleWhenV1
+  /** Optional semantic icon rendered on the left of the field label when meaningful. */
+  readonly icon?: CordisXConfigFormIcon | `host:${string}`
   readonly group?: SchemaFormFieldGroupV1
-  readonly visibleWhen?: SchemaFormFieldVisibilityV1
 }
 
 export interface SchemaFormActionPropsV1 {
@@ -639,11 +667,29 @@ export interface SchemaFormActionPropsV1 {
   ) => void | Promise<void>
   readonly onReset?: () => void
   readonly saving?: boolean
+  /** When true, renders the explicit Reset / Save confirmation footer bar instead of real-time auto-save. */
+  readonly confirmActions?: boolean
+  /** Debounce delay (ms) before auto-saving continuous text/number edits. Defaults to 550ms. */
+  readonly autoSaveDebounceMs?: number
   readonly hideFooter?: boolean
   readonly submitLabel?: string
   readonly resetLabel?: string
   readonly statusMessage?: string
   readonly dirty?: boolean
+  /** Optional header actions rendered on the right of each matching section heading (e.g. LayeredScopeSwitch, Reset button). */
+  readonly renderGroupHeaderActions?: Readonly<Record<string, React.ReactNode>>
+  /** Optional leading banner rendered inside `.cxf-form-grid` right above a group's field rows (e.g. live preview strip). */
+  readonly renderGroupLead?: Readonly<Record<string, React.ReactNode>>
+  /** Optional inline metadata pills rendered right beside matching field labels (e.g. '个人覆盖', '平台已锁定'). */
+  readonly fieldBadges?: Readonly<Record<string, readonly SchemaFormFieldBadgeV1[]>>
+  /** Optional compact inline action rendered right after matching field labels/badges (e.g. single-field reset IconButton). */
+  readonly fieldLabelActions?: Readonly<Record<string, React.ReactNode>>
+  /** Optional compact inline trailer rendered right beside matching field widgets in `.cxf-control-seat` (e.g. Lock Switch). */
+  readonly fieldControlTrailers?: Readonly<Record<string, React.ReactNode>>
+  /** Custom field widget renderers for `type: 'custom'` fields or specific field paths inside the unified `.cxf-item` geometry. */
+  readonly renderFieldControls?: Readonly<
+    Record<string, (context: SchemaFormCustomControlContextV1) => React.ReactNode>
+  >
 }
 
 export interface DeclarativeSchemaFormOptionsV1 extends SchemaFormActionPropsV1 {

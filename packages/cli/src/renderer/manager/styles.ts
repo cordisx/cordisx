@@ -21,10 +21,12 @@ import managerStandaloneCss from './manager-standalone.css?inline'
 import managerAccountMenuCss from './manager-account-menu.css?inline'
 import searchCss from '../host-ui/search.css?inline'
 import actionGroupCss from '../host-ui/action-group.css?inline'
+import rowActionsCss from '../host-ui/row-actions.css?inline'
 import accountIdentityCss from '../host-ui/account-identity.css?inline'
 import brandLoaderCss from '../host-ui/brand-loader.css?inline'
 import { PLUGIN_CONSOLE_REACT_STYLES } from './components/PluginConsolePanel.styles.js'
 import { HOST_FORM_REACT_STYLES } from '../host-ui/HostForm.styles.js'
+import { HOST_TDESIGN_THEME_OVERRIDES } from '../host-ui/tdesign-styles.js'
 import { HOST_COLLECTION_STYLES } from '../host-collection.js'
 import { HOST_ICON_16PX_CSS } from '../icons.js'
 import tdesignReactCss from 'tdesign-react/dist/tdesign.css'
@@ -54,6 +56,7 @@ export const REACT_MANAGER_CORE_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_ST
     HOST_ICON_16PX_CSS,
     searchCss,
     actionGroupCss,
+    rowActionsCss,
     brandLoaderCss,
     managerNavigationCss,
     managerContentCss,
@@ -83,4 +86,4 @@ export const REACT_MANAGER_CORE_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_ST
 export const REACT_MANAGER_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_STYLES__ !== 'undefined'
     && __CORDISX_STANDALONE_EXTERNAL_STYLES__
   ? ''
-  : `${REACT_MANAGER_CORE_STYLES}\n${managerStandaloneCss}\n${managerAccountMenuCss}`
+  : `${REACT_MANAGER_CORE_STYLES}\n${managerStandaloneCss}\n${managerAccountMenuCss}\n${HOST_TDESIGN_THEME_OVERRIDES}`

@@ -707,7 +707,14 @@ export function validateItem(surface: CordisXSurfaceName, item: unknown): unknow
       throw new Error(`manager settings navigation placement ${String(navigation.placement)} is unknown`)
     }
     if (navigation.settingsGroup !== undefined) {
-      assertLocalizedText(navigation.settingsGroup, 'manager settings navigation settingsGroup')
+      if (typeof navigation.settingsGroup === 'string') {
+        const trimmed = navigation.settingsGroup.trim()
+        if (trimmed.length === 0 || trimmed.length > 100) {
+          throw new Error('manager settings navigation settingsGroup must be a non-empty string up to 100 chars')
+        }
+      } else {
+        assertLocalizedText(navigation.settingsGroup, 'manager settings navigation settingsGroup')
+      }
     }
   } else if (surface === 'environment.panel.sections') {
     const section = snapshot as CordisXEnvironmentSection

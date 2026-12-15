@@ -61,15 +61,20 @@ describe('/manager/chat-execution UI polish and ManagerHeader back button', () =
     const labels = [...effortField.querySelectorAll('.t-radio-button')].map(el => el.textContent?.trim())
     expect(labels).toEqual(['继承', '低', '中', '高', '超高', '最高', 'custom-tier'])
 
+    expect(dom.window.document.querySelector('.cxf-form-actions')).toBeNull()
+    const effortLabel = effortField.querySelector('.cxf-field-label')!
+    const effortTrigger = effortLabel.querySelector('[data-host-form-action="field-actions"]')!
+    expect(effortTrigger).not.toBeNull()
+    expect(effortLabel.firstElementChild).toBe(effortTrigger)
+    expect(effortTrigger.getAttribute('data-host-form-action-icon')).toBe('agent.reasoning')
+
     const xhigh = [...effortField.querySelectorAll<HTMLElement>('.t-radio-button')].find(
       el => el.textContent?.trim() === '超高',
     )!
-    await act(async () => xhigh.click())
-    await act(async () =>
-      dom.window.document.querySelector('form')!.dispatchEvent(
-        new dom.window.Event('submit', { bubbles: true, cancelable: true }),
-      )
-    )
+    await act(async () => {
+      xhigh.click()
+      await Promise.resolve()
+    })
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ effort: 'xhigh' }), 1, undefined)
   })
 
@@ -180,15 +185,19 @@ describe('/manager/chat-execution UI polish and ManagerHeader back button', () =
 
   it('unifies ManagerHeader back button with the standard header ghost icon button contract', async () => {
     const snapshot = managerSnapshot({ localization: { locale: 'zh-CN', direction: 'ltr', version: 1 } })
-    const router = {
-      ...managerRouter({ kind: 'chat-execution' }),
-      capture: () => [{ kind: 'chat-execution' as const }],
+    const detailRouter = {
+      ...managerRouter({ kind: 'plugin', pluginId: 'demo', tab: 'overview' }),
+      capture: () => [{ kind: 'primary' as const, page: 'plugins' as const }, {
+        kind: 'plugin' as const,
+        pluginId: 'demo',
+        tab: 'overview' as const,
+      }],
       restore: () => {},
     }
     await act(async () =>
       root.render(
         <ManagerHeader
-          router={router}
+          router={detailRouter}
           snapshot={snapshot}
           model={managerModel(snapshot)}
           surface="modal"
@@ -202,6 +211,26 @@ describe('/manager/chat-execution UI polish and ManagerHeader back button', () =
     expect(back?.classList.contains('cxr-header-back')).toBe(true)
     expect(back?.classList.contains('cxr-ui-icon-action')).toBe(true)
     expect(back?.classList.contains('t-button')).toBe(false)
+
+    // Top-level Settings destination `/manager/chat-execution` renders its section icon with no back button.
+    const chatExecutionRouter = {
+      ...managerRouter({ kind: 'chat-execution' }),
+      capture: () => [{ kind: 'chat-execution' as const }],
+      restore: () => {},
+    }
+    await act(async () =>
+      root.render(
+        <ManagerHeader
+          router={chatExecutionRouter}
+          snapshot={snapshot}
+          model={managerModel(snapshot)}
+          surface="modal"
+          standaloneMode
+          workspaceMode={false}
+        />,
+      )
+    )
+    expect(dom.window.document.querySelector('button[aria-label="返回"]')).toBeNull()
 
     const contentCss = readFileSync(
       new URL('../packages/cli/src/renderer/manager/manager-content.css', import.meta.url),

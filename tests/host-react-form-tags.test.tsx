@@ -35,6 +35,7 @@ describe('Host React tag drafts and custom control lifecycle', () => {
     await act(async () =>
       root.render(
         <HostForm
+          saveMode="manual"
           model={model(update)}
           plugin={plugin([
             field('flags', { type: 'array', arrayItemType: 'boolean', value: [true] }),
@@ -59,6 +60,7 @@ describe('Host React tag drafts and custom control lifecycle', () => {
     await act(async () =>
       root.render(
         <HostForm
+          saveMode="manual"
           model={model(update)}
           plugin={plugin([
             field('numbers', { type: 'array', arrayItemType: 'number', value: [], min: 2, max: 2 }),
@@ -106,7 +108,7 @@ describe('Host React tag drafts and custom control lifecycle', () => {
     )
     const manager: ManagerModel = { ...model(update), mountConfigRenderer }
     const fields = [field('name', { description: 'Custom field help' })]
-    await act(async () => root.render(<HostForm model={manager} plugin={plugin(fields)} />))
+    await act(async () => root.render(<HostForm saveMode="manual" model={manager} plugin={plugin(fields)} />))
     const custom = dom.window.document.querySelector<HTMLInputElement>('[data-custom-control]')!
     expect(
       custom.getAttribute('aria-describedby')?.split(' ').map(id =>
@@ -131,7 +133,7 @@ describe('Host React tag drafts and custom control lifecycle', () => {
     expect(mountConfigRenderer).toHaveBeenCalledTimes(1)
     expect(dispose).not.toHaveBeenCalled()
     expect(update).toHaveBeenCalledWith('fixture', 1, [{ op: 'set', path: ['name'], value: 'custom draft' }])
-    await act(async () => root.render(<HostForm model={manager} plugin={plugin(fields, 1, false)} />))
+    await act(async () => root.render(<HostForm saveMode="manual" model={manager} plugin={plugin(fields, 1, false)} />))
     expect(seat.hasAttribute('inert')).toBe(false)
     expect(mountConfigRenderer).toHaveBeenCalledTimes(1)
     await act(async () => root.render(null))

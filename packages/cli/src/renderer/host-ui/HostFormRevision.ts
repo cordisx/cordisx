@@ -49,12 +49,21 @@ export function canReviewHostFormDraft(
 }
 
 export function groupHostFormFields(fields: readonly CordisXConfigFieldSnapshot[]) {
-  const groups = new Map<string, { title?: string; description?: string; fields: CordisXConfigFieldSnapshot[] }>()
+  const groups = new Map<
+    string,
+    {
+      title?: string
+      description?: string
+      badge?: NonNullable<CordisXConfigFieldSnapshot['group']>['badge']
+      fields: CordisXConfigFieldSnapshot[]
+    }
+  >()
   for (const field of fields) {
     const id = field.group?.id ?? 'general'
     const current = groups.get(id) ?? {
       ...(field.group?.title === undefined ? {} : { title: field.group.title }),
       ...(field.group?.description === undefined ? {} : { description: field.group.description }),
+      ...(field.group?.badge === undefined ? {} : { badge: field.group.badge }),
       fields: [],
     }
     current.fields.push(field)
@@ -122,9 +131,10 @@ export function useHostFormRevision(input: {
 /** Warn only for an independent browser Manager; never persist form values. */
 export function useStandaloneDraftWarning(seat: RefObject<HTMLElement | null>, dirty: boolean): void {
   useLayoutEffect(() => {
-    const view = seat.current?.closest('[data-manager-surface="standalone"]')?.ownerDocument.defaultView
+    const view = seat.current?.ownerDocument.defaultView
     if (!dirty || !view) return
     const warn = (event: BeforeUnloadEvent) => {
+      if (!seat.current?.closest('[data-manager-surface="standalone"]')) return
       event.preventDefault()
       event.returnValue = ''
     }
