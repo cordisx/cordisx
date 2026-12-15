@@ -20,6 +20,30 @@ export interface UsageCostEstimate {
   readonly rate?: UsageCostRateDetail
 }
 
+export interface UsageOfficialPricingCatalogEntry {
+  readonly id: string
+  readonly label: string
+  readonly providerGroup: string
+  /** Lowercased exact IDs or prefixes matched against canonical model name (longest match wins). */
+  readonly patterns: readonly string[]
+  readonly currency: 'USD'
+  readonly inputPerMillion: number
+  readonly cachedInputPerMillion: number
+  readonly outputPerMillion: number
+}
+
+export interface UsageOfficialPricingOverride {
+  readonly id: string
+  readonly modelPattern: string
+  readonly label?: string
+  readonly mode: 'alias' | 'custom'
+  readonly aliasCatalogId?: string
+  readonly currency?: string
+  readonly inputPerMillion?: number
+  readonly cachedInputPerMillion?: number
+  readonly outputPerMillion?: number
+}
+
 /**
  * Extensible platform pricing rule declared in CordisX config (`usagePricing`),
  * `$CORDISX_HOME/usage-pricing.json`, or registered programmatically by a model-service platform.
@@ -35,6 +59,29 @@ export interface UsagePlatformPricingRule {
   readonly cachedInputPerMillion?: number
   readonly outputPerMillion?: number
   readonly multiplier?: number
+}
+
+export interface UsagePricingSettings {
+  readonly officialOverrides: readonly UsageOfficialPricingOverride[]
+  readonly platformRules: readonly UsagePlatformPricingRule[]
+}
+
+/**
+ * Backward-compatible shape persisted under `HomeConfig.usagePricing`:
+ * accepts either legacy platform-rule arrays or structured `{ officialOverrides, platformRules }`.
+ */
+export type HomeConfigUsagePricing =
+  | readonly UsagePlatformPricingRule[]
+  | {
+    readonly officialOverrides?: readonly UsageOfficialPricingOverride[]
+    readonly platformRules?: readonly UsagePlatformPricingRule[]
+  }
+
+export interface UsagePricingApiResponse {
+  readonly officialCatalog: readonly UsageOfficialPricingCatalogEntry[]
+  readonly officialOverrides: readonly UsageOfficialPricingOverride[]
+  readonly platformRules: readonly UsagePlatformPricingRule[]
+  readonly canEdit: boolean
 }
 
 export interface UsageOverviewQuery {

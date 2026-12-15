@@ -77,6 +77,7 @@ function rememberableSettingsRoute(snapshot: ManagerSnapshot, route: ManagerRout
     return route
   }
   if (route.kind === 'marketplace-source-edit') return { kind: 'marketplace-sources' }
+  if (route.kind === 'model-usage-pricing') return { kind: 'model-usage' }
   const page = primaryFor(route)
   return page === 'about' ? { kind: 'primary', page: 'model-services' } : { kind: 'primary', page }
 }

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { UsageOverviewDayBucket } from '../../../../usage-overview-contracts.js'
-import { managerCopy } from '../../../ui-copy.js'
+import { usageCopy, type UsageCopyKey } from './usage-copy.js'
 import {
   formatCompactTokens,
   formatCostEstimateValue,
@@ -35,7 +35,7 @@ export function UsageTrendChart({
   readonly locale: string
 }) {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null)
-  const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key)
+  const t = (key: UsageCopyKey) => usageCopy(locale, key)
   const hasUsage = byDay.some(bucket => bucket.totalTokens > 0)
 
   const maxTotal = niceScaleMax(byDay.reduce((max, b) => Math.max(max, b.totalTokens), 0))

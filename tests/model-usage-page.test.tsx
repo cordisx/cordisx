@@ -8,10 +8,18 @@ import {
 } from '../packages/cli/src/independent-manager/manager-document-address.js'
 import type { ManagerSnapshot } from '../packages/cli/src/renderer/manager.js'
 import { StandaloneSettingsNavigation } from '../packages/cli/src/renderer/manager/components/StandaloneSettingsNavigation.js'
+import { managerAddress } from '../packages/cli/src/renderer/manager/model/browser-route.js'
 import { managerHeaderBackRoute } from '../packages/cli/src/renderer/manager/model/header-navigation.js'
 import type { ManagerRoute } from '../packages/cli/src/renderer/manager/model/routes.js'
 import { ModelUsagePage } from '../packages/cli/src/renderer/manager/pages/ModelUsagePage.js'
-import type { UsageOverviewQuery, UsageOverviewResponse } from '../packages/cli/src/usage-overview-contracts.js'
+import { ModelUsagePricingPage } from '../packages/cli/src/renderer/manager/pages/ModelUsagePricingPage.js'
+import { OFFICIAL_MODEL_PRICING_CATALOG } from '../packages/cli/src/local-history/usage-pricing.js'
+import type {
+  UsageOverviewQuery,
+  UsageOverviewResponse,
+  UsagePricingApiResponse,
+  UsagePricingSettings,
+} from '../packages/cli/src/usage-overview-contracts.js'
 
 const savedGlobals = {
   window: globalThis.window,
@@ -810,6 +818,161 @@ describe('ModelUsagePage and Settings route integration', () => {
       expect(mergeToggle?.classList.contains('t-is-checked')).toBe(false)
       expect(container.querySelector('[data-usage-merged-model-row="gpt-6.1-terra"]')).toBeNull()
       expect(container.querySelectorAll('[data-usage-model-row]')).toHaveLength(3)
+
+      // Unpriced official cost cell shows actionable pricing-rules tooltip
+      const unpricedOfficialCell = container.querySelector(
+        `[data-usage-model-row="${rawTerraA}"] [data-usage-cost="official"]`,
+      )
+      expect(unpricedOfficialCell?.getAttribute('title')).toContain('gpt-6.1-terra')
+      expect(unpricedOfficialCell?.getAttribute('title')).toContain('计价规则')
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      dom.window.close()
+    }
+  })
+
+  it('navigates to /manager/model-usage/pricing secondary page, lists unpriced models, saves alias overrides, manages platform rules, and searches catalog', async () => {
+    expect(isManagerDocumentAddress('/manager/model-usage/pricing')).toBe(true)
+    expect(readManagerAddress('/manager/model-usage/pricing')).toEqual({ kind: 'model-usage-pricing' })
+    expect(managerAddress({ kind: 'model-usage-pricing' }, makeSnapshot('zh-CN'))).toBe('/manager/model-usage/pricing')
+    expect(managerHeaderBackRoute({ kind: 'model-usage-pricing' })).toEqual({ kind: 'model-usage' })
+
+    const dom = attachDom('zh-CN')
+    const container = dom.window.document.getElementById('root')!
+    const root = createRoot(container)
+    const navigate = vi.fn()
+
+    let pricingState: UsagePricingApiResponse = {
+      officialCatalog: OFFICIAL_MODEL_PRICING_CATALOG,
+      officialOverrides: [],
+      platformRules: [
+        {
+          id: 'p-1',
+          label: 'Aiden Gateway',
+          providerId: 'fm-aiden',
+          modelPattern: 'gpt-6.1-*',
+          currency: 'CNY',
+          inputPerMillion: 10,
+          cachedInputPerMillion: 2,
+          outputPerMillion: 30,
+        },
+      ],
+      canEdit: true,
+    }
+    const savedPayloads: UsagePricingSettings[] = []
+    const loadPricing = vi.fn(async () => pricingState)
+    const savePricing = vi.fn(async (next: UsagePricingSettings) => {
+      savedPayloads.push(next)
+      pricingState = { ...pricingState, officialOverrides: next.officialOverrides, platformRules: next.platformRules }
+      return pricingState
+    })
+    const recentUnpricedOverview = sampleOverview({
+      byModel: [
+        {
+          model: 'fm-aiden::fm-111/aiden/gpt-6.1-sol',
+          canonicalModel: 'gpt-6.1-sol',
+          providerIds: ['fm-aiden'],
+          totalTokens: 1_500_000,
+          inputTokens: 1_200_000,
+          cachedInputTokens: 600_000,
+          outputTokens: 300_000,
+          reasoningTokens: 0,
+          cacheHitRate: 0.5,
+          turns: 20,
+          sessions: 4,
+          share: 0.6,
+          officialCost: null,
+          platformCost: null,
+        },
+        {
+          model: 'gemini-4-neon',
+          canonicalModel: 'gemini-4-neon',
+          providerIds: ['agy-local'],
+          totalTokens: 1_000_000,
+          inputTokens: 800_000,
+          cachedInputTokens: 400_000,
+          outputTokens: 200_000,
+          reasoningTokens: 0,
+          cacheHitRate: 0.5,
+          turns: 10,
+          sessions: 2,
+          share: 0.4,
+          officialCost: null,
+          platformCost: null,
+        },
+      ],
+    })
+
+    try {
+      // 1. ModelUsagePage top-right pricing button navigates to { kind: 'model-usage-pricing' }
+      await act(async () => {
+        root.render(
+          <ModelUsagePage
+            snapshot={makeSnapshot('zh-CN')}
+            router={{ navigate }}
+            loadOverview={async () => recentUnpricedOverview}
+          />,
+        )
+      })
+      const pricingBtn = container.querySelector<HTMLButtonElement>('[data-usage-pricing-entry="true"]')
+      expect(pricingBtn).not.toBeNull()
+      await act(async () => {
+        pricingBtn!.click()
+      })
+      expect(navigate).toHaveBeenCalledWith({ kind: 'model-usage-pricing' })
+
+      // 2. Render ModelUsagePricingPage directly
+      await act(async () => {
+        root.render(
+          <ModelUsagePricingPage
+            snapshot={makeSnapshot('zh-CN')}
+            loadPricing={loadPricing}
+            savePricing={savePricing}
+            loadRecentUsage={async () => recentUnpricedOverview}
+          />,
+        )
+      })
+
+      // Unpriced models listed with 1-click Configure Price button
+      expect(container.querySelector('[data-usage-unpriced-model="gpt-6.1-sol"]')).not.toBeNull()
+      expect(container.querySelector('[data-usage-unpriced-model="gemini-4-neon"]')).not.toBeNull()
+
+      // Click Configure Price for gpt-6.1-sol -> opens HostDialog pre-filled -> save alias override
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-configure-unpriced="gpt-6.1-sol"]')?.click()
+      })
+      const saveBtn = dom.window.document.body.querySelector<HTMLButtonElement>('[data-pricing-dialog-save="true"]')
+      expect(saveBtn).not.toBeNull()
+      await act(async () => {
+        saveBtn!.click()
+      })
+      expect(savedPayloads).toHaveLength(1)
+      expect(savedPayloads[0]!.officialOverrides).toHaveLength(1)
+      expect(savedPayloads[0]!.officialOverrides[0]?.modelPattern).toBe('gpt-6.1-sol')
+      expect(savedPayloads[0]!.officialOverrides[0]?.mode).toBe('alias')
+      expect(container.querySelectorAll('[data-usage-override-row]')).toHaveLength(1)
+
+      // Switch to Platform Rules tab -> verify existing platform rule & delete it
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-plugin-detail-tab="platform"]')?.click()
+      })
+      expect(container.querySelector('[data-usage-platform-row="p-1"]')?.textContent).toContain('Aiden Gateway')
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-delete-platform="p-1"]')?.click()
+      })
+      expect(savedPayloads.at(-1)?.platformRules).toHaveLength(0)
+
+      // Switch to Official Catalog tab -> verify expanded Doubao / Qwen / Kimi / GLM / Gemini 3 catalog & search
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-plugin-detail-tab="catalog"]')?.click()
+      })
+      expect(container.querySelector('[data-usage-catalog-row="doubao-seed-1-6"]')).not.toBeNull()
+      expect(container.querySelector('[data-usage-catalog-row="qwen3-max"]')).not.toBeNull()
+      expect(container.querySelector('[data-usage-catalog-row="moonshot-kimi-k2"]')).not.toBeNull()
+      expect(container.querySelector('[data-usage-catalog-row="zhipu-glm-4.5"]')).not.toBeNull()
+      expect(container.querySelector('[data-usage-catalog-row="google-gemini-3-pro"]')).not.toBeNull()
     } finally {
       await act(async () => {
         root.unmount()

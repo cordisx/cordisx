@@ -22,6 +22,9 @@ function initialHistory(storage?: Storage, standaloneStorage?: Storage): readonl
     ) {
       return [restored]
     }
+    if (restored.kind === 'model-usage-pricing') {
+      return [{ kind: 'model-usage' }, restored]
+    }
     return [{ kind: 'primary', page: primaryFor(restored) }, restored]
   }
   if (storage === undefined) return [{ kind: 'primary', page: 'plugins' }]

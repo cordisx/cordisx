@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { Readable } from 'node:stream'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -785,6 +786,207 @@ describe('UsageOverviewService multi-dimensional aggregation & deduplication', (
       expect(fmOnly.summary.officialCost).toBeNull()
       expect(fmOnly.summary.platformCost?.currency).toBe('CNY')
       expect(fmOnly.summary.platformCost?.amount).toBeCloseTo(26, 6)
+    } finally {
+      service.close()
+    }
+  })
+
+  it('expands official catalog (Doubao, Qwen, Kimi, GLM, Gemini 3) and supports GET/PUT /api/usage/pricing overrides with immediate effect', async () => {
+    expect(isGuestBlockedApiPath('/api/usage/pricing')).toBe(true)
+
+    // Expanded public API catalog coverage
+    expect(lookupOfficialModelPricing('doubao-seed-1-6')?.inputPerMillion).toBe(0.11)
+    expect(lookupOfficialModelPricing('doubao-1-5-thinking-pro')?.outputPerMillion).toBe(2.2)
+    expect(lookupOfficialModelPricing('doubao-1-5-pro')?.inputPerMillion).toBe(0.11)
+    expect(lookupOfficialModelPricing('doubao-pro-32k')?.outputPerMillion).toBe(0.28)
+    expect(lookupOfficialModelPricing('qwen3-max')?.inputPerMillion).toBe(1.2)
+    expect(lookupOfficialModelPricing('qwen3-coder')?.outputPerMillion).toBe(5)
+    expect(lookupOfficialModelPricing('qwen-max')?.inputPerMillion).toBe(1.6)
+    expect(lookupOfficialModelPricing('qwen-plus')?.outputPerMillion).toBe(1.2)
+    expect(lookupOfficialModelPricing('qwen-turbo')?.inputPerMillion).toBe(0.05)
+    expect(lookupOfficialModelPricing('qwq-plus')?.outputPerMillion).toBe(1.2)
+    expect(lookupOfficialModelPricing('kimi-k2')?.inputPerMillion).toBe(0.6)
+    expect(lookupOfficialModelPricing('moonshot-v1-128k')?.outputPerMillion).toBe(5)
+    expect(lookupOfficialModelPricing('moonshot-v1-32k')?.inputPerMillion).toBe(1)
+    expect(lookupOfficialModelPricing('moonshot-v1-8k')?.inputPerMillion).toBe(0.2)
+    expect(lookupOfficialModelPricing('glm-4.5')?.outputPerMillion).toBe(2.2)
+    expect(lookupOfficialModelPricing('glm-4-plus')?.inputPerMillion).toBe(0.7)
+    expect(lookupOfficialModelPricing('glm-4-air')?.inputPerMillion).toBe(0.14)
+    expect(lookupOfficialModelPricing('glm-4-flash')?.outputPerMillion).toBe(0.014)
+    expect(lookupOfficialModelPricing('gemini-3-pro')?.inputPerMillion).toBe(2)
+    expect(lookupOfficialModelPricing('gemini-3-flash')?.outputPerMillion).toBe(3)
+
+    // Custom official overrides (alias + custom rate) take precedence while unconfigured internal models remain unpriced
+    expect(lookupOfficialModelPricing('gpt-6.1-sol')).toBeUndefined()
+    const aliased = lookupOfficialModelPricing('gpt-6.1-sol', [
+      { id: 'o1', modelPattern: 'gpt-6.1-sol', mode: 'alias', aliasCatalogId: 'openai-gpt-5.4' },
+    ])
+    expect(aliased?.inputPerMillion).toBe(2.5)
+    expect(aliased?.outputPerMillion).toBe(15)
+
+    const customRate = lookupOfficialModelPricing('gemini-4-neon', [
+      {
+        id: 'o2',
+        modelPattern: 'gemini-4-*',
+        mode: 'custom',
+        currency: 'USD',
+        inputPerMillion: 1.5,
+        cachedInputPerMillion: 0.15,
+        outputPerMillion: 9,
+      },
+    ])
+    expect(customRate?.inputPerMillion).toBe(1.5)
+    expect(customRate?.outputPerMillion).toBe(9)
+
+    // End-to-end GET/PUT /api/usage/pricing persistence + immediate cache invalidation
+    const root = await makeTempDir('cordisx-usage-pricing-api-')
+    const codexHome = path.join(root, '.codex')
+    const homeDir = path.join(root, '.cordisx')
+    const nowMs = Date.parse('2026-12-15T12:00:00.000Z')
+    await mkdir(path.join(codexHome, 'sessions', '2026', '12', '15'), { recursive: true })
+    await mkdir(homeDir, { recursive: true })
+
+    const s1 = '55555555-6666-7777-8888-999999999999'
+    const rawSol = 'fm-aiden::fm-1dfff787aee618c2e446c911/aiden/aiden-fengzili-4188/gpt-6.1-sol'
+    await writeFile(
+      path.join(codexHome, 'sessions', '2026', '12', '15', `rollout-2026-12-15-${s1}.jsonl`),
+      jsonLines([
+        {
+          timestamp: '2026-12-15T10:00:00.000Z',
+          type: 'session_meta',
+          payload: { id: s1, cwd: '/workspace/cordisx', model_provider: 'fm-aiden', source: 'cli' },
+        },
+        {
+          timestamp: '2026-12-15T10:00:01.000Z',
+          type: 'turn_context',
+          payload: { model: rawSol, cwd: '/workspace/cordisx' },
+        },
+        {
+          timestamp: '2026-12-15T10:00:10.000Z',
+          ordinal: 1,
+          type: 'event_msg',
+          payload: {
+            type: 'token_count',
+            info: {
+              total_token_usage: {
+                input_tokens: 1_000_000,
+                cached_input_tokens: 0,
+                cache_write_input_tokens: 0,
+                output_tokens: 1_000_000,
+                reasoning_output_tokens: 0,
+                total_tokens: 2_000_000,
+              },
+              last_token_usage: {
+                input_tokens: 1_000_000,
+                cached_input_tokens: 0,
+                cache_write_input_tokens: 0,
+                output_tokens: 1_000_000,
+                reasoning_output_tokens: 0,
+                total_tokens: 2_000_000,
+              },
+            },
+          },
+        },
+      ]),
+    )
+
+    const service = new UsageOverviewService({
+      codexHome,
+      homeDir,
+      now: () => nowMs,
+      responseTtlMs: 60_000,
+    })
+
+    const makeJsonPut = (payload: unknown): IncomingMessage => {
+      const stream = Readable.from([JSON.stringify(payload)]) as unknown as IncomingMessage
+      stream.method = 'PUT'
+      return stream
+    }
+
+    const memberPrincipal: ManagerPrincipal = {
+      kind: 'member',
+      accountId: 'member-1',
+      role: 'member',
+      displayName: 'Member',
+    }
+
+    try {
+      // Initially gpt-6.1-sol has no official price (cached in responseCache)
+      const before = await service.getOverview({ range: '7d' })
+      expect(before.summary.officialCost).toBeNull()
+
+      // Member can GET /api/usage/pricing (read-only), cannot PUT (403 ADMIN_REQUIRED)
+      const memberGet = makeMockResponse()
+      await handleManagerWebUsageRoutes({
+        request: { method: 'GET' } as IncomingMessage,
+        response: memberGet.response,
+        url: new URL('http://127.0.0.1/api/usage/pricing'),
+        principal: memberPrincipal,
+        usageOverview: service,
+        activeSession: () => true,
+        revoked: () => {},
+      })
+      expect(memberGet.status()).toBe(200)
+      expect((memberGet.body() as { canEdit: boolean; officialCatalog: unknown[] }).canEdit).toBe(false)
+      expect((memberGet.body() as { officialCatalog: unknown[] }).officialCatalog.length).toBeGreaterThanOrEqual(40)
+
+      const memberPut = makeMockResponse()
+      await handleManagerWebUsageRoutes({
+        request: makeJsonPut({ officialOverrides: [], platformRules: [] }),
+        response: memberPut.response,
+        url: new URL('http://127.0.0.1/api/usage/pricing'),
+        principal: memberPrincipal,
+        usageOverview: service,
+        activeSession: () => true,
+        revoked: () => {},
+      })
+      expect(memberPut.status()).toBe(403)
+
+      // Admin PUT invalid payload -> 400
+      const badPut = makeMockResponse()
+      await handleManagerWebUsageRoutes({
+        request: makeJsonPut({
+          officialOverrides: [{ id: 'bad', modelPattern: 'x', mode: 'alias' }],
+          platformRules: [],
+        }),
+        response: badPut.response,
+        url: new URL('http://127.0.0.1/api/usage/pricing'),
+        principal: LOCAL_OWNER_PRINCIPAL,
+        usageOverview: service,
+        activeSession: () => true,
+        revoked: () => {},
+      })
+      expect(badPut.status()).toBe(400)
+
+      // Admin PUT valid alias override + platform multiplier -> persists to config.json and invalidates overview cache immediately!
+      const okPut = makeMockResponse()
+      await handleManagerWebUsageRoutes({
+        request: makeJsonPut({
+          officialOverrides: [
+            { id: 'sol-alias', modelPattern: 'gpt-6.1-sol', mode: 'alias', aliasCatalogId: 'openai-gpt-5.4' },
+          ],
+          platformRules: [
+            { id: 'sol-half', label: 'Aiden 50%', providerId: 'fm-aiden', modelPattern: 'gpt-6.1-*', multiplier: 0.5 },
+          ],
+        }),
+        response: okPut.response,
+        url: new URL('http://127.0.0.1/api/usage/pricing'),
+        principal: LOCAL_OWNER_PRINCIPAL,
+        usageOverview: service,
+        activeSession: () => true,
+        revoked: () => {},
+      })
+      expect(okPut.status()).toBe(200)
+
+      // Persisted cleanly in HomeConfig config.json
+      const persisted = parseHomeConfig(JSON.parse(await readFile(path.join(homeDir, 'config.json'), 'utf8')))
+      expect(persisted.usagePricing).toBeDefined()
+
+      // Immediately visible on getOverview without needing refresh=true:
+      // 1M input @ $2.50 + 1M output @ $15.00 = $17.50 official; 50% multiplier = $8.75 platform!
+      const after = await service.getOverview({ range: '7d' })
+      expect(after.summary.officialCost?.amount).toBeCloseTo(17.5, 6)
+      expect(after.summary.platformCost?.amount).toBeCloseTo(8.75, 6)
     } finally {
       service.close()
     }

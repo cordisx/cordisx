@@ -2,8 +2,10 @@ import { existsSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { updateHomeConfigAtomic } from '../config/home-config.js'
 import {
   canonicalUsageModelName,
+  type UsageOfficialPricingOverride,
   type UsageOverviewCoverage,
   type UsageOverviewDayBucket,
   type UsageOverviewModelRow,
@@ -15,6 +17,8 @@ import {
   type UsageOverviewSessionRow,
   type UsageOverviewSummary,
   type UsagePlatformPricingRule,
+  type UsagePricingApiResponse,
+  type UsagePricingSettings,
 } from '../usage-overview-contracts.js'
 import { LocalMultiRuntimeHistoryCatalog } from './multi-runtime-catalog.js'
 import type { LocalIndexedSession, LocalTranscriptFormat } from './types.js'
@@ -31,6 +35,7 @@ import {
   GLOBAL_PLATFORM_PRICING_REGISTRY,
   HomeUsagePricingLoader,
   lookupOfficialModelPricing,
+  OFFICIAL_MODEL_PRICING_CATALOG,
   type PlatformPricingRegistry,
   resolvePlatformModelPricing,
 } from './usage-pricing.js'
@@ -51,6 +56,7 @@ export interface UsageOverviewServiceOptions {
   readonly antigravityHome?: string
   readonly aidenHome?: string
   readonly homeDir?: string
+  readonly officialPricingOverrides?: readonly UsageOfficialPricingOverride[]
   readonly platformPricingRules?: readonly UsagePlatformPricingRule[]
   readonly pricingRegistry?: PlatformPricingRegistry
   readonly env?: NodeJS.ProcessEnv
@@ -112,9 +118,10 @@ export function aggregateUsageOverview(input: {
   readonly query: UsageOverviewQuery
   readonly coverage: UsageOverviewCoverage
   readonly nowMs: number
+  readonly officialPricingOverrides?: readonly UsageOfficialPricingOverride[]
   readonly platformPricingRules?: readonly UsagePlatformPricingRule[]
 }): UsageOverviewResponse {
-  const { observations, query, coverage, nowMs, platformPricingRules = [] } = input
+  const { observations, query, coverage, nowMs, officialPricingOverrides = [], platformPricingRules = [] } = input
   const cutoffMs = cutoffMsForRange(query.range, nowMs)
   const tzOffsetMinutes = query.tzOffsetMinutes ?? 0
 
@@ -275,7 +282,7 @@ export function aggregateUsageOverview(input: {
 
     for (const b of matchingBuckets) {
       const bTotal = b.inputTokens + b.outputTokens
-      const officialRate = lookupOfficialModelPricing(b.model)
+      const officialRate = lookupOfficialModelPricing(b.model, officialPricingOverrides)
       const platformRate = resolvePlatformModelPricing(obs.providerId, b.model, platformPricingRules, officialRate)
 
       sessInput += b.inputTokens
@@ -614,7 +621,10 @@ export class UsageOverviewService {
   private readonly ownedHistory?: LocalMultiRuntimeHistoryCatalog | undefined
   private readonly history: LocalMultiRuntimeHistoryCatalog
   private readonly codexHome: string | undefined
+  private readonly homeDir: string | undefined
+  private readonly env: NodeJS.ProcessEnv | undefined
   private readonly homePricingLoader: HomeUsagePricingLoader
+  private readonly staticOfficialOverrides: readonly UsageOfficialPricingOverride[]
   private readonly staticPlatformRules: readonly UsagePlatformPricingRule[]
   private readonly pricingRegistry: PlatformPricingRegistry
   private readonly now: () => number
@@ -639,7 +649,10 @@ export class UsageOverviewService {
     this.maxFiles = options.maxFiles ?? DEFAULT_MAX_FILES
     const homes = resolveDefaultHomes(options)
     this.codexHome = homes.codexHome
+    this.homeDir = options.homeDir
+    this.env = options.env
     this.homePricingLoader = new HomeUsagePricingLoader(options.homeDir)
+    this.staticOfficialOverrides = options.officialPricingOverrides ? [...options.officialPricingOverrides] : []
     this.staticPlatformRules = options.platformPricingRules ? [...options.platformPricingRules] : []
     this.pricingRegistry = options.pricingRegistry ?? GLOBAL_PLATFORM_PRICING_REGISTRY
 
@@ -805,10 +818,14 @@ export class UsageOverviewService {
       }
     }
 
-    const loadedFileRules = await this.homePricingLoader.load()
+    const loadedPricing = await this.homePricingLoader.load()
+    const officialPricingOverrides: readonly UsageOfficialPricingOverride[] = [
+      ...loadedPricing.officialOverrides,
+      ...this.staticOfficialOverrides,
+    ]
     const platformPricingRules: readonly UsagePlatformPricingRule[] = [
       ...this.pricingRegistry.rules(),
-      ...loadedFileRules,
+      ...loadedPricing.platformRules,
       ...this.staticPlatformRules,
     ]
 
@@ -816,6 +833,7 @@ export class UsageOverviewService {
       observations,
       query,
       nowMs: this.now(),
+      officialPricingOverrides,
       platformPricingRules,
       coverage: {
         observedSources: observations.length,
@@ -825,6 +843,45 @@ export class UsageOverviewService {
         runtimes,
       },
     })
+  }
+
+  invalidateCache(): void {
+    this.responseCache.clear()
+    this.homePricingLoader.invalidate()
+  }
+
+  async getPricingSnapshot(canEdit: boolean): Promise<UsagePricingApiResponse> {
+    const loaded = await this.homePricingLoader.load()
+    return {
+      officialCatalog: OFFICIAL_MODEL_PRICING_CATALOG,
+      officialOverrides: [...loaded.officialOverrides, ...this.staticOfficialOverrides],
+      platformRules: [...loaded.platformRules, ...this.staticPlatformRules],
+      canEdit: canEdit && this.homeDir !== undefined,
+    }
+  }
+
+  async savePricingSettings(next: UsagePricingSettings): Promise<UsagePricingApiResponse> {
+    if (!this.homeDir) {
+      throw new Error('USAGE_PRICING_STORE_UNAVAILABLE')
+    }
+    const configEnv = { ...(this.env ?? process.env), CORDISX_HOME: this.homeDir }
+    await updateHomeConfigAtomic(current => {
+      const hasAny = next.officialOverrides.length > 0 || next.platformRules.length > 0
+      if (!hasAny) {
+        const rest = { ...current }
+        delete (rest as { usagePricing?: unknown }).usagePricing
+        return rest
+      }
+      return {
+        ...current,
+        usagePricing: {
+          ...(next.officialOverrides.length > 0 ? { officialOverrides: next.officialOverrides } : {}),
+          ...(next.platformRules.length > 0 ? { platformRules: next.platformRules } : {}),
+        },
+      }
+    }, { env: configEnv })
+    this.invalidateCache()
+    return await this.getPricingSnapshot(true)
   }
 
   close(): void {

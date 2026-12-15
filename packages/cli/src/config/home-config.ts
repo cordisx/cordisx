@@ -51,7 +51,7 @@ import {
   parseHomeConfigWebAccess,
 } from './home-config-web-auth.js'
 import { parseHomeConfigUsagePricing } from './home-config-usage-pricing.js'
-import type { UsagePlatformPricingRule } from '../usage-overview-contracts.js'
+import type { HomeConfigUsagePricing } from '../usage-overview-contracts.js'
 import { captureOwnedHomeServiceWriteCheck } from './profile-plugin-config-fence.js'
 import { captureOwnedHomePermissionWriteCheck } from './owned-profile-permission-write.js'
 
@@ -157,8 +157,8 @@ export interface HomeConfig {
   readonly webAccess?: HomeConfigWebAccess
   /** Host Web authentication settings (such as Feishu OAuth). */
   readonly auth?: HomeConfigAuth
-  /** Optional platform-specific usage cost estimation rules. */
-  readonly usagePricing?: readonly UsagePlatformPricingRule[]
+  /** Optional official model pricing overrides and platform-specific usage cost rules. */
+  readonly usagePricing?: HomeConfigUsagePricing
   readonly apps: Readonly<Record<string, HomeConfigApp>>
 }
 

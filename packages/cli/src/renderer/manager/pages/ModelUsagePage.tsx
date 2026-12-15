@@ -13,8 +13,8 @@ import { LoadingState } from '../../host-ui/BrandLoader.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
 import { IconButton } from '../../host-ui/IconButton.js'
 import type { ManagerSnapshot } from '../../manager.js'
-import { managerCopy } from '../../ui-copy.js'
 import type { ManagerRouter } from '../model/routes.js'
+import { usageCopy, type UsageCopyKey } from './model-usage/usage-copy.js'
 import {
   buildModelOptionLabels,
   formatCompactTokens,
@@ -29,7 +29,7 @@ import { UsageTrendChart } from './model-usage/UsageTrendChart.js'
 
 const RANGE_OPTIONS: readonly {
   readonly id: UsageOverviewRange
-  readonly copyKey: Parameters<typeof managerCopy>[1]
+  readonly copyKey: UsageCopyKey
 }[] = [
   { id: '24h', copyKey: 'usage.range.24h' },
   { id: '7d', copyKey: 'usage.range.7d' },
@@ -74,7 +74,7 @@ export function ModelUsagePage({
   readonly loadOverview?: LoadUsageOverviewFn
 }) {
   const locale = snapshot.localization.locale
-  const t = useCallback((key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key), [locale])
+  const t = useCallback((key: UsageCopyKey) => usageCopy(locale, key), [locale])
 
   const [range, setRange] = useState<UsageOverviewRange>('7d')
   const [providerId, setProviderId] = useState<string | undefined>(undefined)
@@ -272,6 +272,17 @@ export function ModelUsagePage({
             disabled={loading || refreshing}
             onClick={() => void fetchOverview(true)}
           />
+
+          {router
+            ? (
+              <IconButton
+                icon="settings"
+                label={t('usage.action.pricingRules')}
+                data-usage-pricing-entry="true"
+                onClick={() => router.navigate({ kind: 'model-usage-pricing' })}
+              />
+            )
+            : null}
         </div>
       </div>
 

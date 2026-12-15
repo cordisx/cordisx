@@ -100,11 +100,19 @@ export function formatCostTooltip(
   estimate: UsageCostEstimate | null,
   locale: string,
   kind: 'official' | 'platform',
+  modelName?: string,
 ): string {
   const zh = locale.toLowerCase().startsWith('zh')
   if (!estimate) {
     if (kind === 'official') {
-      return zh ? '当前模型暂无官方公开单价，不虚构费用' : 'No public API pricing available for this model'
+      if (modelName) {
+        return zh
+          ? `未收录 ${modelName} 的公开官方单价，可在「计价规则」中配置别名映射或自定义单价`
+          : `No public official rate for ${modelName}. Configure an alias or custom rate in Pricing rules.`
+      }
+      return zh
+        ? '未收录公开官方单价，可在「计价规则」中配置别名映射或自定义单价'
+        : 'No public official rate available. Configure an alias or custom rate in Pricing rules.'
     }
     return zh ? '未匹配平台计价规则' : 'No platform pricing rule matched'
   }

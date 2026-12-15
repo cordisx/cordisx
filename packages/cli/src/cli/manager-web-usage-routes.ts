@@ -1,14 +1,15 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { parseUsagePricingSettings } from '../config/home-config-usage-pricing.js'
 import type { UsageOverviewService } from '../local-history/usage-overview-service.js'
 import {
   parseUsageOverviewRange,
   parseUsageTzOffsetMinutes,
   sanitizeUsageFilterParam,
 } from '../usage-overview-contracts.js'
-import { isGuestPrincipal, type ManagerPrincipal } from './manager-auth-principal.js'
-import { managerWebJson as json } from './manager-web-http.js'
+import { isAdminPrincipal, isGuestPrincipal, type ManagerPrincipal } from './manager-auth-principal.js'
+import { managerWebBody as readBody, managerWebJson as json } from './manager-web-http.js'
 
-/** Handle read-only `GET /api/usage/overview` multi-dimensional usage analytics requests. */
+/** Handle `/api/usage/overview` (read-only) and `/api/usage/pricing` (read + admin write) requests. */
 export async function handleManagerWebUsageRoutes(params: {
   readonly request: IncomingMessage
   readonly response: ServerResponse
@@ -19,6 +20,65 @@ export async function handleManagerWebUsageRoutes(params: {
   readonly revoked: () => void
 }): Promise<boolean> {
   const { request, response, url, principal, usageOverview, activeSession, revoked } = params
+  if (url.pathname === '/api/usage/pricing') {
+    if (request.method !== 'GET' && request.method !== 'PUT') {
+      json(response, 405, { error: 'METHOD_NOT_ALLOWED' })
+      return true
+    }
+    if (isGuestPrincipal(principal)) {
+      json(response, 403, { error: 'GUEST_FORBIDDEN' })
+      return true
+    }
+    if (!usageOverview) {
+      json(response, 503, { error: 'USAGE_OVERVIEW_UNAVAILABLE' })
+      return true
+    }
+    if (request.method === 'GET') {
+      const payload = await usageOverview.getPricingSnapshot(isAdminPrincipal(principal))
+      if (!activeSession()) {
+        revoked()
+        return true
+      }
+      json(response, 200, payload)
+      return true
+    }
+    if (!isAdminPrincipal(principal)) {
+      json(response, 403, { error: 'ADMIN_REQUIRED' })
+      return true
+    }
+    let parsedBody: unknown
+    try {
+      parsedBody = await readBody(request)
+    } catch {
+      json(response, 400, { error: 'INVALID_JSON' })
+      return true
+    }
+    let settings
+    try {
+      settings = parseUsagePricingSettings(parsedBody, 'pricing')
+    } catch (error) {
+      json(response, 400, {
+        error: 'INVALID_REQUEST',
+        message: error instanceof Error ? error.message : 'Invalid usage pricing payload',
+      })
+      return true
+    }
+    try {
+      const updated = await usageOverview.savePricingSettings(settings)
+      if (!activeSession()) {
+        revoked()
+        return true
+      }
+      json(response, 200, updated)
+    } catch (error) {
+      json(response, 503, {
+        error: 'USAGE_PRICING_SAVE_FAILED',
+        message: error instanceof Error ? error.message : 'Failed to persist usage pricing',
+      })
+    }
+    return true
+  }
+
   if (url.pathname !== '/api/usage/overview') return false
   if (request.method !== 'GET') {
     json(response, 405, { error: 'METHOD_NOT_ALLOWED' })

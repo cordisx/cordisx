@@ -63,7 +63,7 @@ export function StandaloneSettingsNavigation({
   const appearanceActive = route.kind === 'appearance'
   const notifications = route.kind === 'notification-rules'
   const accountsActive = route.kind === 'accounts'
-  const modelUsageActive = route.kind === 'model-usage'
+  const modelUsageActive = route.kind === 'model-usage' || route.kind === 'model-usage-pricing'
   const primary = appearanceActive || notifications || accountsActive || modelUsageActive
       || route.kind === 'manager-content'
     ? undefined

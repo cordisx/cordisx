@@ -8,7 +8,7 @@ import type {
   UsageOverviewProviderRow,
   UsageOverviewSessionRow,
 } from '../../../../usage-overview-contracts.js'
-import { managerCopy } from '../../../ui-copy.js'
+import { usageCopy, type UsageCopyKey } from './usage-copy.js'
 import {
   formatCompactTokens,
   formatCostEstimateValue,
@@ -24,7 +24,7 @@ export type UsageDimensionTab = 'model' | 'provider' | 'project' | 'sessions'
 
 const DIMENSION_TABS: readonly {
   readonly id: UsageDimensionTab
-  readonly copyKey: Parameters<typeof managerCopy>[1]
+  readonly copyKey: UsageCopyKey
 }[] = [
   { id: 'model', copyKey: 'usage.dimension.model' },
   { id: 'provider', copyKey: 'usage.dimension.provider' },
@@ -63,7 +63,7 @@ export function UsageBreakdownTable({
   readonly canOpenSession: boolean
   readonly locale: string
 }) {
-  const t = useCallback((key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key), [locale])
+  const t = useCallback((key: UsageCopyKey) => usageCopy(locale, key), [locale])
   const [mergeModels, setMergeModels] = useState(true)
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set())
 
@@ -195,7 +195,12 @@ export function UsageBreakdownTable({
                         >
                           {formatCompactTokens(row.totalTokens)}
                         </td>
-                        <CostCell estimate={row.officialCost} locale={locale} kind="official" />
+                        <CostCell
+                          estimate={row.officialCost}
+                          locale={locale}
+                          kind="official"
+                          modelName={displayModel.name}
+                        />
                         {showPlatformCost
                           ? <CostCell estimate={row.platformCost} locale={locale} kind="platform" />
                           : null}
@@ -313,7 +318,12 @@ export function UsageBreakdownTable({
                               >
                                 {formatCompactTokens(group.totalTokens)}
                               </td>
-                              <CostCell estimate={group.officialCost} locale={locale} kind="official" />
+                              <CostCell
+                                estimate={group.officialCost}
+                                locale={locale}
+                                kind="official"
+                                modelName={group.canonicalModel}
+                              />
                               {showPlatformCost
                                 ? <CostCell estimate={group.platformCost} locale={locale} kind="platform" />
                                 : null}
@@ -373,7 +383,12 @@ export function UsageBreakdownTable({
                                     >
                                       {formatCompactTokens(child.totalTokens)}
                                     </td>
-                                    <CostCell estimate={child.officialCost} locale={locale} kind="official" />
+                                    <CostCell
+                                      estimate={child.officialCost}
+                                      locale={locale}
+                                      kind="official"
+                                      modelName={display.name}
+                                    />
                                     {showPlatformCost
                                       ? <CostCell estimate={child.platformCost} locale={locale} kind="platform" />
                                       : null}
@@ -544,7 +559,7 @@ function FlatModelRow({
       <td className="cxmu-col-num cxmu-col-total" title={formatExactTokens(row.totalTokens, locale)}>
         {formatCompactTokens(row.totalTokens)}
       </td>
-      <CostCell estimate={row.officialCost} locale={locale} kind="official" />
+      <CostCell estimate={row.officialCost} locale={locale} kind="official" modelName={display.name} />
       {showPlatformCost ? <CostCell estimate={row.platformCost} locale={locale} kind="platform" /> : null}
       <td className="cxmu-col-num cxmu-col-muted">{row.turns}</td>
     </tr>
@@ -555,10 +570,12 @@ function CostCell({
   estimate,
   locale,
   kind,
+  modelName,
 }: {
   readonly estimate: UsageCostEstimate | null
   readonly locale: string
   readonly kind: 'official' | 'platform'
+  readonly modelName?: string
 }) {
   const className = estimate
     ? (kind === 'platform' ? 'cxmu-col-num cxmu-col-cost cxmu-col-cost--platform' : 'cxmu-col-num cxmu-col-cost')
@@ -566,7 +583,7 @@ function CostCell({
   return (
     <td
       className={className}
-      title={formatCostTooltip(estimate, locale, kind)}
+      title={formatCostTooltip(estimate, locale, kind, modelName)}
       data-usage-cost={kind}
     >
       {formatCostEstimateValue(estimate)}
