@@ -92,6 +92,10 @@ function makeSnapshot(locale = 'zh-CN'): ManagerSnapshot {
   } as unknown as ManagerSnapshot
 }
 
+function usdCost(amount: number, pricedTokens: number) {
+  return { amount, currency: 'USD', coverage: 'full' as const, pricedTokens, unpricedTokens: 0 }
+}
+
 function sampleOverview(overrides: Partial<UsageOverviewResponse> = {}): UsageOverviewResponse {
   return {
     range: '7d',
@@ -114,13 +118,7 @@ function sampleOverview(overrides: Partial<UsageOverviewResponse> = {}): UsageOv
       turnCount: 318,
       toolCallCount: 612,
       avgTokensPerTurn: 39_053,
-      officialCost: {
-        amount: 46.15,
-        currency: 'USD',
-        coverage: 'full',
-        pricedTokens: 12_418_920,
-        unpricedTokens: 0,
-      },
+      officialCost: usdCost(46.15, 12_418_920),
       platformCost: null,
     },
     byDay: [
@@ -132,13 +130,7 @@ function sampleOverview(overrides: Partial<UsageOverviewResponse> = {}): UsageOv
         outputTokens: 500_000,
         turns: 82,
         sessions: 11,
-        officialCost: {
-          amount: 10.63,
-          currency: 'USD',
-          coverage: 'full',
-          pricedTokens: 3_100_000,
-          unpricedTokens: 0,
-        },
+        officialCost: usdCost(10.63, 3_100_000),
         platformCost: null,
       },
       {
@@ -149,13 +141,7 @@ function sampleOverview(overrides: Partial<UsageOverviewResponse> = {}): UsageOv
         outputTokens: 900_000,
         turns: 120,
         sessions: 16,
-        officialCost: {
-          amount: 17.85,
-          currency: 'USD',
-          coverage: 'full',
-          pricedTokens: 4_800_000,
-          unpricedTokens: 0,
-        },
+        officialCost: usdCost(17.85, 4_800_000),
         platformCost: null,
       },
       {
@@ -166,13 +152,7 @@ function sampleOverview(overrides: Partial<UsageOverviewResponse> = {}): UsageOv
         outputTokens: 818_920,
         turns: 116,
         sessions: 15,
-        officialCost: {
-          amount: 17.67,
-          currency: 'USD',
-          coverage: 'full',
-          pricedTokens: 4_518_920,
-          unpricedTokens: 0,
-        },
+        officialCost: usdCost(17.67, 4_518_920),
         platformCost: null,
       },
     ],
@@ -485,6 +465,15 @@ describe('ModelUsagePage and Settings route integration', () => {
         container.querySelector<HTMLButtonElement>('[data-usage-range="30d"]')?.click()
       })
       expect(calls.at(-1)).toEqual({ range: '30d' })
+
+      // SWR auto-revalidation on window focus without manual refresh button
+      expect(container.querySelector('[data-usage-refresh="true"]')).toBeNull()
+      const callsBeforeFocus = calls.length
+      await act(async () => {
+        dom.window.dispatchEvent(new dom.window.Event('focus'))
+      })
+      expect(calls.length).toBe(callsBeforeFocus + 1)
+      expect(container.querySelector('[data-usage-loading="true"]')).toBeNull()
     } finally {
       await act(async () => {
         root.unmount()
@@ -935,9 +924,12 @@ describe('ModelUsagePage and Settings route integration', () => {
         )
       })
 
-      // Unpriced models listed with 1-click Configure Price button
+      // Unpriced models listed with 1-click Configure Price button & compact IconButton for add
       expect(container.querySelector('[data-usage-unpriced-model="gpt-6.1-sol"]')).not.toBeNull()
       expect(container.querySelector('[data-usage-unpriced-model="gemini-4-neon"]')).not.toBeNull()
+      expect(
+        container.querySelector('[data-pricing-add-override="true"]')?.classList.contains('cxm-manager-icon-action'),
+      ).toBe(true)
 
       // Click Configure Price for gpt-6.1-sol -> opens HostDialog pre-filled -> save alias override
       await act(async () => {

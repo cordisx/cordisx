@@ -12,6 +12,7 @@ import type {
 import { LoadingState } from '../../host-ui/BrandLoader.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
 import { IconButton } from '../../host-ui/IconButton.js'
+import { HostThemeProjection } from '../../host-theme.js'
 import type { ManagerSnapshot } from '../../manager.js'
 import type { ManagerRouter } from '../model/routes.js'
 import { usageCopy, type UsageCopyKey } from './model-usage/usage-copy.js'
@@ -82,20 +83,30 @@ export function ModelUsagePage({
   const [dimension, setDimension] = useState<UsageDimensionTab>('model')
   const [data, setData] = useState<UsageOverviewResponse | null>(null)
   const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState(false)
 
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const requestSeq = useRef(0)
   const abortRef = useRef<AbortController | null>(null)
   const hasDataRef = useRef(false)
+
+  useEffect(() => {
+    const el = rootRef.current
+    if (!el) return undefined
+    const theme = new HostThemeProjection(document)
+    const detach = theme.attach(el)
+    return () => {
+      detach()
+      theme.dispose()
+    }
+  }, [])
 
   const fetchOverview = useCallback(async (forceRefresh = false) => {
     abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
     const seq = ++requestSeq.current
-    if (forceRefresh || hasDataRef.current) setRefreshing(true)
-    else setLoading(true)
+    if (!hasDataRef.current) setLoading(true)
     setError(false)
     try {
       const next = await loadOverview(
@@ -113,18 +124,25 @@ export function ModelUsagePage({
       setError(false)
     } catch {
       if (seq !== requestSeq.current || controller.signal.aborted) return
-      setError(true)
+      if (!hasDataRef.current) setError(true)
     } finally {
       if (seq === requestSeq.current && !controller.signal.aborted) {
         setLoading(false)
-        setRefreshing(false)
       }
     }
   }, [loadOverview, model, providerId, range])
 
   useEffect(() => {
     void fetchOverview(false)
+    const revalidate = () => {
+      if (document.visibilityState === 'hidden') return
+      void fetchOverview(false)
+    }
+    window.addEventListener('focus', revalidate)
+    document.addEventListener('visibilitychange', revalidate)
     return () => {
+      window.removeEventListener('focus', revalidate)
+      document.removeEventListener('visibilitychange', revalidate)
       abortRef.current?.abort()
     }
   }, [fetchOverview])
@@ -209,7 +227,7 @@ export function ModelUsagePage({
   }, [locale, summary])
 
   return (
-    <div className="cxmu-page cxr-settings-column" data-model-usage-page="true">
+    <div ref={rootRef} className="cxmu-page cxr-settings-column cxh-tdesign-root" data-model-usage-page="true">
       <div className="cxmu-toolbar">
         <RadioGroup
           className="cxf-segmented"
@@ -262,16 +280,6 @@ export function ModelUsagePage({
               </div>
             )
             : null}
-
-          <IconButton
-            icon="reload-plugin"
-            label={t('usage.action.refresh')}
-            className="cxmu-refresh-action"
-            data-usage-refresh="true"
-            data-refreshing={refreshing ? 'true' : undefined}
-            disabled={loading || refreshing}
-            onClick={() => void fetchOverview(true)}
-          />
 
           {router
             ? (

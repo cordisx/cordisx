@@ -14,6 +14,7 @@ import { LoadingState } from '../../host-ui/BrandLoader.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
 import { IconButton } from '../../host-ui/IconButton.js'
 import { SearchToolbar } from '../../host-ui/SearchToolbar.js'
+import { HostThemeProjection } from '../../host-theme.js'
 import type { ManagerSnapshot } from '../../manager.js'
 import { type ManagerTab, ManagerTabs } from '../components/ManagerTabs.js'
 import { formatCompactTokens, formatCurrencyCost } from './model-usage/formatters.js'
@@ -106,7 +107,19 @@ export function ModelUsagePricingPage({
     readonly editingIndex?: number
   }>({ open: false })
 
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const hasLoadedRef = useRef(false)
+
+  useEffect(() => {
+    const el = rootRef.current
+    if (!el) return undefined
+    const theme = new HostThemeProjection(document)
+    const detach = theme.attach(el)
+    return () => {
+      detach()
+      theme.dispose()
+    }
+  }, [])
 
   const refreshAll = useCallback(async (signal?: AbortSignal) => {
     const controller = signal ? undefined : new AbortController()
@@ -133,7 +146,17 @@ export function ModelUsagePricingPage({
   useEffect(() => {
     const controller = new AbortController()
     void refreshAll(controller.signal)
-    return () => controller.abort()
+    const revalidate = () => {
+      if (document.visibilityState === 'hidden') return
+      void refreshAll()
+    }
+    window.addEventListener('focus', revalidate)
+    document.addEventListener('visibilitychange', revalidate)
+    return () => {
+      window.removeEventListener('focus', revalidate)
+      document.removeEventListener('visibilitychange', revalidate)
+      controller.abort()
+    }
   }, [refreshAll])
 
   const catalogById = useMemo(() => {
@@ -236,7 +259,7 @@ export function ModelUsagePricingPage({
   const canEdit = pricing?.canEdit ?? false
 
   return (
-    <div className="cxmu-page cxr-settings-column" data-model-usage-pricing-page="true">
+    <div ref={rootRef} className="cxmu-page cxr-settings-column cxh-tdesign-root" data-model-usage-pricing-page="true">
       <ManagerTabs
         label={t('usage.pricing.tabsLabel')}
         tabs={tabs}
@@ -261,7 +284,10 @@ export function ModelUsagePricingPage({
             state="error"
             title={t('usage.pricing.errorTitle')}
             description={t('usage.pricing.errorDesc')}
-            action={{ label: t('usage.action.retry'), onClick: () => void refreshAll() }}
+            action={{
+              label: t('usage.action.retry'),
+              onClick: () => void refreshAll(),
+            }}
           />
         )
         : pricing && activeTab === 'overrides'
@@ -320,14 +346,12 @@ export function ModelUsagePricingPage({
                 <h3 className="cxmu-section-title">{t('usage.pricing.overridesTitle')}</h3>
                 {canEdit
                   ? (
-                    <Button
-                      size="small"
-                      theme="primary"
+                    <IconButton
+                      icon="add"
+                      label={t('usage.pricing.addOverride')}
                       data-pricing-add-override="true"
                       onClick={() => setOverrideDialog({ open: true })}
-                    >
-                      {t('usage.pricing.addOverride')}
-                    </Button>
+                    />
                   )
                   : null}
               </div>
@@ -398,7 +422,8 @@ export function ModelUsagePricingPage({
                                     label={t('usage.pricing.delete')}
                                     data-delete-override={item.id}
                                     disabled={saving}
-                                    onClick={() => void handleDeleteOverride(item.id)}
+                                    onClick={() =>
+                                      void handleDeleteOverride(item.id)}
                                   />
                                 </ActionGroup>
                               )
@@ -419,14 +444,12 @@ export function ModelUsagePricingPage({
               <h3 className="cxmu-section-title">{t('usage.pricing.platformTitle')}</h3>
               {canEdit
                 ? (
-                  <Button
-                    size="small"
-                    theme="primary"
+                  <IconButton
+                    icon="add"
+                    label={t('usage.pricing.addPlatform')}
                     data-pricing-add-platform="true"
                     onClick={() => setPlatformDialog({ open: true })}
-                  >
-                    {t('usage.pricing.addPlatform')}
-                  </Button>
+                  />
                 )
                 : null}
             </div>
@@ -488,7 +511,8 @@ export function ModelUsagePricingPage({
                                   label={t('usage.pricing.delete')}
                                   data-delete-platform={rule.id ?? String(index)}
                                   disabled={saving}
-                                  onClick={() => void handleDeletePlatformRule(index)}
+                                  onClick={() =>
+                                    void handleDeletePlatformRule(index)}
                                 />
                               </ActionGroup>
                             )
@@ -577,7 +601,8 @@ export function ModelUsagePricingPage({
         catalog={pricing?.officialCatalog ?? []}
         saving={saving}
         locale={locale}
-        onClose={() => setOverrideDialog({ open: false })}
+        onClose={() =>
+          setOverrideDialog({ open: false })}
         onSave={handleSaveOverride}
       />
 

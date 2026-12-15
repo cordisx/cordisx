@@ -142,6 +142,7 @@ export function OfficialOverrideDialog({
     <HostDialog
       open={open}
       width="medium"
+      className="cxh-tdesign-root"
       title={initial ? t('usage.pricing.dialogOverrideEdit') : t('usage.pricing.dialogOverrideAdd')}
       onClose={() => {
         if (!saving) onClose()
@@ -378,6 +379,7 @@ export function PlatformRuleDialog({
     <HostDialog
       open={open}
       width="medium"
+      className="cxh-tdesign-root"
       title={initial ? t('usage.pricing.dialogPlatformEdit') : t('usage.pricing.dialogPlatformAdd')}
       onClose={() => {
         if (!saving) onClose()

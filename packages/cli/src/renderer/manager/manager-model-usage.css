@@ -58,19 +58,6 @@
   width: 100%;
 }
 
-.cxmu-refresh-action[data-refreshing="true"] .cordisx-host-icon {
-  animation: cxmu-spin 0.85s linear infinite;
-}
-
-@keyframes cxmu-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .cxmu-filter-chips {
   display: flex;
   flex-wrap: wrap;
@@ -685,10 +672,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cxmu-refresh-action[data-refreshing="true"] .cordisx-host-icon {
-    animation: none;
-  }
-
   .cxmu-row-interactive,
   .cxmu-expand-chevron {
     transition: none;
