@@ -16,7 +16,6 @@ import {
 } from '../../../rbac-policy.js'
 import type { SchemaFormFieldV1 } from '../../../ui.js'
 import { LoadingState } from '../../host-ui/BrandLoader.js'
-import { EmptyState } from '../../host-ui/EmptyState.js'
 import { HostDialog } from '../../host-ui/HostDialog.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
 import { IconButton } from '../../host-ui/IconButton.js'
@@ -382,56 +381,16 @@ export function ApiKeysPage({
       data-settings-layout="browse"
       data-manager-api-keys-page="true"
     >
-      <div className="cxak-tabs-bar">
-        {canManageAdminKeys
-          ? (
-            <ManagerTabs
-              label={zh ? 'API 密钥类型' : 'API key kind'}
-              tabs={tabs}
-              value={effectiveTab}
-              onChange={setActiveTab}
-            />
-          )
-          : null}
-
-        <div className="cxak-boundary-note" data-api-key-boundary={effectiveTab}>
-          <HostIcon
-            token={effectiveTab === 'admin' ? 'host:shield-check' : 'host:key'}
-            surfaceToken={effectiveTab === 'admin' ? 'host:shield-check' : 'host:key'}
-            size={15}
+      {canManageAdminKeys
+        ? (
+          <ManagerTabs
+            label={zh ? 'API 密钥类型' : 'API key kind'}
+            tabs={tabs}
+            value={effectiveTab}
+            onChange={setActiveTab}
           />
-          <span>
-            {effectiveTab === 'admin'
-              ? (zh
-                ? (
-                  <>
-                    平台管理密钥（<code>cxk_adm_…</code>
-                    ）仅管理员可创建与管理，支持授予全部或指定 RBAC 平台管理权限，适用于运维脚本、CI 与服务集成。
-                  </>
-                )
-                : (
-                  <>
-                    Platform admin keys (<code>cxk_adm_…</code>) are admin-managed and scoped to explicit RBAC
-                    capabilities for automation and platform integrations.
-                  </>
-                ))
-              : (zh
-                ? (
-                  <>
-                    个人密钥（<code>cxk_usr_…</code>
-                    ）继承您的个人账号能力并严格排除平台管理权限（即使您是管理员），避免在 CLI 或 Skill
-                    中意外触发平台级管理操作。
-                  </>
-                )
-                : (
-                  <>
-                    Personal keys (<code>cxk_usr_…</code>) inherit your account permissions while always excluding
-                    platform-admin management scopes — even for administrators.
-                  </>
-                ))}
-          </span>
-        </div>
-      </div>
+        )
+        : null}
 
       <SearchToolbar
         value={query}
@@ -454,7 +413,7 @@ export function ApiKeysPage({
             type="button"
             size="small"
             theme="primary"
-            className="cxrbac-toolbar-create-btn"
+            className="cxak-toolbar-create-btn"
             data-create-api-key-btn={effectiveTab}
             onClick={() => openCreateDialog(effectiveTab)}
           >
@@ -465,8 +424,18 @@ export function ApiKeysPage({
         }
       />
 
+      <p className="cxak-tab-hint" data-api-key-boundary={effectiveTab}>
+        {effectiveTab === 'admin'
+          ? (zh
+            ? '平台管理密钥（cxk_adm_…）仅管理员可管理，按 RBAC 权限范围授权运维脚本与自动化集成。'
+            : 'Platform admin keys (cxk_adm_…) are admin-managed and scoped to RBAC capabilities for automation.')
+          : (zh
+            ? '个人密钥（cxk_usr_…）继承您的个人账号能力，不包含平台管理权限。'
+            : 'Personal keys (cxk_usr_…) inherit your account permissions and exclude platform-admin scopes.')}
+      </p>
+
       <ManagerBrowseResults
-        className="cxacc-collection-list"
+        className="cxacc-collection-list cxak-results"
         role="list"
         data-api-keys-section={effectiveTab}
       >
@@ -480,32 +449,56 @@ export function ApiKeysPage({
           )
           : filteredKeys.length === 0
           ? (
-            <EmptyState
-              icon="permissions"
-              state={normalizedQuery ? 'search' : 'empty'}
-              title={normalizedQuery
-                ? (zh ? '没有匹配的 API 密钥' : 'No matching API keys')
-                : effectiveTab === 'admin'
-                ? (zh ? '暂无平台管理密钥' : 'No platform admin keys')
-                : (zh ? '暂无个人 API 密钥' : 'No personal API keys')}
-              description={normalizedQuery
-                ? (zh ? '尝试更换关键词或清除筛选条件。' : 'Try a different keyword or clear the search filter.')
-                : effectiveTab === 'admin'
-                ? (zh
-                  ? '创建平台管理密钥以授权外部 CLI、运维脚本或自动化服务按范围访问平台管理 API。'
-                  : 'Create a scoped platform admin key for external automation or platform operations.')
-                : (zh
-                  ? '创建个人 API 密钥，供本机 CLI、桌面应用或外部 Skill 安全调用个人能力 API。'
-                  : 'Create a personal API key for external CLIs, apps, or skills.')}
-              action={normalizedQuery
-                ? { label: zh ? '清除搜索' : 'Clear search', onClick: () => setQuery('') }
-                : {
-                  label: effectiveTab === 'admin'
-                    ? (zh ? '创建管理员密钥' : 'Create admin key')
-                    : (zh ? '创建个人密钥' : 'Create personal key'),
-                  onClick: () => openCreateDialog(effectiveTab),
-                }}
-            />
+            <div
+              className="cxak-empty-card"
+              role="status"
+              data-empty-state={normalizedQuery ? 'search' : 'empty'}
+              data-api-keys-empty={effectiveTab}
+            >
+              <span className="cxak-empty-badge" aria-hidden="true">
+                <HostIcon
+                  token={normalizedQuery ? 'host:search' : effectiveTab === 'admin' ? 'host:shield-check' : 'host:key'}
+                  surfaceToken={normalizedQuery
+                    ? 'host:search'
+                    : effectiveTab === 'admin'
+                    ? 'host:shield-check'
+                    : 'host:key'}
+                  size={20}
+                />
+              </span>
+              <p className="cxak-empty-title">
+                {normalizedQuery
+                  ? (zh ? '没有匹配的 API 密钥' : 'No matching API keys')
+                  : effectiveTab === 'admin'
+                  ? (zh ? '暂无平台管理密钥' : 'No platform admin keys')
+                  : (zh ? '暂无个人 API 密钥' : 'No personal API keys')}
+              </p>
+              <p className="cxak-empty-desc">
+                {normalizedQuery
+                  ? (zh ? '尝试更换关键词或清除筛选条件。' : 'Try a different keyword or clear the search filter.')
+                  : effectiveTab === 'admin'
+                  ? (zh
+                    ? '可用于运维脚本、CI 或自动化服务按范围调用平台管理 API。'
+                    : 'Use scoped platform admin keys for CI, ops scripts, and service integrations.')
+                  : (zh
+                    ? '可用于本机 CLI、桌面应用或外部 Skill 安全调用个人能力 API。'
+                    : 'Use personal keys from local CLIs, apps, or skills to access your account APIs.')}
+              </p>
+              {normalizedQuery
+                ? (
+                  <Button
+                    tag="button"
+                    type="button"
+                    size="small"
+                    variant="outline"
+                    className="cxak-empty-action"
+                    onClick={() => setQuery('')}
+                  >
+                    {zh ? '清除搜索' : 'Clear search'}
+                  </Button>
+                )
+                : null}
+            </div>
           )
           : filteredKeys.map(record => {
             const expired = isApiKeyExpiredAt(record.expiresAt)

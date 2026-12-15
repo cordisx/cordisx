@@ -377,6 +377,69 @@ describe('API Keys Unified Settings UI (Admin vs Non-Admin, Creation/Reveal, Swi
     }
   })
 
+  it('renders crisp active tab icons (including host:user circle head) and clean centered empty card without duplicate create button', async () => {
+    const env = installDom('http://127.0.0.1:19646/manager/api-keys')
+    const adminPolicy = evaluateEffectivePermissions({ isAdmin: true, roleId: 'admin' })
+    setManagerPermissionsSnapshot(adminPolicy.toSnapshot())
+
+    env.apply(
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.endsWith('/api/auth/api-keys')) {
+          return new Response(
+            JSON.stringify({ keys: [], canManageAdminKeys: true }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        return new Response('{}', { status: 200 })
+      }) as unknown as typeof fetch,
+    )
+
+    try {
+      const { createRoot } = await import('react-dom/client')
+      const { ApiKeysPage } = await import('../packages/cli/src/renderer/manager/pages/ApiKeysPage.js')
+      const router = mockRouter({ kind: 'api-keys' })
+      const container = env.dom.window.document.getElementById('root')!
+      const root = createRoot(container)
+
+      await act(async () => {
+        root.render(<ApiKeysPage locale="zh-CN" router={router} />)
+      })
+
+      // Active 个人密钥 tab icon must render BOTH head (compiled from <circle>) and shoulders (<path>), zero fallback
+      const userTabSvg = container.querySelector('[data-plugin-detail-tab="user"] svg')!
+      expect(userTabSvg).not.toBeNull()
+      expect(userTabSvg.getAttribute('data-host-icon-fallback')).toBe('none')
+      expect(userTabSvg.getAttribute('data-host-icon-variant')).toBe('filled')
+      expect(userTabSvg.querySelectorAll('path')).toHaveLength(2)
+
+      // No bordered callout box above toolbar; clean unboxed 1-line hint present
+      expect(container.querySelector('.cxak-boundary-note')).toBeNull()
+      expect(container.querySelector('.cxak-tab-hint')).not.toBeNull()
+
+      // Centered empty card with zero redundant second create button
+      const emptyCard = container.querySelector('.cxak-empty-card[data-api-keys-empty="user"]')!
+      expect(emptyCard).not.toBeNull()
+      expect(emptyCard.querySelectorAll('button')).toHaveLength(0)
+      expect(container.querySelectorAll('[data-create-api-key-btn]')).toHaveLength(1)
+
+      // Switch to 平台管理密钥 tab -> active shield-check icon renders cleanly with zero fallback
+      const adminTab = container.querySelector<HTMLButtonElement>('[data-plugin-detail-tab="admin"]')!
+      await act(async () => {
+        adminTab.click()
+      })
+      const adminTabSvg = container.querySelector('[data-plugin-detail-tab="admin"] svg')!
+      expect(adminTabSvg.getAttribute('data-host-icon-fallback')).toBe('none')
+      expect(adminTabSvg.getAttribute('data-host-icon-variant')).toBe('filled')
+      expect(adminTabSvg.querySelectorAll('path').length).toBeGreaterThanOrEqual(1)
+      expect(container.querySelector('.cxak-empty-card[data-api-keys-empty="admin"]')).not.toBeNull()
+
+      await act(async () => root.unmount())
+    } finally {
+      env.restore()
+    }
+  })
+
   it('renders ApiKeyDetailPage with scopes, usage snippets, and danger revoke confirmation flow', async () => {
     const env = installDom('http://127.0.0.1:19646/manager/api-keys/ak_admin00001')
     const deletedIds: string[] = []

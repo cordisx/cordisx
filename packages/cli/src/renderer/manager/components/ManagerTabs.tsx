@@ -28,6 +28,7 @@ export function ManagerTabs<T extends string>({ label, tabs, value, onChange }: 
           <HostIcon
             token={tab.icon}
             {...(tab.surfaceToken ? { surfaceToken: tab.surfaceToken } : {})}
+            size={15}
             state={value === tab.id ? 'active' : 'default'}
           />
           <span>{tab.label}</span>
