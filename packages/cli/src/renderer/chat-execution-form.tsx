@@ -8,7 +8,7 @@ import { parseChatExecutionSettings } from '../chat-execution-settings.js'
 import { HostSchemaFormPage } from './host-ui/SchemaForm.js'
 import { HostIcon } from './host-ui/HostIcon.js'
 import { ChannelSettingsDraft } from './channel-settings-draft.js'
-import { registerExecutionDefaultsButton } from './execution-defaults-review.js'
+import { registerExecutionDefaultsForm } from './execution-defaults-review.js'
 
 const fieldIcons = {
   execution: 'content.key',
@@ -172,7 +172,30 @@ export function ChatExecutionForm(props: {
   const polling = useRef(false)
   const readCurrent = useRef(props.read)
   readCurrent.current = props.read
-  const unbindSaveButton = useRef<(() => void) | undefined>(undefined)
+  const unbindForm = useRef<(() => void) | undefined>(undefined)
+  const lastTrustedEventRef = useRef<Event | undefined>(undefined)
+  const untrustedInteractionRef = useRef(false)
+  const pendingReviewRef = useRef<{ readonly settings: unknown; readonly expectedRevision: number } | undefined>(
+    undefined,
+  )
+  const queuedSaveRef = useRef<{ readonly value: Record<string, unknown>; readonly event?: Event } | undefined>(
+    undefined,
+  )
+  const captureInteraction = (event: Event) => {
+    if (!event.isTrusted) {
+      untrustedInteractionRef.current = true
+      lastTrustedEventRef.current = undefined
+      queueMicrotask(() => {
+        untrustedInteractionRef.current = false
+      })
+      return
+    }
+    if (untrustedInteractionRef.current) return
+    lastTrustedEventRef.current = event
+    queueMicrotask(() => {
+      if (lastTrustedEventRef.current === event) lastTrustedEventRef.current = undefined
+    })
+  }
   const extraEffortKey = [value.effort, baseline.effort]
     .filter((entry): entry is string => typeof entry === 'string' && entry !== '')
     .join('|')
@@ -203,12 +226,20 @@ export function ChatExecutionForm(props: {
       clearInterval(timer)
     }
   }, [draft, props.serviceOwnedDefaults, props.signal])
-  const apply = async (event?: Event) => {
-    if (lock.current || props.signal.aborted || !valid || !dirty || conflict) return
+  const applyValue = async (targetValue: Record<string, unknown>, event?: Event) => {
+    if (props.signal.aborted) return
+    const current = draft.snapshot()
+    if (current.conflict || JSON.stringify(targetValue) === JSON.stringify(current.baseline)) return
+    if (lock.current) {
+      queuedSaveRef.current = { value: targetValue, ...(event === undefined ? {} : { event }) }
+      return
+    }
+    const nextSettings = toSettings(targetValue)
+    pendingReviewRef.current = { settings: nextSettings, expectedRevision: current.revision }
     lock.current = true
     setBusy(true)
     try {
-      const latest = await props.save(toSettings(value), revision, event)
+      const latest = await props.save(nextSettings, current.revision, event)
       if (props.signal.aborted) return
       const next = formValue(latest.settings)
       setReadback(latest)
@@ -222,8 +253,14 @@ export function ChatExecutionForm(props: {
       if (code === 'REVISION_CONFLICT') draft.markConflict()
       props.onResult({ status: code === 'REVISION_CONFLICT' ? 'conflict' : 'rejected', code })
     } finally {
+      pendingReviewRef.current = undefined
       lock.current = false
       if (!props.signal.aborted) setBusy(false)
+      const queued = queuedSaveRef.current
+      queuedSaveRef.current = undefined
+      if (queued !== undefined && !props.signal.aborted && !draft.snapshot().conflict) {
+        void applyValue(queued.value, queued.event)
+      }
     }
   }
   const refresh = async () => {
@@ -244,11 +281,24 @@ export function ChatExecutionForm(props: {
   }
   return (
     <form
+      ref={element => {
+        unbindForm.current?.()
+        unbindForm.current = element && props.serviceOwnedDefaults
+          ? registerExecutionDefaultsForm(element, () => {
+            if (pendingReviewRef.current) return pendingReviewRef.current
+            const current = draft.snapshot()
+            if (current.conflict || JSON.stringify(current.value) === JSON.stringify(current.baseline)) return
+            return { settings: toSettings(current.value), expectedRevision: current.revision }
+          })
+          : undefined
+      }}
       className="cxr-channel-execution-form"
       data-chat-execution-form={props.initial.scope}
+      onClickCapture={event => captureInteraction(event.nativeEvent)}
+      onKeyDownCapture={event => captureInteraction(event.nativeEvent)}
       onSubmit={event => {
         event.preventDefault()
-        void apply()
+        if (valid && dirty && !conflict) void applyValue(value, event.nativeEvent)
       }}
     >
       <HostSchemaFormPage
@@ -265,80 +315,40 @@ export function ChatExecutionForm(props: {
           onChange: next => {
             draft.change(next.value)
             setValid(next.valid)
+            if (next.valid && !draft.snapshot().conflict) {
+              void applyValue(next.value, lastTrustedEventRef.current)
+            }
           },
           onValidationChange: next => setValid(next.valid),
         }}
-        footer={
-          <div className="cxf-form-actions">
-            <span className="cxf-status" role="status">
-              {conflict
-                ? zh ? '配置已变化；重新读取后保留本页修改。' : 'Settings changed. Refresh to retain this draft.'
-                : dirty
-                ? zh ? '有未保存的修改' : 'Unsaved changes'
-                : readback.scope === 'creation-defaults'
-                ? props.defaultsScope === 'channel'
-                  ? zh
-                    ? '继承通用默认配置；显式设置仅覆盖新频道对话。'
-                    : 'Inherits general defaults; explicit fields override newly created Channel chats.'
-                  : props.serviceOwnedDefaults
-                  ? zh ? '用于核心服务新建的对话。' : 'Applies to new service-created chats.'
-                  : zh
-                  ? '只对新创建的对话生效。'
-                  : 'Applies to newly created chats.'
-                : readback.application === 'applied'
-                ? zh ? '原生已确认配置。' : 'Native settings confirmed.'
-                : readback.code === 'NATIVE_OBSERVATION_UNCONFIRMED'
-                ? zh ? '原生状态待回读确认。' : 'Native status awaiting readback.'
-                : zh
-                ? '下一 turn 应用；当前待审批请求单独处理。'
-                : 'Applies on the next turn; pending approvals are separate.'}
-            </span>
-            <div className="cxf-form-action-buttons">
-              <Button
-                type="button"
-                variant="outline"
-                icon={<HostIcon token="action.refresh" />}
-                disabled={busy}
-                onClick={() => void refresh()}
-              >
-                {zh ? '重新读取' : 'Refresh'}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                icon={<HostIcon token="action.reset" />}
-                disabled={busy || !dirty}
-                onClick={() => {
-                  draft.reset()
-                }}
-              >
-                {zh ? '撤销修改' : 'Undo changes'}
-              </Button>
-              <Button
-                ref={element => {
-                  unbindSaveButton.current?.()
-                  unbindSaveButton.current = element && props.serviceOwnedDefaults
-                    ? registerExecutionDefaultsButton(element, () => {
-                      const current = draft.snapshot()
-                      if (current.conflict || JSON.stringify(current.value) === JSON.stringify(current.baseline)) return
-                      return { settings: toSettings(current.value), expectedRevision: current.revision }
-                    })
-                    : undefined
-                }}
-                tag="button"
-                type="button"
-                theme="primary"
-                icon={<HostIcon token="action.save" />}
-                loading={busy}
-                disabled={busy || !valid || !dirty || conflict}
-                onClick={event => void apply(event.nativeEvent)}
-              >
-                {zh ? '保存' : 'Save'}
-              </Button>
-            </div>
-          </div>
-        }
+        footer={undefined}
       />
+      {conflict
+        ? (
+          <div className="cxce-inline-notice cxce-conflict-bar" data-tone="warning" role="status">
+            <HostIcon token="status.warning" size={15} />
+            <span className="cxf-status">
+              {zh ? '配置已变化，请重新读取以同步最新状态。' : 'Settings changed. Refresh to sync the latest state.'}
+            </span>
+            <Button
+              tag="button"
+              type="button"
+              size="small"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void refresh()}
+            >
+              {zh ? '重新读取' : 'Refresh'}
+            </Button>
+          </div>
+        )
+        : readback.code === 'NATIVE_OBSERVATION_UNCONFIRMED'
+        ? (
+          <p className="cxce-inline-notice cxf-status" role="status">
+            {zh ? '原生状态待回读确认。' : 'Native status awaiting readback.'}
+          </p>
+        )
+        : null}
     </form>
   )
 }

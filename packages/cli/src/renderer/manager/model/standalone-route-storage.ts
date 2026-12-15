@@ -48,9 +48,20 @@ function safeRoute(value: unknown): ManagerRoute | undefined {
     }
   }
   if (
+    route.kind === 'auth-provider' && identifier(route.providerId)
+    && (keysAre(route, ['kind', 'providerId']) || keysAre(route, ['kind', 'providerId', 'providerLabel']))
+  ) {
+    return { kind: 'auth-provider', providerId: route.providerId }
+  }
+  if (route.kind === 'access-sharing' && keysAre(route, ['kind'])) {
+    return { kind: 'web-access' }
+  }
+  if (
     (route.kind === 'marketplace-sources' || route.kind === 'notification-rules'
+      || route.kind === 'chat-execution'
       || route.kind === 'about-acknowledgements' || route.kind === 'accounts'
-      || route.kind === 'appearance' || route.kind === 'model-usage'
+      || route.kind === 'auth-providers' || route.kind === 'auth-global-policy' || route.kind === 'web-access'
+      || route.kind === 'share-links' || route.kind === 'appearance' || route.kind === 'model-usage'
       || route.kind === 'model-usage-pricing' || route.kind === 'mesh')
     && keysAre(route, ['kind'])
   ) return { kind: route.kind }

@@ -62,6 +62,10 @@ export function managerAddress(route: ManagerRoute, snapshot: ManagerSnapshot): 
       return prefix + normalized.kind + '/' + encodeURIComponent(normalized.qualifiedId)
     case 'marketplace-plugin':
       return prefix + 'catalog/' + encodeURIComponent(normalized.identity)
+    case 'auth-provider':
+      return prefix + 'auth-providers/' + encodeURIComponent(normalized.providerId)
+    case 'auth-global-policy':
+      return prefix + 'auth-providers/policy'
     case 'marketplace-source-edit':
       return normalized.url ? undefined : prefix + 'add-source'
     case 'model-usage-pricing':

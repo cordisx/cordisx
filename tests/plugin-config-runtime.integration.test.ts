@@ -619,7 +619,7 @@ describe('plugin config runtime', () => {
   })
 
   it('mounts custom field UI and cleans it on owning plugin block', async () => {
-    const { dom, runtime } = await boot()
+    const { dom, runtime, bridge } = await boot()
     const trigger = dom.window.document.querySelector<HTMLButtonElement>('[data-cordisx-manager-trigger]')!
     trigger.click()
     for (
@@ -665,19 +665,13 @@ describe('plugin config runtime', () => {
       __cordisxConfigFixture: { rendererMount: number; rendererDispose: number; rendererAbort: number }
     }).__cordisxConfigFixture
     const range = dom.window.document.querySelector<HTMLInputElement>('input[type="range"]')
-    let save = dom.window.document.querySelector<HTMLButtonElement>('.cxr-plugin-config-panel button[type="submit"]')
     expect(range).not.toBeNull()
-    expect(save).not.toBeNull()
-    expect(save?.disabled).toBe(true)
+    expect(dom.window.document.querySelector<HTMLButtonElement>('.cxr-plugin-config-panel button[type="submit"]'))
+      .toBeNull()
     range!.value = '45'
     range!.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
-    save = dom.window.document.querySelector<HTMLButtonElement>('.cxr-plugin-config-panel button[type="submit"]')
-    expect(save?.disabled).toBe(false)
-    expect(dom.window.document.querySelector('.cxr-plugin-config-panel .cxf-status')?.textContent)
-      .toBe('Unsaved changes · Applies immediately after saving')
-    expect(dom.window.document.querySelector('.cxr-plugin-config-panel .cxf-status')?.textContent).not.toMatch(
-      /[\u3400-\u9fff]/u,
-    )
+    range!.dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true }))
+    await expect.poll(() => bridge.get('live-config')?.config.timeout).toBe(45)
     expect(state.rendererMount).toBe(state.rendererDispose + 1)
     expect(state.rendererAbort).toBe(state.rendererDispose)
     await runtime.setPluginBlocked('live-config', true)
@@ -733,9 +727,7 @@ describe('plugin config runtime', () => {
       .toBe('dirty')
 
     bridge.get('live-config')!.revision = 1
-    dom.window.document.querySelector<HTMLButtonElement>(
-      '[data-plugin-config-form="live-config"] button[type="submit"]',
-    )!.click()
+    range.dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true }))
     for (
       let attempt = 0;
       attempt < 30
@@ -750,7 +742,7 @@ describe('plugin config runtime', () => {
     expect(dom.window.document.querySelector('.cxf-alert[data-tone="error"]')?.textContent).toContain(
       'Your draft is retained',
     )
-    expect(conflicted.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false)
+    expect(conflicted.querySelector<HTMLButtonElement>('button[type="submit"]')).toBeNull()
     await runtime.dispose()
   })
 
@@ -795,12 +787,6 @@ describe('plugin config runtime', () => {
       )!
       expect(review.disabled).toBe(false)
       review.click()
-      await expect.poll(() =>
-        dom.window.document.querySelector<HTMLElement>('[data-plugin-config-form="live-config"]')?.dataset.state
-      ).toBe('dirty')
-      dom.window.document.querySelector<HTMLButtonElement>(
-        '[data-plugin-config-form="live-config"] button[type="submit"]',
-      )!.click()
       await expect.poll(() => bridge.get('live-config')?.revision).toBe(2)
       expect(bridge.get('live-config')).toMatchObject({ config: { timeout: 45 } })
     } finally {

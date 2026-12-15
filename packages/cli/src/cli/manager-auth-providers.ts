@@ -39,6 +39,7 @@ export type {
 
 export type VerifiedExternalIdentity = VerifiedExternalIdentityV1
 export type AuthProviderConfigFieldOption = AuthProviderConfigFieldOptionV1
+export type AuthProviderConfigFieldVisibility = AuthProviderConfigFieldVisibilityV1
 export type AuthProviderConfigFieldDescriptor = AuthProviderConfigFieldDescriptorV1
 
 export interface AuthProviderConfigSummary {

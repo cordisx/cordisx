@@ -17,7 +17,9 @@
 }
 .cxr-standalone-layer > .cxr-dialog,
 .cxr-backdrop > .cxr-dialog {
-  grid-template-columns: 328px minmax(0, 1fr);
+  grid-template-columns:
+    calc(64px + clamp(180px, var(--cx-settings-sidebar-width, 220px), 360px))
+    minmax(0, 1fr);
 }
 .cxr-standalone-layer > .cxr-dialog {
   width: 100%;
@@ -149,11 +151,43 @@
   background: var(--cx-warning, var(--cx-text));
 }
 .cxr-standalone-settings {
+  position: relative;
   display: flex;
-  width: 264px;
-  min-width: 0;
+  width: clamp(180px, var(--cx-settings-sidebar-width, 220px), 360px);
   min-height: 0;
   padding: 0;
+}
+.cxr-settings-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  inset-inline-end: -4px;
+  z-index: 6;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+}
+.cxr-settings-resize-handle::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: transparent;
+  transition: background-color 140ms ease;
+  content: "";
+}
+.cxr-settings-resize-handle:is(:hover, :focus-visible, [data-dragging="true"])::after {
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, #5b8cff) 55%,
+    var(--cx-border)
+  );
+}
+.cxr-settings-resize-handle:focus-visible {
+  outline: none;
 }
 .cxr-native-navigation .cxr-application-rail {
   --cx-rail-action-size: 36px;

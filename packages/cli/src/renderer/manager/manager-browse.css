@@ -48,3 +48,40 @@
   margin-block: auto;
   width: 100%;
 }
+
+/* Adaptive browse layout tiers keyed to the Settings column container width. */
+@container cxr-settings-column (min-width: 900px) {
+  .cxr-settings-column--browse :is(.cxr-list, .cxr-marketplace-grid),
+  .cxr-settings-column[data-settings-layout="browse"]
+    :is(.cxr-list, .cxr-marketplace-grid) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .cxr-settings-column--browse .cxr-plugins-results,
+  .cxr-settings-column[data-settings-layout="browse"] .cxr-plugins-results {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container cxr-settings-column (min-width: 640px) and (max-width: 899px) {
+  .cxr-settings-column--browse
+    :is(.cxr-list, .cxr-plugins-results, .cxr-marketplace-grid),
+  .cxr-settings-column[data-settings-layout="browse"]
+    :is(.cxr-list, .cxr-plugins-results, .cxr-marketplace-grid) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container cxr-settings-column (max-width: 639px) {
+  .cxr-settings-column--browse
+    :is(.cxr-list, .cxr-plugins-results, .cxr-marketplace-grid),
+  .cxr-settings-column[data-settings-layout="browse"]
+    :is(.cxr-list, .cxr-plugins-results, .cxr-marketplace-grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cxr-settings-column--browse .cxh-search-toolbar,
+  .cxr-settings-column[data-settings-layout="browse"] .cxh-search-toolbar {
+    flex-wrap: wrap;
+  }
+}

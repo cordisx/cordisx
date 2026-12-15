@@ -98,7 +98,10 @@ export function AcknowledgementsPage({ locale: localeSource }: { readonly locale
   const locale = productLocale(localeSource)
   const copy = COPY[locale]
   return (
-    <section className="cxr-page cxr-acknowledgements">
+    <section
+      className="cxr-page cxr-acknowledgements cxr-settings-column cxr-settings-column--form"
+      data-settings-layout="form"
+    >
       <section className="cxr-ack-section" aria-labelledby="cxr-ack-projects-title">
         <header>
           <h3 id="cxr-ack-projects-title">{copy.projects}</h3>

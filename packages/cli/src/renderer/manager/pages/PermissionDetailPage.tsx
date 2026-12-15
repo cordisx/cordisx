@@ -192,7 +192,10 @@ export function PermissionDetailPage(
     permission.fingerprint,
   ) !== undefined
   return (
-    <section className="cxr-page cxr-grid">
+    <section
+      className="cxr-page cxr-grid cxr-settings-column cxr-settings-column--form"
+      data-settings-layout="form"
+    >
       <StandaloneDomPermissionReview
         model={model}
         permission={permission}

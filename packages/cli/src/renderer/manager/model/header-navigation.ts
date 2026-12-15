@@ -8,16 +8,23 @@ export function managerHeaderBackRoute(
   previous?: ManagerRoute,
 ): ManagerRoute | undefined {
   if (
-    route.kind === 'primary' || route.kind === 'accounts' || route.kind === 'appearance'
-    || route.kind === 'model-usage' || route.kind === 'mesh'
+    route.kind === 'primary'
+    || route.kind === 'chat-execution'
+    || route.kind === 'accounts'
+    || route.kind === 'auth-providers'
+    || route.kind === 'web-access'
+    || route.kind === 'share-links'
+    || route.kind === 'appearance'
+    || route.kind === 'model-usage'
+    || route.kind === 'mesh'
   ) return undefined
   if (route.kind === 'manager-content') {
     return managerContentParent === undefined
       ? undefined
       : { kind: 'manager-content', id: route.id, reference: managerContentParent }
   }
+  if (route.kind === 'auth-provider' || route.kind === 'auth-global-policy') return { kind: 'auth-providers' }
   if (route.kind === 'notification-rules') return previous
-  if (route.kind === 'chat-execution') return { kind: 'primary', page: 'model-services' }
   if (route.kind === 'extension-point') return { kind: 'primary', page: 'extension-points' }
   if (route.kind === 'route' || route.kind === 'page') return { kind: 'primary', page: 'routes' }
   if (route.kind === 'marketplace-source-edit') return { kind: 'marketplace-sources' }

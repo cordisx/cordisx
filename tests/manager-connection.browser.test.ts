@@ -218,7 +218,12 @@ it.skipIf(!executable)(
           await run(
             `document.documentElement.dataset.theme='${theme}';await Fixture.settle();await new Promise(resolve=>setTimeout(resolve,350))`,
           )
-          await checkFooter()
+          expect(
+            await evaluate(
+              `document.querySelector('.cxf-form-page-root:not([hidden]) .cxf-form-page-footer')`,
+            ),
+          ).toBeNull()
+          const writesBeforeSubpage = await evaluate('Fixture.pluginWrites().length')
           for (let depth = 1; depth <= 3; depth++) {
             await run(`await Fixture.openFormItem();await Fixture.typeItemName('Level ${depth} draft')`)
             await checkFooter()
@@ -247,7 +252,7 @@ it.skipIf(!executable)(
             await run(
               `document.querySelector('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));await Fixture.settle()`,
             )
-            expect(await evaluate('Fixture.pluginWrites().length')).toBe(0)
+            expect(await evaluate('Fixture.pluginWrites().length')).toBe(writesBeforeSubpage)
             expect(await evaluate('document.documentElement.scrollWidth<=innerWidth')).toBe(true)
             if (process.env.CATALOG_SCREENSHOT_DIR) {
               const shot = await cdp.send('Page.captureScreenshot', { format: 'png' })
@@ -409,10 +414,7 @@ it.skipIf(!executable)(
         deviceScaleFactor: 1,
         mobile: false,
       })
-      await run(
-        "document.getElementById('manager').dataset.managerSurface='standalone';"
-          + "document.querySelector('[data-plugin-config-form] button[type=reset]').click();await Fixture.settle()",
-      )
+      await run("document.getElementById('manager').dataset.managerSurface='standalone';await Fixture.settle()")
       const point = await run(
         "document.querySelector('[data-config-path=name] input').scrollIntoView({block:'center'});"
           + "const rect=document.querySelector('[data-config-path=name] input').getBoundingClientRect();"
@@ -457,10 +459,7 @@ it.skipIf(!executable)(
         'Local browser draft',
       )
       await click('.cxf-alert button')
-      await run(
-        "document.querySelector('[data-plugin-config-form] form').dispatchEvent("
-          + "new Event('submit',{bubbles:true,cancelable:true}));await Fixture.settle()",
-      )
+      await run('await Fixture.settle()')
       expect(await evaluate('Fixture.pluginWrites().at(-1)[1]')).toBe(2)
       await run(
         'disposeFixture();window.disposeStandalone=await Fixture.startStandalone();await Fixture.openFormItem()',

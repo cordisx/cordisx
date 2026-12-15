@@ -29,55 +29,6 @@
   align-items: center;
 }
 
-.cxms-add-service-button {
-  display: inline-flex;
-  height: 28px;
-  align-items: center;
-  gap: 5px;
-  border: 1px solid
-    color-mix(in srgb, var(--cx-primary, #4c8dff) 48%, var(--cx-border));
-  border-radius: 7px;
-  padding: 0 10px;
-  background: color-mix(
-    in srgb,
-    var(--cx-primary, #4c8dff) 12%,
-    var(--cx-surface)
-  );
-  color: var(--cx-text);
-  cursor: pointer;
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
-  transition: background-color 0.14s ease, border-color 0.14s ease;
-}
-
-.cxms-add-service-button > .cordisx-host-icon {
-  width: 14px;
-  height: 14px;
-  color: var(--cx-primary, #4c8dff);
-}
-
-.cxms-add-service-button:hover:not(:disabled) {
-  border-color: var(--cx-primary, #4c8dff);
-  background: color-mix(
-    in srgb,
-    var(--cx-primary, #4c8dff) 20%,
-    var(--cx-surface)
-  );
-}
-
-.cxms-add-service-button:focus-visible {
-  outline: 2px solid var(--cx-focus);
-  outline-offset: 1px;
-}
-
-.cxms-add-service-button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
 .cxms-inline-banner {
   display: flex;
   align-items: center;
@@ -778,7 +729,6 @@
   .cxms-provider-header > .cxms-shared-actions,
   .cxms-provider-trailing,
   .cxms-tag-icon,
-  .cxms-add-service-button,
   .cxms-disclosure-mark {
     transition: none;
   }

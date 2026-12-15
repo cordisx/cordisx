@@ -1,12 +1,15 @@
 /* Match the native titlebar toolbar action, including its shared corner shape. */
 .cxh-action-group {
   --cx-action-size: var(--spacing-token-button-composer, 28px);
-  --cx-action-radius: var(--radius-lg, 12.5px);
+  --cx-action-radius: var(--cx-control-radius, 8px);
   display: flex;
   min-width: 0;
   flex: none;
   align-items: center;
   gap: 6px;
+}
+.cxm-manager-icon-action.cxr-ui-icon-action {
+  border-radius: var(--cx-control-radius, 8px);
 }
 .cxh-action-slot {
   position: relative;

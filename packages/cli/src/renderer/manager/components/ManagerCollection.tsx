@@ -485,7 +485,8 @@ function ManagerCollectionHost({ registry }: { readonly registry: HostManagerCol
         actions={!multipleViews ? undefined : (
           <IconButton
             ref={filterTrigger}
-            icon="models-read"
+            icon="settings"
+            surfaceToken="host:filter"
             label={registry.options.hostCopy('filters')}
             {...(snapshot.view === registration.defaultView || currentView === undefined
               ? {}

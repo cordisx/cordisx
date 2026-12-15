@@ -5,7 +5,6 @@ import { IconButton } from '../../host-ui/IconButton.js'
 import { ActionGroup } from '../../host-ui/ActionGroup.js'
 import { MoreMenu } from '../../host-ui/MoreMenu.js'
 import { ManagerBrowseSearch } from '../components/ManagerBrowseSearch.js'
-import { PluginsViewSwitch } from '../components/PluginsViewSwitch.js'
 import type { ManagerModel, ManagerSnapshot } from '../../manager.js'
 import { managerCopy, productLocale } from '../../ui-copy.js'
 import { PluginIdentityIcon } from '../components/PluginIdentityIcon.js'
@@ -52,8 +51,9 @@ export function PluginsPage(
 
   return (
     <section
-      className="cxr-page cxr-browse-page"
+      className="cxr-page cxr-browse-page cxr-settings-column cxr-settings-column--browse"
       aria-label={managerCopy(snapshot.localization.locale, 'plugins.collection-label')}
+      data-settings-layout="browse"
       data-unified-plugins-page="true"
     >
       <ManagerBrowseSearch
@@ -61,7 +61,6 @@ export function PluginsPage(
         locale={snapshot.localization.locale}
         value={query}
         onChange={setQuery}
-        trailing={<PluginsViewSwitch view="installed" locale={snapshot.localization.locale} router={router} />}
       />
 
       <ManagerBrowseResults className="cxr-list cxr-plugins-results" role="list" data-installed-plugin-results="true">

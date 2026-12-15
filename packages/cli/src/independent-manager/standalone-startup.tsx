@@ -12,7 +12,6 @@ import {
   ManagerBrowseSearch,
   type ManagerBrowseSearchKind,
 } from '../renderer/manager/components/ManagerBrowseSearch.js'
-import { PluginsViewSwitch } from '../renderer/manager/components/PluginsViewSwitch.js'
 import { StandaloneNavigation, standaloneRailOnly } from '../renderer/manager/components/StandaloneNavigation.js'
 import { useManagerRouter } from '../renderer/manager/hooks/useManagerRouter.js'
 import type { ManagerRoute } from '../renderer/manager/model/routes.js'
@@ -141,15 +140,6 @@ function StartingManager({ document, state, shellProjection, reportRoute }: {
             value=""
             disabled
             onChange={() => {}}
-            trailing={browsePage === 'plugins' || browsePage === 'marketplace'
-              ? (
-                <PluginsViewSwitch
-                  view={browsePage === 'marketplace' ? 'marketplace' : 'installed'}
-                  locale={locale}
-                  router={router}
-                />
-              )
-              : undefined}
           />
           <ManagerBrowseResults className="cxr-list">{skeleton}</ManagerBrowseResults>
         </section>
@@ -258,7 +248,7 @@ export function createStandaloneStartup(document: Document): StandaloneStartupSu
   }
   document.getElementById('cordisx-boot-splash')?.remove()
   const seat = document.createElement('div')
-  seat.className = 'cxr-root'
+  seat.className = 'cxr-root cxh-tdesign-root'
   seat.dataset.managerSurface = 'standalone'
   seat.dataset.cordisxManagerStartup = 'true'
   ;(document.body ?? document.documentElement).append(seat)

@@ -129,7 +129,7 @@ export function ExtensionPointDetailPage(
     : 'zh-CN'
   const copy = diagnosticsCopy[diagnosticsLocale]
   return (
-    <section className="cxr-page">
+    <section className="cxr-page cxr-settings-column cxr-settings-column--browse" data-settings-layout="browse">
       <ManagerTabs label="扩展点详情" tabs={tabs} value={tab} onChange={setTab} />
       {tab === 'usage' && (
         <div className="cxr-list">

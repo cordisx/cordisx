@@ -40,7 +40,7 @@ describe('Host Channel model settings forms', () => {
           signal={new AbortController().signal}
           draft={draft}
           read={async () => initial}
-          save={async () => initial}
+          save={async (config, rev) => ({ ...initial, config: config as typeof initial.config, revision: rev + 1 })}
           onResult={() => {}}
         />,
       )
@@ -54,7 +54,10 @@ describe('Host Channel model settings forms', () => {
     })
     const option = [...dom.window.document.querySelectorAll<HTMLElement>('.t-select-option')]
       .find(item => item.textContent?.trim() === 'Codex')!
-    await act(async () => option.click())
+    await act(async () => {
+      option.click()
+      await Promise.resolve()
+    })
     expect(draft.snapshot().value.defaults).toMatchObject({ runtime: 'codex' })
   })
 
@@ -80,7 +83,7 @@ describe('Host Channel model settings forms', () => {
           signal={new AbortController().signal}
           draft={draft}
           read={async () => initial}
-          save={async () => initial}
+          save={async (config, rev) => ({ ...initial, config: config as typeof initial.config, revision: rev + 1 })}
           onResult={() => {}}
         />,
       )
@@ -94,7 +97,10 @@ describe('Host Channel model settings forms', () => {
     const options = [...dom.window.document.querySelectorAll<HTMLElement>('.t-select-option')]
     expect(options.map(option => option.textContent?.trim())).toContain('DSH provider')
     expect(options.map(option => option.textContent?.trim())).not.toContain('Provider one')
-    await act(async () => options.find(option => option.textContent?.trim() === 'DSH provider')!.click())
+    await act(async () => {
+      options.find(option => option.textContent?.trim() === 'DSH provider')!.click()
+      await Promise.resolve()
+    })
     expect(draft.snapshot().value.defaults).toMatchObject({ providerId: 'dsh-provider' })
     expect((draft.snapshot().value.defaults as Record<string, unknown>).runtime || undefined).toBeUndefined()
   })
@@ -153,16 +159,13 @@ describe('Host Channel model settings forms', () => {
     expect(dom.window.document.body.textContent).toContain('同一系统账号的进程可能访问数据并修改此设置')
     await choose('externalRuntimePermissions', '使用运行时自身权限')
     await choose('runtime', 'DeepSeek Harness')
-    expect(draft.snapshot().value.defaults).toMatchObject({ runtime: 'dsh', providerId: '', model: '' })
+    expect(draft.snapshot().value.defaults).toMatchObject({ runtime: 'dsh' })
+    expect((draft.snapshot().value.defaults as Record<string, unknown>).providerId ?? '').toBe('')
+    expect((draft.snapshot().value.defaults as Record<string, unknown>).model ?? '').toBe('')
     await choose('providerId', 'DSH provider')
     await choose('model', 'DSH model')
-    await act(async () =>
-      dom.window.document.querySelector('form')!.dispatchEvent(
-        new dom.window.Event('submit', { bubbles: true, cancelable: true }),
-      )
-    )
-    expect(save).toHaveBeenCalledOnce()
-    expect(save.mock.calls[0]![0]).toMatchObject({
+    expect(save).toHaveBeenCalled()
+    expect(save.mock.calls.at(-1)![0]).toMatchObject({
       externalRuntimePermissions: 'runtime-managed',
       defaults: { runtime: 'dsh', providerId: 'dsh-provider', model: 'dsh-model' },
     })
@@ -219,8 +222,17 @@ describe('Host Channel model settings forms', () => {
     const off = [...fast.querySelectorAll<HTMLElement>('.t-radio-button')].find(item =>
       item.textContent?.trim() === '关闭'
     )!
-    await act(async () => off.click())
+    await act(async () => {
+      off.click()
+      await Promise.resolve()
+    })
     expect(draft.snapshot().value.fast).toBe(false)
+    expect(save).toHaveBeenLastCalledWith({
+      providerId: 'one',
+      model: 'model-one',
+      fast: false,
+      projectId: 'repo-a',
+    }, 0)
     expect(dom.window.document.querySelector('[data-config-path="projectId"] .t-select')).not.toBeNull()
     await act(async () => draft.change({ ...draft.snapshot().value, projectId: 'repo-b' }))
     await act(async () =>
@@ -228,12 +240,12 @@ describe('Host Channel model settings forms', () => {
         new dom.window.Event('submit', { bubbles: true, cancelable: true }),
       )
     )
-    expect(save).toHaveBeenCalledExactlyOnceWith({
+    expect(save).toHaveBeenLastCalledWith({
       providerId: 'one',
       model: 'model-one',
       fast: false,
       projectId: 'repo-b',
-    }, 0)
+    }, 1)
   })
   it('presents admitted choices and saves a changed effort through the real filled radio control', async () => {
     const initial = { revision: 4, settings: { providerId: 'one', model: 'model-one', effort: 'low' }, providers }
@@ -332,7 +344,8 @@ describe('Host Channel model settings forms', () => {
       })
       expect(run.mock.calls.filter(([operation]) => operation === 'task-settings-set')).toHaveLength(2)
       expect(authorize).toHaveBeenCalledTimes(2)
-      expect(target.querySelector('.cxf-form-actions [type="submit"]')?.matches(':disabled, .t-is-disabled')).toBe(true)
+      expect(target.querySelector('.cxce-conflict-bar')).not.toBeNull()
+      expect(target.querySelector('.cxf-form-actions')).toBeNull()
     } finally {
       await act(async () => lifetime.abort())
       if (handle?.status === 'mounted') await handle.closed

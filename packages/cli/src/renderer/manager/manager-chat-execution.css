@@ -1,7 +1,6 @@
 .cxce-page {
   display: flex;
   width: 100%;
-  max-width: 960px;
   min-width: 0;
   flex-direction: column;
   gap: 24px;
@@ -36,28 +35,11 @@
   gap: 8px;
 }
 
-.cxce-section-icon {
-  display: inline-grid;
-  width: 24px;
-  height: 24px;
-  flex: none;
-  place-items: center;
-  border: 1px solid color-mix(in srgb, var(--cx-border) 82%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--cx-text) 4%, var(--cx-surface));
-  color: var(--cx-muted);
-}
-
-.cxce-section-icon .cordisx-host-icon {
-  width: 14px;
-  height: 14px;
-}
-
 .cxce-section-header h2 {
   margin: 0;
   color: var(--cx-text);
-  font-size: 14px;
-  font-weight: 650;
+  font-size: 13.5px;
+  font-weight: 600;
   line-height: 20px;
 }
 
@@ -151,6 +133,15 @@
   border-color: color-mix(in srgb, var(--cx-warning) 36%, var(--cx-border));
   background: color-mix(in srgb, var(--cx-warning) 9%, var(--cx-surface));
   color: color-mix(in srgb, var(--cx-warning) 80%, var(--cx-text));
+}
+
+.cxce-conflict-bar {
+  margin-top: 8px;
+}
+
+.cxce-conflict-bar > .cxf-status {
+  min-width: 0;
+  flex: 1;
 }
 
 .cxce-approval-list {

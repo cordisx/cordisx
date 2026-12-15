@@ -94,20 +94,40 @@ describe('Manager UI preferences store and App Rail projection', () => {
     expect(readManagerUiPreferences(storage)).toEqual(DEFAULT_MANAGER_UI_PREFERENCES)
   })
 
-  it('round-trips /manager/appearance through browser route address helpers', () => {
+  it('round-trips /manager/appearance, sessions, accounts, and general routes through browser route address helpers', () => {
     const snapshot = managerSnapshot()
     expect(managerAddress({ kind: 'appearance' }, snapshot)).toBe('/manager/appearance')
     expect(readManagerAddress('/manager/appearance')).toEqual({ kind: 'appearance' })
+    expect(managerAddress({ kind: 'chat-execution' }, snapshot)).toBe('/manager/chat-execution')
+    expect(readManagerAddress('/manager/chat-execution')).toEqual({ kind: 'chat-execution' })
+    expect(managerAddress({ kind: 'share-links' }, snapshot)).toBe('/manager/share-links')
+    expect(readManagerAddress('/manager/share-links')).toEqual({ kind: 'share-links' })
+    expect(managerAddress({ kind: 'accounts' }, snapshot)).toBe('/manager/accounts')
+    expect(readManagerAddress('/manager/accounts')).toEqual({ kind: 'accounts' })
+    expect(managerAddress({ kind: 'auth-providers' }, snapshot)).toBe('/manager/auth-providers')
+    expect(readManagerAddress('/manager/auth-providers')).toEqual({ kind: 'auth-providers' })
+    expect(managerAddress({ kind: 'web-access' }, snapshot)).toBe('/manager/web-access')
+    expect(readManagerAddress('/manager/web-access')).toEqual({ kind: 'web-access' })
+    expect(readManagerAddress('/manager/access-sharing')).toEqual({ kind: 'web-access' })
+    expect(readManagerAddress('/manager/notifications')).toEqual({ kind: 'notification-rules' })
   })
 })
 
 describe('Plugin-extensible Settings registration contract', () => {
-  it('validates placement and settingsGroup in surface validation and shell projection', () => {
+  it('validates placement and settingsGroup (canonical ID or localized text) in surface validation and shell projection', () => {
     expect(() =>
       validateItem('manager.settings.navigation-items', {
         route: { id: 'conv-ui-settings' },
         placement: 'settings',
-        settingsGroup: { key: 'conv.settings.group', fallback: '对话设置' },
+        settingsGroup: 'interface',
+      })
+    ).not.toThrow()
+
+    expect(() =>
+      validateItem('manager.settings.navigation-items', {
+        route: { id: 'conv-ui-settings' },
+        placement: 'settings',
+        settingsGroup: { key: 'conv.settings.group', fallback: '界面' },
       })
     ).not.toThrow()
 
@@ -124,7 +144,7 @@ describe('Plugin-extensible Settings registration contract', () => {
       group: 'after-settings',
       navigationGroup: 'collaboration',
       placement: 'settings',
-      settingsGroup: '对话设置',
+      settingsGroup: 'interface',
       order: 10,
       disabled: false,
       title: '对话界面',
@@ -136,21 +156,61 @@ describe('Plugin-extensible Settings registration contract', () => {
     }, false)
 
     expect(parsed?.placement).toBe('settings')
-    expect(parsed?.settingsGroup).toBe('对话设置')
+    expect(parsed?.settingsGroup).toBe('interface')
   })
 
-  it('renders settings-placed plugin items inside Settings nav (not App Rail) and keeps Settings sidebar open', async () => {
+  it('merges plugin items into built-in Settings groups and shows Plugin Settings only for uncategorized items', async () => {
     const fixture = reactManagerFixture()
     const {
       StandaloneNavigation,
       isStandaloneApplicationRoute,
       standaloneRailOnly,
     } = await import('../packages/cli/src/renderer/manager/components/StandaloneNavigation.js')
+    const { resolveBuiltinSettingsGroupId } = await import(
+      '../packages/cli/src/renderer/manager/components/StandaloneSettingsNavigation.js'
+    )
+    const { managerHeaderBackRoute } = await import(
+      '../packages/cli/src/renderer/manager/model/header-navigation.js'
+    )
+
+    expect(resolveBuiltinSettingsGroupId('interface')).toBe('interface')
+    expect(resolveBuiltinSettingsGroupId('appearance')).toBe('interface')
+    expect(resolveBuiltinSettingsGroupId('界面')).toBe('interface')
+    expect(resolveBuiltinSettingsGroupId('models')).toBe('models')
+    expect(resolveBuiltinSettingsGroupId('sessions')).toBe('sessions')
+    expect(resolveBuiltinSettingsGroupId('conversations')).toBe('sessions')
+    expect(resolveBuiltinSettingsGroupId('会话')).toBe('sessions')
+    expect(resolveBuiltinSettingsGroupId('accounts')).toBe('accounts')
+    expect(resolveBuiltinSettingsGroupId('connections')).toBe('connections')
+    expect(resolveBuiltinSettingsGroupId('connection')).toBe('connections')
+    expect(resolveBuiltinSettingsGroupId('连接')).toBe('connections')
+    expect(resolveBuiltinSettingsGroupId('devices')).toBe('connections')
+    expect(resolveBuiltinSettingsGroupId('mesh')).toBe('connections')
+    expect(resolveBuiltinSettingsGroupId('plugins')).toBe('plugins')
+    expect(resolveBuiltinSettingsGroupId('general')).toBe('general')
+    expect(resolveBuiltinSettingsGroupId('notifications')).toBe('general')
+    expect(resolveBuiltinSettingsGroupId('management')).toBe('general')
+    expect(resolveBuiltinSettingsGroupId(undefined)).toBe('plugin-settings')
+    expect(resolveBuiltinSettingsGroupId('custom-third-party')).toBe('plugin-settings')
+
+    expect(managerHeaderBackRoute({ kind: 'chat-execution' })).toBeUndefined()
+    expect(managerHeaderBackRoute({ kind: 'share-links' })).toBeUndefined()
+    expect(managerHeaderBackRoute({ kind: 'accounts' })).toBeUndefined()
+    expect(managerHeaderBackRoute({ kind: 'auth-providers' })).toBeUndefined()
+    expect(managerHeaderBackRoute({ kind: 'web-access' })).toBeUndefined()
 
     const appEntry = appItem('conversations:web-chat', '对话')
-    const pluginSettingsEntry = appItem('conversations:ui-settings', '对话界面', {
+    const convInterfaceEntry = appItem('conversations:ui-settings', '对话界面', {
       placement: 'settings' as const,
-      settingsGroup: '对话设置',
+      settingsGroup: 'interface',
+    })
+    const deviceClusterEntry = appItem('mesh:nodes', '节点集群', {
+      placement: 'settings' as const,
+      settingsGroup: 'connections',
+    })
+    const legacyNotificationsEntry = appItem('alerts:prefs', '告警偏好', {
+      placement: 'settings' as const,
+      settingsGroup: 'notifications',
     })
     const defaultGroupSettingsEntry = appItem('demo:prefs', '演示偏好', {
       placement: 'settings' as const,
@@ -158,12 +218,18 @@ describe('Plugin-extensible Settings registration contract', () => {
 
     const state = managerSnapshot({
       localization: { locale: 'zh-CN' } as ReturnType<typeof managerSnapshot>['localization'],
-      settingsNavigationItems: [appEntry, pluginSettingsEntry, defaultGroupSettingsEntry],
+      settingsNavigationItems: [
+        appEntry,
+        convInterfaceEntry,
+        deviceClusterEntry,
+        legacyNotificationsEntry,
+        defaultGroupSettingsEntry,
+      ],
     })
     const pluginSettingsRoute = {
       kind: 'manager-content' as const,
-      id: pluginSettingsEntry.id,
-      reference: pluginSettingsEntry.route,
+      id: convInterfaceEntry.id,
+      reference: convInterfaceEntry.route,
     }
 
     expect(isStandaloneApplicationRoute(state, pluginSettingsRoute)).toBe(false)
@@ -179,17 +245,62 @@ describe('Plugin-extensible Settings registration contract', () => {
       expect(appRail.querySelector('[data-application-id="demo:prefs"]')).toBeNull()
 
       const settingsNav = fixture.element('nav[aria-label="设置"]')
-      const convSettingsBtn = settingsNav.querySelector<HTMLButtonElement>(
-        '[data-settings-plugin-item="conversations:ui-settings"]',
+      const groupIds = [...settingsNav.querySelectorAll<HTMLElement>('[data-settings-group]')].map(
+        el => el.dataset.settingsGroup,
       )
-      const defaultGroupBtn = settingsNav.querySelector<HTMLButtonElement>(
-        '[data-settings-plugin-item="demo:prefs"]',
+      expect(groupIds).toEqual([
+        'interface',
+        'models',
+        'sessions',
+        'accounts',
+        'connections',
+        'plugins',
+        'general',
+        'plugin-settings',
+      ])
+      const connectionsGroup = settingsNav.querySelector('[data-settings-group="connections"]')!
+      expect(connectionsGroup.querySelector('[data-settings-navigation-item="mesh:nodes"]')).not.toBeNull()
+
+      // 对话界面 joined built-in 「界面」 right below 界面与导航
+      const interfaceGroup = settingsNav.querySelector('[data-settings-group="interface"]')!
+      expect(interfaceGroup.querySelector('[data-tab="appearance"]')).not.toBeNull()
+      const convSettingsBtn = interfaceGroup.querySelector<HTMLButtonElement>(
+        '[data-settings-plugin-item="conversations:ui-settings"]',
       )
       expect(convSettingsBtn).not.toBeNull()
       expect(convSettingsBtn?.getAttribute('aria-current')).toBe('page')
-      expect(settingsNav.querySelector('[role="group"][aria-label="对话设置"]')).not.toBeNull()
-      expect(settingsNav.querySelector('[role="group"][aria-label="插件设置"]')).not.toBeNull()
-      expect(defaultGroupBtn).not.toBeNull()
+
+      // Legacy 'notifications' alias joined built-in 「通用」
+      const generalGroup = settingsNav.querySelector('[data-settings-group="general"]')!
+      expect(generalGroup.querySelector('[data-settings-plugin-item="alerts:prefs"]')).not.toBeNull()
+
+      // 「会话」 has 执行与审批 + 链接管理
+      const sessionsTabs = [...settingsNav.querySelectorAll('[data-settings-group="sessions"] [data-tab]')].map(
+        el => el.getAttribute('data-tab'),
+      )
+      expect(sessionsTabs).toEqual(['chat-execution', 'share-links'])
+
+      // 「账号」 has 账号管理 + 登录方式
+      const accountsTabs = [...settingsNav.querySelectorAll('[data-settings-group="accounts"] [data-tab]')].map(
+        el => el.getAttribute('data-tab'),
+      )
+      expect(accountsTabs).toEqual(['accounts', 'auth-providers'])
+
+      // 「插件」 has 已安装 + 商店
+      const pluginsTabs = [...settingsNav.querySelectorAll('[data-settings-group="plugins"] [data-tab]')].map(
+        el => el.getAttribute('data-tab'),
+      )
+      expect(pluginsTabs).toEqual(['plugins', 'marketplace'])
+
+      // 「通用」 has 对外访问 + 通知规则 + 扩展点 + 路由
+      const generalTabs = [...settingsNav.querySelectorAll('[data-settings-group="general"] [data-tab]')].map(
+        el => el.getAttribute('data-tab'),
+      )
+      expect(generalTabs).toEqual(['web-access', 'notification-rules', 'extension-points', 'routes'])
+
+      // Uncategorized third-party entry falls back to 「插件设置」
+      const fallbackGroup = settingsNav.querySelector('[data-settings-group="plugin-settings"]')!
+      expect(fallbackGroup.querySelector('[data-settings-plugin-item="demo:prefs"]')).not.toBeNull()
 
       await fixture.click('[data-settings-plugin-item="demo:prefs"]')
       expect(router.navigate).toHaveBeenCalledWith({
@@ -197,6 +308,14 @@ describe('Plugin-extensible Settings registration contract', () => {
         id: defaultGroupSettingsEntry.id,
         reference: defaultGroupSettingsEntry.route,
       })
+
+      // Without uncategorized items, 「插件设置」 group is omitted completely
+      const cleanState = managerSnapshot({
+        localization: { locale: 'zh-CN' } as ReturnType<typeof managerSnapshot>['localization'],
+        settingsNavigationItems: [appEntry, convInterfaceEntry],
+      })
+      await fixture.render(<StandaloneNavigation snapshot={cleanState} router={router} />)
+      expect(fixture.document.querySelector('[data-settings-group="plugin-settings"]')).toBeNull()
     } finally {
       await fixture.dispose()
     }

@@ -1,4 +1,11 @@
-import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { HostThemeProjection } from '../../host-theme.js'
 import { BrandMark } from '../../host-ui/BrandMark.js'
@@ -69,6 +76,9 @@ function rememberableSettingsRoute(snapshot: ManagerSnapshot, route: ManagerRout
     || route.kind === 'model-usage'
     || route.kind === 'marketplace-sources'
     || route.kind === 'accounts'
+    || route.kind === 'auth-providers'
+    || route.kind === 'web-access'
+    || route.kind === 'share-links'
     || route.kind === 'appearance'
     || route.kind === 'mesh'
   ) {
@@ -77,6 +87,7 @@ function rememberableSettingsRoute(snapshot: ManagerSnapshot, route: ManagerRout
   if (route.kind === 'manager-content' && standaloneSettingsItem(snapshot, route) !== undefined) {
     return route
   }
+  if (route.kind === 'auth-provider' || route.kind === 'auth-global-policy') return { kind: 'auth-providers' }
   if (route.kind === 'marketplace-source-edit') return { kind: 'marketplace-sources' }
   if (route.kind === 'model-usage-pricing') return { kind: 'model-usage' }
   if (route.kind === 'mesh-node') return { kind: 'mesh' }
@@ -229,12 +240,39 @@ function AppRailOverflowPopover({
         data-application-overflow-customize="true"
         onClick={onCustomize}
       >
-        <HostIcon token="overview" size={16} />
+        <HostIcon token="content.palette" surfaceToken="host:palette" size={16} />
         <span className="cxr-application-overflow-label">{zh ? '自定义导航栏…' : 'Customize rail…'}</span>
       </button>
     </div>,
     anchor.ownerDocument.body,
   )
+}
+
+const SETTINGS_SIDEBAR_DEFAULT_WIDTH = 220
+const SETTINGS_SIDEBAR_MIN_WIDTH = 180
+const SETTINGS_SIDEBAR_MAX_WIDTH = 360
+const SETTINGS_SIDEBAR_STORAGE_KEY = 'cordisx.manager.settings-sidebar-width.v1'
+
+function clampSidebarWidth(value: number): number {
+  if (!Number.isFinite(value)) return SETTINGS_SIDEBAR_DEFAULT_WIDTH
+  return Math.max(SETTINGS_SIDEBAR_MIN_WIDTH, Math.min(SETTINGS_SIDEBAR_MAX_WIDTH, Math.round(value)))
+}
+
+function readStoredSidebarWidth(): number {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return SETTINGS_SIDEBAR_DEFAULT_WIDTH
+    const raw = window.localStorage.getItem(SETTINGS_SIDEBAR_STORAGE_KEY)
+    if (!raw) return SETTINGS_SIDEBAR_DEFAULT_WIDTH
+    return clampSidebarWidth(Number(raw))
+  } catch {
+    return SETTINGS_SIDEBAR_DEFAULT_WIDTH
+  }
+}
+
+function persistSidebarWidth(width: number): void {
+  try {
+    window.localStorage?.setItem(SETTINGS_SIDEBAR_STORAGE_KEY, String(width))
+  } catch { /* Ignore restricted storage environments. */ }
 }
 
 /** Unified navigation using Host-owned chrome, contributed app rail entries, and one bottom-left Settings entry. */
@@ -276,6 +314,8 @@ export function StandaloneNavigation({
   const [compact, setCompact] = useState(() =>
     typeof window !== 'undefined' && (window.matchMedia?.('(max-width: 760px)').matches ?? false)
   )
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => readStoredSidebarWidth())
+  const [resizingSidebar, setResizingSidebar] = useState(false)
   const lastSettingsRoute = useRef<ManagerRoute>({ kind: 'primary', page: 'model-services' })
   const rail = useRef<HTMLElement>(null)
   const menu = useRef<HTMLDivElement>(null)
@@ -284,6 +324,51 @@ export function StandaloneNavigation({
   const { preferences } = useManagerUiPreferences(rail.current?.ownerDocument.defaultView)
   const { pinned, folded } = projectAppRailItems(allItems, preferences)
   const activeInFolded = application !== undefined && folded.some(item => item.id === application.id)
+
+  useLayoutEffect(() => {
+    const dialog = (menu.current ?? rail.current)?.closest<HTMLElement>('.cxr-dialog')
+    if (dialog) dialog.style.setProperty('--cx-settings-sidebar-width', `${sidebarWidth}px`)
+  }, [sidebarWidth, inSettings, navigationCollapsed])
+
+  const commitSidebarWidth = (next: number) => {
+    const clamped = clampSidebarWidth(next)
+    setSidebarWidth(clamped)
+    persistSidebarWidth(clamped)
+  }
+
+  const startSidebarResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (compact || navigationCollapsed || surface === 'pane') return
+    event.preventDefault()
+    const doc = event.currentTarget.ownerDocument
+    const view = doc.defaultView
+    if (!view) return
+    const startX = event.clientX
+    const startWidth = sidebarWidth
+    let latestWidth = startWidth
+    const dialog = (menu.current ?? rail.current)?.closest<HTMLElement>('.cxr-dialog')
+    const prevCursor = doc.body.style.cursor
+    const prevUserSelect = doc.body.style.userSelect
+    doc.body.style.cursor = 'col-resize'
+    doc.body.style.userSelect = 'none'
+    setResizingSidebar(true)
+    const onMove = (moveEvent: PointerEvent) => {
+      latestWidth = clampSidebarWidth(startWidth + (moveEvent.clientX - startX))
+      if (dialog) dialog.style.setProperty('--cx-settings-sidebar-width', `${latestWidth}px`)
+      setSidebarWidth(latestWidth)
+    }
+    const finish = () => {
+      view.removeEventListener('pointermove', onMove)
+      view.removeEventListener('pointerup', finish)
+      view.removeEventListener('pointercancel', finish)
+      doc.body.style.cursor = prevCursor
+      doc.body.style.userSelect = prevUserSelect
+      setResizingSidebar(false)
+      persistSidebarWidth(latestWidth)
+    }
+    view.addEventListener('pointermove', onMove)
+    view.addEventListener('pointerup', finish)
+    view.addEventListener('pointercancel', finish)
+  }
 
   useEffect(() => {
     if (folded.length === 0 && overflowOpen) setOverflowOpen(false)
@@ -516,6 +601,38 @@ export function StandaloneNavigation({
                 select(route)
               }}
             />
+            {!compact && !navigationCollapsed && surface !== 'pane'
+              ? (
+                <div
+                  className="cxr-settings-resize-handle"
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label={zh
+                    ? '拖动调整设置导航栏宽度，双击恢复默认'
+                    : 'Resize settings sidebar; double-click to reset'}
+                  aria-valuemin={SETTINGS_SIDEBAR_MIN_WIDTH}
+                  aria-valuemax={SETTINGS_SIDEBAR_MAX_WIDTH}
+                  aria-valuenow={sidebarWidth}
+                  tabIndex={0}
+                  data-settings-sidebar-resizer="true"
+                  data-dragging={resizingSidebar ? 'true' : undefined}
+                  onPointerDown={startSidebarResize}
+                  onDoubleClick={() => commitSidebarWidth(SETTINGS_SIDEBAR_DEFAULT_WIDTH)}
+                  onKeyDown={event => {
+                    if (event.key === 'ArrowLeft') {
+                      event.preventDefault()
+                      commitSidebarWidth(sidebarWidth - 12)
+                    } else if (event.key === 'ArrowRight') {
+                      event.preventDefault()
+                      commitSidebarWidth(sidebarWidth + 12)
+                    } else if (event.key === 'Home') {
+                      event.preventDefault()
+                      commitSidebarWidth(SETTINGS_SIDEBAR_DEFAULT_WIDTH)
+                    }
+                  }}
+                />
+              )
+              : null}
           </div>
         )
         : null}

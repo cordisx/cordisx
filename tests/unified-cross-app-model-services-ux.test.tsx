@@ -423,9 +423,9 @@ describe('Unified Cross-App Model Services, ByteCloud Ark Projection, ModelHub A
       expect(fixture.document.querySelector('[data-shared-model-services]')).toBeNull()
       expect(fixture.document.body.textContent).not.toContain('还没有跨应用模型服务')
 
-      // 2. Top SearchToolbar has "添加模型服务" button
+      // 2. Top SearchToolbar has compact IconButton for "添加模型服务"
       const addBtn = fixture.element('.cxh-search-toolbar .cxms-add-service-button') as HTMLButtonElement
-      expect(addBtn.textContent).toContain('添加模型服务')
+      expect(addBtn.getAttribute('aria-label')).toContain('添加模型服务')
 
       // 3. Deduplicated: 3 unified cards total (fm-bytedance-ark, deepseek merged once, anthropic-direct)
       const cards = [...fixture.document.querySelectorAll('.cxms-card')]

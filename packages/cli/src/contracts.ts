@@ -349,6 +349,7 @@ export type {
   CordisXManagerOpenResult,
   CordisXManagerService,
   CordisXManagerSettingsContentTabItem,
+  CordisXManagerSettingsGroupId,
   CordisXManagerSettingsNavigationContributionOptions,
   CordisXManagerSettingsNavigationGroup,
   CordisXManagerSettingsNavigationItem,

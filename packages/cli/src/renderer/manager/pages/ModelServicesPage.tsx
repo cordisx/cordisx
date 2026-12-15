@@ -40,7 +40,7 @@ const empty: ModelProviderSnapshot = { providers: [], entries: [], loading: fals
 const noop = () => () => {}
 const emptyCatalog: CatalogClientState = { epoch: '', sequence: 0, views: [], connected: false, loading: false }
 
-export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution, onSecondaryPageChange }: {
+export function ModelServicesPage({ registry, locale, onCreate, onSecondaryPageChange }: {
   readonly registry: ModelProviderRegistry | undefined
   readonly locale: string
   readonly onCreate?: (() => void) | undefined
@@ -215,7 +215,10 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
   const addServiceLabel = zh ? '添加模型服务' : 'Add model service'
 
   return (
-    <div className="cxms-transfer-page-host">
+    <div
+      className="cxms-transfer-page-host cxr-settings-column cxr-settings-column--browse"
+      data-settings-layout="browse"
+    >
       <section
         className="cxr-page cxmp-management"
         data-catalog-management={managementState}
@@ -238,16 +241,6 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
                 copy={value => t(`catalog.${value}`)}
                 onChange={setFilters}
               />
-              {onOpenExecution
-                ? (
-                  <IconButton
-                    tag="button"
-                    icon="turns-control"
-                    label={zh ? '执行配置与审批' : 'Execution settings and approvals'}
-                    onClick={onOpenExecution}
-                  />
-                )
-                : null}
               {catalog.canCreateConnection && client && onCreate && !shared.available
                 ? (
                   <IconButton
@@ -298,15 +291,14 @@ export function ModelServicesPage({ registry, locale, onCreate, onOpenExecution,
           trailing={shared.available && sharedClient?.modelServicesWritable !== false && !transfer.exporting
             ? (
               <div className="cxms-shared-header cxms-toolbar-add">
-                <button
-                  type="button"
+                <IconButton
+                  tag="button"
                   className="cxms-add-service-button"
+                  icon="add"
+                  label={addServiceLabel}
                   disabled={!canAddSharedService || shared.editing !== undefined}
                   onClick={openAddService}
-                >
-                  <HostIcon token="add" />
-                  <span>{addServiceLabel}</span>
-                </button>
+                />
               </div>
             )
             : null}
@@ -622,7 +614,8 @@ function CatalogFilterMenu({ label, filters, disabled, copy, onChange }: {
         ref={triggerRef}
         tag="button"
         className="cxmp-filter-trigger"
-        icon="models-read"
+        icon="settings"
+        surfaceToken="host:filter"
         label={label}
         disabled={disabled}
         aria-haspopup="menu"

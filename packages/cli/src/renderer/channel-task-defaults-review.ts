@@ -24,24 +24,32 @@ export function registerChannelTaskDefaultsForm(handle: object, form: HTMLFormEl
     if (forms.get(form) === entry) forms.delete(form)
   }
 }
-/** A write requires the trusted submission of the mounted Host form with the exact visible draft. */
+const TRUSTED_TASK_EVENTS = new Set(['submit', 'click', 'keydown'])
+
+/** A write requires a trusted interaction or submission inside the mounted Host form with the exact visible draft. */
 export function consumeChannelTaskDefaultsSubmit(handle: object, event: Event | undefined, action: Save): boolean {
   try {
     const panel = panels.get(handle)
     if (
-      !panel || !channelTaskDefaultsPanelCurrent(handle) || !event || event.type !== 'submit' || !event.isTrusted
-      || used.has(event)
+      !panel || !channelTaskDefaultsPanelCurrent(handle) || !event || !TRUSTED_TASK_EVENTS.has(event.type)
+      || !event.isTrusted || used.has(event)
     ) {
       return false
     }
-    const entry = event.target && forms.get(event.target)
-    const view = entry?.form.ownerDocument.defaultView
-    if (
-      !entry || entry.handle !== handle || !view || !(event instanceof view.Event) || !entry.form.isConnected
-      || !panel.root.contains(entry.form) || JSON.stringify(entry.read()) !== JSON.stringify(action)
-    ) return false
-    used.add(event)
-    return true
+    const candidates = event.composedPath()
+    if (event.target && !candidates.includes(event.target)) candidates.unshift(event.target)
+    for (const target of candidates) {
+      const entry = forms.get(target)
+      if (!entry) continue
+      const view = entry.form.ownerDocument.defaultView
+      if (
+        entry.handle !== handle || !view || !(event instanceof view.Event) || !entry.form.isConnected
+        || !panel.root.contains(entry.form) || JSON.stringify(entry.read()) !== JSON.stringify(action)
+      ) return false
+      used.add(event)
+      return true
+    }
+    return false
   } catch {
     return false
   }

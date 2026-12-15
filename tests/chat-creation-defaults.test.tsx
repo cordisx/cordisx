@@ -107,7 +107,7 @@ describe('Host new-chat defaults independent of Channel settings', () => {
       )
       expect(primaryFor({ kind: 'chat-execution' })).toBe('model-services')
       expect(managerHeaderBackRoute({ kind: 'chat-execution' }, undefined, { kind: 'primary', page: 'plugins' }))
-        .toEqual({ kind: 'primary', page: 'model-services' })
+        .toBeUndefined()
     } finally {
       channel.dispose()
     }
@@ -243,11 +243,11 @@ describe('Host new-chat defaults independent of Channel settings', () => {
         ...dom.window.document.querySelectorAll<HTMLElement>('[data-config-path="workMode"] .t-radio-button'),
       ]
         .find(button => button.textContent?.trim() === 'Plan')
-      await act(async () => plan!.click())
-      const save = [...dom.window.document.querySelectorAll<HTMLButtonElement>('.cxf-form-action-buttons button')]
-        .find(button => button.textContent?.trim() === 'Save')
-      expect(save).toBeDefined()
-      await act(async () => save!.click())
+      await act(async () => {
+        plan!.click()
+        await Promise.resolve()
+      })
+      expect(dom.window.document.querySelector('.cxf-form-actions')).toBeNull()
       expect(sign).not.toHaveBeenCalled()
       expect(send).not.toHaveBeenCalled()
     } finally {
@@ -292,7 +292,7 @@ describe('Host new-chat defaults independent of Channel settings', () => {
       revision = 2
       settings = { workMode: 'plan', effort: 'high' }
       await act(async () => await vi.advanceTimersByTimeAsync(5_000))
-      expect(dom.window.document.body.textContent).toContain('Settings changed. Refresh to retain this draft.')
+      expect(dom.window.document.body.textContent).toContain('Settings changed. Refresh to sync the latest state.')
       expect(
         dom.window.document.querySelector<HTMLInputElement>(
           '[data-config-path="workMode"] [aria-label="Execute"] input',

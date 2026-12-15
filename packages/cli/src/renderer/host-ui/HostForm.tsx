@@ -1,5 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
 import { Checkbox } from 'tdesign-react/es/checkbox/index.js'
 import { ColorPicker } from 'tdesign-react/es/color-picker/index.js'
@@ -14,23 +13,15 @@ import { Switch } from 'tdesign-react/es/switch/index.js'
 import { TagInput } from 'tdesign-react/es/tag-input/index.js'
 import { Textarea } from 'tdesign-react/es/textarea/index.js'
 import { TimePicker } from 'tdesign-react/es/time-picker/index.js'
-import { type FormDescriptor, FormDraft, type FormPrimitive, resolveFormPresenter } from '@cordisx/schemastery-ui'
+import { resolveFormPresenter } from '@cordisx/schemastery-ui'
 import type { CordisXConfigFieldSnapshot, CordisXJsonValue } from '../../contracts.js'
+import type { SchemaFormCustomControlContextV1, SchemaFormFieldBadgeV1 } from '../../ui.js'
 import type { ManagerModel, ManagerPluginSnapshot } from '../manager.js'
-import type { ConfigMutationOperation } from '../configuration.js'
 import { managerCopy } from '../ui-copy.js'
 import { ArrayEditor, type ArrayEditorFieldRowRenderProps, type ArrayEditorProps } from './ArrayEditor.js'
 import { HostFormPage, HostFormPageStack } from './HostFormPages.js'
-import { HostFormActions, type HostFormState } from './HostFormActions.js'
+import { HostFormActions } from './HostFormActions.js'
 import { HostFormMessage } from './HostFormMessage.js'
-import {
-  canReviewHostFormDraft,
-  groupHostFormFields,
-  isSensitiveHostField,
-  projectHostFormDraft,
-  useHostFormRevision,
-  useStandaloneDraftWarning,
-} from './HostFormRevision.js'
 import { HostSurfaceIcon } from './HostSurfaceIcon.js'
 import { HostCopyableInput } from './HostCopyableInput.js'
 import { HostIcon } from './HostIcon.js'
@@ -42,67 +33,18 @@ import {
 } from './HostRadioChoices.js'
 import type { SemanticIconKey } from '../../icon-theme-contracts.js'
 import { hostFormTagValues, hostFormValidationIssueText } from './HostFormValidation.js'
+import {
+  descriptor,
+  fullWidth,
+  humanizeFieldName,
+  numericProps,
+  pathKey,
+  primitive,
+  useHostFormController,
+} from './useHostFormController.js'
 
 export { hostFormValidationIssueText } from './HostFormValidation.js'
 export { HOST_FORM_REACT_STYLES } from './HostForm.styles.js'
-
-function pathKey(field: CordisXConfigFieldSnapshot): string {
-  return field.path.join('.')
-}
-
-function humanizeFieldName(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined
-  return value
-    .replace(/([a-z\d])([A-Z])/g, '$1 $2')
-    .replace(/[_-]+/g, ' ')
-    .replace(/\b\w/g, character => character.toLocaleUpperCase())
-}
-
-function descriptor(field: CordisXConfigFieldSnapshot): FormDescriptor {
-  return {
-    path: field.path,
-    type: field.type as FormDescriptor['type'],
-    ...(field.role === undefined ? {} : { role: field.role }),
-    ...(field.label === undefined ? {} : { label: field.label }),
-    ...(field.description === undefined ? {} : { description: field.description }),
-    required: field.required,
-    disabled: field.disabled,
-    ...(field.hasDefault === true ? { defaultValue: field.defaultValue } : {}),
-    ...(field.min === undefined ? {} : { min: field.min }),
-    ...(field.max === undefined ? {} : { max: field.max }),
-    ...(field.step === undefined ? {} : { step: field.step }),
-    ...(field.choices === undefined ? {} : { choices: field.choices }),
-    ...(field.arrayItemType === undefined ? {} : { itemType: field.arrayItemType }),
-    ...(field.arrayItemSchema === undefined ? {} : { item: { path: [...field.path, '*'], type: 'object' } }),
-    ...(field.presenter === undefined ? {} : { presentation: field.presenter }),
-  }
-}
-
-function primitive(field: CordisXConfigFieldSnapshot): FormPrimitive | 'sensitive-unavailable' {
-  if (isSensitiveHostField(field)) return 'sensitive-unavailable'
-  return resolveFormPresenter(descriptor(field)).primitive
-}
-
-function fullWidth(resolved: ReturnType<typeof primitive>): boolean {
-  return [
-    'textarea',
-    'json-textarea',
-    'path-input',
-    'tag-input',
-    'multi-select',
-    'object-array',
-    'unsupported',
-    'sensitive-unavailable',
-  ].includes(resolved)
-}
-
-function numericProps(field: Pick<CordisXConfigFieldSnapshot, 'min' | 'max' | 'step'>) {
-  return {
-    ...(field.min === undefined ? {} : { min: field.min }),
-    ...(field.max === undefined ? {} : { max: field.max }),
-    ...(field.step === undefined ? {} : { step: field.step }),
-  }
-}
 
 function Control({
   field,
@@ -436,7 +378,14 @@ function ConfigControl({ model, pluginId, field, blocked, value, resolved, onCha
 }
 
 type FieldLabelProps =
-  & { readonly field: CordisXConfigFieldSnapshot; readonly labelId: string; readonly iconOverride?: SemanticIconKey }
+  & {
+    readonly field: CordisXConfigFieldSnapshot
+    readonly labelId: string
+    readonly iconOverride?: SemanticIconKey
+    readonly requiredMark?: ReactNode
+    readonly badges?: readonly SchemaFormFieldBadgeV1[]
+    readonly labelAction?: ReactNode
+  }
   & (
     | { readonly mode: 'static' }
     | {
@@ -450,27 +399,44 @@ type FieldLabelProps =
   )
 
 function FieldLabel(props: FieldLabelProps) {
-  const { field } = props
+  const { field, requiredMark, badges, labelAction } = props
+  const fieldIconToken = field.surfaceIcon ?? field.icon
+  const labelNode = (
+    <span id={props.labelId} className="cxf-field-label-text cxf-label">
+      {field.label ?? humanizeFieldName(field.path.at(-1))}
+    </span>
+  )
+  const badgesNode = badges === undefined || badges.length === 0
+    ? null
+    : badges.map((badge, index) => (
+      <span key={index} className="cxf-field-badge" data-tone={badge.tone ?? 'neutral'}>
+        {badge.label}
+      </span>
+    ))
+  const labelActionNode = labelAction === undefined
+    ? null
+    : <span className="cxf-field-label-action">{labelAction}</span>
   if (props.mode === 'static') {
     return (
       <span className="cxf-field-label">
-        {field.icon === undefined && props.iconOverride === undefined
+        {fieldIconToken === undefined && props.iconOverride === undefined
           ? null
           : (
             <span className="cxf-field-icon" aria-hidden="true">
               {props.iconOverride === undefined
-                ? <HostSurfaceIcon token={field.icon!} />
+                ? <HostSurfaceIcon token={fieldIconToken!} />
                 : <HostIcon token={props.iconOverride} />}
             </span>
           )}
-        <span id={props.labelId} className="cxf-field-label-text cxf-label">
-          {field.label ?? humanizeFieldName(field.path.at(-1))}
-        </span>
+        {labelNode}
+        {requiredMark}
+        {badgesNode}
+        {labelActionNode}
       </span>
     )
   }
   const icon = props.iconOverride === undefined
-    ? <HostSurfaceIcon token={field.icon ?? 'host:settings'} />
+    ? <HostSurfaceIcon token={fieldIconToken ?? 'host:settings'} />
     : <HostIcon token={props.iconOverride} />
   const { changed, locale, onUseDefault, onRollback, onCopyPath } = props
   const options: DropdownOption[] = [
@@ -512,15 +478,17 @@ function FieldLabel(props: FieldLabelProps) {
           variant="text"
           className="cxf-field-menu-trigger"
           aria-label={managerCopy(locale, 'form.field-actions')}
+          title={managerCopy(locale, 'form.field-actions')}
           aria-haspopup="menu"
           data-host-form-action="field-actions"
-          data-host-form-action-icon={props.iconOverride ?? field.icon ?? 'host:settings'}
+          data-host-form-action-icon={props.iconOverride ?? fieldIconToken ?? 'host:settings'}
           icon={icon}
         />
       </Dropdown>
-      <span id={props.labelId} className="cxf-field-label-text cxf-label">
-        {field.label ?? humanizeFieldName(field.path.at(-1))}
-      </span>
+      {labelNode}
+      {requiredMark}
+      {badgesNode}
+      {labelActionNode}
     </span>
   )
 }
@@ -531,6 +499,10 @@ interface HostFieldRowBaseProps {
   readonly choiceIcons?: HostFormChoiceIcons
   readonly choiceLabels?: HostFormChoiceLabels
   readonly nestedChoiceLabels?: Readonly<Record<string, HostFormChoiceLabels>>
+  readonly badges?: readonly SchemaFormFieldBadgeV1[]
+  readonly labelAction?: ReactNode
+  readonly controlTrailer?: ReactNode
+  readonly renderFieldControl?: (context: SchemaFormCustomControlContextV1) => ReactNode
   readonly value: unknown
   readonly changed: boolean
   readonly locale: string
@@ -575,6 +547,10 @@ export function HostFieldRow(props: HostFieldRowProps) {
     renderArrayItemCard,
     renderArrayEmptyState,
     renderArrayItemSupplement,
+    badges,
+    labelAction,
+    controlTrailer,
+    renderFieldControl,
     onChange,
   } = props
   const disabled = field.disabled || props.disabled === true
@@ -629,6 +605,11 @@ export function HostFieldRow(props: HostFieldRowProps) {
               field={controlField}
               labelId={`${labelId}-text`}
               mode="static"
+              requiredMark={field.required
+                ? <span className="cxf-required" aria-label={managerCopy(locale, 'form.required')}>*</span>
+                : null}
+              {...(badges === undefined ? {} : { badges })}
+              {...(labelAction === undefined ? {} : { labelAction })}
               {...(props.iconOverride === undefined ? {} : { iconOverride: props.iconOverride })}
             />
           )
@@ -636,6 +617,11 @@ export function HostFieldRow(props: HostFieldRowProps) {
             <FieldLabel
               field={controlField}
               labelId={`${labelId}-text`}
+              requiredMark={field.required
+                ? <span className="cxf-required" aria-label={managerCopy(locale, 'form.required')}>*</span>
+                : null}
+              {...(badges === undefined ? {} : { badges })}
+              {...(labelAction === undefined ? {} : { labelAction })}
               {...(props.iconOverride === undefined ? {} : { iconOverride: props.iconOverride })}
               mode="menu"
               changed={changed}
@@ -655,49 +641,62 @@ export function HostFieldRow(props: HostFieldRowProps) {
               onCopyPath={props.onCopyPath}
             />
           )}
-        {field.required
-          ? <span className="cxf-required" aria-label={managerCopy(locale, 'form.required')}>*</span>
-          : null}
       </div>
       <div
         ref={controlSeat}
         className="cxf-control-seat"
+        data-has-trailer={String(controlTrailer !== undefined)}
         role="group"
         aria-labelledby={labelId}
         onBlur={event => {
           if (!disabled && !event.currentTarget.contains(event.relatedTarget)) revealIssue()
         }}
       >
-        {customControl === undefined || resolved === 'sensitive-unavailable'
-          ? (
-            <Control
-              field={controlField}
-              resolved={resolved}
-              value={value}
-              onChange={onChange}
-              controlId={resolvedControlId}
-              locale={locale}
-              {...(props.choiceIcons === undefined ? {} : { choiceIcons: props.choiceIcons })}
-              {...(props.choiceLabels === undefined ? {} : { choiceLabels: props.choiceLabels })}
-              {...(props.nestedChoiceLabels === undefined ? {} : { nestedChoiceLabels: props.nestedChoiceLabels })}
-              {...(transientSecret === undefined ? {} : { transientSecret })}
-              {...(renderArrayItemCard === undefined ? {} : { renderArrayItemCard })}
-              {...(renderArrayEmptyState === undefined ? {} : { renderArrayEmptyState })}
-              {...(renderArrayItemSupplement === undefined ? {} : { renderArrayItemSupplement })}
-            />
+        {(() => {
+          const controlNode = renderFieldControl !== undefined
+            ? (
+              <div className="cxf-custom-field-control">
+                {renderFieldControl({ value, disabled, onChange })}
+              </div>
+            )
+            : customControl === undefined || resolved === 'sensitive-unavailable'
+            ? (
+              <Control
+                field={controlField}
+                resolved={resolved}
+                value={value}
+                onChange={onChange}
+                controlId={resolvedControlId}
+                locale={locale}
+                {...(props.choiceIcons === undefined ? {} : { choiceIcons: props.choiceIcons })}
+                {...(props.choiceLabels === undefined ? {} : { choiceLabels: props.choiceLabels })}
+                {...(props.nestedChoiceLabels === undefined ? {} : { nestedChoiceLabels: props.nestedChoiceLabels })}
+                {...(transientSecret === undefined ? {} : { transientSecret })}
+                {...(renderArrayItemCard === undefined ? {} : { renderArrayItemCard })}
+                {...(renderArrayEmptyState === undefined ? {} : { renderArrayEmptyState })}
+                {...(renderArrayItemSupplement === undefined ? {} : { renderArrayItemSupplement })}
+              />
+            )
+            : (
+              <ConfigControl
+                {...customControl}
+                field={field}
+                blocked={disabled}
+                value={value}
+                resolved={resolved}
+                onChange={onChange}
+                controlId={resolvedControlId}
+                locale={locale}
+              />
+            )
+          if (controlTrailer === undefined) return controlNode
+          return (
+            <>
+              <div className="cxf-control-main">{controlNode}</div>
+              <div className="cxf-control-trailer">{controlTrailer}</div>
+            </>
           )
-          : (
-            <ConfigControl
-              {...customControl}
-              field={field}
-              blocked={disabled}
-              value={value}
-              resolved={resolved}
-              onChange={onChange}
-              controlId={resolvedControlId}
-              locale={locale}
-            />
-          )}
+        })()}
       </div>
       {field.description === undefined
         ? null
@@ -709,79 +708,37 @@ export function HostFieldRow(props: HostFieldRowProps) {
   )
 }
 
-export function HostForm({ model, plugin }: { readonly model: ManagerModel; readonly plugin: ManagerPluginSnapshot }) {
+export function HostForm({ model, plugin, saveMode = 'auto', autoSaveDebounceMs = 550 }: {
+  readonly model: ManagerModel
+  readonly plugin: ManagerPluginSnapshot
+  /** Real-time auto-save is the default UX; pass 'manual' only when explicit Reset/Save confirmation is required. */
+  readonly saveMode?: 'auto' | 'manual'
+  readonly autoSaveDebounceMs?: number
+}) {
   const shell = useRef<HTMLDivElement>(null)
-  const [committedValues, setCommittedValues] = useState<ReadonlyMap<string, unknown>>(() => new Map())
-  const [draftOperations, setDraftOperations] = useState<ReadonlyMap<string, ConfigMutationOperation>>(() => new Map())
-  const [saving, setSaving] = useState(false)
-  const [subpageDepth, setSubpageDepth] = useState(0)
-  const [message, setMessage] = useState<string>()
-  const [formState, setFormState] = useState<HostFormState>('pristine')
-  const locale = model.snapshot().localization.locale
-  const submission = useRef(0)
-  const submitting = useRef(false)
-  const activeDraft = draftOperations.size > 0 || subpageDepth > 0 || saving
-  const revision = useHostFormRevision({
-    plugin,
-    active: activeDraft,
-    reviewBlocked: saving || subpageDepth > 0,
-    reset: () => {
-      submission.current += 1
-      submitting.current = false
-      setSaving(false)
-      setSubpageDepth(0)
-      setCommittedValues(new Map())
-      setDraftOperations(new Map())
-      setFormState('pristine')
-      setMessage(undefined)
-    },
-  })
-  useStandaloneDraftWarning(shell, activeDraft)
-  useEffect(() => () => {
-    submission.current += 1
-  }, [])
-  const fields = useMemo(() =>
-    projectHostFormDraft({
-      baseline: revision.configuration.fields,
-      latest: plugin.configuration.fields,
-      committed: committedValues,
-      sameSource: revision.sameSource,
-    }), [
-    committedValues,
-    plugin.configuration.fields,
-    revision.configuration.fields,
-    revision.sameSource,
-  ])
-  const groups = useMemo(() => groupHostFormFields(fields), [fields])
-  const formDraft = useMemo(() => {
-    const next = new FormDraft(Object.fromEntries(fields.map(field => [pathKey(field), field.value])))
-    for (const operation of draftOperations.values()) {
-      if (operation.op === 'unset') next.unset(operation.path)
-      else next.set(operation.path, operation.value)
-    }
-    return next
-  }, [draftOperations, fields])
-  const operations = [...draftOperations.values()]
-  const compatible = canReviewHostFormDraft(operations, revision.configuration.fields, plugin.configuration.fields)
-  const blockedDraft = revision.stale || !compatible
-  const visibleState = blockedDraft && !saving ? 'conflict' : formState
-  const visibleMessage = blockedDraft && !saving ? managerCopy(locale, 'form.conflict-retained') : message
-  const change = (field: CordisXConfigFieldSnapshot, operation: ConfigMutationOperation) =>
-    flushSync(() => {
-      setFormState('dirty')
-      setMessage(undefined)
-      setDraftOperations(current => {
-        const next = new Map(current)
-        next.set(pathKey(field), operation)
-        return next
-      })
-    })
-  const rollback = (field: CordisXConfigFieldSnapshot) =>
-    setDraftOperations(current => {
-      const next = new Map(current)
-      next.delete(pathKey(field))
-      return next
-    })
+  const {
+    locale,
+    fields,
+    groups,
+    formDraft,
+    operations,
+    saving,
+    formState,
+    visibleState,
+    visibleMessage,
+    compatible,
+    blockedDraft,
+    revision,
+    setSubpageDepth,
+    setMessage,
+    clearAutoSaveTimer,
+    commitDraftOperations,
+    flushPendingAutoSave,
+    change,
+    rollback,
+    undoAll,
+    reviewConflict,
+  } = useHostFormController({ model, plugin, shell, saveMode, autoSaveDebounceMs })
   return (
     <div ref={shell} className="cxf-react-form-shell" data-plugin-config-form={plugin.id} data-state={visibleState}>
       <HostFormPageStack
@@ -794,86 +751,61 @@ export function HostForm({ model, plugin }: { readonly model: ManagerModel; read
           className="cxf-react-form"
           onSubmit={event => {
             event.e?.preventDefault()
-            if (
-              model.updatePluginConfig === undefined || !plugin.configuration.writable || operations.length === 0
-              || submitting.current || formState === 'saved' || blockedDraft
-            ) {
+            if (formState === 'saved' && saveMode === 'manual') {
               return
             }
-            const invalid = fields.find(field =>
-              !field.disabled && primitive(field) !== 'sensitive-unavailable'
-              && hostFormValidationIssueText(field, formDraft.value(field.path, field.defaultValue), locale)
-                !== undefined
-            )
-            if (invalid !== undefined) {
-              flushSync(() =>
-                setFormState('error')
-              )
-              setMessage(managerCopy(locale, 'form.fix-invalid-fields'))
-              shell.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
-              return
-            }
-            const currentSubmission = ++submission.current
-            submitting.current = true
-            setSaving(true)
-            setFormState('saving')
-            setMessage(undefined)
-            void model.updatePluginConfig(plugin.id, revision.expectedRevision, operations)
-              .then(() => {
-                if (submission.current !== currentSubmission) {
-                  return
-                }
-                setCommittedValues(
-                  new Map(fields.map(field => [pathKey(field), formDraft.value(field.path, field.defaultValue)])),
-                )
-                setDraftOperations(new Map())
-                setFormState('saved')
-                setMessage(managerCopy(locale, 'form.configuration-saved'))
-              })
-              .catch(error => {
-                if (submission.current !== currentSubmission) {
-                  return
-                }
-                const text = error instanceof Error ? error.message : String(error)
-                const conflict = /conflict|revision/iu.test(text)
-                setFormState(conflict ? 'conflict' : 'error')
-                setMessage(conflict ? managerCopy(locale, 'form.conflict-retained') : text)
-              })
-              .finally(() => {
-                if (submission.current !== currentSubmission) {
-                  return
-                }
-                submitting.current = false
-                setSaving(false)
-              })
+            clearAutoSaveTimer()
+            commitDraftOperations({ focusInvalid: true, silentSuccess: saveMode === 'auto' })
           }}
         >
           <HostFormPage
-            footer={
-              <HostFormActions
-                locale={locale}
-                state={formState}
-                visibleState={visibleState}
-                dirty={operations.length > 0}
-                saving={saving}
-                writable={plugin.configuration.writable}
-                stale={blockedDraft}
-                undo={() => {
-                  setDraftOperations(new Map())
-                  setFormState('pristine')
-                  setMessage(undefined)
-                }}
-              />
-            }
+            footer={saveMode === 'manual'
+              ? (
+                <HostFormActions
+                  locale={locale}
+                  state={formState}
+                  visibleState={visibleState}
+                  dirty={operations.length > 0}
+                  saving={saving}
+                  writable={plugin.configuration.writable}
+                  stale={blockedDraft}
+                  undo={undoAll}
+                />
+              )
+              : undefined}
           >
-            <div className="cxf-form-body">
+            <div
+              className="cxf-form-body"
+              onBlurCapture={flushPendingAutoSave}
+              onKeyDownCapture={event => {
+                if (event.key === 'Enter' && event.target instanceof HTMLElement && event.target.tagName === 'INPUT') {
+                  flushPendingAutoSave()
+                }
+              }}
+            >
               {groups.map(([id, group]) => (
                 <section key={id} className="cxf-section">
-                  {group.title === undefined && group.description === undefined
+                  {group.title === undefined && group.description === undefined && group.badge === undefined
                     ? null
                     : (
                       <header className="cxf-section-heading">
-                        {group.title === undefined ? null : <h3>{group.title}</h3>}
+                        {group.title === undefined && group.badge === undefined
+                          ? null
+                          : (
+                            <div className="cxf-section-title-row">
+                              {group.title === undefined ? null : <h3>{group.title}</h3>}
+                              {group.badge === undefined
+                                ? null
+                                : (
+                                  <span
+                                    className="cxf-section-badge"
+                                    data-tone={group.badge.tone ?? 'neutral'}
+                                  >
+                                    {group.badge.label}
+                                  </span>
+                                )}
+                            </div>
+                          )}
                         {group.description === undefined ? null : <p>{group.description}</p>}
                       </header>
                     )}
@@ -886,7 +818,7 @@ export function HostForm({ model, plugin }: { readonly model: ManagerModel; read
                         <HostFieldRow
                           key={pathKey(field)}
                           field={field}
-                          disabled={saving}
+                          disabled={saveMode === 'manual' && saving}
                           value={value}
                           changed={changed}
                           locale={locale}
@@ -896,7 +828,7 @@ export function HostForm({ model, plugin }: { readonly model: ManagerModel; read
                           {...(issueText === undefined ? {} : { issueText })}
                           revealIssue={formState === 'error'}
                           onUseDefault={() => {
-                            if (field.hasDefault === true) change(field, { op: 'unset', path: field.path })
+                            if (field.hasDefault === true) change(field, { op: 'unset', path: field.path }, true)
                           }}
                           onRollback={() =>
                             rollback(field)}
@@ -932,12 +864,7 @@ export function HostForm({ model, plugin }: { readonly model: ManagerModel; read
                 incompatible={!compatible}
                 review={!revision.stale || saving ? undefined : {
                   enabled: revision.canReview && compatible,
-                  run: () => {
-                    if (!revision.review()) return
-                    setCommittedValues(new Map())
-                    setFormState('dirty')
-                    setMessage(undefined)
-                  },
+                  run: reviewConflict,
                 }}
               />
             </div>

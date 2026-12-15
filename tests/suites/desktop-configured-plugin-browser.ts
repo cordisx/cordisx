@@ -189,9 +189,12 @@ export async function verifyDesktopConfiguredWrite(
       input.dispatchEvent(new Event('change', { bubbles: true }));
     })()`)
     await vi.waitFor(async () => {
-      expect(await page.evaluate(`!document.querySelector('${form} button[type=submit]').disabled`)).toBe(true)
+      expect(await page.evaluate(`document.querySelector('${form}')?.dataset.state`)).toBe('dirty')
     }, { timeout: 10_000 })
-    await page.evaluate(`document.querySelector('${form} button[type=submit]').click()`)
+    await page.evaluate(`(() => {
+      const input = document.querySelector('${form} [data-config-path=label] input');
+      if (input) input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    })()`)
   }
   const confirm = async (revision: number, label: string) => {
     await vi.waitFor(async () => {

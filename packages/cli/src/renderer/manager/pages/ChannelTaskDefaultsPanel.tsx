@@ -87,9 +87,6 @@ export function ChannelTaskDefaultsPanel(props: {
     <section ref={root} className="cxce-section cxce-channel-tasks" data-channel-task-defaults-panel="true">
       <header className="cxce-section-header">
         <div className="cxce-section-title-group">
-          <span className="cxce-section-icon" aria-hidden="true">
-            <HostIcon token="navigation.routes" size={14} />
-          </span>
           <h2>{zh ? '频道任务设置' : 'Channel task settings'}</h2>
         </div>
       </header>
@@ -123,7 +120,7 @@ export function ChannelTaskDefaultsPanel(props: {
           onResult={result =>
             setMessage(
               result.status === 'applied'
-                ? zh ? '频道任务设置已保存。' : 'Channel task settings saved.'
+                ? ''
                 : result.code === 'REVISION_CONFLICT'
                 ? zh ? '设置已变化，请重新读取。' : 'Settings changed. Refresh.'
                 : zh

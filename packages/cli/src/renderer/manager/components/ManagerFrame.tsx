@@ -13,6 +13,7 @@ export function ManagerFrame({
   sidebar,
   header,
   children,
+  frameRef,
   mainRef,
   onClose,
 }: {
@@ -26,12 +27,16 @@ export function ManagerFrame({
   readonly sidebar: ReactNode
   readonly header: ReactNode
   readonly children: ReactNode
+  readonly frameRef?: Ref<HTMLDivElement>
   readonly mainRef?: Ref<HTMLElement>
   readonly onClose?: () => void
 }) {
   return (
     <div
-      className={standaloneMode ? 'cxr-standalone-layer' : surface === 'pane' ? 'cxr-pane-layer' : 'cxr-backdrop'}
+      ref={frameRef}
+      className={`${
+        standaloneMode ? 'cxr-standalone-layer' : surface === 'pane' ? 'cxr-pane-layer' : 'cxr-backdrop'
+      } cxh-tdesign-root`}
       data-cordisx-manager-pane={open && surface === 'pane' ? 'true' : undefined}
       data-cordisx-manager-modal={open && surface === 'modal' && !standaloneMode ? 'true' : undefined}
       data-cordisx-manager-workspace={workspaceMode ? 'true' : undefined}

@@ -1,0 +1,124 @@
+/* First-class SchemaForm layered/group/custom-control extensions. */
+.cxf-section-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.cxf-section-heading-main {
+  min-width: 0;
+  flex: 1 1 16rem;
+}
+
+.cxf-section-actions {
+  display: inline-flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cxf-group-lead {
+  padding: var(--cxf-field-padding-block, 14px) 16px;
+  border-bottom: 1px solid var(--cx-border, #353a42);
+}
+
+.cxf-field-label {
+  flex-wrap: wrap;
+}
+
+.cxf-field-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  border: 1px solid var(--cx-border, #353a42);
+  border-radius: 999px;
+  padding: 0 7px;
+  background: color-mix(in srgb, var(--cx-text) 5%, transparent);
+  color: var(--cx-muted, #9ca5b5);
+  font-size: 11px;
+  font-weight: 560;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.cxf-field-badge[data-tone="accent"] {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-primary, #5b8cff) 42%,
+    var(--cx-border, #353a42)
+  );
+  background: color-mix(in srgb, var(--cx-primary, #5b8cff) 12%, transparent);
+  color: var(--cx-primary, #5b8cff);
+}
+
+.cxf-field-badge[data-tone="warning"] {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-warning, #e37318) 44%,
+    var(--cx-border, #353a42)
+  );
+  background: color-mix(in srgb, var(--cx-warning, #e37318) 12%, transparent);
+  color: var(--cx-warning, #e37318);
+}
+
+.cxf-field-badge[data-tone="danger"] {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-danger, #e34d59) 42%,
+    var(--cx-border, #353a42)
+  );
+  background: color-mix(in srgb, var(--cx-danger, #e34d59) 12%, transparent);
+  color: var(--cx-danger, #e34d59);
+}
+
+.cxf-field-label-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
+.cxf-control-seat[data-has-trailer="true"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.cxf-item[data-control-layout="fill"]
+  .cxf-control-seat[data-has-trailer="true"]
+  > .cxf-control-main {
+  min-width: 0;
+  flex: 1 1 10rem;
+}
+
+.cxf-item[data-control-layout="fill"]
+  .cxf-control-seat[data-has-trailer="true"]
+  > .cxf-control-main
+  > :not(.cxf-custom-seat) {
+  width: 100%;
+}
+
+.cxf-item[data-control-layout="compact"]
+  .cxf-control-seat[data-has-trailer="true"]
+  > .cxf-control-main {
+  width: auto;
+  flex: 0 1 auto;
+}
+
+.cxf-control-trailer {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.cxf-custom-field-control {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}

@@ -165,7 +165,11 @@ export function PluginDetailPage(
   )
   const sourceLink = plugin.package?.canonicalSource
   return (
-    <section className="cxr-page" data-plugin-detail={plugin.id}>
+    <section
+      className="cxr-page cxr-settings-column cxr-settings-column--browse"
+      data-settings-layout="browse"
+      data-plugin-detail={plugin.id}
+    >
       <section
         className="cxr-plugin-identity"
         aria-label={managerCopy(snapshot.localization.locale, 'plugins.details-actions')}

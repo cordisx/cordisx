@@ -5,6 +5,7 @@ import type { SchemaFormFieldV1 } from '../../../ui.js'
 import { HostThemeProjection } from '../../host-theme.js'
 import { HostBrandIcon } from '../../host-ui/HostBrandIcon.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
+import { RowActionButton, RowActions } from '../../host-ui/RowActions.js'
 import { SchemaForm } from '../../host-ui/SchemaForm.js'
 import type { ManagerSnapshot } from '../../manager.js'
 import { sortManagerSettingsNavigationItems } from '../../manager-settings-navigation.js'
@@ -123,13 +124,12 @@ export function AppearancePage({
         label: copy.themeLabel,
         description: copy.themeDesc,
         defaultValue: 'system',
-        required: true,
         icon: 'host:palette',
         group,
         options: [
-          { value: 'system', label: copy.themeSystem },
-          { value: 'light', label: copy.themeLight },
-          { value: 'dark', label: copy.themeDark },
+          { value: 'system', label: copy.themeSystem, icon: 'host:monitor' },
+          { value: 'light', label: copy.themeLight, icon: 'host:sun' },
+          { value: 'dark', label: copy.themeDark, icon: 'host:moon' },
         ],
       },
       {
@@ -138,8 +138,7 @@ export function AppearancePage({
         label: copy.landingLabel,
         description: copy.landingDesc,
         defaultValue: 'last-visited',
-        required: true,
-        icon: 'host:folder',
+        icon: 'host:routes',
         group,
         options: landingOptions,
       },
@@ -149,7 +148,7 @@ export function AppearancePage({
         label: copy.sidebarLabel,
         description: copy.sidebarDesc,
         defaultValue: false,
-        icon: 'host:settings',
+        icon: 'host:sidebar-collapse',
         group,
       },
     ]
@@ -194,7 +193,12 @@ export function AppearancePage({
   }
 
   return (
-    <div ref={containerRef} className="cxh-tdesign-root cxap-page" data-manager-appearance-page="true">
+    <div
+      ref={containerRef}
+      className="cxh-tdesign-root cxap-page cxr-settings-column cxr-settings-column--form"
+      data-settings-layout="form"
+      data-manager-appearance-page="true"
+    >
       <SchemaForm
         identity="manager-appearance"
         fields={fields}
@@ -298,28 +302,22 @@ export function AppearancePage({
                       </span>
                     </div>
                     <div className="cxap-rail-controls">
-                      <button
-                        type="button"
-                        className="cxr-ui-icon-action cxap-move-btn"
-                        aria-label={copy.moveUp(item.title)}
-                        title={copy.moveUp(item.title)}
-                        disabled={index === 0}
-                        data-rail-move-up={item.id}
-                        onClick={() => commitOrder(moveAppRailId(orderedIds, item.id, 'up'))}
-                      >
-                        <HostIcon token="marketplace-source-move-up" size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="cxr-ui-icon-action cxap-move-btn"
-                        aria-label={copy.moveDown(item.title)}
-                        title={copy.moveDown(item.title)}
-                        disabled={index === ordered.length - 1}
-                        data-rail-move-down={item.id}
-                        onClick={() => commitOrder(moveAppRailId(orderedIds, item.id, 'down'))}
-                      >
-                        <HostIcon token="marketplace-source-move-down" size={14} />
-                      </button>
+                      <RowActions reveal="always" label={zh ? '排序操作' : 'Reorder actions'}>
+                        <RowActionButton
+                          icon="marketplace-source-move-up"
+                          label={copy.moveUp(item.title)}
+                          disabled={index === 0}
+                          data-rail-move-up={item.id}
+                          onClick={() => commitOrder(moveAppRailId(orderedIds, item.id, 'up'))}
+                        />
+                        <RowActionButton
+                          icon="marketplace-source-move-down"
+                          label={copy.moveDown(item.title)}
+                          disabled={index === ordered.length - 1}
+                          data-rail-move-down={item.id}
+                          onClick={() => commitOrder(moveAppRailId(orderedIds, item.id, 'down'))}
+                        />
+                      </RowActions>
                       <label className="cxap-pin-toggle">
                         <span className="cxap-pin-toggle-label">{copy.pinLabel}</span>
                         <Switch

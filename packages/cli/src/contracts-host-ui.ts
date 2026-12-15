@@ -134,13 +134,23 @@ export type CordisXManagerSettingsTabItem = CordisXManagerSettingsContentTabItem
 
 export type CordisXManagerNavigationPlacement = 'app-rail' | 'settings'
 
+export type CordisXManagerSettingsGroupId =
+  | 'interface'
+  | 'models'
+  | 'sessions'
+  | 'accounts'
+  | 'connections'
+  | 'plugins'
+  | 'general'
+  | 'plugin-settings'
+
 export interface CordisXManagerSettingsNavigationItem {
   readonly route: CordisXRouteReference
   readonly navigationGroup?: Readonly<{ readonly id: ManagerSettingsNavigationGroupIdV2 }>
   /** Where Host renders this destination: 'app-rail' (default) or 'settings' (inside Settings sidebar). */
   readonly placement?: CordisXManagerNavigationPlacement
-  /** Optional localized group label when placement is 'settings' (defaults to Host's Plugin Settings group). */
-  readonly settingsGroup?: CordisXLocalizedText
+  /** Optional built-in Settings group ID ('interface' | 'models' | 'sessions' | 'accounts' | 'connections' | 'plugins' | 'general') or localized text when placement is 'settings'. */
+  readonly settingsGroup?: CordisXManagerSettingsGroupId | CordisXLocalizedText
 }
 
 export const CORDISX_SURFACE_CONTRIBUTION_SCHEMA_V9 =

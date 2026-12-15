@@ -567,7 +567,6 @@ async function exerciseDesktopOwner(
       expect(await second.evaluate('globalThis.__desktopConfigValue')).toEqual({ label: 'first update' })
       await second.evaluate("globalThis.__desktopConfigDocumentMarker = 'same-document'")
       await openDesktopConfig(second)
-      await draftDesktopConfig(second, 'retained draft')
       await holdDesktopConfigReply(second)
       let stageStarted = false
       pausedConfigStage = {
@@ -576,6 +575,7 @@ async function exerciseDesktopOwner(
       }
       await editDesktopConfig(first, 'updated from first page')
       await vi.waitFor(() => expect(stageStarted).toBe(true), { timeout: 15_000 })
+      await draftDesktopConfig(second, 'retained draft')
       await submitDesktopConfig(second)
       await waitForHeldConfigReply(second)
       releaseConfigStage()
@@ -585,14 +585,6 @@ async function exerciseDesktopOwner(
       await second.evaluate(
         "document.querySelector('[data-plugin-config-form=desktop-config-fixture] .cxf-alert button').click()",
       )
-      await vi.waitFor(async () => {
-        expect(
-          await second!.evaluate(
-            "!document.querySelector('[data-plugin-config-form=desktop-config-fixture] button[type=submit]').disabled",
-          ),
-        ).toBe(true)
-      }, { timeout: 10_000 })
-      await submitDesktopConfig(second)
       await expectDesktopConfigApplied(second, desktop, configStore, 4, 'retained draft')
       await verifyDesktopArrayUpdate(first, second, desktop, configStore)
       await desktop.send('Target.closeTarget', { targetId: secondTarget.targetId })

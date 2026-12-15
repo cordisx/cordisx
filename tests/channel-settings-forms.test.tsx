@@ -53,17 +53,19 @@ describe('real Host Channel settings forms', () => {
     for (const field of ['execution', 'approval', 'workMode', 'network']) {
       expect(dom.window.document.querySelector(`[data-config-path="${field}"] .t-radio-group`)).not.toBeNull()
       expect(dom.window.document.querySelector(`[data-config-path="${field}"] .t-select`)).toBeNull()
+      expect(
+        dom.window.document.querySelector(
+          `[data-config-path="${field}"] .cxf-segmented-option-label .cordisx-host-icon`,
+        ),
+      ).not.toBeNull()
+      const fieldLabel = dom.window.document.querySelector(`[data-config-path="${field}"] .cxf-field-label`)!
+      expect(fieldLabel.firstElementChild?.getAttribute('data-host-form-action')).toBe('field-actions')
     }
-    const icons = [...dom.window.document.querySelectorAll('[data-host-form-action="field-actions"] svg')]
-    expect(new Set(icons.map(icon => icon.getAttribute('data-host-icon-key'))).size).toBe(5)
-    const actions = ['重新读取', '撤销修改', '保存'].map(text => button(text).querySelector('svg')!)
-    expect(new Set(actions.map(icon => icon.innerHTML)).size).toBe(3)
-    expect(actions.every(icon => icon.getAttribute('data-host-icon-fallback') === 'none')).toBe(true)
+    expect(dom.window.document.querySelector('.cxf-form-actions')).toBeNull()
     await act(async () => draft.change({ ...draft.snapshot().value, approval: 'never' }))
     await act(async () => root.render(null))
     await act(async () => render())
     expect(draft.snapshot().value.approval).toBe('never')
-    expect(button('保存').matches(':disabled, .t-is-disabled')).toBe(false)
     expect(save).not.toHaveBeenCalled()
   })
 

@@ -16,11 +16,18 @@ import { ManagerColumnHeader } from './ManagerHeader.js'
 const core: readonly {
   readonly page: ManagerPrimaryPage
   readonly icon: ManagerIconToken
+  readonly surfaceToken?: string
   readonly copy: Parameters<typeof managerCopy>[1]
   readonly group: ManagerNavigationVisualGroup
 }[] = [
   { page: 'plugins', icon: 'plugins', copy: 'manager.nav.plugins', group: 'resources' },
-  { page: 'model-services', icon: 'models-read', copy: 'manager.nav.model-services', group: 'resources' },
+  {
+    page: 'model-services',
+    icon: 'models-read',
+    surfaceToken: 'host:model-services',
+    copy: 'manager.nav.model-services',
+    group: 'resources',
+  },
   { page: 'marketplace', icon: 'marketplace', copy: 'manager.nav.marketplace', group: 'resources' },
   { page: 'extension-points', icon: 'outlets', copy: 'manager.nav.extension-points', group: 'development' },
   { page: 'routes', icon: 'routes', copy: 'manager.nav.routes', group: 'development' },
@@ -194,7 +201,11 @@ export function Navigation({
                   {...(primary === item.page ? { 'aria-current': 'page' as const } : {})}
                   onClick={() => select({ kind: 'primary', page: item.page })}
                 >
-                  <HostIcon token={item.icon} state={primary === item.page ? 'active' : 'default'} />
+                  <HostIcon
+                    token={item.icon}
+                    {...(item.surfaceToken === undefined ? {} : { surfaceToken: item.surfaceToken })}
+                    state={primary === item.page ? 'active' : 'default'}
+                  />
                   <span>{managerCopy(locale, item.copy)}</span>
                 </button>
               ))}
@@ -273,7 +284,11 @@ export function Navigation({
                       {...(primary === item.page ? { 'aria-current': 'page' as const } : {})}
                       onClick={() => select({ kind: 'primary', page: item.page })}
                     >
-                      <HostIcon token={item.icon} state={primary === item.page ? 'active' : 'default'} />
+                      <HostIcon
+                        token={item.icon}
+                        {...(item.surfaceToken === undefined ? {} : { surfaceToken: item.surfaceToken })}
+                        state={primary === item.page ? 'active' : 'default'}
+                      />
                       <span>{managerCopy(locale, item.copy)}</span>
                     </button>
                   ))}

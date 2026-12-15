@@ -220,7 +220,7 @@ export function renderLoginPageHtml(input: {
 }): string {
   const isAddMode = input.mode === 'add'
   const statusBanner = input.status === 'pending'
-    ? `<div class="notice notice-warn" role="status" data-login-status="pending">已提交注册申请，请管理员在「账号与分享」中审批通过。</div>`
+    ? `<div class="notice notice-warn" role="status" data-login-status="pending">已提交注册申请，请管理员在「账号管理」中审批通过。</div>`
     : input.status === 'disabled'
     ? `<div class="notice notice-err" role="alert" data-login-status="disabled">当前账号已被禁用或暂未开放自助注册，请联系管理员。</div>`
     : input.status === 'login-disabled'
