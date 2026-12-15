@@ -53,11 +53,13 @@ export type ManagerRoute =
   | { readonly kind: 'share-links' }
   | { readonly kind: 'appearance' }
   | { readonly kind: 'mesh' }
+  | { readonly kind: 'mesh-topology' }
   | {
     readonly kind: 'mesh-node'
     readonly nodeId: string
     readonly displayName?: string
     readonly tab?: 'overview' | 'sync'
+    readonly from?: 'mesh' | 'mesh-topology'
   }
   | {
     readonly kind: 'manager-content'

@@ -89,6 +89,7 @@ export function StandaloneSettingsNavigation({
     || policy.hasAnyPluginConfigAccess()
     || policy.hasAnyPluginPermissionAccess()
   const canManageAccounts = policy.isAdmin || policy.can('host.accounts.manage')
+  const canManageMesh = policy.isAdmin || policy.can('host.mesh.manage') || policy.can('host.settings.platform')
   const canManagePlatform = policy.isAdmin || policy.can('host.settings.platform') || canManageAccounts
   const canViewDiagnostics = canManagePlugins
   const zh = locale.toLowerCase().startsWith('zh')
@@ -107,7 +108,8 @@ export function StandaloneSettingsNavigation({
       roles: '角色组',
       authProviders: '登录方式',
       connectionsGroup: '连接',
-      mesh: '节点集群',
+      mesh: '节点与设备',
+      meshTopology: '拓扑概览',
       pluginsGroup: '插件',
       pluginsInstalled: '已安装',
       pluginsStore: '商店',
@@ -130,7 +132,8 @@ export function StandaloneSettingsNavigation({
       roles: 'Role groups',
       authProviders: 'Sign-in methods',
       connectionsGroup: 'Connections',
-      mesh: 'Node cluster',
+      mesh: 'Nodes & devices',
+      meshTopology: 'Topology overview',
       pluginsGroup: 'Plugins',
       pluginsInstalled: 'Installed',
       pluginsStore: 'Store',
@@ -146,14 +149,17 @@ export function StandaloneSettingsNavigation({
   const accountsActive = route.kind === 'accounts' || route.kind === 'account-detail'
   const rolesActive = route.kind === 'roles' || route.kind === 'role-detail'
   const modelUsageActive = route.kind === 'model-usage' || route.kind === 'model-usage-pricing'
-  const meshActive = route.kind === 'mesh' || route.kind === 'mesh-node'
+  const meshTopologyActive = route.kind === 'mesh-topology'
+    || (route.kind === 'mesh-node' && route.from === 'mesh-topology')
+  const meshActive = route.kind === 'mesh' || (route.kind === 'mesh-node' && route.from !== 'mesh-topology')
   const authProvidersActive = route.kind === 'auth-providers'
     || route.kind === 'auth-provider'
     || route.kind === 'auth-global-policy'
   const webAccessActive = route.kind === 'web-access'
   const notificationsActive = route.kind === 'notification-rules'
-  const primary = appearanceActive || modelUsageActive || meshActive || chatExecutionActive || shareLinksActive
-      || accountsActive || rolesActive || authProvidersActive || webAccessActive || notificationsActive
+  const primary = appearanceActive || modelUsageActive || meshActive || meshTopologyActive || chatExecutionActive
+      || shareLinksActive || accountsActive || rolesActive || authProvidersActive || webAccessActive
+      || notificationsActive
       || route.kind === 'manager-content'
     ? undefined
     : primaryFor(route)
@@ -411,24 +417,43 @@ export function StandaloneSettingsNavigation({
           )
           : null}
 
-        <div
-          className="cxr-nav-group"
-          role="group"
-          aria-label={copy.connectionsGroup}
-          data-settings-group="connections"
-        >
-          <div className="cxr-nav-group-label">{copy.connectionsGroup}</div>
-          {item({
-            key: 'mesh',
-            label: copy.mesh,
-            icon: 'host:nodes',
-            surfaceToken: 'host:nodes',
-            dataTab: 'mesh',
-            active: meshActive ? 'current' : undefined,
-            onClick: () => onSelect({ kind: 'mesh' }),
-          })}
-          {renderPluginEntries(pluginItemsByGroup.connections)}
-        </div>
+        {canManageMesh || pluginItemsByGroup.connections.length > 0
+          ? (
+            <div
+              className="cxr-nav-group"
+              role="group"
+              aria-label={copy.connectionsGroup}
+              data-settings-group="connections"
+            >
+              <div className="cxr-nav-group-label">{copy.connectionsGroup}</div>
+              {canManageMesh
+                ? (
+                  <>
+                    {item({
+                      key: 'mesh',
+                      label: copy.mesh,
+                      icon: 'host:cluster',
+                      surfaceToken: 'host:cluster',
+                      dataTab: 'mesh',
+                      active: meshActive ? 'current' : undefined,
+                      onClick: () => onSelect({ kind: 'mesh' }),
+                    })}
+                    {item({
+                      key: 'mesh-topology',
+                      label: copy.meshTopology,
+                      icon: 'host:nodes',
+                      surfaceToken: 'host:nodes',
+                      dataTab: 'mesh-topology',
+                      active: meshTopologyActive ? 'current' : undefined,
+                      onClick: () => onSelect({ kind: 'mesh-topology' }),
+                    })}
+                  </>
+                )
+                : null}
+              {renderPluginEntries(pluginItemsByGroup.connections)}
+            </div>
+          )
+          : null}
 
         {canViewPlugins || pluginItemsByGroup.plugins.length > 0
           ? (

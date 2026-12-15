@@ -96,7 +96,7 @@ export function canAccessManagerRoute(
   if (route.kind === 'web-access') {
     return policy.can('host.settings.platform') || policy.can('host.accounts.manage')
   }
-  if (route.kind === 'mesh' || route.kind === 'mesh-node') {
+  if (route.kind === 'mesh' || route.kind === 'mesh-topology' || route.kind === 'mesh-node') {
     return policy.can('host.mesh.manage') || policy.can('host.settings.platform')
   }
   if (route.kind === 'model-usage') {

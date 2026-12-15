@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
 import type { MeshSharedModelServiceDescriptor } from '../../../mesh/model-proxy.js'
 import type { MeshNodeDescriptor, MeshStatusResponse, MeshZoneId } from '../../../mesh/protocol-v1.js'
@@ -157,37 +157,43 @@ export interface MeshTopologyGraphProps {
   readonly onSelect: (selection: MeshTopologySelection) => void
   readonly onOpenAddDialog?: () => void
   readonly canManage?: boolean
+  readonly fullHeight?: boolean
+  readonly matchedNodeIds?: ReadonlySet<string> | null
 }
 
-const NODE_W = 204
-const NODE_H = 70
+export const TOPOLOGY_NODE_W = 204
+export const TOPOLOGY_NODE_H = 70
+const NODE_W = TOPOLOGY_NODE_W
+const NODE_H = TOPOLOGY_NODE_H
 const COL_GAP = 114
 const ROW_GAP = 22
-const HULL_PAD_X = 22
-const HULL_PAD_TOP = 38
-const HULL_PAD_BOTTOM = 20
-const ZONE_GAP_Y = 22
-const CANVAS_PAD = 24
+const HULL_PAD_X = 24
+const HULL_PAD_TOP = 44
+const HULL_PAD_BOTTOM = 24
+const ZONE_GAP_Y = 24
+const CANVAS_PAD = 28
 
-interface PositionedNode {
+export interface PositionedTopologyNode {
   readonly node: MeshTopologyNode
   readonly x: number
   readonly y: number
 }
 
-interface PositionedZoneHull {
+export interface PositionedZoneHull {
   readonly zone: MeshTopologyZone
   readonly x: number
   readonly y: number
   readonly width: number
   readonly height: number
+  readonly enclosedNodeIds: readonly string[]
+  readonly hasHealthyNode: boolean
 }
 
-interface TopologyLayout {
+export interface TopologyLayout {
   readonly width: number
   readonly height: number
-  readonly nodes: readonly PositionedNode[]
-  readonly nodeMap: ReadonlyMap<string, PositionedNode>
+  readonly nodes: readonly PositionedTopologyNode[]
+  readonly nodeMap: ReadonlyMap<string, PositionedTopologyNode>
   readonly hulls: readonly PositionedZoneHull[]
   readonly edges: readonly MeshTopologyEdge[]
 }
@@ -204,7 +210,7 @@ function deviceKindCopyKey(kind: MeshDeviceKind): MeshCopyKey {
 function healthColor(health: MeshTopologyNode['health']): string {
   if (health === 'healthy') return 'var(--cx-success, #2ba471)'
   if (health === 'offline') return 'var(--cx-danger, #e34d59)'
-  if (health === 'reconciling') return 'var(--cx-primary, #4c8dff)'
+  if (health === 'reconciling') return 'var(--cx-primary, #3d4755)'
   return 'var(--cx-warning, #ed7b2f)'
 }
 
@@ -264,17 +270,35 @@ export function DeviceGlyphSvg({ kind }: { readonly kind: MeshDeviceKind }) {
   )
 }
 
-function computeTopologyLayout(graph: MeshTopologyGraphResponse, selectedZone: string): TopologyLayout {
+function zonePillWidth(zoneId: string): number {
+  return Math.max(106, Math.ceil(zoneId.length * 7.2 + 28))
+}
+
+export function computeTopologyLayout(graph: MeshTopologyGraphResponse, selectedZone: string): TopologyLayout {
   const visibleZones = selectedZone === 'all'
     ? graph.zones
     : graph.zones.filter(z => z.zoneId === selectedZone)
 
-  const visibleZoneSet = new Set(visibleZones.map(z => z.zoneId))
   const selfNode = graph.nodes.find(n => n.isSelf) ?? graph.nodes[0]
   if (!selfNode) {
-    return { width: 640, height: 220, nodes: [], nodeMap: new Map(), hulls: [], edges: [] }
+    return { width: 320, height: 220, nodes: [], nodeMap: new Map(), hulls: [], edges: [] }
   }
 
+  const fallbackZoneId: MeshZoneId = selectedZone !== 'all'
+    ? (selectedZone as MeshZoneId)
+    : selfNode.primaryZoneId
+
+  const rawZonesToRender: readonly MeshTopologyZone[] = visibleZones.length > 0
+    ? visibleZones
+    : [{
+      zoneId: fallbackZoneId,
+      meshId: graph.meshId,
+      nodeIds: [selfNode.nodeId],
+      peerCount: 0,
+      activePeerCount: 0,
+    }]
+
+  const visibleZoneSet = new Set(rawZonesToRender.map(z => z.zoneId))
   const visibleEdges = graph.edges.filter(edge => selectedZone === 'all' || visibleZoneSet.has(edge.zoneId))
   const visiblePeers = graph.nodes.filter(
     node => !node.isSelf && (selectedZone === 'all' || visibleZoneSet.has(node.primaryZoneId)),
@@ -284,28 +308,104 @@ function computeTopologyLayout(graph: MeshTopologyGraphResponse, selectedZone: s
     visibleEdges.filter(e => e.kind === 'delegated').map(e => e.targetNodeId),
   )
 
+  const zonesContainingSelf = rawZonesToRender.filter(
+    z => selfNode.zoneIds.includes(z.zoneId) || selfNode.primaryZoneId === z.zoneId,
+  )
+
+  // Enclose the local node INSIDE its zone hull whenever there is a single visible
+  // zone, the local node belongs to a single visible zone, or there are no remote peers
+  // yet (avoiding a detached empty zone box floating beside the local node).
+  const selfEnclosedInZone = rawZonesToRender.length === 1
+    || zonesContainingSelf.length <= 1
+    || visiblePeers.length === 0
+
+  const positionedNodes: PositionedTopologyNode[] = []
+  const hulls: PositionedZoneHull[] = []
+
+  if (selfEnclosedInZone) {
+    const selfZoneId: MeshZoneId = zonesContainingSelf.find(z => z.zoneId === selfNode.primaryZoneId)?.zoneId
+      ?? zonesContainingSelf[0]?.zoneId
+      ?? rawZonesToRender[0]!.zoneId
+
+    // Omit empty non-self zones when there are no peers so we never draw empty ghost hulls.
+    const zonesToRender = visiblePeers.length === 0
+      ? rawZonesToRender.filter(z => z.zoneId === selfZoneId)
+      : rawZonesToRender.filter(
+        z => z.zoneId === selfZoneId || visiblePeers.some(p => p.primaryZoneId === z.zoneId),
+      )
+
+    let cursorY = CANVAS_PAD
+    let maxRight = CANVAS_PAD + HULL_PAD_X * 2 + NODE_W
+
+    for (const zone of zonesToRender) {
+      const includesSelf = zone.zoneId === selfZoneId
+      const zonePeers = visiblePeers.filter(p => p.primaryZoneId === zone.zoneId)
+      const directPeers = zonePeers.filter(p => !delegatedTargets.has(p.nodeId))
+      const delegatedPeers = zonePeers.filter(p => delegatedTargets.has(p.nodeId))
+
+      const columns: (readonly MeshTopologyNode[])[] = []
+      if (includesSelf) columns.push([selfNode])
+      if (directPeers.length > 0) columns.push(directPeers)
+      if (delegatedPeers.length > 0) columns.push(delegatedPeers)
+
+      const colCount = Math.max(1, columns.length)
+      const rowCount = Math.max(1, ...columns.map(col => col.length))
+      const innerHeight = rowCount * NODE_H + Math.max(0, rowCount - 1) * ROW_GAP
+      const hullHeight = HULL_PAD_TOP + innerHeight + HULL_PAD_BOTTOM
+      const contentWidth = colCount * NODE_W + Math.max(0, colCount - 1) * COL_GAP
+      const hullWidth = Math.max(HULL_PAD_X * 2 + contentWidth, zonePillWidth(zone.zoneId) + 32)
+      const hullX = CANVAS_PAD
+      const enclosedNodes = columns.flat()
+
+      hulls.push({
+        zone,
+        x: hullX,
+        y: cursorY,
+        width: hullWidth,
+        height: hullHeight,
+        enclosedNodeIds: enclosedNodes.map(n => n.nodeId),
+        hasHealthyNode: enclosedNodes.some(n => n.health === 'healthy') || zone.activePeerCount > 0,
+      })
+
+      columns.forEach((colNodes, colIdx) => {
+        const colX = hullX + HULL_PAD_X + colIdx * (NODE_W + COL_GAP)
+        const blockH = colNodes.length * NODE_H + Math.max(0, colNodes.length - 1) * ROW_GAP
+        const startY = cursorY + HULL_PAD_TOP + Math.max(0, Math.round((innerHeight - blockH) / 2))
+        colNodes.forEach((node, rowIdx) => {
+          positionedNodes.push({
+            node,
+            x: colX,
+            y: startY + rowIdx * (NODE_H + ROW_GAP),
+          })
+        })
+      })
+
+      maxRight = Math.max(maxRight, hullX + hullWidth)
+      cursorY += hullHeight + ZONE_GAP_Y
+    }
+
+    const totalHeight = Math.max(180, cursorY - ZONE_GAP_Y + CANVAS_PAD)
+    const nodeMap = new Map<string, PositionedTopologyNode>(positionedNodes.map(item => [item.node.nodeId, item]))
+    return {
+      width: maxRight + CANVAS_PAD,
+      height: totalHeight,
+      nodes: positionedNodes,
+      nodeMap,
+      hulls,
+      edges: visibleEdges,
+    }
+  }
+
+  // Multi-zone bridge mode: local node bridges multiple peer-populated zones on the left.
   const selfX = CANVAS_PAD
   const hullStartX = selfX + NODE_W + COL_GAP
   const directPeerX = hullStartX + HULL_PAD_X
   const delegatedPeerX = directPeerX + NODE_W + COL_GAP
 
-  const positionedNodes: PositionedNode[] = []
-  const hulls: PositionedZoneHull[] = []
-
-  const zonesToRender: readonly MeshTopologyZone[] = visibleZones.length > 0
-    ? visibleZones
-    : [{
-      zoneId: selfNode.primaryZoneId,
-      meshId: graph.meshId,
-      nodeIds: [selfNode.nodeId],
-      peerCount: 0,
-      activePeerCount: 0,
-    }]
-
   let cursorY = CANVAS_PAD
   let maxRight = hullStartX + HULL_PAD_X * 2 + NODE_W
 
-  for (const zone of zonesToRender) {
+  for (const zone of rawZonesToRender) {
     const zonePeers = visiblePeers.filter(p => p.primaryZoneId === zone.zoneId)
     const directPeers = zonePeers.filter(p => !delegatedTargets.has(p.nodeId))
     const delegatedPeers = zonePeers.filter(p => delegatedTargets.has(p.nodeId))
@@ -314,9 +414,10 @@ function computeTopologyLayout(graph: MeshTopologyGraphResponse, selectedZone: s
     const innerHeight = rowCount * NODE_H + Math.max(0, rowCount - 1) * ROW_GAP
     const hullHeight = HULL_PAD_TOP + innerHeight + HULL_PAD_BOTTOM
     const hasDelegated = delegatedPeers.length > 0
-    const hullWidth = hasDelegated
+    const rawHullWidth = hasDelegated
       ? HULL_PAD_X * 2 + NODE_W * 2 + COL_GAP
       : HULL_PAD_X * 2 + NODE_W
+    const hullWidth = Math.max(rawHullWidth, zonePillWidth(zone.zoneId) + 32)
 
     hulls.push({
       zone,
@@ -324,10 +425,12 @@ function computeTopologyLayout(graph: MeshTopologyGraphResponse, selectedZone: s
       y: cursorY,
       width: hullWidth,
       height: hullHeight,
+      enclosedNodeIds: zonePeers.map(p => p.nodeId),
+      hasHealthyNode: zonePeers.some(p => p.health === 'healthy') || zone.activePeerCount > 0,
     })
 
     const directBlockH = directPeers.length * NODE_H + Math.max(0, directPeers.length - 1) * ROW_GAP
-    const directStartY = cursorY + HULL_PAD_TOP + Math.max(0, (innerHeight - directBlockH) / 2)
+    const directStartY = cursorY + HULL_PAD_TOP + Math.max(0, Math.round((innerHeight - directBlockH) / 2))
     directPeers.forEach((peer, idx) => {
       positionedNodes.push({
         node: peer,
@@ -337,7 +440,7 @@ function computeTopologyLayout(graph: MeshTopologyGraphResponse, selectedZone: s
     })
 
     const delegatedBlockH = delegatedPeers.length * NODE_H + Math.max(0, delegatedPeers.length - 1) * ROW_GAP
-    const delegatedStartY = cursorY + HULL_PAD_TOP + Math.max(0, (innerHeight - delegatedBlockH) / 2)
+    const delegatedStartY = cursorY + HULL_PAD_TOP + Math.max(0, Math.round((innerHeight - delegatedBlockH) / 2))
     delegatedPeers.forEach((peer, idx) => {
       positionedNodes.push({
         node: peer,
@@ -358,9 +461,9 @@ function computeTopologyLayout(graph: MeshTopologyGraphResponse, selectedZone: s
     y: selfY,
   })
 
-  const nodeMap = new Map<string, PositionedNode>(positionedNodes.map(item => [item.node.nodeId, item]))
+  const nodeMap = new Map<string, PositionedTopologyNode>(positionedNodes.map(item => [item.node.nodeId, item]))
   return {
-    width: Math.max(660, maxRight + CANVAS_PAD),
+    width: maxRight + CANVAS_PAD,
     height: totalHeight,
     nodes: positionedNodes,
     nodeMap,
@@ -402,102 +505,113 @@ export function MeshTopologyGraph({
   onSelect,
   onOpenAddDialog,
   canManage = true,
+  fullHeight = false,
+  matchedNodeIds = null,
 }: MeshTopologyGraphProps) {
   const t = useCallback((key: MeshCopyKey) => meshCopy(locale, key), [locale])
   const controllerRef = useRef<PanZoomCanvasHandle>(null)
+  const shellRef = useRef<HTMLDivElement>(null)
+  const [stageSize, setStageSize] = useState<{ readonly width: number; readonly height: number }>({
+    width: 0,
+    height: 0,
+  })
+
+  useEffect(() => {
+    if (!fullHeight) return
+    const host = shellRef.current?.querySelector<HTMLElement>('.cxm-topology-canvas')
+    if (!host) return
+    const measure = () => {
+      const nextW = Math.round(host.clientWidth)
+      const nextH = Math.round(host.clientHeight)
+      setStageSize(prev => prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH })
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(host)
+    return () => observer.disconnect()
+  }, [fullHeight])
 
   const layout = useMemo(() => computeTopologyLayout(graph, selectedZone), [graph, selectedZone])
+  const svgWidth = fullHeight ? Math.max(layout.width, stageSize.width) : layout.width
+  const svgHeight = fullHeight ? Math.max(layout.height, stageSize.height) : layout.height
+  const offsetX = fullHeight ? Math.max(0, Math.round((svgWidth - layout.width) / 2)) : 0
+  const offsetY = fullHeight ? Math.max(0, Math.round((svgHeight - layout.height) / 2)) : 0
+  const hasSearchFilter = matchedNodeIds !== null
 
-  return (
-    <section className="cxm-section" aria-labelledby="cxm-topology-heading" data-mesh-topology-section="true">
-      <header className="cxm-section-head">
-        <div className="cxm-section-heading">
-          <h3 id="cxm-topology-heading" className="cxm-section-title">
-            {t('mesh.topology.title')}
-          </h3>
-          <p className="cxm-section-subtitle">{t('mesh.topology.subtitle')}</p>
-        </div>
-        {canManage && onOpenAddDialog
-          ? (
-            <div className="cxm-section-actions">
-              <Button
-                size="small"
-                theme="primary"
-                data-mesh-topology-add-btn="true"
-                onClick={onOpenAddDialog}
-              >
-                {t('mesh.topology.addNode')}
-              </Button>
-            </div>
-          )
-          : null}
-      </header>
-
-      <div className="cxm-topology-shell">
-        <PanZoomCanvas
-          className="cxm-topology-canvas"
-          style={{ height: `${Math.min(480, Math.max(280, layout.height + 8))}px` }}
-          controllerRef={controllerRef}
+  const canvasShell = (
+    <div
+      ref={shellRef}
+      className={fullHeight ? 'cxm-topology-shell cxm-topology-shell--full' : 'cxm-topology-shell'}
+      data-mesh-topology-shell="true"
+    >
+      <PanZoomCanvas
+        className={fullHeight ? 'cxm-topology-canvas cxm-topology-canvas--full' : 'cxm-topology-canvas'}
+        fill={fullHeight}
+        style={fullHeight ? undefined : { height: `${Math.min(480, Math.max(280, layout.height + 8))}px` }}
+        controllerRef={controllerRef}
+        aria-label={t('mesh.topology.canvasLabel')}
+        minScale={0.5}
+        maxScale={2.2}
+        initialScale={1}
+        controls={{
+          fitLabel: t('mesh.topology.fit'),
+          resetLabel: t('mesh.topology.reset'),
+        }}
+      >
+        <svg
+          className="cxm-topology-svg"
+          width={svgWidth}
+          height={svgHeight}
+          viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+          role="img"
           aria-label={t('mesh.topology.canvasLabel')}
-          minScale={0.5}
-          maxScale={2.2}
-          initialScale={1}
-          controls={{
-            fitLabel: t('mesh.topology.fit'),
-            resetLabel: t('mesh.topology.reset'),
-          }}
+          data-mesh-topology-svg="true"
         >
-          <svg
-            className="cxm-topology-svg"
-            width={layout.width}
-            height={layout.height}
-            viewBox={`0 0 ${layout.width} ${layout.height}`}
-            role="img"
-            aria-label={t('mesh.topology.canvasLabel')}
-            data-mesh-topology-svg="true"
-          >
-            <defs>
-              <marker
-                id="cxm-arrow-end-primary"
-                viewBox="0 0 10 10"
-                refX="8.5"
-                refY="5"
-                markerWidth="6.5"
-                markerHeight="6.5"
-                orient="auto-start-reverse"
-              >
-                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--cx-primary, #4c8dff)" />
-              </marker>
-              <marker
-                id="cxm-arrow-end-muted"
-                viewBox="0 0 10 10"
-                refX="8.5"
-                refY="5"
-                markerWidth="6.5"
-                markerHeight="6.5"
-                orient="auto-start-reverse"
-              >
-                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--cx-muted, #8b949e)" />
-              </marker>
-              <marker
-                id="cxm-arrow-end-warning"
-                viewBox="0 0 10 10"
-                refX="8.5"
-                refY="5"
-                markerWidth="6.5"
-                markerHeight="6.5"
-                orient="auto-start-reverse"
-              >
-                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--cx-warning, #ed7b2f)" />
-              </marker>
-            </defs>
+          <defs>
+            <marker
+              id="cxm-arrow-end-primary"
+              viewBox="0 0 10 10"
+              refX="8.5"
+              refY="5"
+              markerWidth="6.5"
+              markerHeight="6.5"
+              orient="auto-start-reverse"
+            >
+              <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--cx-primary, #3d4755)" />
+            </marker>
+            <marker
+              id="cxm-arrow-end-muted"
+              viewBox="0 0 10 10"
+              refX="8.5"
+              refY="5"
+              markerWidth="6.5"
+              markerHeight="6.5"
+              orient="auto-start-reverse"
+            >
+              <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--cx-muted, #8b949e)" />
+            </marker>
+            <marker
+              id="cxm-arrow-end-warning"
+              viewBox="0 0 10 10"
+              refX="8.5"
+              refY="5"
+              markerWidth="6.5"
+              markerHeight="6.5"
+              orient="auto-start-reverse"
+            >
+              <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--cx-warning, #ed7b2f)" />
+            </marker>
+          </defs>
 
+          <g transform={`translate(${offsetX}, ${offsetY})`}>
             {/* Zone Isolation Hulls */}
             {layout.hulls.map(hull => (
               <g
                 key={hull.zone.zoneId}
                 className="cxm-topo-hull"
                 data-mesh-topology-zone={hull.zone.zoneId}
+                data-enclosed-nodes={hull.enclosedNodeIds.join(',')}
               >
                 <rect
                   x={hull.x}
@@ -511,7 +625,7 @@ export function MeshTopologyGraph({
                   <rect
                     x={0}
                     y={0}
-                    width={Math.max(106, hull.zone.zoneId.length * 7.2 + 26)}
+                    width={zonePillWidth(hull.zone.zoneId)}
                     height={20}
                     rx={6}
                     className="cxm-topo-zone-pill"
@@ -520,7 +634,7 @@ export function MeshTopologyGraph({
                     cx={10}
                     cy={10}
                     r={3.5}
-                    fill={hull.zone.activePeerCount > 0
+                    fill={hull.hasHealthyNode
                       ? 'var(--cx-success, #2ba471)'
                       : 'var(--cx-muted, #8b949e)'}
                   />
@@ -545,12 +659,15 @@ export function MeshTopologyGraph({
               const midX = (x1 + x2) / 2
               const midY = (y1 + y2) / 2
               const isSelected = selection?.kind === 'edge' && selection.edgeId === edge.id
+              const edgeDimmed = hasSearchFilter
+                && !matchedNodeIds.has(edge.sourceNodeId)
+                && !matchedNodeIds.has(edge.targetNodeId)
 
               const strokeColor = edge.isolationWall
                 ? 'var(--cx-warning, #ed7b2f)'
                 : edge.controlDirection === 'observe-only'
                 ? 'var(--cx-muted, #8b949e)'
-                : 'var(--cx-primary, #4c8dff)'
+                : 'var(--cx-primary, #3d4755)'
 
               const markerEnd = edge.controlDirection === 'mutual' || edge.controlDirection === 'manage-outbound'
                 ? (edge.isolationWall ? 'url(#cxm-arrow-end-warning)' : 'url(#cxm-arrow-end-primary)')
@@ -589,6 +706,7 @@ export function MeshTopologyGraph({
                   data-isolation-wall={edge.isolationWall ? 'true' : 'false'}
                   data-edge-kind={edge.kind}
                   data-selected={isSelected ? 'true' : 'false'}
+                  data-search-dimmed={edgeDimmed ? 'true' : undefined}
                   onClick={() => onSelect({ kind: 'edge', edgeId: edge.id })}
                   onKeyDown={event => {
                     if (event.key === 'Enter' || event.key === ' ') {
@@ -629,6 +747,8 @@ export function MeshTopologyGraph({
             {/* Node Cards */}
             {layout.nodes.map(({ node, x, y }) => {
               const isSelected = selection?.kind === 'node' && selection.nodeId === node.nodeId
+              const isSearchMatch = hasSearchFilter && matchedNodeIds.has(node.nodeId)
+              const isSearchDimmed = hasSearchFilter && !isSearchMatch
               const deviceLabel = t(deviceKindCopyKey(node.deviceKind))
               const subtitle = `${deviceLabel} · ${node.platform}`
               const trimmedName = node.displayName.length > 17
@@ -646,6 +766,8 @@ export function MeshTopologyGraph({
                   data-device-kind={node.deviceKind}
                   data-self={node.isSelf ? 'true' : 'false'}
                   data-selected={isSelected ? 'true' : 'false'}
+                  data-search-match={isSearchMatch ? 'true' : undefined}
+                  data-search-dimmed={isSearchDimmed ? 'true' : undefined}
                   onClick={() => onSelect({ kind: 'node', nodeId: node.nodeId })}
                   onKeyDown={event => {
                     if (event.key === 'Enter' || event.key === ' ') {
@@ -673,7 +795,7 @@ export function MeshTopologyGraph({
                     height={NODE_H}
                     rx={12}
                     className="cxm-topo-node-card"
-                    data-selected={isSelected ? 'true' : 'false'}
+                    data-selected={isSelected || isSearchMatch ? 'true' : 'false'}
                   />
                   {/* Device Icon Seat */}
                   <rect x={11} y={13} width={32} height={32} rx={8} className="cxm-topo-node-icon-bg" />
@@ -718,29 +840,68 @@ export function MeshTopologyGraph({
                 </g>
               )
             })}
-          </svg>
-        </PanZoomCanvas>
+          </g>
+        </svg>
+      </PanZoomCanvas>
 
-        {/* Semantic Legend Bar */}
-        <div className="cxm-topology-legend" aria-label={t('mesh.topology.title')}>
-          <span className="cxm-legend-item">
-            <span className="cxm-legend-swatch cxm-legend-swatch--mutual" />
-            <span>{t('mesh.topology.legendMutual')}</span>
-          </span>
-          <span className="cxm-legend-item">
-            <span className="cxm-legend-swatch cxm-legend-swatch--directed" />
-            <span>{t('mesh.topology.legendDirected')}</span>
-          </span>
-          <span className="cxm-legend-item">
-            <span className="cxm-legend-swatch cxm-legend-swatch--wall" />
-            <span>{t('mesh.topology.legendWall')}</span>
-          </span>
-          <span className="cxm-legend-item">
-            <span className="cxm-legend-swatch cxm-legend-swatch--delegated" />
-            <span>{t('mesh.topology.legendDelegated')}</span>
-          </span>
-        </div>
+      {/* Semantic Legend Bar */}
+      <div className="cxm-topology-legend" aria-label={t('mesh.topology.title')}>
+        <span className="cxm-legend-item">
+          <span className="cxm-legend-swatch cxm-legend-swatch--mutual" />
+          <span>{t('mesh.topology.legendMutual')}</span>
+        </span>
+        <span className="cxm-legend-item">
+          <span className="cxm-legend-swatch cxm-legend-swatch--directed" />
+          <span>{t('mesh.topology.legendDirected')}</span>
+        </span>
+        <span className="cxm-legend-item">
+          <span className="cxm-legend-swatch cxm-legend-swatch--wall" />
+          <span>{t('mesh.topology.legendWall')}</span>
+        </span>
+        <span className="cxm-legend-item">
+          <span className="cxm-legend-swatch cxm-legend-swatch--delegated" />
+          <span>{t('mesh.topology.legendDelegated')}</span>
+        </span>
+        {hasSearchFilter && matchedNodeIds.size === 0
+          ? <span className="cxm-legend-status" data-mesh-topology-no-matches="true">{t('mesh.peers.noMatches')}</span>
+          : null}
       </div>
+    </div>
+  )
+
+  if (fullHeight) {
+    return (
+      <div className="cxm-topology-stage" data-mesh-topology-section="true">
+        {canvasShell}
+      </div>
+    )
+  }
+
+  return (
+    <section className="cxm-section" aria-labelledby="cxm-topology-heading" data-mesh-topology-section="true">
+      <header className="cxm-section-head">
+        <div className="cxm-section-heading">
+          <h3 id="cxm-topology-heading" className="cxm-section-title">
+            {t('mesh.topology.title')}
+          </h3>
+          <p className="cxm-section-subtitle">{t('mesh.topology.subtitle')}</p>
+        </div>
+        {canManage && onOpenAddDialog
+          ? (
+            <div className="cxm-section-actions">
+              <Button
+                size="small"
+                theme="primary"
+                data-mesh-topology-add-btn="true"
+                onClick={onOpenAddDialog}
+              >
+                {t('mesh.topology.addNode')}
+              </Button>
+            </div>
+          )
+          : null}
+      </header>
+      {canvasShell}
     </section>
   )
 }

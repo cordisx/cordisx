@@ -157,6 +157,10 @@ export const MANAGER_LAZY_PAGES = Object.freeze({
     pageFile: 'MeshClusterPage.tsx',
     loader: async () => (await import('./pages/MeshClusterPage.js')).MeshClusterPage,
   }),
+  MeshTopologyPage: defineLazyManagerPage({
+    pageFile: 'MeshTopologyPage.tsx',
+    loader: async () => (await import('./pages/MeshTopologyPage.js')).MeshTopologyPage,
+  }),
   MeshNodeDetailPage: defineLazyManagerPage({
     pageFile: 'MeshNodeDetailPage.tsx',
     loader: async () => (await import('./pages/MeshNodeDetailPage.js')).MeshNodeDetailPage,

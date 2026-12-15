@@ -70,8 +70,12 @@ export function managerAddress(route: ManagerRoute, snapshot: ManagerSnapshot): 
       return normalized.url ? undefined : prefix + 'add-source'
     case 'model-usage-pricing':
       return prefix + 'model-usage/pricing'
+    case 'mesh-topology':
+      return prefix + 'mesh/topology'
     case 'mesh-node':
-      return prefix + ['mesh', 'nodes', normalized.nodeId].map(encodeURIComponent).join('/')
+      return normalized.from === 'mesh-topology'
+        ? prefix + ['mesh', 'topology', 'nodes', normalized.nodeId].map(encodeURIComponent).join('/')
+        : prefix + ['mesh', 'nodes', normalized.nodeId].map(encodeURIComponent).join('/')
     case 'account-detail':
       return prefix + ['accounts', normalized.accountId, ...(normalized.tab === 'permissions' ? ['permissions'] : [])]
         .map(encodeURIComponent).join('/')

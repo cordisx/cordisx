@@ -1,10 +1,18 @@
-/* Mesh Cluster & Node Detail pages inherit the shared 1000px Settings column. */
+/* Mesh Nodes, Topology Overview, and Node Detail pages inherit .cxr-settings-column (1000px + outer padding). */
 .cxm-page {
   width: 100%;
   min-width: 0;
-  max-width: var(--cx-settings-max-width, 1000px);
-  margin-inline: auto;
-  container-type: inline-size;
+}
+
+.cxm-toolbar-controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.cxm-toolbar-actions {
+  padding: 0;
 }
 
 .cxm-zone-select-seat {
@@ -16,11 +24,15 @@
   min-width: 120px;
 }
 
+.cxm-zone-select .t-input {
+  border-radius: var(--cx-action-radius, 8px);
+}
+
 .cxm-column {
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  padding: 14px 0 28px;
+  gap: 16px;
+  padding: 12px 0 24px;
 }
 
 /* Unified browse list rows matching Model Services / Plugins / Accounts */
@@ -50,7 +62,7 @@
 .cxm-node-row:hover {
   border-color: color-mix(
     in srgb,
-    var(--cx-primary, #4c8dff) 46%,
+    var(--cx-primary, #3d4755) 46%,
     var(--cx-border)
   );
   background: color-mix(
@@ -120,11 +132,9 @@
   display: flex;
   width: 100%;
   min-width: 0;
-  max-width: var(--cx-settings-max-width, 1000px);
-  margin-inline: auto;
   flex-direction: column;
   gap: 16px;
-  padding: 6px 0 28px;
+  padding-block: 6px 28px;
 }
 
 .cxm-detail-summary {
@@ -348,11 +358,11 @@
 .cxm-pill[data-tone="primary"] {
   border-color: color-mix(
     in srgb,
-    var(--cx-primary, #4c8dff) 44%,
+    var(--cx-primary, #3d4755) 44%,
     var(--cx-border)
   );
-  background: color-mix(in srgb, var(--cx-primary, #4c8dff) 12%, transparent);
-  color: var(--cx-primary, #4c8dff);
+  background: color-mix(in srgb, var(--cx-primary, #3d4755) 12%, transparent);
+  color: var(--cx-primary, #3d4755);
 }
 
 .cxm-meta-grid {
@@ -476,281 +486,9 @@
   line-height: 1.45;
 }
 
-/* Interactive Network Topology Canvas & Inspector */
-.cxm-topology-shell {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  overflow: hidden;
-  border: 1px solid var(--cx-border);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--cx-text) 1.5%, var(--cx-surface));
-}
-
-.cxm-topology-canvas {
-  position: relative;
-  width: 100%;
-  height: 360px;
-  min-height: 260px;
-  overflow: hidden;
-  background: radial-gradient(
-    circle at 1px 1px,
-    color-mix(in srgb, var(--cx-border) 55%, transparent) 1px,
-    transparent 0
-  );
-  background-size: 18px 18px;
-}
-
-.cxm-topology-svg {
-  display: block;
-  user-select: none;
-}
-
-.cxm-topo-hull-rect {
-  fill: color-mix(in srgb, var(--cx-text) 2.2%, var(--cx-surface));
-  stroke: color-mix(in srgb, var(--cx-border) 92%, transparent);
-  stroke-width: 1.25;
-  stroke-dasharray: 5 4;
-}
-
-.cxm-topo-zone-pill {
-  fill: var(--cx-surface-raised, var(--cx-surface));
-  stroke: var(--cx-border);
-  stroke-width: 1;
-}
-
-.cxm-topo-zone-label {
-  fill: var(--cx-text);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.cxm-topo-edge {
-  cursor: pointer;
-  outline: none;
-}
-
-.cxm-topo-edge-hit {
-  fill: none;
-  stroke: transparent;
-  stroke-width: 16;
-}
-
-.cxm-topo-edge-line {
-  fill: none;
-  transition: stroke-width 140ms ease, opacity 140ms ease;
-}
-
-.cxm-topo-edge:hover .cxm-topo-edge-line,
-.cxm-topo-edge:focus-visible .cxm-topo-edge-line {
-  stroke-width: 2.6;
-}
-
-.cxm-topo-edge-badge {
-  fill: var(--cx-surface-raised, var(--cx-surface));
-  stroke: var(--cx-border);
-  stroke-width: 1;
-}
-
-.cxm-topo-edge-badge[data-wall="true"] {
-  fill: color-mix(in srgb, var(--cx-warning, #ed7b2f) 14%, var(--cx-surface));
-  stroke: color-mix(in srgb, var(--cx-warning, #ed7b2f) 55%, var(--cx-border));
-}
-
-.cxm-topo-edge-badge[data-selected="true"] {
-  stroke: var(--cx-primary, #4c8dff);
-  stroke-width: 1.5;
-}
-
-.cxm-topo-edge-badge-text {
-  fill: var(--cx-text);
-  font-size: 10.5px;
-  font-weight: 600;
-}
-
-.cxm-topo-node {
-  cursor: pointer;
-  outline: none;
-}
-
-.cxm-topo-node-self-ring {
-  fill: none;
-  stroke: color-mix(in srgb, var(--cx-primary, #4c8dff) 42%, transparent);
-  stroke-width: 2;
-}
-
-.cxm-topo-node-card {
-  fill: var(--cx-surface-raised, var(--cx-surface));
-  stroke: var(--cx-border);
-  stroke-width: 1.2;
-  transition: stroke 140ms ease, stroke-width 140ms ease;
-}
-
-.cxm-topo-node:hover .cxm-topo-node-card,
-.cxm-topo-node:focus-visible .cxm-topo-node-card {
-  stroke: color-mix(in srgb, var(--cx-primary, #4c8dff) 72%, var(--cx-border));
-  stroke-width: 1.6;
-}
-
-.cxm-topo-node-card[data-selected="true"] {
-  stroke: var(--cx-primary, #4c8dff);
-  stroke-width: 2;
-}
-
-.cxm-topo-node-icon-bg {
-  fill: color-mix(in srgb, var(--cx-text) 5%, var(--cx-surface));
-  stroke: color-mix(in srgb, var(--cx-border) 75%, transparent);
-  stroke-width: 1;
-}
-
-.cxm-topo-node-icon {
-  color: var(--cx-text);
-}
-
-.cxm-topo-node-title {
-  fill: var(--cx-text);
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.cxm-topo-node-subtitle {
-  fill: var(--cx-muted);
-  font-size: 10.5px;
-}
-
-.cxm-topo-mini-pill-primary {
-  fill: color-mix(in srgb, var(--cx-primary, #4c8dff) 14%, transparent);
-  stroke: color-mix(in srgb, var(--cx-primary, #4c8dff) 42%, var(--cx-border));
-  stroke-width: 0.9;
-}
-
-.cxm-topo-mini-pill-text-primary {
-  fill: var(--cx-primary, #4c8dff);
-  font-size: 9.5px;
-  font-weight: 600;
-}
-
-.cxm-topo-mini-pill-success {
-  fill: color-mix(in srgb, var(--cx-success, #2ba471) 14%, transparent);
-  stroke: color-mix(in srgb, var(--cx-success, #2ba471) 42%, var(--cx-border));
-  stroke-width: 0.9;
-}
-
-.cxm-topo-mini-pill-text-success {
-  fill: var(--cx-success, #2ba471);
-  font-size: 9.5px;
-  font-weight: 600;
-}
-
-.cxm-topology-legend {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 18px;
-  border-top: 1px solid var(--cx-border);
-  padding: 8px 14px;
-  background: var(--cx-surface-raised, var(--cx-surface));
-  color: var(--cx-muted);
-  font-size: 11.5px;
-}
-
-.cxm-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.cxm-legend-swatch {
-  display: inline-block;
-  width: 18px;
-  height: 0;
-  border-top: 2px solid var(--cx-primary, #4c8dff);
-}
-
-.cxm-legend-swatch--directed {
-  border-top-style: solid;
-  border-top-color: color-mix(
-    in srgb,
-    var(--cx-primary, #4c8dff) 82%,
-    var(--cx-text)
-  );
-}
-
-.cxm-legend-swatch--wall {
-  border-top-style: dashed;
-  border-top-color: var(--cx-warning, #ed7b2f);
-}
-
-.cxm-legend-swatch--delegated {
-  border-top-style: dotted;
-  border-top-color: var(--cx-primary, #4c8dff);
-}
-
-.cxm-inspector-card {
-  border-color: color-mix(
-    in srgb,
-    var(--cx-primary, #4c8dff) 36%,
-    var(--cx-border)
-  );
-}
-
-.cxm-inspector-meta {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 10px 16px;
-  padding-top: 4px;
-  border-top: 1px solid color-mix(in srgb, var(--cx-border) 72%, transparent);
-}
-
-.cxm-inspector-form {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding-top: 8px;
-  border-top: 1px solid color-mix(in srgb, var(--cx-border) 72%, transparent);
-}
-
-.cxm-inspector-row {
-  display: flex;
-  min-width: 0;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-}
-
-.cxm-inspector-select {
-  width: 220px;
-}
-
-.cxm-checkbox-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 14px;
-}
-
-.cxm-inspector-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding-top: 10px;
-  border-top: 1px solid color-mix(in srgb, var(--cx-border) 72%, transparent);
-}
-
-.cxm-dialog-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .cxm-card,
-  .cxm-topo-edge-line,
-  .cxm-topo-node-card {
+  .cxm-node-row {
     transition: none;
   }
 }

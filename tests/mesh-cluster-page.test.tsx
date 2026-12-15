@@ -9,12 +9,20 @@ import {
 } from '../packages/cli/src/independent-manager/manager-document-address.js'
 import type { ManagerModel, ManagerSnapshot } from '../packages/cli/src/renderer/manager.js'
 import { ManagerHeader } from '../packages/cli/src/renderer/manager/components/ManagerHeader.js'
+import {
+  buildFallbackTopologyGraph,
+  computeTopologyLayout,
+  TOPOLOGY_NODE_H,
+  TOPOLOGY_NODE_W,
+} from '../packages/cli/src/renderer/manager/components/MeshTopologyGraph.js'
 import { StandaloneSettingsNavigation } from '../packages/cli/src/renderer/manager/components/StandaloneSettingsNavigation.js'
 import { managerAddress } from '../packages/cli/src/renderer/manager/model/browser-route.js'
 import { managerHeaderBackRoute } from '../packages/cli/src/renderer/manager/model/header-navigation.js'
 import type { ManagerRouter } from '../packages/cli/src/renderer/manager/model/routes.js'
+import { resetMeshClusterSwrCacheForTests } from '../packages/cli/src/renderer/manager/model/useMeshClusterData.js'
 import { MeshClusterPage } from '../packages/cli/src/renderer/manager/pages/MeshClusterPage.js'
 import { MeshNodeDetailPage } from '../packages/cli/src/renderer/manager/pages/MeshNodeDetailPage.js'
+import { MeshTopologyPage } from '../packages/cli/src/renderer/manager/pages/MeshTopologyPage.js'
 
 const MOCK_STATUS = {
   schemaVersion: 'mesh/v1',
@@ -239,27 +247,64 @@ function createMeshFetchMock() {
 
 afterEach(() => {
   vi.restoreAllMocks()
+  resetMeshClusterSwrCacheForTests()
   document.body.innerHTML = ''
 })
 
-describe('MeshClusterPage & MeshNodeDetailPage UI, routing & navigation parity', () => {
-  it('routes /manager/mesh as top-level under 连接 and /manager/mesh/nodes/:id as a secondary page with back breadcrumb', async () => {
+describe('MeshClusterPage, MeshTopologyPage & MeshNodeDetailPage UI, routing & layout parity', () => {
+  it('routes 节点与设备 + 拓扑概览 under 连接, preserves legacy aliases, and supports back breadcrumbs from both entry points', async () => {
+    // Primary routes & legacy aliases
     expect(isManagerDocumentAddress('/manager/mesh')).toBe(true)
     expect(readManagerAddress('/manager/mesh')).toEqual({ kind: 'mesh' })
+    expect(readManagerAddress('/manager/nodes')).toEqual({ kind: 'mesh' })
+    expect(readManagerAddress('/manager/mesh/nodes')).toEqual({ kind: 'mesh' })
+    expect(readManagerAddress('/settings/mesh')).toEqual({ kind: 'mesh' })
+    expect(readManagerAddress('/settings/nodes')).toEqual({ kind: 'mesh' })
+
+    expect(isManagerDocumentAddress('/manager/mesh/topology')).toBe(true)
+    expect(readManagerAddress('/manager/mesh/topology')).toEqual({ kind: 'mesh-topology' })
+    expect(readManagerAddress('/manager/topology')).toEqual({ kind: 'mesh-topology' })
+    expect(readManagerAddress('/manager/mesh-topology')).toEqual({ kind: 'mesh-topology' })
+    expect(readManagerAddress('/settings/topology')).toEqual({ kind: 'mesh-topology' })
+
     expect(managerHeaderBackRoute({ kind: 'mesh' })).toBeUndefined()
     expect(managerHeaderBackRoute({ kind: 'mesh' }, undefined, { kind: 'primary', page: 'plugins' })).toBeUndefined()
+    expect(managerHeaderBackRoute({ kind: 'mesh-topology' })).toBeUndefined()
+    expect(managerHeaderBackRoute({ kind: 'mesh-topology' }, undefined, { kind: 'mesh' })).toBeUndefined()
 
-    const nodeRoute = {
+    const nodeFromListRoute = {
       kind: 'mesh-node' as const,
       nodeId: 'node_222222222222222222222222',
       displayName: 'Devbox Linux B',
+      from: 'mesh' as const,
     }
+    const nodeFromTopologyRoute = {
+      kind: 'mesh-node' as const,
+      nodeId: 'node_222222222222222222222222',
+      displayName: 'Devbox Linux B',
+      from: 'mesh-topology' as const,
+    }
+
     expect(isManagerDocumentAddress('/manager/mesh/nodes/node_222222222222222222222222')).toBe(true)
     expect(readManagerAddress('/manager/mesh/nodes/node_222222222222222222222222')).toEqual({
       kind: 'mesh-node',
       nodeId: 'node_222222222222222222222222',
     })
-    expect(managerHeaderBackRoute(nodeRoute)).toEqual({ kind: 'mesh' })
+    expect(isManagerDocumentAddress('/manager/mesh/topology/nodes/node_222222222222222222222222')).toBe(true)
+    expect(readManagerAddress('/manager/mesh/topology/nodes/node_222222222222222222222222')).toEqual({
+      kind: 'mesh-node',
+      nodeId: 'node_222222222222222222222222',
+      from: 'mesh-topology',
+    })
+    expect(managerHeaderBackRoute(nodeFromListRoute)).toEqual({ kind: 'mesh' })
+    expect(managerHeaderBackRoute(nodeFromTopologyRoute)).toEqual({ kind: 'mesh-topology' })
+    expect(
+      managerHeaderBackRoute(
+        { kind: 'mesh-node', nodeId: 'node_222222222222222222222222' },
+        undefined,
+        { kind: 'mesh-topology' },
+      ),
+    ).toEqual({ kind: 'mesh-topology' })
 
     const snapshot = {
       localization: { locale: 'zh-CN', direction: 'ltr', version: 1 },
@@ -268,7 +313,11 @@ describe('MeshClusterPage & MeshNodeDetailPage UI, routing & navigation parity',
       navigation: { routes: [] },
     } as unknown as ManagerSnapshot
     expect(managerAddress({ kind: 'mesh' }, snapshot)).toBe('/manager/mesh')
-    expect(managerAddress(nodeRoute, snapshot)).toBe('/manager/mesh/nodes/node_222222222222222222222222')
+    expect(managerAddress({ kind: 'mesh-topology' }, snapshot)).toBe('/manager/mesh/topology')
+    expect(managerAddress(nodeFromListRoute, snapshot)).toBe('/manager/mesh/nodes/node_222222222222222222222222')
+    expect(managerAddress(nodeFromTopologyRoute, snapshot)).toBe(
+      '/manager/mesh/topology/nodes/node_222222222222222222222222',
+    )
 
     const container = document.createElement('div')
     document.body.appendChild(container)
@@ -284,7 +333,7 @@ describe('MeshClusterPage & MeshNodeDetailPage UI, routing & navigation parity',
       }) as unknown as ManagerRouter
 
     try {
-      // 1. Primary route: /manager/mesh
+      // 1. Primary route: 节点与设备 (/manager/mesh)
       await act(async () => {
         root.render(
           <div>
@@ -307,19 +356,22 @@ describe('MeshClusterPage & MeshNodeDetailPage UI, routing & navigation parity',
       expect(connectionsGroup).not.toBeNull()
       expect(connectionsGroup?.getAttribute('data-settings-group')).toBe('connections')
       const meshNavBtn = connectionsGroup?.querySelector('button[data-tab="mesh"]')
-      expect(meshNavBtn?.textContent).toContain('节点集群')
+      const topoNavBtn = connectionsGroup?.querySelector('button[data-tab="mesh-topology"]')
+      expect(meshNavBtn?.textContent).toContain('节点与设备')
+      expect(topoNavBtn?.textContent).toContain('拓扑概览')
       expect(meshNavBtn?.getAttribute('aria-current')).toBe('page')
+      expect(topoNavBtn?.getAttribute('aria-current')).toBeNull()
       expect(container.querySelector('.cxr-header-back')).toBeNull()
-      expect(container.querySelector('main > header h2')?.textContent).toBe('节点集群')
+      expect(container.querySelector('main > header h2')?.textContent).toBe('节点与设备')
 
-      // 2. Secondary route: /manager/mesh/nodes/:id
+      // 2. Primary route: 拓扑概览 (/manager/mesh/topology)
       await act(async () => {
         root.render(
           <div>
-            <StandaloneSettingsNavigation locale="zh-CN" route={nodeRoute} onSelect={() => {}} />
+            <StandaloneSettingsNavigation locale="zh-CN" route={{ kind: 'mesh-topology' }} onSelect={() => {}} />
             <main>
               <ManagerHeader
-                router={makeRouter(nodeRoute)}
+                router={makeRouter({ kind: 'mesh-topology' })}
                 snapshot={snapshot}
                 model={{} as ManagerModel}
                 surface="modal"
@@ -330,18 +382,127 @@ describe('MeshClusterPage & MeshNodeDetailPage UI, routing & navigation parity',
           </div>,
         )
       })
+      expect(container.querySelector('button[data-tab="mesh-topology"]')?.getAttribute('aria-current')).toBe('page')
+      expect(container.querySelector('button[data-tab="mesh"]')?.getAttribute('aria-current')).toBeNull()
+      expect(container.querySelector('.cxr-header-back')).toBeNull()
+      expect(container.querySelector('main > header h2')?.textContent).toBe('拓扑概览')
 
-      const activeMeshBtn = container.querySelector('button[data-tab="mesh"]')
-      expect(activeMeshBtn?.getAttribute('aria-current')).toBe('page')
+      // 3. Secondary route entered from 节点与设备: ← 节点与设备 / Devbox Linux B
+      await act(async () => {
+        root.render(
+          <div>
+            <StandaloneSettingsNavigation locale="zh-CN" route={nodeFromListRoute} onSelect={() => {}} />
+            <main>
+              <ManagerHeader
+                router={makeRouter(nodeFromListRoute)}
+                snapshot={snapshot}
+                model={{} as ManagerModel}
+                surface="modal"
+                standaloneMode
+                workspaceMode={false}
+              />
+            </main>
+          </div>,
+        )
+      })
+      expect(container.querySelector('button[data-tab="mesh"]')?.getAttribute('aria-current')).toBe('page')
       expect(container.querySelector('.cxr-header-back')).not.toBeNull()
-      expect(container.querySelector('main > header')?.textContent).toContain('节点集群')
+      expect(container.querySelector('main > header')?.textContent).toContain('节点与设备')
+      expect(container.querySelector('main > header')?.textContent).toContain('Devbox Linux B')
+
+      // 4. Secondary route entered from 拓扑概览: ← 拓扑概览 / Devbox Linux B
+      await act(async () => {
+        root.render(
+          <div>
+            <StandaloneSettingsNavigation locale="zh-CN" route={nodeFromTopologyRoute} onSelect={() => {}} />
+            <main>
+              <ManagerHeader
+                router={makeRouter(nodeFromTopologyRoute)}
+                snapshot={snapshot}
+                model={{} as ManagerModel}
+                surface="modal"
+                standaloneMode
+                workspaceMode={false}
+              />
+            </main>
+          </div>,
+        )
+      })
+      expect(container.querySelector('button[data-tab="mesh-topology"]')?.getAttribute('aria-current')).toBe('page')
+      expect(container.querySelector('button[data-tab="mesh"]')?.getAttribute('aria-current')).toBeNull()
+      expect(container.querySelector('.cxr-header-back')).not.toBeNull()
+      expect(container.querySelector('main > header')?.textContent).toContain('拓扑概览')
       expect(container.querySelector('main > header')?.textContent).toContain('Devbox Linux B')
     } finally {
       await act(async () => root.unmount())
     }
   })
 
-  it('renders Topology Overview Graph + unified Nodes List on MeshClusterPage and navigates on click', async () => {
+  it('encloses nodes cleanly inside their isolation zone bounding box for 1-node, single-zone, and filtered layouts', () => {
+    // 1. Single-node local cluster (zone:default with only local node n37-051-228)
+    const singleNodeStatus = {
+      ...MOCK_STATUS,
+      self: {
+        ...MOCK_STATUS.self,
+        displayName: 'n37-051-228',
+        zoneIds: ['zone:default'],
+      },
+      peers: [],
+      zones: [
+        { zoneId: 'zone:default', meshId: MOCK_STATUS.meshId, peerCount: 0, activePeerCount: 0, versionVector: {} },
+      ],
+      peerLinkPolicies: {},
+    }
+    const singleGraph = buildFallbackTopologyGraph(singleNodeStatus as never, [], [])
+    const singleLayout = computeTopologyLayout(singleGraph, 'all')
+    expect(singleLayout.hulls).toHaveLength(1)
+    expect(singleLayout.nodes).toHaveLength(1)
+    const [defaultHull] = singleLayout.hulls
+    const [selfPos] = singleLayout.nodes
+    expect(defaultHull!.zone.zoneId).toBe('zone:default')
+    expect(defaultHull!.enclosedNodeIds).toEqual([singleNodeStatus.self.nodeId])
+    expect(defaultHull!.hasHealthyNode).toBe(true)
+    // Strictly enclosed inside zone:default box (zero detached floating zone hull)
+    expect(defaultHull!.x).toBeLessThan(selfPos!.x)
+    expect(selfPos!.x + TOPOLOGY_NODE_W).toBeLessThan(defaultHull!.x + defaultHull!.width)
+    expect(defaultHull!.y + 30).toBeLessThan(selfPos!.y)
+    expect(selfPos!.y + TOPOLOGY_NODE_H).toBeLessThan(defaultHull!.y + defaultHull!.height)
+
+    // 2. Multi-zone graph filtered to a single zone encloses BOTH local node and peer inside zone:work
+    const multiGraph = buildFallbackTopologyGraph(
+      MOCK_STATUS as never,
+      MOCK_MODEL_PROXY.localExports as never,
+      MOCK_MODEL_PROXY.remoteServices as never,
+    )
+    const workOnlyLayout = computeTopologyLayout(multiGraph, 'zone:work')
+    expect(workOnlyLayout.hulls).toHaveLength(1)
+    expect(workOnlyLayout.nodes).toHaveLength(2)
+    const workHull = workOnlyLayout.hulls[0]!
+    expect(workHull.zone.zoneId).toBe('zone:work')
+    for (const pos of workOnlyLayout.nodes) {
+      expect(workHull.x).toBeLessThan(pos.x)
+      expect(pos.x + TOPOLOGY_NODE_W).toBeLessThan(workHull.x + workHull.width)
+      expect(workHull.y + 30).toBeLessThan(pos.y)
+      expect(pos.y + TOPOLOGY_NODE_H).toBeLessThan(workHull.y + workHull.height)
+    }
+
+    // 3. Multi-zone bridge graph ('all') keeps both zone hulls enclosing their respective peers without overlap
+    const allZonesLayout = computeTopologyLayout(multiGraph, 'all')
+    expect(allZonesLayout.hulls).toHaveLength(2)
+    const [hullA, hullB] = allZonesLayout.hulls
+    expect(hullA!.y + hullA!.height).toBeLessThan(hullB!.y)
+    for (const hull of allZonesLayout.hulls) {
+      for (const enclosedId of hull.enclosedNodeIds) {
+        const pos = allZonesLayout.nodeMap.get(enclosedId)!
+        expect(hull.x).toBeLessThan(pos.x)
+        expect(pos.x + TOPOLOGY_NODE_W).toBeLessThan(hull.x + hull.width)
+        expect(hull.y + 30).toBeLessThan(pos.y)
+        expect(pos.y + TOPOLOGY_NODE_H).toBeLessThan(hull.y + hull.height)
+      }
+    }
+  })
+
+  it('renders dedicated Nodes & Devices list on MeshClusterPage without stacking the topology canvas', async () => {
     const fetchMock = createMeshFetchMock()
     vi.stubGlobal('fetch', fetchMock)
 
@@ -358,7 +519,9 @@ describe('MeshClusterPage & MeshNodeDetailPage UI, routing & navigation parity',
         await Promise.resolve()
       })
 
-      expect(container.querySelector('.cxr-settings-column--browse')).not.toBeNull()
+      expect(container.querySelector('.cxr-settings-column.cxr-settings-column--browse')).not.toBeNull()
+      // Dedicated list page must NOT stack the topology canvas above the list
+      expect(container.querySelector('[data-mesh-topology-svg="true"]')).toBeNull()
       // Shared TDesign / Host controls only + HostThemeProjection on standalone mount
       const pageEl = container.querySelector('[data-mesh-cluster-page="true"]')
       expect(pageEl?.classList.contains('cxh-tdesign-root')).toBe(true)
@@ -368,6 +531,7 @@ describe('MeshClusterPage & MeshNodeDetailPage UI, routing & navigation parity',
       expect(container.querySelector('[data-mesh-zone-filter] .t-select')).not.toBeNull()
       const addIconBtn = container.querySelector<HTMLButtonElement>('[data-mesh-topology-add-btn]')
       expect(addIconBtn?.classList.contains('cxr-ui-icon-action')).toBe(true)
+      expect(addIconBtn?.closest('.cxh-action-group')).not.toBeNull()
       expect(addIconBtn?.getAttribute('aria-label')).toBe('添加 / 配对节点')
       // NO manual refresh button — uses SWR automatic focus/visibility revalidation
       expect(container.querySelector('[aria-label="刷新"]')).toBeNull()
@@ -378,12 +542,6 @@ describe('MeshClusterPage & MeshNodeDetailPage UI, routing & navigation parity',
       })
       expect(fetchMock.mock.calls.filter(([u]) => u === '/api/mesh/status').length).toBeGreaterThan(callsBeforeFocus)
 
-      // Interactive Network Topology Overview Graph renders zones, nodes, and isolation wall
-      expect(container.querySelector('[data-mesh-topology-svg="true"]')).not.toBeNull()
-      expect(container.querySelector('[data-mesh-topology-zone="zone:work"]')).not.toBeNull()
-      expect(container.querySelector('[data-mesh-topology-zone="zone:personal"]')).not.toBeNull()
-      expect(container.querySelector('[data-isolation-wall="true"]')).not.toBeNull()
-
       // Unified Nodes List renders self + peers with isolation wall & shared model badges
       expect(container.querySelectorAll('[data-mesh-node-row]').length).toBe(3)
       expect(container.querySelector('[data-mesh-self-row="true"]')?.textContent).toContain('Work Mac A')
@@ -391,17 +549,7 @@ describe('MeshClusterPage & MeshNodeDetailPage UI, routing & navigation parity',
         '拓扑隔离墙',
       )
 
-      // Clicking a node in the SVG topology graph navigates to its secondary detail page
-      const peerSvgNode = container.querySelector<SVGGElement>(
-        '[data-mesh-topology-node="node_222222222222222222222222"]',
-      )!
-      await act(async () => {
-        peerSvgNode.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-        await Promise.resolve()
-      })
-      expect(onOpenNode).toHaveBeenCalledWith('node_222222222222222222222222', 'Devbox Linux B', 'overview')
-
-      // Clicking a row in the Nodes List also navigates to its secondary detail page
+      // Clicking a row in the Nodes List navigates to its secondary detail page
       const peerRow = container.querySelector<HTMLButtonElement>(
         '[data-mesh-node-row="node_333333333333333333333333"]',
       )!
@@ -429,6 +577,67 @@ describe('MeshClusterPage & MeshNodeDetailPage UI, routing & navigation parity',
       expect(document.body.querySelector('[data-mesh-generated-invite="true"]')?.textContent).toContain(
         'mesh-invite-demo-token',
       )
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
+
+  it('renders dedicated full-height Topology Overview canvas on MeshTopologyPage with search highlight and node navigation', async () => {
+    const fetchMock = createMeshFetchMock()
+    vi.stubGlobal('fetch', fetchMock)
+
+    const onOpenNode = vi.fn()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+
+    try {
+      await act(async () => {
+        root.render(<MeshTopologyPage locale="zh-CN" onOpenNode={onOpenNode} />)
+      })
+      await act(async () => {
+        await Promise.resolve()
+      })
+
+      expect(container.querySelector('[data-mesh-topology-page="true"]')).not.toBeNull()
+      expect(container.querySelector('.cxr-settings-column.cxr-settings-column--browse')).not.toBeNull()
+      // Dedicated topology canvas does NOT stack the full node list beneath it
+      expect(container.querySelector('[data-mesh-node-list="true"]')).toBeNull()
+      expect(container.querySelector('.cxr-ui-pan-zoom-canvas[data-fill="true"]')).not.toBeNull()
+      expect(container.querySelector('[data-mesh-topology-svg="true"]')).not.toBeNull()
+      expect(container.querySelector('[data-mesh-topology-zone="zone:work"]')).not.toBeNull()
+      expect(container.querySelector('[data-mesh-topology-zone="zone:personal"]')).not.toBeNull()
+      expect(container.querySelector('[data-isolation-wall="true"]')).not.toBeNull()
+
+      // Search input highlights matching node and gently dims non-matching nodes
+      const searchInput = container.querySelector<HTMLInputElement>('input[type="search"], .cxh-search-field input')!
+      expect(searchInput).not.toBeNull()
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      await act(async () => {
+        setter?.call(searchInput, 'Devbox')
+        searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+        await Promise.resolve()
+      })
+      expect(
+        container.querySelector('[data-mesh-topology-node="node_222222222222222222222222"]')?.getAttribute(
+          'data-search-match',
+        ),
+      ).toBe('true')
+      expect(
+        container.querySelector('[data-mesh-topology-node="node_333333333333333333333333"]')?.getAttribute(
+          'data-search-dimmed',
+        ),
+      ).toBe('true')
+
+      // Clicking a node in the SVG topology graph navigates to its secondary detail page
+      const peerSvgNode = container.querySelector<SVGGElement>(
+        '[data-mesh-topology-node="node_222222222222222222222222"]',
+      )!
+      await act(async () => {
+        peerSvgNode.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        await Promise.resolve()
+      })
+      expect(onOpenNode).toHaveBeenCalledWith('node_222222222222222222222222', 'Devbox Linux B', 'overview')
     } finally {
       await act(async () => root.unmount())
     }

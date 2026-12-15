@@ -444,7 +444,7 @@ describe('React Manager Marketplace', () => {
       expect(groupTabs('Models')).toEqual(['model-services', 'model-usage'])
       expect(groupTabs('Sessions')).toEqual(['chat-execution', 'share-links'])
       expect(groupTabs('Accounts')).toEqual(['accounts', 'roles', 'auth-providers'])
-      expect(groupTabs('Connections')).toEqual(['mesh'])
+      expect(groupTabs('Connections')).toEqual(['mesh', 'mesh-topology'])
       expect(groupTabs('Plugins')).toEqual(['plugins', 'marketplace'])
       expect(groupTabs('General')).toEqual(['web-access', 'notification-rules', 'extension-points', 'routes'])
       expect(settingsNav.querySelectorAll('[data-tab="marketplace"]')).toHaveLength(1)

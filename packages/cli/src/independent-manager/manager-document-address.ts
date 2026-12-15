@@ -32,6 +32,8 @@ export const field = /^[a-zA-Z][a-zA-Z\d_]{0,63}$/u
 
 export function readManagerAddress(address: string): ManagerRoute | undefined {
   if (!address || address === '/' || address === '/?host=1') return undefined
+  if (address === '/settings/mesh' || address === '/settings/nodes') return { kind: 'mesh' }
+  if (address === '/settings/topology') return { kind: 'mesh-topology' }
   const shareMatch = sharePathPattern.exec(address)
   if (shareMatch) return { kind: 'guest-share', shareId: shareMatch[1]! }
   if (!address.startsWith(managerPathPrefix) || address.length > 8192) return unavailable
@@ -39,7 +41,7 @@ export function readManagerAddress(address: string): ManagerRoute | undefined {
     const rest = address.slice(managerPathPrefix.length)
     const mark = rest.indexOf('?')
     const parts = (mark < 0 ? rest : rest.slice(0, mark)).split('/').map(decodeURIComponent)
-    const [kind, id, leaf] = parts
+    const [kind, id, leaf, fourth] = parts
     if (kind === 'app') {
       if (parts.length !== 3 || !id || !safeId(id) || !leaf || !safeId(leaf)) return unavailable
       const values = mark < 0 ? new URLSearchParams() : new URLSearchParams(rest.slice(mark + 1))
@@ -70,12 +72,16 @@ export function readManagerAddress(address: string): ManagerRoute | undefined {
     if (parts.length === 1) {
       if (includes(primary, kind)) return { kind: 'primary', page: kind }
       if (includes(single, kind)) return { kind }
+      if (kind === 'nodes') return { kind: 'mesh' }
+      if (kind === 'topology' || kind === 'mesh-topology') return { kind: 'mesh-topology' }
       if (kind === 'access-sharing') return { kind: 'web-access' }
       if (kind === 'notifications') return { kind: 'notification-rules' }
       if (kind === 'add-source') return { kind: 'marketplace-source-edit' }
     }
     if (!id || id.length > 1024 || /[\p{Cc}]/u.test(id)) return unavailable
     if (parts.length === 2) {
+      if (kind === 'mesh' && id === 'nodes') return { kind: 'mesh' }
+      if (kind === 'mesh' && id === 'topology') return { kind: 'mesh-topology' }
       if (kind === 'model-usage' && id === 'pricing') return { kind: 'model-usage-pricing' }
       if (kind === 'model-services' && id === 'defaults') return { kind: 'model-defaults' }
       if (kind === 'point' && safeId(id)) return { kind: 'extension-point', pointId: id }
@@ -93,6 +99,9 @@ export function readManagerAddress(address: string): ManagerRoute | undefined {
       if (kind === 'accounts' && (leaf === 'overview' || leaf === 'permissions')) {
         return { kind: 'account-detail', accountId: id, tab: leaf }
       }
+    }
+    if (parts.length === 4 && kind === 'mesh' && id === 'topology' && leaf === 'nodes' && fourth && safeId(fourth)) {
+      return { kind: 'mesh-node', nodeId: fourth, from: 'mesh-topology' }
     }
   } catch { /* Malformed escape, parameter or locator. */ }
   return unavailable
