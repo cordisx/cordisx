@@ -5,6 +5,7 @@ import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import type { ProviderFleet } from '../providers/fleet.js'
 import type { MeshPeerProviderConnection } from '../providers/mesh-peer-provider.js'
 import { decodeMeshInviteToken, MeshAuth, type MeshAuthFailure, MeshNonceReplayCache } from './auth.js'
+import type { MeshCapabilityManager } from './capabilities.js'
 import { MeshHlcClock } from './crypto.js'
 import { MeshGossipEngine } from './gossip-engine.js'
 import { type MeshHttpResponse, MeshPeerHttpClient } from './http-client.js'
@@ -45,6 +46,9 @@ import {
   type PeerRevocationRecord,
 } from './protocol-v1.js'
 import {
+  createNodeCapabilityManager,
+  enrichNodeCapabilitiesWithDevices,
+  MeshInboundSseTracker,
   type MeshNodeServiceOptions,
   MeshPeerFleetCoordinator,
   MeshSessionZoneIndex,
@@ -68,6 +72,7 @@ export class MeshNodeService {
   readonly httpClient: MeshPeerHttpClient
   readonly phase2: MeshPhase2Coordinator
   readonly topology: MeshTopologyService
+  readonly capabilities: MeshCapabilityManager
   private readonly gossip: MeshGossipEngine
   private readonly now: () => number
   private readonly replayCache = new MeshNonceReplayCache(MESH_REPLAY_WINDOW_MS * 2)
@@ -77,7 +82,7 @@ export class MeshNodeService {
   private auth: MeshAuth | undefined
   private hlcClock: MeshHlcClock | undefined
   private readonly fleetCoordinator: MeshPeerFleetCoordinator
-  private readonly inboundSseByPeer = new Map<string, Set<ServerResponse>>()
+  private readonly inboundSse = new MeshInboundSseTracker()
   private started = false
   private closed = false
 
@@ -104,6 +109,7 @@ export class MeshNodeService {
       ...(options.resolveUpstreamAuth ? { resolveUpstreamAuth: options.resolveUpstreamAuth } : {}),
     })
     this.topology = new MeshTopologyService(options.homeDir)
+    this.capabilities = createNodeCapabilityManager(options)
     this.fleetCoordinator = new MeshPeerFleetCoordinator({
       peerRegistry: this.peerRegistry,
       httpClient: this.httpClient,
@@ -323,12 +329,16 @@ export class MeshNodeService {
       await this.openAllZoneRegistries()
     }
     const zoneRuntime = zoneId ? this.zoneRuntimes.get(zoneId) : undefined
+    const enrichedCaps = await enrichNodeCapabilitiesWithDevices(
+      this.options.capabilities ?? detectLocalMeshCapabilities(),
+      this.capabilities,
+    )
     return buildMeshNodeDescriptor({
       identity: loaded,
       ...(zoneRuntime ? { meshIdOverride: zoneRuntime.meshId } : {}),
       ...(zoneId ? { zoneId } : { zoneIds: loaded.zoneIds }),
       ...(this.options.cordisxVersion ? { cordisxVersion: this.options.cordisxVersion } : {}),
-      capabilities: this.options.capabilities ?? detectLocalMeshCapabilities(),
+      capabilities: enrichedCaps,
       endpoints: this.resolveSelfEndpoints(endpointOverride),
       activeSessionCount: this.options.getActiveSessionCount?.() ?? 0,
       health: this.options.getHealth?.() ?? 'healthy',
@@ -931,35 +941,12 @@ export class MeshNodeService {
   }
 
   trackInboundSseResponse(peerNodeId: string, response: ServerResponse): () => void {
-    let set = this.inboundSseByPeer.get(peerNodeId)
-    if (!set) {
-      set = new Set()
-      this.inboundSseByPeer.set(peerNodeId, set)
-    }
-    set.add(response)
-    return () => {
-      const current = this.inboundSseByPeer.get(peerNodeId)
-      if (current) {
-        current.delete(response)
-        if (current.size === 0) this.inboundSseByPeer.delete(peerNodeId)
-      }
-    }
+    return this.inboundSse.track(peerNodeId, response)
   }
 
   private terminatePeerTransports(nodeId: string): void {
     this.httpClient.dropPeerConnections(nodeId)
-    const inbound = this.inboundSseByPeer.get(nodeId)
-    if (inbound) {
-      this.inboundSseByPeer.delete(nodeId)
-      for (const res of inbound) {
-        try {
-          if (!res.writableEnded) res.end()
-          res.destroy()
-        } catch {
-          // Best-effort socket termination.
-        }
-      }
-    }
+    this.inboundSse.terminatePeer(nodeId)
   }
 
   /** Return all currently active `MeshPeerProviderConnection` instances across online peers. */
@@ -989,9 +976,7 @@ export class MeshNodeService {
       rt.gossip.stop()
     }
     this.httpClient.close()
-    for (const [nodeId] of [...this.inboundSseByPeer]) {
-      this.terminatePeerTransports(nodeId)
-    }
+    this.inboundSse.terminateAll()
     await this.fleetCoordinator.close()
   }
 }

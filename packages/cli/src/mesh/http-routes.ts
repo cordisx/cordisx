@@ -16,6 +16,7 @@ import type {
 import type { ManagerPrincipal } from '../cli/manager-auth-principal.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import type { MeshRemoteProviderCatalogEntry, MeshTasksModelsWireResponse } from '../providers/mesh-peer-provider.js'
+import { handleMeshCapabilityPeerRoutes } from './http-routes-capabilities.js'
 import {
   handleMeshPhase2PeerRoutes,
   isPeerSignedModelProxyRequest,
@@ -213,6 +214,20 @@ export async function handleMeshPeerHttpRoutes(input: {
       url,
       method,
       rawBody,
+      parsedBody: parsedBodyForZone,
+      verified,
+      service,
+    })
+  ) {
+    return true
+  }
+
+  if (
+    await handleMeshCapabilityPeerRoutes({
+      request,
+      response,
+      url,
+      method,
       parsedBody: parsedBodyForZone,
       verified,
       service,

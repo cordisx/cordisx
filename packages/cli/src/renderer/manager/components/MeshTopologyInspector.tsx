@@ -25,19 +25,32 @@ const EXPORT_CAPABILITY_SCOPES = ['model-proxy', 'tasks', 'sync', 'sessions'] as
 
 function deviceKindCopyKey(kind: MeshDeviceKind): MeshCopyKey {
   if (kind === 'desktop') return 'mesh.device.desktop'
+  if (kind === 'laptop') return 'mesh.device.laptop'
   if (kind === 'server') return 'mesh.device.server'
   if (kind === 'mobile') return 'mesh.device.mobile'
+  if (kind === 'browser') return 'mesh.device.browser'
   if (kind === 'remote-desktop') return 'mesh.device.remote-desktop'
+  if (kind === 'desktop-session') return 'mesh.device.desktop-session'
+  if (kind === 'container') return 'mesh.device.container'
+  if (kind === 'sandbox') return 'mesh.device.sandbox'
+  if (kind === 'terminal') return 'mesh.device.terminal'
+  if (kind === 'simulator') return 'mesh.device.simulator'
   if (kind === 'gateway') return 'mesh.device.gateway'
   return 'mesh.device.other'
 }
 
 export function transportKindLabel(kind: MeshTransportKind, locale: string): string {
+  if (kind === 'internet') return meshCopy(locale, 'mesh.transport.internet')
   if (kind === 'http') return meshCopy(locale, 'mesh.transport.http')
   if (kind === 'lan') return meshCopy(locale, 'mesh.transport.lan')
   if (kind === 'ssh') return meshCopy(locale, 'mesh.transport.ssh')
   if (kind === 'usb') return meshCopy(locale, 'mesh.transport.usb')
   if (kind === 'bluetooth') return meshCopy(locale, 'mesh.transport.bluetooth')
+  if (kind === 'relay') return meshCopy(locale, 'mesh.transport.relay')
+  if (kind === 'cdp') return meshCopy(locale, 'mesh.transport.cdp')
+  if (kind === 'cua-driver') return meshCopy(locale, 'mesh.transport.cua-driver')
+  if (kind === 'adb') return meshCopy(locale, 'mesh.transport.adb')
+  if (kind === 'local') return meshCopy(locale, 'mesh.transport.local')
   if (kind === 'channel') return meshCopy(locale, 'mesh.transport.channel')
   return kind
 }

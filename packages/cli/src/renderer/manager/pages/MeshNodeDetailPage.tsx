@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
+import type { CapabilityAccessLevel, MeshNodeCapabilityEntry } from '../../../mesh/capabilities.js'
 import type { MeshDesiredStatePlan, MeshDesiredStateZoneStatus } from '../../../mesh/desired-state-types.js'
+import type { MeshNodeCapabilitiesResponse } from '../../../mesh/http-routes-capabilities.js'
 import type { MeshSharedModelServiceDescriptor } from '../../../mesh/model-proxy.js'
 import type { MeshControlDirection, MeshStatusResponse, MeshZoneId } from '../../../mesh/protocol-v1.js'
 import {
@@ -24,6 +26,7 @@ import type { NotificationCenter } from '../../notifications/model.js'
 import { managerCopy, productLocale } from '../../ui-copy.js'
 import { writeTextToClipboard } from '../clipboard.js'
 import { type ManagerTab, ManagerTabs } from '../components/ManagerTabs.js'
+import { MeshCapabilitiesSection } from '../components/MeshCapabilitiesSection.js'
 import { buildFallbackTopologyGraph, DeviceGlyphSvg } from '../components/MeshTopologyGraph.js'
 import { transportKindLabel } from '../components/MeshTopologyInspector.js'
 import { meshCopy, type MeshCopyKey } from '../mesh-copy.js'
@@ -96,6 +99,8 @@ export function MeshNodeDetailPage({
     readonly (MeshSharedModelServiceDescriptor & { readonly allowedZones?: readonly MeshZoneId[] })[]
   >([])
   const [remoteServices, setRemoteServices] = useState<readonly MeshSharedModelServiceDescriptor[]>([])
+  const [capabilities, setCapabilities] = useState<readonly MeshNodeCapabilityEntry[]>([])
+  const [capabilitiesCached, setCapabilitiesCached] = useState(false)
   const [plansByZone, setPlansByZone] = useState<Readonly<Record<string, MeshDesiredStatePlan>>>({})
   const [planningZone, setPlanningZone] = useState<string | null>(null)
   const [applyingZone, setApplyingZone] = useState<string | null>(null)
@@ -131,14 +136,22 @@ export function MeshNodeDetailPage({
     bound?.dispose()
   }, [notifications])
 
+  const capabilityTargetNodeId = useMemo(
+    () => (nodeId.includes('/') ? nodeId.split('/', 1)[0]! : nodeId),
+    [nodeId],
+  )
+
   const loadAll = useCallback(async (isRefresh = false) => {
     if (!isRefresh) setLoading(true)
     try {
-      const [statusRes, syncRes, proxyRes, topoRes] = await Promise.all([
+      const [statusRes, syncRes, proxyRes, topoRes, capRes] = await Promise.all([
         fetch('/api/mesh/status', { credentials: 'same-origin' }),
         fetch('/api/mesh/sync/status', { credentials: 'same-origin' }),
         fetch('/api/mesh/model-proxy/services', { credentials: 'same-origin' }),
         fetch('/api/mesh/topology', { credentials: 'same-origin' }),
+        fetch(`/api/mesh/nodes/${encodeURIComponent(capabilityTargetNodeId)}/capabilities`, {
+          credentials: 'same-origin',
+        }),
       ])
       if (statusRes.ok) {
         setStatus(await statusRes.json() as MeshStatusResponse)
@@ -170,12 +183,22 @@ export function MeshNodeDetailPage({
       } else {
         setTopologyGraph(null)
       }
+      if (capRes.ok) {
+        const data = await capRes.json() as MeshNodeCapabilitiesResponse
+        if (data && data.ok && Array.isArray(data.capabilities)) {
+          setCapabilities(data.capabilities)
+          setCapabilitiesCached(Boolean(data.cached))
+        }
+      } else if (!isRefresh) {
+        setCapabilities([])
+        setCapabilitiesCached(false)
+      }
     } catch {
       setStatus(null)
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [capabilityTargetNodeId])
 
   useEffect(() => {
     setTab(initialTab)
@@ -504,6 +527,20 @@ export function MeshNodeDetailPage({
     }
   }, [edge?.zoneId, node, notify, onBack, t])
 
+  const handleCapabilityPolicyUpdated = useCallback((
+    capabilityId: string,
+    nextPolicy: MeshNodeCapabilityEntry['policy'],
+    effectiveAccessLevel: CapabilityAccessLevel,
+  ) => {
+    setCapabilities(prev =>
+      prev.map(entry =>
+        entry.descriptor.id === capabilityId
+          ? { ...entry, policy: nextPolicy, effectiveAccessLevel }
+          : entry
+      )
+    )
+  }, [])
+
   const handleCopyNodeId = useCallback(async () => {
     if (!node) return
     await writeTextToClipboard(node.nodeId)
@@ -601,17 +638,33 @@ export function MeshNodeDetailPage({
               ? (
                 <div className="cxm-detail-body" data-mesh-detail-tab="overview">
                   {/* Real-time auto-save SchemaForm for device & connection settings */}
-                  <SchemaForm
-                    identity={`mesh-node-link-${node.nodeId}`}
+                  {!node.isDeviceEndpoint
+                    ? (
+                      <SchemaForm
+                        identity={`mesh-node-link-${node.nodeId}`}
+                        locale={locale}
+                        fields={linkFormFields}
+                        value={draftLink}
+                        hideFooter
+                        onChange={snapshot => {
+                          const next = snapshot.value as Record<string, unknown>
+                          setDraftLink(next)
+                          void persistTopologyPatch(next, draftScopes)
+                        }}
+                      />
+                    )
+                    : null}
+
+                  {/* Device Capabilities & Remote Access Policies */}
+                  <MeshCapabilitiesSection
+                    nodeId={capabilityTargetNodeId}
                     locale={locale}
-                    fields={linkFormFields}
-                    value={draftLink}
-                    hideFooter
-                    onChange={snapshot => {
-                      const next = snapshot.value as Record<string, unknown>
-                      setDraftLink(next)
-                      void persistTopologyPatch(next, draftScopes)
-                    }}
+                    nodeZoneIds={node.zoneIds}
+                    capabilities={capabilities}
+                    cached={capabilitiesCached}
+                    canManage={canManage}
+                    onPolicyUpdated={handleCapabilityPolicyUpdated}
+                    onNotify={notify}
                   />
 
                   {/* Runtime & Reachability Info */}

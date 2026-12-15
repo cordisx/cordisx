@@ -1,3 +1,4 @@
+import type { ServerResponse } from 'node:http'
 import type { ManagerAccountStore } from '../cli/manager-account-store.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import type { ProviderFleet } from '../providers/fleet.js'
@@ -8,6 +9,12 @@ import {
   type MeshTasksModelsWireResponse,
 } from '../providers/mesh-peer-provider.js'
 import type { MeshAuth, MeshAuthVerifyRequestResult } from './auth.js'
+import {
+  type MeshCapabilityHandler,
+  MeshCapabilityManager,
+  type MeshDeviceEndpointRegistration,
+} from './capabilities.js'
+import { createDesktopCuaCapabilityAdapter, type DesktopCuaAdapterOptions } from './cua-capability-adapter.js'
 import type { MeshGossipEngine } from './gossip-engine.js'
 import type { FetchLike, MeshPeerHttpClient } from './http-client.js'
 import type { MeshLocalTaskBridge } from './http-routes.js'
@@ -81,6 +88,78 @@ export interface MeshNodeServiceOptions {
   readonly fetch?: FetchLike
   readonly autoInitIfPresent?: boolean
   readonly resolveUpstreamAuth?: MeshModelProxyUpstreamAuthResolver
+  readonly cuaAdapterOptions?: DesktopCuaAdapterOptions
+  readonly disableBuiltinCuaAdapter?: boolean
+  readonly includeGlobalCapabilities?: boolean
+  readonly capabilityHandlers?: readonly MeshCapabilityHandler[]
+  readonly deviceEndpoints?: readonly MeshDeviceEndpointRegistration[]
+}
+
+export function createNodeCapabilityManager(options: MeshNodeServiceOptions): MeshCapabilityManager {
+  const initialHandlers = [
+    ...(options.disableBuiltinCuaAdapter ? [] : [createDesktopCuaCapabilityAdapter(options.cuaAdapterOptions)]),
+    ...(options.capabilityHandlers ?? []),
+  ]
+  return new MeshCapabilityManager(options.homeDir, {
+    ...(options.includeGlobalCapabilities !== undefined
+      ? { includeGlobalRegistries: options.includeGlobalCapabilities }
+      : {}),
+    initialHandlers,
+    ...(options.deviceEndpoints ? { initialEndpoints: options.deviceEndpoints } : {}),
+  })
+}
+
+export async function enrichNodeCapabilitiesWithDevices(
+  base: MeshNodeCapabilities,
+  manager: MeshCapabilityManager,
+): Promise<MeshNodeCapabilities> {
+  const advertisedCapabilities = await manager.listAdvertisedCapabilitySummaries()
+  const advertisedEndpoints = manager.listAdvertisedDeviceEndpoints()
+  return {
+    ...base,
+    ...(advertisedCapabilities.length > 0 ? { deviceCapabilities: advertisedCapabilities } : {}),
+    ...(advertisedEndpoints.length > 0 ? { deviceEndpoints: advertisedEndpoints } : {}),
+  }
+}
+
+export class MeshInboundSseTracker {
+  private readonly byPeer = new Map<string, Set<ServerResponse>>()
+
+  track(peerNodeId: string, response: ServerResponse): () => void {
+    let set = this.byPeer.get(peerNodeId)
+    if (!set) {
+      set = new Set()
+      this.byPeer.set(peerNodeId, set)
+    }
+    set.add(response)
+    return () => {
+      const current = this.byPeer.get(peerNodeId)
+      if (current) {
+        current.delete(response)
+        if (current.size === 0) this.byPeer.delete(peerNodeId)
+      }
+    }
+  }
+
+  terminatePeer(nodeId: string): void {
+    const inbound = this.byPeer.get(nodeId)
+    if (!inbound) return
+    this.byPeer.delete(nodeId)
+    for (const res of inbound) {
+      try {
+        if (!res.writableEnded) res.end()
+        res.destroy()
+      } catch {
+        // Best-effort socket termination.
+      }
+    }
+  }
+
+  terminateAll(): void {
+    for (const nodeId of [...this.byPeer.keys()]) {
+      this.terminatePeer(nodeId)
+    }
+  }
 }
 
 export interface MeshZoneRuntime {

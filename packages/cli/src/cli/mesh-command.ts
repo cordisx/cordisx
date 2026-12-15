@@ -27,6 +27,7 @@ import {
   normalizeMeshTransportKind,
 } from '../mesh/topology-types.js'
 import { managerRendererGatewayPaths } from './manager-renderer-gateway.js'
+import { executeMeshCapabilitiesSubcommand } from './mesh-capabilities-command.js'
 import { executeMeshSyncSubcommand } from './mesh-sync-command.js'
 import { executeMeshTopologySubcommand } from './mesh-topology-command.js'
 import type { CordisXCliRuntime } from './run-runtime.js'
@@ -51,6 +52,8 @@ export const MESH_COMMAND_HELP = `Usage:
   cordisx mesh topology connect <token> [--device <kind>] [--transport <kind>] [--direction <dir>] [--relay <true|false>] [--export <scopes>] [--endpoint <url>] [--profile <id>] [--json]
   cordisx mesh topology link <nodeId> [--zone <zoneId>] [--direction <dir>] [--relay <true|false>] [--export <scopes>] [--device <kind>] [--transport <kind>] [--endpoint <url>] [--profile <id>] [--json]
   cordisx mesh topology disconnect <nodeId> [--zone <zoneId>] [--reason <text>] [--endpoint <url>] [--profile <id>] [--json]
+  cordisx mesh capabilities [nodeId] [--zone <zoneId>] [--via <nodeId>] [--endpoint <url>] [--profile <id>] [--json]
+  cordisx mesh invoke <nodeId> <capabilityId> <action> [--params <json>] [--zone <zoneId>] [--via <nodeId>] [--timeout <ms>] [--endpoint <url>] [--profile <id>] [--json]
   cordisx mesh revoke <nodeId> [--zone <zoneId>] [--reason <text>] [--profile <id>] [--json]
 
 Symmetric Peer-to-Peer Mesh management (@cordisx/protocol/mesh/v1).`
@@ -124,6 +127,7 @@ async function tryDaemonMeshRequest<T>(input: {
   readonly pathname: string
   readonly body?: Record<string, unknown>
   readonly fetchImpl: FetchLike
+  readonly strictHttpErrors?: boolean
 }): Promise<{ readonly ok: true; readonly data: T } | { readonly ok: false }> {
   if (!input.managerOrigin) return { ok: false }
   const origin = input.managerOrigin.replace(/\/+$/u, '')
@@ -151,9 +155,16 @@ async function tryDaemonMeshRequest<T>(input: {
       ...(hasJsonBody ? { body: JSON.stringify(input.body ?? {}) } : {}),
     })
     if (!apiRes.ok) {
-      if (apiRes.status === 400 || apiRes.status === 403) {
-        const errBody = (await apiRes.json().catch(() => ({}))) as { message?: string; error?: string }
-        throw new CordisXMeshCommandError(errBody.message ?? errBody.error ?? `HTTP ${apiRes.status}`)
+      if (apiRes.status === 400 || apiRes.status === 403 || input.strictHttpErrors) {
+        const errBody = (await apiRes.json().catch(() => ({}))) as {
+          message?: string
+          reason?: string
+          error?: string
+        }
+        throw new CordisXMeshCommandError(
+          errBody.message ?? errBody.reason ?? errBody.error ?? `HTTP ${apiRes.status}`,
+          { code: errBody.error ?? `http-${apiRes.status}` },
+        )
       }
       return { ok: false }
     }
@@ -194,10 +205,12 @@ export async function executeMeshCommand(
     'policy',
     'sync',
     'topology',
+    'capabilities',
+    'invoke',
   ])
   if (!validSubcommands.has(subcommand)) {
     throw new CordisXMeshCommandError(
-      `Unknown mesh subcommand: "${subcommand}" (expected init, invite, join, peers, status, zones, policy, sync, topology, or revoke)`,
+      `Unknown mesh subcommand: "${subcommand}" (expected init, invite, join, peers, status, zones, policy, sync, topology, capabilities, invoke, or revoke)`,
       { code: 'invalid-request' },
     )
   }
@@ -220,6 +233,9 @@ export async function executeMeshCommand(
   let pluginsJson: string | undefined
   let runtimesJson: string | undefined
   let lockedKeysCsv: string | undefined
+  let paramsJson: string | undefined
+  let viaNodeIdRaw: string | undefined
+  let timeoutRaw: string | undefined
   let rollbackFlag = false
   let profileId = 'default'
   const positionals: string[] = []
@@ -266,6 +282,12 @@ export async function executeMeshCommand(
       runtimesJson = nextArgValue(argv, i++, arg)
     } else if (arg === '--locked') {
       lockedKeysCsv = nextArgValue(argv, i++, arg)
+    } else if (arg === '--params') {
+      paramsJson = nextArgValue(argv, i++, arg)
+    } else if (arg === '--via') {
+      viaNodeIdRaw = nextArgValue(argv, i++, arg)
+    } else if (arg === '--timeout') {
+      timeoutRaw = nextArgValue(argv, i++, arg)
     } else if (arg === '--profile') {
       profileId = nextArgValue(argv, i++, arg)
     } else if (arg.startsWith('-')) {
@@ -399,6 +421,35 @@ export async function executeMeshCommand(
         priority: 10,
       }],
     })
+
+  if (subcommand === 'capabilities' || subcommand === 'invoke') {
+    const viaNodeId = viaNodeIdRaw?.trim() || undefined
+    if (viaNodeId !== undefined && !isValidMeshNodeId(viaNodeId)) {
+      throw new CordisXMeshCommandError(`Invalid --via "${viaNodeIdRaw}"`, { code: 'invalid-request' })
+    }
+    const timeoutMs = timeoutRaw !== undefined ? parseDurationToMs(timeoutRaw, 20_000) : undefined
+    return await executeMeshCapabilitiesSubcommand({
+      subcommand,
+      positionals,
+      ...(zoneId ? { zoneId } : {}),
+      ...(viaNodeId ? { viaNodeId } : {}),
+      ...(paramsJson !== undefined ? { paramsJson } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      jsonOut,
+      ...(endpointOverride ? { endpointOverride } : {}),
+      tryDaemonRequest: input =>
+        tryDaemonMeshRequest({
+          managerOrigin: input.endpointOverride ?? daemonOrigin,
+          method: input.method,
+          pathname: input.pathname,
+          ...(input.body ? { body: input.body } : {}),
+          ...(input.strictHttpErrors !== undefined ? { strictHttpErrors: input.strictHttpErrors } : {}),
+          fetchImpl,
+        }),
+      createLocalService,
+      createError: (message, code) => new CordisXMeshCommandError(message, code ? { code } : {}),
+    })
+  }
 
   if (subcommand === 'topology') {
     return await executeMeshTopologySubcommand({
