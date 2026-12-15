@@ -27,7 +27,7 @@ it('shows navigable Host chrome before admission and preserves the selected page
     expect(starting().querySelector('[data-manager-starting][aria-busy=true]')).not.toBeNull()
     expect(starting().textContent).not.toContain('正在连接 CordisX')
     expect(starting().querySelector('[data-installed-plugin-results]')).toBeNull()
-    const startingSearch = () => starting().querySelector<HTMLInputElement>('input[type=search]')
+    const startingSearch = () => starting().querySelector<HTMLInputElement>('.cxr-main input[type=search]')
     expect(startingSearch()?.getAttribute('aria-label')).toBe(managerCopy('zh-CN', 'plugins.collection-search-label'))
     expect(startingSearch()?.disabled).toBe(true)
 
