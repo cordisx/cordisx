@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
 import { isApiKeyExpiredAt, type MaskedApiKeyRecord } from '../../../auth/api-key-contracts.js'
 import { HOST_SYSTEM_CAPABILITIES } from '../../../rbac-policy.js'
 import type { SchemaFormFieldV1 } from '../../../ui.js'
+import { HostThemeProjection } from '../../host-theme.js'
 import { LoadingState } from '../../host-ui/BrandLoader.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
 import { HostDialog } from '../../host-ui/HostDialog.js'
@@ -49,6 +50,7 @@ export function ApiKeyDetailPage({
   readonly notifications?: NotificationCenter
 }) {
   const zh = locale.toLowerCase().startsWith('zh')
+  const containerRef = useRef<HTMLElement>(null)
   const [loading, setLoading] = useState(true)
   const [record, setRecord] = useState<MaskedApiKeyRecord | null>(null)
   const [draftName, setDraftName] = useState('')
@@ -56,6 +58,17 @@ export function ApiKeyDetailPage({
   const [revoking, setRevoking] = useState(false)
   const [copiedSnippet, setCopiedSnippet] = useState<'bearer' | 'header' | null>(null)
   const renameTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useLayoutEffect(() => {
+    const node = containerRef.current
+    if (!node) return
+    const projection = new HostThemeProjection(node.ownerDocument)
+    const detach = projection.attach(node)
+    return () => {
+      detach()
+      projection.dispose()
+    }
+  }, [loading, record?.id])
 
   const notify = useCallback((type: 'success' | 'error', message: string) => {
     const bound = notifications?.bind({
@@ -195,7 +208,11 @@ export function ApiKeyDetailPage({
 
   if (loading) {
     return (
-      <section className="cxh-tdesign-root cxr-settings-column cxr-settings-column--form" data-settings-layout="form">
+      <section
+        ref={containerRef}
+        className="cxh-tdesign-root cxr-settings-column cxr-settings-column--form"
+        data-settings-layout="form"
+      >
         <LoadingState variant="page" label={zh ? '正在读取密钥详情…' : 'Loading API key details…'} />
       </section>
     )
@@ -203,7 +220,11 @@ export function ApiKeyDetailPage({
 
   if (!record) {
     return (
-      <section className="cxh-tdesign-root cxr-settings-column cxr-settings-column--form" data-settings-layout="form">
+      <section
+        ref={containerRef}
+        className="cxh-tdesign-root cxr-settings-column cxr-settings-column--form"
+        data-settings-layout="form"
+      >
         <EmptyState
           icon="permissions"
           state="empty"
@@ -214,8 +235,7 @@ export function ApiKeyDetailPage({
           action={router
             ? {
               label: zh ? '返回 API 密钥' : 'Back to API keys',
-              onClick: () =>
-                router.navigate({ kind: 'api-keys' }),
+              onClick: () => router.navigate({ kind: 'api-keys' }),
             }
             : undefined}
         />
@@ -233,6 +253,7 @@ export function ApiKeyDetailPage({
 
   return (
     <section
+      ref={containerRef}
       className="cxh-tdesign-root cxrbac-detail-page cxr-settings-column cxr-settings-column--form"
       data-settings-layout="form"
       data-api-key-detail-page={record.id}

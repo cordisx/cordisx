@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import useSWR from 'swr'
 import { Button } from 'tdesign-react/es/button/index.js'
 import { Checkbox } from 'tdesign-react/es/checkbox/index.js'
 import { Switch } from 'tdesign-react/es/switch/index.js'
@@ -15,6 +16,7 @@ import {
   type HostCapabilityDescriptor,
 } from '../../../rbac-policy.js'
 import type { SchemaFormFieldV1 } from '../../../ui.js'
+import { HostThemeProjection } from '../../host-theme.js'
 import { LoadingState } from '../../host-ui/BrandLoader.js'
 import { HostDialog } from '../../host-ui/HostDialog.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
@@ -29,6 +31,18 @@ import type { ManagerRouter } from '../model/routes.js'
 
 type ApiKeysTabId = 'user' | 'admin'
 type AdminScopeMode = 'all' | 'custom'
+
+const API_KEYS_SWR_KEY = '/api/auth/api-keys'
+
+async function fetchApiKeysList(): Promise<ListApiKeysResponse> {
+  const res = await fetch(API_KEYS_SWR_KEY, { credentials: 'same-origin' })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const data = await res.json() as ListApiKeysResponse
+  return {
+    keys: Array.isArray(data.keys) ? data.keys : [],
+    canManageAdminKeys: Boolean(data.canManageAdminKeys),
+  }
+}
 
 const EXPIRY_OPTIONS_ZH = [
   { value: '7', label: '7 天' },
@@ -93,10 +107,31 @@ export function ApiKeysPage({
   readonly notifications?: NotificationCenter
 }) {
   const zh = locale.toLowerCase().startsWith('zh')
+  const containerRef = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const node = containerRef.current
+    if (!node) return
+    const projection = new HostThemeProjection(node.ownerDocument)
+    const detach = projection.attach(node)
+    return () => {
+      detach()
+      projection.dispose()
+    }
+  }, [])
   const policy = useManagerPermissions()
-  const [loading, setLoading] = useState(true)
-  const [keys, setKeys] = useState<readonly MaskedApiKeyRecord[]>([])
-  const [serverCanManageAdmin, setServerCanManageAdmin] = useState(false)
+  const {
+    data: keysResponse,
+    error: loadError,
+    isLoading,
+    mutate: mutateKeys,
+  } = useSWR<ListApiKeysResponse>(API_KEYS_SWR_KEY, fetchApiKeysList, {
+    keepPreviousData: true,
+    revalidateOnFocus: true,
+    revalidateOnReconnect: true,
+    dedupingInterval: 2_000,
+  })
+  const keys = useMemo<readonly MaskedApiKeyRecord[]>(() => keysResponse?.keys ?? [], [keysResponse])
+  const serverCanManageAdmin = Boolean(keysResponse?.canManageAdminKeys)
   const [activeTab, setActiveTab] = useState<ApiKeysTabId>('user')
   const [query, setQuery] = useState('')
   const [togglingId, setTogglingId] = useState<string | null>(null)
@@ -115,6 +150,24 @@ export function ApiKeysPage({
 
   const canManageAdminKeys = serverCanManageAdmin || policy.isAdmin || policy.can('host.accounts.manage')
 
+  useEffect(() => {
+    const ownerDoc = containerRef.current?.ownerDocument ?? (typeof document !== 'undefined' ? document : undefined)
+    const ownerWin = ownerDoc?.defaultView ?? (typeof window !== 'undefined' ? window : undefined)
+    if (!ownerDoc || !ownerWin) return
+    const onFocus = () => {
+      void mutateKeys()
+    }
+    const onVisibilityChange = () => {
+      if (ownerDoc.visibilityState === 'visible') void mutateKeys()
+    }
+    ownerWin.addEventListener('focus', onFocus)
+    ownerDoc.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      ownerWin.removeEventListener('focus', onFocus)
+      ownerDoc.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [mutateKeys])
+
   const notify = useCallback((type: 'success' | 'error', message: string) => {
     const bound = notifications?.bind({
       key: 'host:api-keys',
@@ -125,24 +178,6 @@ export function ApiKeysPage({
     bound?.api.show({ kind: 'host.api-keys', type, message })
     bound?.dispose()
   }, [notifications])
-
-  const loadKeys = useCallback(async () => {
-    setLoading(true)
-    try {
-      const res = await fetch('/api/auth/api-keys', { credentials: 'same-origin' })
-      if (res.ok) {
-        const data = await res.json() as ListApiKeysResponse
-        setKeys(Array.isArray(data.keys) ? data.keys : [])
-        setServerCanManageAdmin(Boolean(data.canManageAdminKeys))
-      }
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    void loadKeys()
-  }, [loadKeys])
 
   const loadCatalog = useCallback(async () => {
     if (!canManageAdminKeys) return
@@ -208,7 +243,13 @@ export function ApiKeysPage({
         return
       }
       const created = await res.json() as CreateApiKeyResponse
-      setKeys(prev => [created.key, ...prev])
+      void mutateKeys(
+        current => ({
+          keys: [created.key, ...(current?.keys ?? []).filter(item => item.id !== created.key.id)],
+          canManageAdminKeys: current?.canManageAdminKeys ?? serverCanManageAdmin,
+        }),
+        { revalidate: true },
+      )
       setCreateOpen(false)
       setCopiedTarget(null)
       setRevealed(created)
@@ -231,7 +272,13 @@ export function ApiKeysPage({
         return
       }
       const data = await res.json() as { readonly key: MaskedApiKeyRecord }
-      setKeys(prev => prev.map(item => (item.id === record.id ? data.key : item)))
+      void mutateKeys(
+        current => ({
+          keys: (current?.keys ?? []).map(item => (item.id === record.id ? data.key : item)),
+          canManageAdminKeys: current?.canManageAdminKeys ?? serverCanManageAdmin,
+        }),
+        { revalidate: true },
+      )
       notify(
         'success',
         nextEnabled
@@ -377,6 +424,7 @@ export function ApiKeysPage({
 
   return (
     <section
+      ref={containerRef}
       className="cxh-tdesign-root cxr-page cxr-browse-page cxr-settings-column cxr-settings-column--browse"
       data-settings-layout="browse"
       data-manager-api-keys-page="true"
@@ -401,26 +449,13 @@ export function ApiKeysPage({
         actions={
           <IconButton
             tag="button"
-            icon="reload-plugin"
-            label={zh ? '刷新密钥列表' : 'Refresh API keys'}
-            loading={loading}
-            onClick={() => void loadKeys()}
-          />
-        }
-        trailing={
-          <Button
-            tag="button"
-            type="button"
-            size="small"
-            theme="primary"
-            className="cxak-toolbar-create-btn"
+            icon="add"
+            label={effectiveTab === 'admin'
+              ? (zh ? '创建管理员密钥' : 'Create admin key')
+              : (zh ? '创建个人密钥' : 'Create personal key')}
             data-create-api-key-btn={effectiveTab}
             onClick={() => openCreateDialog(effectiveTab)}
-          >
-            {effectiveTab === 'admin'
-              ? (zh ? '+ 创建管理员密钥' : '+ New admin key')
-              : (zh ? '+ 创建个人密钥' : '+ New personal key')}
-          </Button>
+          />
         }
       />
 
@@ -439,13 +474,38 @@ export function ApiKeysPage({
         role="list"
         data-api-keys-section={effectiveTab}
       >
-        {loading
+        {isLoading && keysResponse === undefined
           ? (
             <LoadingState
               variant="page"
               className="cxacc-loading-state"
               label={zh ? '正在读取 API 密钥…' : 'Loading API keys…'}
             />
+          )
+          : loadError && keysResponse === undefined
+          ? (
+            <div className="cxak-empty-card" role="alert" data-empty-state="error" data-api-keys-error="true">
+              <span className="cxak-empty-badge" aria-hidden="true">
+                <HostIcon token="host:warning" surfaceToken="host:warning" size={20} />
+              </span>
+              <p className="cxak-empty-title">
+                {zh ? '读取 API 密钥失败' : 'Failed to load API keys'}
+              </p>
+              <p className="cxak-empty-desc">
+                {zh ? '请检查网络连接或服务状态后重试。' : 'Check your connection or service status and try again.'}
+              </p>
+              <Button
+                tag="button"
+                type="button"
+                size="small"
+                variant="outline"
+                className="cxak-empty-action"
+                data-api-keys-retry-btn="true"
+                onClick={() => void mutateKeys()}
+              >
+                {zh ? '重试' : 'Retry'}
+              </Button>
+            </div>
           )
           : filteredKeys.length === 0
           ? (

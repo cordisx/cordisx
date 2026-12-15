@@ -1,5 +1,6 @@
 import React, { act } from 'react'
 import { JSDOM } from 'jsdom'
+import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MaskedApiKeyRecord } from '../packages/cli/src/auth/api-key-contracts.js'
 import { readManagerAddress } from '../packages/cli/src/independent-manager/manager-document-address.js'
@@ -222,7 +223,11 @@ describe('API Keys Unified Settings UI (Admin vs Non-Admin, Creation/Reveal, Swi
       const root = createRoot(container)
 
       await act(async () => {
-        root.render(<ApiKeysPage locale="zh-CN" router={router} />)
+        root.render(
+          <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+            <ApiKeysPage locale="zh-CN" router={router} />
+          </SWRConfig>,
+        )
       })
 
       expect(container.querySelector('[role="tablist"]')).toBeNull()
@@ -298,7 +303,11 @@ describe('API Keys Unified Settings UI (Admin vs Non-Admin, Creation/Reveal, Swi
       const root = createRoot(container)
 
       await act(async () => {
-        root.render(<ApiKeysPage locale="zh-CN" router={router} />)
+        root.render(
+          <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+            <ApiKeysPage locale="zh-CN" router={router} />
+          </SWRConfig>,
+        )
       })
 
       // Switch to 平台管理密钥 tab
@@ -403,7 +412,11 @@ describe('API Keys Unified Settings UI (Admin vs Non-Admin, Creation/Reveal, Swi
       const root = createRoot(container)
 
       await act(async () => {
-        root.render(<ApiKeysPage locale="zh-CN" router={router} />)
+        root.render(
+          <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+            <ApiKeysPage locale="zh-CN" router={router} />
+          </SWRConfig>,
+        )
       })
 
       // Active 个人密钥 tab icon must render BOTH head (compiled from <circle>) and shoulders (<path>), zero fallback
@@ -417,11 +430,18 @@ describe('API Keys Unified Settings UI (Admin vs Non-Admin, Creation/Reveal, Swi
       expect(container.querySelector('.cxak-boundary-note')).toBeNull()
       expect(container.querySelector('.cxak-tab-hint')).not.toBeNull()
 
-      // Centered empty card with zero redundant second create button
+      // Centered empty card with zero redundant second create button; toolbar uses compact add IconButton (no manual refresh) + HostThemeProjection
+      const pageEl = container.querySelector('[data-manager-api-keys-page="true"]')!
+      expect(pageEl.getAttribute('data-cordisx-app-theme')).toMatch(/^(light|dark)$/)
+      expect(container.querySelector('[data-host-icon-key="reload-plugin"]')).toBeNull()
       const emptyCard = container.querySelector('.cxak-empty-card[data-api-keys-empty="user"]')!
       expect(emptyCard).not.toBeNull()
       expect(emptyCard.querySelectorAll('button')).toHaveLength(0)
-      expect(container.querySelectorAll('[data-create-api-key-btn]')).toHaveLength(1)
+      const createButtons = container.querySelectorAll('[data-create-api-key-btn]')
+      expect(createButtons).toHaveLength(1)
+      expect(createButtons[0]?.classList.contains('cxr-ui-icon-action')).toBe(true)
+      expect(createButtons[0]?.querySelector('[data-host-icon-key="add"]')).not.toBeNull()
+      expect(createButtons[0]?.getAttribute('aria-label')).toBe('创建个人密钥')
 
       // Switch to 平台管理密钥 tab -> active shield-check icon renders cleanly with zero fallback
       const adminTab = container.querySelector<HTMLButtonElement>('[data-plugin-detail-tab="admin"]')!
@@ -433,6 +453,15 @@ describe('API Keys Unified Settings UI (Admin vs Non-Admin, Creation/Reveal, Swi
       expect(adminTabSvg.getAttribute('data-host-icon-variant')).toBe('filled')
       expect(adminTabSvg.querySelectorAll('path').length).toBeGreaterThanOrEqual(1)
       expect(container.querySelector('.cxak-empty-card[data-api-keys-empty="admin"]')).not.toBeNull()
+
+      // Window focus & visibilitychange trigger automatic SWR revalidation without any manual refresh button
+      const fetchMock = env.dom.window.fetch as unknown as ReturnType<typeof vi.fn>
+      const callsBefore = fetchMock.mock.calls.length
+      await act(async () => {
+        env.dom.window.dispatchEvent(new env.dom.window.Event('focus'))
+        await Promise.resolve()
+      })
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(callsBefore)
 
       await act(async () => root.unmount())
     } finally {
