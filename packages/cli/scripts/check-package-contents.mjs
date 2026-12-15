@@ -79,6 +79,7 @@ try {
     'renderer/manager/manager-settings-search.css',
     'renderer/manager/pages/model-services.css',
     'renderer/manager/pages/model-catalog/model-catalog.css',
+    'pane-effects/ui/pane-action-overlay.css',
   ]
   const extractedRoot = path.join(packRoot, 'extracted')
   mkdirSync(extractedRoot)
@@ -328,6 +329,10 @@ try {
       'dist/src/launcher/channel-logical-continuation.js',
       'dist/src/launcher/native-agent-task-effort.js',
       'dist/src/agent-task-target.js',
+      'dist/src/pane-effects/index.js',
+      'dist/src/pane-effects/index.d.ts',
+      'dist/src/pane-effects/ui/index.js',
+      'dist/src/pane-effects/ui/index.d.ts',
       ...preservedRendererStyles.map(relative => `dist/src/${relative}`),
       'dist/skills/cordisx/SKILL.md',
       'dist/skills/cordisx/agents/openai.yaml',

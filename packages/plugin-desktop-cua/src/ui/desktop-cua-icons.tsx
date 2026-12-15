@@ -97,3 +97,12 @@ export function ExternalLinkIcon(props: IconProps) {
     </BaseIcon>
   )
 }
+
+export function ActionEffectsIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <circle cx="8" cy="8" r="5.5" strokeDasharray="2.5 2" />
+      <circle cx="8" cy="8" r="2.2" />
+    </BaseIcon>
+  )
+}

@@ -7,6 +7,7 @@ import { extractApiKeyFromRequest } from '../auth/api-keys.js'
 import { loadHomeConfig } from '../config/home-config.js'
 import type { MeshCapabilityHandler, MeshDeviceEndpointRegistration } from '../mesh/capabilities.js'
 import { invokeNodeCapabilityViaMesh } from '../mesh/http-routes-capabilities.js'
+import { emitPaneVisualEffect } from '../pane-effects/effects-hub.js'
 import type { MeshNodeService } from '../mesh/node-service.js'
 import type { BrowserCdpObservabilityHooksLike } from '../pane-observability/index.js'
 import type { EvaluatedPermissionPolicy } from '../rbac-policy.js'
@@ -449,6 +450,7 @@ export async function loadInstalledBrowserCdpRuntime(
     ...(profileStorePath ? { profileStorePath } : {}),
     ...(meshAdapter ? { meshAdapter } : {}),
     ...(options.observabilityHooks ? { observabilityHooks: options.observabilityHooks } : {}),
+    onVisualEffect: emitPaneVisualEffect,
     ...(options.hostOptions ?? {}),
   })
 

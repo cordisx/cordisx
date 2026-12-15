@@ -162,6 +162,18 @@
   background: transparent;
 }
 
+.cxb-icon-btn[aria-pressed="true"] {
+  background: var(--cxb-accent);
+  border-color: var(--cxb-accent);
+  color: var(--cxb-accent-fg);
+}
+
+.cxb-icon-btn[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--cxb-accent);
+  border-color: var(--cxb-accent);
+  opacity: 0.9;
+}
+
 .cxb-icon-btn--danger:hover:not(:disabled) {
   color: #dc2626;
   border-color: rgba(220, 38, 38, 0.35);

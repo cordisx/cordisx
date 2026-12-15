@@ -81,6 +81,7 @@ const GUEST_BLOCKED_API_EXACT = new Set([
   '/api/auth/settings',
   '/api/auth/api-keys',
   '/api/mesh',
+  '/api/pane-effects',
   '/api/renderer/shell-cache',
   '/api/renderer/attachments',
 ])
@@ -94,6 +95,7 @@ const GUEST_BLOCKED_API_PREFIXES = [
   '/api/config/',
   '/api/usage/',
   '/api/mesh/',
+  '/api/pane-effects/',
   '/api/renderer/attachments/',
 ] as const
 

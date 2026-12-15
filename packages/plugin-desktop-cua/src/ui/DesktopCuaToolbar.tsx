@@ -1,6 +1,6 @@
 import { Radio, RadioGroup } from 'tdesign-react/es/radio/index.js'
 import type { CuaMeshNodeSummary, CuaWindowInfo, DesktopCuaPaneMode } from '../types.js'
-import { CommentIcon, LockIcon, PointerIcon, ServerIcon, WindowIcon } from './desktop-cua-icons.js'
+import { ActionEffectsIcon, CommentIcon, LockIcon, PointerIcon, ServerIcon, WindowIcon } from './desktop-cua-icons.js'
 import { accessLevelLabel, formatWindowLabel } from './desktop-cua-pane-utils.js'
 
 export interface DesktopCuaToolbarProps {
@@ -12,10 +12,12 @@ export interface DesktopCuaToolbarProps {
   readonly mode: DesktopCuaPaneMode
   readonly canObserve: boolean
   readonly canInteract: boolean
+  readonly showEffects: boolean
   readonly interactDisabledTooltip?: string | undefined
   readonly onNodeChange: (nodeId: string) => void
   readonly onWindowChange: (windowKey: string) => void
   readonly onModeChange: (mode: DesktopCuaPaneMode) => void
+  readonly onToggleEffects: () => void
 }
 
 /**
@@ -32,10 +34,12 @@ export function DesktopCuaToolbar({
   mode,
   canObserve,
   canInteract,
+  showEffects,
   interactDisabledTooltip,
   onNodeChange,
   onWindowChange,
   onModeChange,
+  onToggleEffects,
 }: DesktopCuaToolbarProps) {
   return (
     <div className="cxc-toolbar" role="toolbar" aria-label={zh ? '桌面应用工具栏' : 'Desktop apps toolbar'}>
@@ -99,6 +103,21 @@ export function DesktopCuaToolbar({
             })}
         </select>
       </div>
+
+      {/* Action Overlay visibility toggle (default ON) */}
+      <button
+        type="button"
+        className="cxc-icon-btn"
+        aria-pressed={showEffects}
+        aria-label={zh ? '显示操作效果' : 'Action Overlay'}
+        title={showEffects
+          ? (zh ? '隐藏实时操作效果（指针、点击涟漪、滑动轨迹）' : 'Hide live action overlay')
+          : (zh ? '显示实时操作效果（指针、点击涟漪、滑动轨迹）' : 'Show live action overlay')}
+        data-action="toggle-action-overlay"
+        onClick={onToggleEffects}
+      >
+        <ActionEffectsIcon size={14} />
+      </button>
 
       {/* [评论批注 | 轻操作] Segmented control with leading icons */}
       <div

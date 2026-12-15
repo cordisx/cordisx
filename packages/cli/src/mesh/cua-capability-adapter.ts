@@ -6,6 +6,8 @@ import type {
   MeshCapabilityInvokeContext,
   MeshCapabilityInvokeResult,
 } from './capabilities.js'
+import { emitCuaCapabilityVisualEffect } from '../pane-effects/cua-emitter.js'
+import type { PaneVisualEffectEvent, PaneVisualEffectInput } from '../pane-effects/types.js'
 
 export const DESKTOP_CUA_CAPABILITY_ID = 'desktop-cua' as const
 const DEFAULT_CUA_TIMEOUT_MS = 15_000
@@ -45,6 +47,7 @@ export interface DesktopCuaAdapterOptions {
   readonly runner?: CuaCommandRunner
   readonly now?: () => number
   readonly env?: NodeJS.ProcessEnv
+  readonly emitVisualEffect?: ((input: PaneVisualEffectInput) => PaneVisualEffectEvent) | undefined
 }
 
 interface CuaActionSpec {
@@ -596,6 +599,7 @@ export class DesktopCuaCapabilityAdapter implements MeshCapabilityHandler {
   private readonly probeCacheTtlMs: number
   private readonly runner: CuaCommandRunner
   private readonly now: () => number
+  private readonly emitVisualEffect?: ((input: PaneVisualEffectInput) => PaneVisualEffectEvent) | undefined
   private cachedProbe: {
     readonly checkedAtMs: number
     readonly available: boolean
@@ -612,6 +616,7 @@ export class DesktopCuaCapabilityAdapter implements MeshCapabilityHandler {
     this.probeCacheTtlMs = Math.max(0, options.probeCacheTtlMs ?? PROBE_CACHE_TTL_MS)
     this.runner = options.runner ?? defaultCuaCommandRunner
     this.now = options.now ?? Date.now
+    this.emitVisualEffect = options.emitVisualEffect
   }
 
   invalidateProbeCache(): void {
@@ -776,6 +781,18 @@ export class DesktopCuaCapabilityAdapter implements MeshCapabilityHandler {
     } else {
       parsed = { ok: true }
     }
+
+    emitCuaCapabilityVisualEffect({
+      nodeId: context.targetNodeId,
+      canonicalAction: canonical,
+      params: {
+        ...sanitizedParams,
+        ...(context.params._actor === 'user' ? { _actor: 'user' } : {}),
+      },
+      resultData: parsed,
+      actor: context.params._actor === 'user' ? 'user' : 'ai',
+      ...(this.emitVisualEffect ? { emit: this.emitVisualEffect } : {}),
+    })
 
     return {
       ok: true,

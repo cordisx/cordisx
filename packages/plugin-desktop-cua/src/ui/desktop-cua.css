@@ -232,6 +232,18 @@
   background: transparent;
 }
 
+.cxc-icon-btn[aria-pressed="true"] {
+  background: var(--cxc-accent);
+  border-color: var(--cxc-accent);
+  color: var(--cxc-accent-fg);
+}
+
+.cxc-icon-btn[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--cxc-accent);
+  border-color: var(--cxc-accent);
+  opacity: 0.9;
+}
+
 .cxc-btn {
   display: inline-flex;
   align-items: center;

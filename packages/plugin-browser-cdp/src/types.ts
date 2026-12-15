@@ -404,3 +404,34 @@ export interface BrowserCdpObservabilityHooks {
   readonly onActivity?: ((event: BrowserCdpActivityHookPayload) => void | Promise<void>) | undefined
   readonly onFrame?: ((input: BrowserCdpFrameHookPayload) => void | Promise<void>) | undefined
 }
+
+export type BrowserVisualEffectAction =
+  | 'move'
+  | 'click'
+  | 'double-click'
+  | 'right-click'
+  | 'scroll'
+  | 'drag'
+  | 'swipe'
+  | 'type'
+  | 'key'
+  | 'highlight'
+
+export interface BrowserVisualEffectInput {
+  readonly nodeId?: string | undefined
+  readonly paneType: 'browser-cdp'
+  readonly targetKey?: string | undefined
+  readonly actor: 'ai' | 'user'
+  readonly action: BrowserVisualEffectAction
+  readonly x?: number | undefined
+  readonly y?: number | undefined
+  readonly viewportWidth?: number | undefined
+  readonly viewportHeight?: number | undefined
+  readonly deltaX?: number | undefined
+  readonly deltaY?: number | undefined
+  readonly box?: ViewportBox | undefined
+  readonly label?: string | undefined
+  readonly textLength?: number | undefined
+}
+
+export type BrowserVisualEffectEmitter = (input: BrowserVisualEffectInput) => unknown
