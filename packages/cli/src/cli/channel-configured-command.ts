@@ -12,6 +12,7 @@ import { prepareChannelSendInput } from './channel-send-payload.js'
 import { parseChannelMediaPrepareArgv, validateChannelMediaPrepareRequest } from './channel-media-prepare-payload.js'
 import { attachChannelToolPresentation } from './channel-tool-presentation.js'
 import { loadChannelToolPresentationLabels } from './channel-tool-presentation-labels.js'
+import { streamChannelResourceReadToFile } from './channel-resource-read-out.js'
 
 const OPERATIONS = [
   'forward',
@@ -142,10 +143,13 @@ export async function runConfiguredChannelCommand(
     ], stdout)
   }
   if (!operation || !OPERATIONS.includes(operation)) throw new Error('INVALID_CHANNEL_OPERATION')
+  const allowedOptions = operation === 'resource-read'
+    ? ['--profile', '--input', '--context', '--out']
+    : ['--profile', '--input', '--context']
   const options: Record<string, string> = {}
   for (let i = 1; i < args.length; i += 2) {
     const key = args[i], value = args[i + 1]
-    if (!key || !['--profile', '--input', '--context'].includes(key) || value === undefined || options[key]) {
+    if (!key || !allowedOptions.includes(key) || value === undefined || options[key]) {
       throw new Error('INVALID_CHANNEL_OPTIONS')
     }
     options[key] = value
@@ -175,29 +179,33 @@ export async function runConfiguredChannelCommand(
     if (identity === 'unknown') throw new Error('CHANNEL_HOST_IDENTITY_UNVERIFIABLE')
     if (identity !== 'alive') throw new Error('CHANNEL_HOST_IDENTITY_STALE')
   }
-  const request = {
-    kind: 'channel' as const,
-    operation,
-    input,
-    ...(options['--context'] ? { context: options['--context'] } : {}),
-    ...(process.env.CODEX_THREAD_ID ? { callerThreadId: process.env.CODEX_THREAD_ID } : {}),
+  const callRpc = async (payloadInput: unknown): Promise<unknown> => {
+    const request = {
+      kind: 'channel' as const,
+      operation,
+      input: payloadInput,
+      ...(options['--context'] ? { context: options['--context'] } : {}),
+      ...(process.env.CODEX_THREAD_ID ? { callerThreadId: process.env.CODEX_THREAD_ID } : {}),
+    }
+    if (Buffer.byteLength(JSON.stringify(request), 'utf8') + 1 >= 256 * 1024) {
+      throw new Error('CHANNEL_RPC_INPUT_TOO_LARGE')
+    }
+    try {
+      return await (namespaced ? requestNamespacedManagementRpc : requestPluginManagementRpc)(paths, endpoint, request)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      throw new Error(
+        code === 'EACCES' || code === 'EPERM'
+          ? 'CHANNEL_RPC_PERMISSION_DENIED'
+          : code === 'ECONNREFUSED' || code === 'ENOENT'
+          ? 'CHANNEL_RPC_UNAVAILABLE'
+          : 'CHANNEL_RPC_RESULT_UNKNOWN',
+      )
+    }
   }
-  if (Buffer.byteLength(JSON.stringify(request), 'utf8') + 1 >= 256 * 1024) {
-    throw new Error('CHANNEL_RPC_INPUT_TOO_LARGE')
-  }
-  let result: unknown
-  try {
-    result = await (namespaced ? requestNamespacedManagementRpc : requestPluginManagementRpc)(paths, endpoint, request)
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code
-    throw new Error(
-      code === 'EACCES' || code === 'EPERM'
-        ? 'CHANNEL_RPC_PERMISSION_DENIED'
-        : code === 'ECONNREFUSED' || code === 'ENOENT'
-        ? 'CHANNEL_RPC_UNAVAILABLE'
-        : 'CHANNEL_RPC_RESULT_UNKNOWN',
-    )
-  }
+  const result = operation === 'resource-read' && options['--out'] !== undefined
+    ? await streamChannelResourceReadToFile(input, options['--out'], callRpc)
+    : await callRpc(input)
   const labels = await loadChannelToolPresentationLabels({
     homeDir: path.dirname(configPath),
     appId,

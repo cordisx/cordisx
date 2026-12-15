@@ -430,6 +430,14 @@ export class ChannelConversationStore {
     if (this.durabilityUncertain) throw new Error('CONVERSATION_STORE_DURABILITY_UNCERTAIN')
     return structuredClone(this.value)
   }
+  policySnapshot(): { revision: number; policy: ChannelConversationPolicy } {
+    if (this.closed) throw new Error('CONVERSATION_STORE_CLOSED')
+    if (this.durabilityUncertain) throw new Error('CONVERSATION_STORE_DURABILITY_UNCERTAIN')
+    return {
+      revision: this.value.policyRevision,
+      policy: structuredClone(this.value.policy),
+    }
+  }
   hasCommitBarrier(): boolean {
     return !this.closed && !this.durabilityUncertain && this.commitBarrier !== undefined && this.barrierReady
   }

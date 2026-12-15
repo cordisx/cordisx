@@ -1,6 +1,8 @@
+import { Readable } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
 import type { ChannelEventRef } from '@cordisx/channel-runtime'
 import { channelHistoricalResourcesRpc } from './channel-historical-resources-rpc.js'
+import { ChannelHistoricalResources } from './channel-historical-resources.js'
 import { CHANNEL_CONVERSATION_POLICY_INITIAL, parseChannelConversationPolicy } from './channel-conversation-policy.js'
 import { authorizeChannelResource } from './channel-resource-permissions.js'
 
@@ -204,6 +206,137 @@ describe('historical resource RPC authorization', () => {
       expect(await result).toEqual({ status: 'ok', resource: { state: 'not-prepared' } })
     } finally {
       vi.useRealTimers()
+    }
+  })
+  it('deduplicates and throttles authorize checks over multi-hundred-chunk streaming downloads', async () => {
+    const fileItem = {
+      message_id: 'om_old',
+      chat_id: 'oc_chat',
+      msg_type: 'file',
+      body: { content: '{"file_key":"file_key_big","file_name":"session.tar.gz"}' },
+    }
+    const chunk = Buffer.alloc(16 * 1024, 11)
+    const sdk = {
+      rawClient: {
+        im: {
+          v1: {
+            message: { get: vi.fn(async () => ({ code: 0, data: { items: [fileItem] } })) },
+            messageResource: {
+              get: vi.fn(async () => ({
+                getReadableStream: () =>
+                  Readable.from((function*() {
+                    for (let i = 0; i < 300; i += 1) yield chunk
+                  })()),
+              })),
+            },
+          },
+        },
+      },
+    } as unknown as Parameters<ChannelHistoricalResources['read']>[5]
+    const resources = new ChannelHistoricalResources()
+    const commandAllowed = vi.fn(() => true)
+    const policySpy = vi.fn(() => ({ policy }))
+    const accountsSpy = vi.fn(() => [{ ref: account, state: 'ready' }])
+    const ctx = {
+      current: {
+        accounts: accountsSpy,
+        readMessage: vi.fn(async (_source: ChannelEventRef, messageId: string) => ({
+          status: 'ok' as const,
+          message: { messageId },
+        })),
+        historicalResource: (
+          event: ChannelEventRef,
+          messageId: string,
+          index: number,
+          prepare: boolean,
+          caller: string,
+          authorize: () => void,
+          range?: { offset: number; length: number },
+          signal?: AbortSignal,
+          onProgress?: () => void,
+        ) => resources.read(event, messageId, index, prepare, caller, sdk, authorize, range, signal, onProgress),
+      },
+      source,
+      caller: 'session',
+      active: () => true,
+      consumer: { commandAllowed, policy: policySpy },
+    }
+    try {
+      const result = await channelHistoricalResourcesRpc(input, account, ctx, 'resource-refetch')
+      expect(result).toMatchObject({
+        status: 'ok',
+        resource: { state: 'ready', attachment: { size: 300 * 16 * 1024, name: 'session.tar.gz' } },
+      })
+      // Single deduplicated authorize chain + throttled ingest: ~14 calls instead of 600+ (2 x 300 chunks).
+      expect(commandAllowed.mock.calls.length).toBeLessThan(20)
+      expect(policySpy.mock.calls.length).toBe(commandAllowed.mock.calls.length)
+      expect(accountsSpy.mock.calls.length).toBe(commandAllowed.mock.calls.length)
+
+      // Mid-download policy revocation still aborts promptly and leaves status as not-prepared.
+      const revokedItem = {
+        message_id: 'om_revoked',
+        chat_id: 'oc_chat',
+        msg_type: 'file',
+        body: { content: '{"file_key":"file_key_revoked","file_name":"revoked.bin"}' },
+      }
+      let permitted = true
+      let chunksYielded = 0
+      const revokedSdk = {
+        rawClient: {
+          im: {
+            v1: {
+              message: { get: vi.fn(async () => ({ code: 0, data: { items: [revokedItem] } })) },
+              messageResource: {
+                get: vi.fn(async () => ({
+                  getReadableStream: () =>
+                    Readable.from((async function*() {
+                      for (let i = 0; i < 200; i += 1) {
+                        chunksYielded += 1
+                        if (i === 2) permitted = false
+                        yield chunk
+                      }
+                    })()),
+                })),
+              },
+            },
+          },
+        },
+      } as unknown as Parameters<ChannelHistoricalResources['read']>[5]
+      const revokedCtx = {
+        ...ctx,
+        current: {
+          ...ctx.current,
+          historicalResource: (
+            event: ChannelEventRef,
+            messageId: string,
+            index: number,
+            prepare: boolean,
+            caller: string,
+            authorize: () => void,
+            range?: { offset: number; length: number },
+            signal?: AbortSignal,
+            onProgress?: () => void,
+          ) =>
+            resources.read(event, messageId, index, prepare, caller, revokedSdk, authorize, range, signal, onProgress),
+        },
+        consumer: { commandAllowed: () => permitted, policy: () => ({ policy }) },
+      }
+      await expect(
+        channelHistoricalResourcesRpc({ ...input, messageId: 'om_revoked' }, account, revokedCtx, 'resource-refetch'),
+      ).rejects.toThrow('CHANNEL_POLICY_DENIED')
+      // Stopped at the next 1 MiB throttle boundary (~65 chunks), long before consuming all 200 chunks.
+      expect(chunksYielded).toBeLessThan(100)
+      permitted = true
+      expect(
+        await channelHistoricalResourcesRpc(
+          { ...input, messageId: 'om_revoked' },
+          account,
+          revokedCtx,
+          'resource-status',
+        ),
+      ).toMatchObject({ resource: { state: 'not-prepared' } })
+    } finally {
+      await resources.dispose()
     }
   })
 })

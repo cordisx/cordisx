@@ -30,6 +30,8 @@ const referencedAttachments = new WeakMap<
 >()
 let root: Promise<string> | undefined
 const lifetime = 60 * 60 * 1000
+const PROGRESS_THROTTLE_MS = 500
+const PROGRESS_THROTTLE_BYTES = 1024 * 1024
 const resourceHandle = (event: ChannelEventRef, resourceKey: string) =>
   `attachment:${createHash('sha256').update(scope(event)).update(resourceKey).digest('hex')}`
 
@@ -37,6 +39,10 @@ export type ChannelInboundResourceStatus = {
   readonly state: 'ready'
   readonly attachment: Extract<ChannelContentBlock, { type: 'attachment' }>
   readonly expiresAt: number
+} | {
+  readonly state: 'preparing'
+  readonly bytesReceived: number
+  readonly startedAt: number
 } | { readonly state: 'expired' | 'not-prepared' | 'unavailable' }
 
 export class ChannelInboundResources {
@@ -44,6 +50,7 @@ export class ChannelInboundResources {
   private disposed = false
   private readonly active = new Set<Readable>()
   private readonly handles = new Set<string>()
+  private readonly preparing = new Map<string, Set<{ scope: string; bytesReceived: number; startedAt: number }>>()
   private readonly expiredHandles = new Map<string, { scope: string; expiredAt: number }>()
   private readonly directory = (async () => {
     root ??= mkdtemp(path.join(os.tmpdir(), 'cordisx-channel-resources-'))
@@ -134,6 +141,19 @@ export class ChannelInboundResources {
         },
       }
     }
+    const inFlight = this.preparing.get(handle)
+    if (inFlight) {
+      const expectedScope = scope(event)
+      let latest: { bytesReceived: number; startedAt: number } | undefined
+      for (const candidate of inFlight) {
+        if (candidate.scope === expectedScope && (!latest || candidate.bytesReceived >= latest.bytesReceived)) {
+          latest = candidate
+        }
+      }
+      if (latest) {
+        return { state: 'preparing', bytesReceived: latest.bytesReceived, startedAt: latest.startedAt }
+      }
+    }
     const expired = this.expiredHandles.get(handle)
     return {
       state: expired && expired.scope === scope(event) && expired.expiredAt + lifetime > Date.now()
@@ -212,28 +232,49 @@ export class ChannelInboundResources {
         ...(existing.name ? { name: existing.name } : {}),
       }
     }
-    const file = path.join(await this.directory, randomUUID())
-    const output = await open(file, 'wx', 0o600).catch(error => {
-      clearTimeout(timeout)
-      this.active.delete(stream)
-      stream.destroy()
-      throw error
-    })
+    const inFlight = { scope: scope(event), bytesReceived: 0, startedAt: Date.now() }
+    let inFlightSet = this.preparing.get(handle)
+    if (!inFlightSet) {
+      inFlightSet = new Set()
+      this.preparing.set(handle, inFlightSet)
+    }
+    inFlightSet.add(inFlight)
+    let file: string | undefined
+    let output: Awaited<ReturnType<typeof open>> | undefined
     let size = 0
     let header = Buffer.alloc(0)
+    let progressReported = false
+    let lastProgressAt = 0
+    let lastProgressBytes = 0
     try {
+      file = path.join(await this.directory, randomUUID())
+      output = await open(file, 'wx', 0o600)
       for await (const chunk of stream) {
         const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
         size += bytes.length
         if (size > maximum || this.disposed) {
           throw new Error('RESOURCE_TOO_LARGE')
         }
+        inFlight.bytesReceived = size
         timeout.refresh()
-        onProgress?.()
+        if (onProgress) {
+          const now = Date.now()
+          if (
+            !progressReported
+            || now - lastProgressAt >= PROGRESS_THROTTLE_MS
+            || size - lastProgressBytes >= PROGRESS_THROTTLE_BYTES
+          ) {
+            onProgress()
+            progressReported = true
+            lastProgressAt = now
+            lastProgressBytes = size
+          }
+        }
         if (header.length < 64) header = Buffer.concat([header, bytes.subarray(0, 64 - header.length)])
         await output.writeFile(bytes)
       }
       if (!size) throw new Error('RESOURCE_EMPTY')
+      onProgress?.()
       const mediaType = header.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
         ? 'image/png'
         : header.subarray(0, 3).equals(Buffer.from([255, 216, 255]))
@@ -273,12 +314,14 @@ export class ChannelInboundResources {
       }
     } catch (error) {
       stream.destroy()
-      await rm(file, { force: true })
+      if (output && file) await rm(file, { force: true })
       throw error
     } finally {
       clearTimeout(timeout)
       this.active.delete(stream)
-      await output.close()
+      inFlightSet.delete(inFlight)
+      if (!inFlightSet.size) this.preparing.delete(handle)
+      await output?.close()
     }
   }
   private async expire() {
@@ -305,6 +348,7 @@ export class ChannelInboundResources {
     clearInterval(this.timer)
     for (const handle of this.handles) entries.delete(handle)
     this.handles.clear()
+    this.preparing.clear()
     this.expiredHandles.clear()
     this.outbound.clear()
     await rm(await this.directory, { recursive: true, force: true })

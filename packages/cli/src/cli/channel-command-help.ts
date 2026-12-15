@@ -71,9 +71,9 @@ const HELP: Readonly<Record<string, string>> = {
   'resource-refetch':
     'Prepare one historical attachment by verified message and index 0..15 on this connected account. Input: {account,conversationId,kind,messageId,index}. History and independent resource-read policy/platform scopes required. No URL or file key input. Returns caller/generation-scoped attachment metadata, never a local path.',
   'resource-status':
-    'Inspect one historical attachment after authoritative message verification. Same input and permissions as resource-refetch; does not download. Distinguishes ready, expired, not-prepared and unavailable.',
+    'Inspect one historical attachment after authoritative message verification. Same input and permissions as resource-refetch; does not download. Distinguishes ready, preparing, expired, not-prepared and unavailable.',
   'resource-read':
-    'Read prepared historical resource bytes without arbitrary paths/keys. Input: {account,conversationId,kind,messageId,index,offset,length:1..65536}. Revalidates target message conversation membership, remote association and explicit resource-read policy. Returns base64, nextOffset/hasMore; decode bounded chunks locally with your permitted tools. No automatic transcription or media understanding.',
+    'Read prepared historical resource bytes without arbitrary paths/keys. Input: {account,conversationId,kind,messageId,index,offset,length:1..65536}. Revalidates target message conversation membership, remote association and explicit resource-read policy. Returns base64, nextOffset/hasMore; for multi-chunk or large files, pass --out <filePath> (offset defaults to 0, optional maxBytes) to stream verified 64 KB chunks to a local file in a single process and print {status,bytesWritten,outputPath,sha256}. Decode locally with your permitted tools. No automatic transcription or media understanding.',
   'message-search':
     'Search one target conversation accessible to this connected account within a required time window. Input: {account,conversationId,kind,query,startTime,endTime,pageSize?:1..50,pageToken?}. Times are integer Unix seconds as strings; interval is start-inclusive/end-exclusive. Authoritative message details are revalidated before disclosure. Search ranking is platform-defined. Requires history policy and platform read/search scopes.',
   'message-capabilities':

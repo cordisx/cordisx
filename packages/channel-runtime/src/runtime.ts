@@ -5,7 +5,7 @@ import { ChannelDeliveryObservers } from './delivery-observers.js'
 import { type ActiveConnection, isEligibleInbox, matchesSubscription, RUNTIME_DEFAULTS } from './runtime-state.js'
 export type { ChannelSentDelivery } from './delivery-observers.js'
 import { createHash, randomUUID } from 'node:crypto'
-import { runtimeSnapshot, visibleConnections } from './runtime-snapshot.js'
+import { currentConnectionState, runtimeSnapshot, visibleConnections } from './runtime-snapshot.js'
 import { richtextV3Capabilities } from './outbound-richtext-v3-capabilities.js'
 import { mentionCapabilities, validateMentionAuthority } from './outbound-mention.js'
 import { prepareOutboundDispatch } from './outbound-dispatch.js'
@@ -140,7 +140,7 @@ export class ChannelRuntime {
     this.#assertRuntimeActive()
     const descriptor = sanitizedDescriptor(definition.descriptor)
     const key = accountKey(descriptor.ref)
-    const existing = this.#store.snapshot().adapters[key]
+    const existing = this.#store.adapterSnapshot(key)
     if (existing !== undefined && descriptor.configurationRevision < existing.lastGoodRevision) {
       throw new ChannelIntegrityError('Channel adapter configuration revision is older than last-good')
     }
@@ -292,7 +292,7 @@ export class ChannelRuntime {
   }
 
   async drainOutbound(ref: ChannelTenantRef, limit = 100): Promise<number> {
-    const generation = this.#store.snapshot().adapters[accountKey(ref)]?.generation
+    const generation = this.#store.adapterSnapshot(accountKey(ref))?.generation
     if (generation === undefined) throw new ChannelGenerationFencedError()
     return this.#drainOutboundAt(ref, generation, limit)
   }
@@ -431,7 +431,7 @@ export class ChannelRuntime {
         definition,
         id => this.#store.snapshot().outbox[id],
         this.#resolveOutboundMedia,
-        ref => this.#store.snapshot().adapters[accountKey(ref)]?.generation,
+        ref => this.#store.adapterSnapshot(accountKey(ref))?.generation,
       ),
       caller,
     )
@@ -546,7 +546,7 @@ export class ChannelRuntime {
       ...(filter.conversationId === undefined ? {} : { conversationId: filter.conversationId }),
       ...(filter.userId === undefined ? {} : { userId: filter.userId }),
     }
-    const adapter = this.#store.snapshot().adapters[accountKey(account)]
+    const adapter = this.#store.adapterSnapshot(accountKey(account))
     if (adapter === undefined) throw new ChannelGenerationFencedError()
     const subscriptionId = `subscription:${randomUUID()}`
     await this.#requirePermission({
@@ -569,14 +569,16 @@ export class ChannelRuntime {
     }
   }
 
+  accountConnectionState(ref: ChannelTenantRef): ChannelRuntimeAccountSnapshot['connectionState'] {
+    const key = accountKey(ref)
+    return currentConnectionState(this.#store.adapterSnapshot(key), this.#connections.get(key))
+  }
   snapshot(): ChannelRuntimeSnapshot {
     return runtimeSnapshot(this.#store.snapshot(), this.#now(), this.#connections)
   }
-
   auditSnapshot(): readonly ChannelAuditSnapshot[] {
     return this.#store.snapshot().audit
   }
-
   async dispose(): Promise<void> {
     if (this.#disposed) return
     this.#disposed = true
@@ -586,7 +588,6 @@ export class ChannelRuntime {
     this.#connections.clear()
     await Promise.all(active.map(async ([key, item]) => {
       await item.connection.stop('disposed')
-      const now = this.#now()
       await this.#store.transaction(state => {
         const adapter = state.adapters[key]
         if (adapter?.generation === item.generation) {
@@ -979,7 +980,7 @@ export class ChannelRuntime {
 
   #assertGeneration(ref: ChannelTenantRef, generation: number): void {
     const key = accountKey(ref)
-    const adapter = this.#store.snapshot().adapters[key]
+    const adapter = this.#store.adapterSnapshot(key)
     const active = this.#connections.get(key)
     if (adapter?.generation !== generation || active?.generation !== generation) {
       throw new ChannelGenerationFencedError()
@@ -989,11 +990,9 @@ export class ChannelRuntime {
   #retryDelay(attempts: number): number {
     return Math.min(60_000, this.#retryBaseMs * (2 ** Math.max(0, attempts - 1)))
   }
-
   #now(): string {
     return this.#clock.now().toISOString()
   }
-
   #assertRuntimeActive(): void {
     if (this.#disposed) throw new Error('Channel runtime is disposed')
   }

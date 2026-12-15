@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import os from 'node:os'
 import path from 'node:path'
@@ -175,6 +176,188 @@ describe('configured CLI historical resource consumption', () => {
       await server.close()
       await resources.dispose()
       await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('streams multi-chunk attachments directly to a file with resource-read --out and cleans up on mid-stream revocation', async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'channel-resource-cli-out-'))
+    const outDir = await mkdtemp(path.join(os.tmpdir(), 'channel-resource-out-dir-'))
+    const configPath = path.join(home, 'config.json')
+    const account = { adapterId: 'feishu', accountId: 'fixture', tenantId: 'fixture' }
+    const source: ChannelEventRef = {
+      ...account,
+      conversationId: 'oc_fixture',
+      kind: 'group',
+      threadId: 'om_archive',
+      semantics: 'reply-chain',
+      eventId: 'incoming',
+      messageId: 'om_incoming',
+      actor: { ...account, userId: 'ou_fixture' },
+    }
+    const context = 'b'.repeat(48)
+    const archiveBytes = Buffer.alloc(200_000, 0)
+    for (let i = 0; i < archiveBytes.length; i += 1) archiveBytes[i] = (i * 17 + 3) & 0xff
+    const expectedSha = createHash('sha256').update(archiveBytes).digest('hex')
+    const download = vi.fn(async () => ({ getReadableStream: () => Readable.from([archiveBytes]) }))
+    const get = vi.fn(async ({ path: request }: { path: { message_id: string } }) => ({
+      code: 0,
+      data: {
+        items: [{
+          chat_id: source.conversationId,
+          message_id: request.message_id,
+          msg_type: 'file',
+          body: { content: '{"file_key":"archive_key","file_name":"session.tar.gz"}' },
+        }],
+      },
+    }))
+    const sdk = { rawClient: { im: { v1: { message: { get }, messageResource: { get: download } } } } } as never
+    const resources = new ChannelHistoricalResources()
+    let readCalls = 0
+    let revokeOnSecondRead = false
+    const access = {
+      generation: 'fixture-generation',
+      accounts: () => [{ ref: account, state: 'ready' }],
+      readMessage: (event, messageId) => channelMessageRead(event, messageId, sdk),
+      historicalResource: (event, messageId, index, prepare, caller, authorize, range, signal) => {
+        if (range) readCalls += 1
+        return resources.read(event, messageId, index, prepare, caller, sdk, authorize, range, signal)
+      },
+    } as ChannelConversationAccess
+    const consumer = {
+      taskSettings: { isBound: () => true },
+      agentAccess: {
+        hasPreparation: () => false,
+        preparation: () => false,
+        caller: (metadata: Record<string, unknown>) =>
+          metadata['cordisx/channelContext'] === context
+            && metadata['openai/threadId'] === 'fixture-session'
+            ? { source, threadId: 'fixture-session', turnId: 'fixture-turn' }
+            : undefined,
+      },
+      commandAllowed: () => !(revokeOnSecondRead && readCalls >= 1),
+      policy: () => ({
+        policy: {
+          ...CHANNEL_CONVERSATION_POLICY_INITIAL,
+          enabled: true,
+          rules: [{
+            id: 'explicit-resource',
+            action: 'command',
+            effect: 'allow',
+            commands: ['resource-read'],
+            userIds: ['ou_fixture'],
+          }],
+        },
+      }),
+    } as never
+    const tools = new ChannelConversationTools(() => access, consumer)
+    const handler = configuredChannelManagementToolHandler(tools)
+    await ensureHomeConfig(configPath)
+    const identity = await processStartIdentity(process.pid)
+    const server = await startPluginManagementRpcServer({
+      homeDir: home,
+      appId: 'codex',
+      profileId: 'default',
+      configPath,
+      generation: 'fixture-launch',
+      processStartedAt: identity!,
+      service: {} as never,
+      channel: handler.channel!,
+    })
+    const input = {
+      account,
+      conversationId: source.conversationId,
+      kind: source.kind,
+      messageId: 'om_archive',
+      index: 0,
+    }
+    vi.stubEnv('CORDISX_HOME', home)
+    vi.stubEnv('CODEX_THREAD_ID', 'fixture-session')
+    try {
+      const refetchOut: string[] = []
+      await runConfiguredChannelCommand([
+        'resource-refetch',
+        '--profile',
+        'default',
+        '--context',
+        context,
+        '--input',
+        JSON.stringify(input),
+      ], line => refetchOut.push(line))
+      expect(JSON.parse(refetchOut[0]!)).toMatchObject({
+        resource: { state: 'ready', attachment: { size: archiveBytes.length, name: 'session.tar.gz' } },
+      })
+
+      // Single CLI invocation streams all 4 chunks (200 KB) directly to disk.
+      const outPath = path.join(outDir, 'session.tar.gz')
+      const readOut: string[] = []
+      await runConfiguredChannelCommand([
+        'resource-read',
+        '--profile',
+        'default',
+        '--context',
+        context,
+        '--out',
+        outPath,
+        '--input',
+        JSON.stringify(input),
+      ], line => readOut.push(line))
+      const summary = JSON.parse(readOut[0]!)
+      expect(summary).toMatchObject({
+        status: 'ok',
+        messageId: 'om_archive',
+        index: 0,
+        bytesWritten: archiveBytes.length,
+        outputPath: path.resolve(outPath),
+        sha256: expectedSha,
+        offset: 0,
+        nextOffset: archiveBytes.length,
+        hasMore: false,
+      })
+      expect(readOut[0]).not.toContain('archive_key')
+      expect(readOut[0]).not.toContain(home)
+      expect(readOut[0]).not.toContain('base64')
+      expect(await readFile(outPath)).toEqual(archiveBytes)
+      expect(readCalls).toBe(4)
+
+      // Mid-stream authorization revocation cleans up partial temp file and never creates output file.
+      readCalls = 0
+      revokeOnSecondRead = true
+      const revokedPath = path.join(outDir, 'revoked.tar.gz')
+      const revokedOut: string[] = []
+      await expect(runConfiguredChannelCommand([
+        'resource-read',
+        '--profile',
+        'default',
+        '--context',
+        context,
+        '--out',
+        revokedPath,
+        '--input',
+        JSON.stringify(input),
+      ], line => revokedOut.push(line))).rejects.toThrow('CHANNEL_OPERATION_REJECTED')
+      expect(JSON.parse(revokedOut[0]!)).toMatchObject({ status: 'rejected', code: 'CHANNEL_POLICY_DENIED' })
+      await expect(stat(revokedPath)).rejects.toThrow()
+      expect(await readdir(outDir)).toEqual(['session.tar.gz'])
+
+      // --out is rejected for non-resource-read operations.
+      await expect(runConfiguredChannelCommand([
+        'resource-status',
+        '--profile',
+        'default',
+        '--context',
+        context,
+        '--out',
+        path.join(outDir, 'nope.bin'),
+        '--input',
+        JSON.stringify(input),
+      ], () => {})).rejects.toThrow('INVALID_CHANNEL_OPTIONS')
+    } finally {
+      vi.unstubAllEnvs()
+      tools.dispose()
+      await server.close()
+      await resources.dispose()
+      await rm(home, { recursive: true, force: true })
+      await rm(outDir, { recursive: true, force: true })
     }
   })
 })

@@ -2,8 +2,11 @@ import type { ChannelEventRef } from '@cordisx/channel-runtime'
 import type { Readable } from 'node:stream'
 import { randomUUID } from 'node:crypto'
 import type { LarkChannel } from '@larksuiteoapi/node-sdk'
-import type { ChannelHistoricalResourceResultV1 } from '@cordisx/protocol/channel-historical-resources/v1'
-import { ChannelInboundResources } from './channel-inbound-resources.js'
+import type {
+  ChannelHistoricalResourceChunkV1,
+  ChannelHistoricalResourceResultV1,
+} from '@cordisx/protocol/channel-historical-resources/v1'
+import { ChannelInboundResources, type ChannelInboundResourceStatus } from './channel-inbound-resources.js'
 import { feishuHistoricalResourceDescriptors } from './feishu-historical-resource-descriptors.js'
 
 const safeResourceErrors = new Set([
@@ -38,6 +41,24 @@ async function historicalResourceSdkRead<Result>(operation: () => Promise<Result
   }
 }
 
+export type ChannelHistoricalResourceResult =
+  | (
+    & {
+      readonly status: 'ok'
+      readonly messageId: string
+      readonly index: number
+      readonly type: 'image' | 'file' | 'audio' | 'video'
+    }
+    & (
+      | { readonly resource: ChannelInboundResourceStatus; readonly chunk?: never }
+      | {
+        readonly resource: Extract<ChannelInboundResourceStatus, { readonly state: 'ready' }>
+        readonly chunk: ChannelHistoricalResourceChunkV1
+      }
+    )
+  )
+  | Extract<ChannelHistoricalResourceResultV1, { readonly status: 'rejected' | 'unavailable' }>
+
 export class ChannelHistoricalResources {
   private readonly owner = randomUUID()
   private readonly resources = new ChannelInboundResources()
@@ -55,7 +76,7 @@ export class ChannelHistoricalResources {
     range?: { offset: number; length: number },
     signal?: AbortSignal,
     onProgress?: () => void,
-  ): Promise<ChannelHistoricalResourceResultV1> {
+  ): Promise<ChannelHistoricalResourceResult> {
     if (!/^om_[A-Za-z0-9_]{1,200}$/u.test(messageId) || !Number.isInteger(index) || index < 0 || index > 15) {
       throw new Error('INVALID_REQUEST')
     }
@@ -124,13 +145,12 @@ export class ChannelHistoricalResources {
           const stream = resource.getReadableStream()
           download = stream
           try {
-            check()
+            progress()
           } catch (error) {
             stream.destroy()
             throw error
           }
           try {
-            progress()
             await this.resources.ingest(owned, stream, descriptor.type, descriptor.fileName, key, progress)
           } catch (error) {
             check()

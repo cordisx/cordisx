@@ -64,7 +64,6 @@ import {
   channelBindingNavigation,
   channelCommandStatus,
   channelManagementReadback,
-  channelPolicyReadback,
   channelPolicySet,
   channelStatusReadback,
 } from './channel-management-readback.js'
@@ -202,15 +201,15 @@ export class ChannelConversationConsumer {
     this.sessionCommands = new ChannelSessionCommands({
       bindings: () => this.bindings(),
       native: () => this.extraNative?.(),
-      allowed: (event, command) => channelPolicyAllows(this.store.snapshot().policy, 'command', event, command),
+      allowed: (event, command) => channelPolicyAllows(this.store.policySnapshot().policy, 'command', event, command),
       unbind: id => this.bindingAction('unbind', id),
       tasks: this.taskSettings,
-      denied: (event, command) => channelCommandDenied(this.store.snapshot().policy, event, command),
+      denied: (event, command) => channelCommandDenied(this.store.policySnapshot().policy, event, command),
     })
     this.approvals = new ChannelNativeApprovals({
       bindings: () => this.bindings(),
       routineAllowed: (command, threadId, turnId) => this.agentAccess.routine(command, threadId, turnId),
-      allowed: (event, command) => channelPolicyAllows(this.store.snapshot().policy, 'command', event, command),
+      allowed: (event, command) => channelPolicyAllows(this.store.policySnapshot().policy, 'command', event, command),
       sendCard: (event, card) =>
         this.input.access()?.sendCard?.(event, card) ?? Promise.reject(new Error('CHANNEL_CARD_UNAVAILABLE')),
       updateCard: (event, messageId, card) =>
@@ -270,7 +269,7 @@ export class ChannelConversationConsumer {
     return Object.values(this.store.snapshot().bindings)
   }
   commandAllowed(event: ChannelEventRef, command: string): boolean {
-    return channelPolicyAllows(this.store.snapshot().policy, 'command', event, command)
+    return channelPolicyAllows(this.store.policySnapshot().policy, 'command', event, command)
   }
   async requestRuntimeSwitch(event: ChannelEventRef, sessionId: string, value: unknown, metadata?: unknown) {
     return requestAgentRuntimeSwitch({
@@ -341,7 +340,7 @@ export class ChannelConversationConsumer {
     return channelBindingLabels(this.bindings(), this.input.access(), this.extraNative?.(), ids)
   }
   policy() {
-    return channelPolicyReadback(this.store.snapshot())
+    return this.store.policySnapshot()
   }
   async policySet(value: unknown, expectedRevision: number) {
     const result = await channelPolicySet(this.store, value, expectedRevision)
@@ -591,7 +590,7 @@ export class ChannelConversationConsumer {
         'runtime',
         ...CHANNEL_MODEL_COMMANDS,
       ].includes(command)
-      && !channelPolicyAllows(this.store.snapshot().policy, 'command', event, command)
+      && !channelPolicyAllows(this.store.policySnapshot().policy, 'command', event, command)
     ) {
       await this.commandReply(
         record.recordId + ':command-denied',
@@ -692,7 +691,7 @@ export class ChannelConversationConsumer {
     } else if (['messages-on', 'messages-off', 'allow-user', 'deny-user', 'reset-user', 'wake'].includes(command)) {
       const parts = argument.trim().split(/\s+/u).filter(Boolean)
       const global = parts.includes('--global')
-      if (global && !channelGlobalCommandAllowed(this.store.snapshot().policy, event, command)) {
+      if (global && !channelGlobalCommandAllowed(this.store.policySnapshot().policy, event, command)) {
         await this.commandReply(record.recordId + ':command-denied', event, '当前用户没有修改全局策略的权限。')
         return
       }
@@ -974,7 +973,7 @@ export class ChannelConversationConsumer {
   private readonly replies = channelConsumerReplies({
     access: () => this.input.access(),
     signal: this.lifetime.signal,
-    policy: () => this.store.snapshot().policy,
+    policy: () => this.store.policySnapshot().policy,
     report: code => this.input.report?.(code),
   })
   private readonly reply = this.replies.reply
@@ -994,6 +993,6 @@ export class ChannelConversationConsumer {
     await this.store.close()
   }
   sendAllowed(event: ChannelEventRef): boolean {
-    return channelPolicyAllows(this.store.snapshot().policy, 'send', event)
+    return channelPolicyAllows(this.store.policySnapshot().policy, 'send', event)
   }
 }

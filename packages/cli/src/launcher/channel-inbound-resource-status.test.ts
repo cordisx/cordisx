@@ -65,4 +65,119 @@ describe('owned inbound resource status', () => {
       vi.useRealTimers()
     }
   })
+  it('throttles onProgress across multi-hundred-chunk streams while enforcing size caps immediately', async () => {
+    const resources = new ChannelInboundResources()
+    const chunk = Buffer.alloc(16 * 1024, 7)
+    const onProgress = vi.fn()
+    try {
+      const attachment = await resources.ingest(
+        source,
+        Readable.from((function*() {
+          for (let i = 0; i < 300; i += 1) yield chunk
+        })()),
+        'file',
+        'archive.tar.gz',
+        'large-file',
+        onProgress,
+      )
+      expect(attachment).toMatchObject({ size: 300 * 16 * 1024 })
+      // Start + ~4 MiB boundaries + EOF: strictly bounded, never O(300 chunks).
+      expect(onProgress.mock.calls.length).toBeGreaterThanOrEqual(5)
+      expect(onProgress.mock.calls.length).toBeLessThanOrEqual(10)
+
+      // Size cap is still enforced immediately on the offending chunk, even between progress intervals.
+      const overLimitChunk = Buffer.alloc(2 * 1024 * 1024, 1)
+      let yielded = 0
+      await expect(resources.ingest(
+        source,
+        Readable.from(
+          (function*() {
+            yield png
+            for (let i = 0; i < 10; i += 1) {
+              yielded += 1
+              yield overLimitChunk
+            }
+          })(),
+          { highWaterMark: 1 },
+        ),
+        'image',
+        'huge.png',
+        'huge-image',
+        vi.fn(),
+      )).rejects.toThrow('RESOURCE_TOO_LARGE')
+      expect(yielded).toBeLessThanOrEqual(6)
+    } finally {
+      await resources.dispose()
+    }
+  })
+  it('tracks scoped in-flight preparing state and cleans up on completion, failure, and revocation', async () => {
+    const resources = new ChannelInboundResources()
+    const chunk = Buffer.alloc(16 * 1024, 3)
+    try {
+      let pushChunk!: (value: Buffer | null) => void
+      const stream = new Readable({ read() {} })
+      pushChunk = value => {
+        stream.push(value)
+      }
+      const pending = resources.ingest(source, stream, 'file', 'in-flight.bin', 'inflight-key')
+      pushChunk(chunk)
+      await vi.waitFor(() => {
+        expect(resources.status(source, 'inflight-key')).toMatchObject({
+          state: 'preparing',
+          bytesReceived: chunk.length,
+        })
+      })
+      const preparing = resources.status(source, 'inflight-key')
+      expect(preparing).toMatchObject({ state: 'preparing', bytesReceived: chunk.length })
+      if (preparing.state !== 'preparing') throw new Error('expected preparing state')
+      expect(preparing.startedAt).toBeGreaterThan(0)
+      expect(resources.status({ ...source, eventId: 'other-caller' }, 'inflight-key')).toEqual({
+        state: 'not-prepared',
+      })
+      await expect(resources.readRange(source, 'inflight-key', 0, 16)).rejects.toThrow('RESOURCE_NOT_READY')
+
+      pushChunk(chunk)
+      await vi.waitFor(() => {
+        expect(resources.status(source, 'inflight-key')).toMatchObject({
+          state: 'preparing',
+          bytesReceived: chunk.length * 2,
+        })
+      })
+      pushChunk(null)
+      const ready = await pending
+      expect(resources.status(source, 'inflight-key')).toMatchObject({ state: 'ready', attachment: ready })
+
+      // Failure cleans up preparing state cleanly.
+      const failing = new Readable({ read() {} })
+      const failed = resources.ingest(source, failing, 'file', 'fail.bin', 'fail-key')
+      failing.push(chunk)
+      await vi.waitFor(() => {
+        expect(resources.status(source, 'fail-key')).toMatchObject({ state: 'preparing', bytesReceived: chunk.length })
+      })
+      failing.destroy(new Error('NETWORK_RESET'))
+      await expect(failed).rejects.toThrow('NETWORK_RESET')
+      expect(resources.status(source, 'fail-key')).toEqual({ state: 'not-prepared' })
+
+      // Mid-stream revocation at EOF cleans up preparing state and never commits.
+      let allowed = true
+      const revoked = resources.ingest(
+        source,
+        Readable.from((async function*() {
+          yield chunk
+          allowed = false
+          yield chunk
+        })()),
+        'file',
+        'revoked.bin',
+        'revoked-key',
+        () => {
+          if (!allowed) throw new Error('CHANNEL_POLICY_DENIED')
+        },
+      )
+      await expect(revoked).rejects.toThrow('CHANNEL_POLICY_DENIED')
+      expect(resources.status(source, 'revoked-key')).toEqual({ state: 'not-prepared' })
+    } finally {
+      await resources.dispose()
+    }
+  })
 })
