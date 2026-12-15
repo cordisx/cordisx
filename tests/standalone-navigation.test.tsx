@@ -141,6 +141,7 @@ it('consolidates bottom rail utilities into one Settings entry while preserving 
     expect(navTabs.map(b => b.getAttribute('data-tab')).filter(Boolean)).toEqual([
       'appearance',
       'model-services',
+      'model-usage',
       'plugins',
       'notification-rules',
       'accounts',

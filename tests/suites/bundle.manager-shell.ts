@@ -46,6 +46,7 @@ export async function verifyManagerShell(context: Awaited<ReturnType<typeof veri
     .toEqual([
       'appearance',
       'model-services',
+      'model-usage',
       'plugins',
       'notification-rules',
       'accounts',
