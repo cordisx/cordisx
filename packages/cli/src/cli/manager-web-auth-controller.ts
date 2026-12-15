@@ -22,8 +22,8 @@ import {
   type ManagerPrincipal,
   toSessionPrincipalV1,
 } from './manager-auth-principal.js'
-import { createFeishuAuthProvider } from './auth-providers/feishu-auth-provider.js'
-import { type AuthProviderRegistry, defaultAuthProviderRegistry } from './manager-auth-providers.js'
+import { createControllerAuthProviderRegistry } from './manager-auth-plugin-loader.js'
+import type { AuthProviderRegistry } from './manager-auth-providers.js'
 import { ManagerShareStore, type ShareRecordPublic } from './manager-share-store.js'
 import { embedModulePreloadLinksInHtml } from './manager-web-static-cache.js'
 import {
@@ -61,6 +61,8 @@ export interface ManagerWebAuthControllerOptions {
   readonly webAccess?: HomeConfigWebAccess
   readonly getPublicOrigin: () => string | undefined
   readonly authProviderRegistry?: AuthProviderRegistry
+  readonly authProviderPluginDirs?: readonly string[]
+  readonly discoverAuthPlugins?: boolean
   readonly authProviderFetch?: (input: string, init?: RequestInit) => Promise<Response>
   readonly authProviderApiBaseUrl?: string
   readonly env?: NodeJS.ProcessEnv
@@ -143,10 +145,15 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     }
     return entry.reason
   }
-  const registry = options.authProviderRegistry ?? defaultAuthProviderRegistry
-  if (!options.authProviderRegistry && !registry.get('feishu')) {
-    registry.register(createFeishuAuthProvider())
-  }
+  const { registry: effectiveRegistry, ensureLoaded: ensureAuthProvidersLoaded } = createControllerAuthProviderRegistry(
+    {
+      authProviderRegistry: options.authProviderRegistry,
+      authProviderPluginDirs: options.authProviderPluginDirs,
+      discoverAuthPlugins: options.discoverAuthPlugins,
+      homeDir: options.homeDir,
+      env: options.env,
+    },
+  )
 
   if (sessionStore && accountStore) {
     const now = Date.now()
@@ -337,6 +344,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     request: IncomingMessage,
     activeAccountId: string,
   ): Promise<readonly BrowserSignedInAccountSummary[]> => {
+    await ensureAuthProvidersLoaded()
     const { tokenHashes } = getBrowserKeyringState(request)
     const byAccount = new Map<string, BrowserSignedInAccountSummary>()
     for (const tokenHash of tokenHashes) {
@@ -353,7 +361,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       const identity = stored?.identities.find(id => !grant.providerId || id.providerId === grant.providerId)
         ?? stored?.identities[0]
       const providerId = grant.providerId ?? identity?.providerId ?? 'external'
-      const provider = registry.get(providerId)
+      const provider = effectiveRegistry.get(providerId)
       const displayName = stored?.displayName ?? grant.principal.displayName ?? accountId
       const avatarUrl = stored?.avatarUrl ?? grant.principal.avatarUrl
       const role = stored?.role ?? grant.principal.role
@@ -620,7 +628,8 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     homeDir: options.homeDir,
     profileId: options.profileId,
     accountStore,
-    authProviderRegistry: registry,
+    authProviderRegistry: effectiveRegistry,
+    ensureAuthProvidersLoaded,
     getPublicOrigin: resolvePublicOrigin,
     requestOrigin,
     ...(options.authProviderFetch ? { authProviderFetch: options.authProviderFetch } : {}),

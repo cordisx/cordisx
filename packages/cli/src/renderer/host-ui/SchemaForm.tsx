@@ -18,12 +18,38 @@ import { hasExternalHostStyles, HOST_TDESIGN_REACT_STYLES } from './tdesign-styl
 import type { SemanticIconKey } from '../../icon-theme-contracts.js'
 import type { HostFormChoiceIcons, HostFormChoiceLabels } from './HostRadioChoices.js'
 
+function isDeclarativeFieldVisible(
+  field: SchemaFormFieldV1,
+  allFields: readonly SchemaFormFieldV1[],
+  value: Readonly<Record<string, unknown>>,
+): boolean {
+  const rule = field.visibleWhen
+  if (!rule) return true
+  const targetPath = rule.field.split('.')
+  let targetValue = ownValue(value, targetPath)
+  if (targetValue === undefined) {
+    const targetField = allFields.find(item => item.key === rule.field)
+    if (targetField && Object.hasOwn(targetField, 'defaultValue')) {
+      targetValue = targetField.defaultValue
+    }
+  }
+  if (Object.hasOwn(rule, 'equals')) return targetValue === rule.equals
+  if (Object.hasOwn(rule, 'notEquals')) return targetValue !== rule.notEquals
+  if (Array.isArray(rule.in)) return rule.in.includes(targetValue as string | number | boolean)
+  if (rule.truthy !== undefined) return Boolean(targetValue) === rule.truthy
+  return true
+}
+
 function projectDeclarativeFields(
   declarativeFields: readonly SchemaFormFieldV1[],
   value: Readonly<Record<string, unknown>>,
   identity: string,
-): CordisXConfigFieldSnapshot[] {
-  return declarativeFields.map(field => {
+): {
+  readonly projected: CordisXConfigFieldSnapshot[]
+  readonly visibleSources: SchemaFormFieldV1[]
+} {
+  const visibleSources = declarativeFields.filter(field => isDeclarativeFieldVisible(field, declarativeFields, value))
+  const projected = visibleSources.map(field => {
     const path = field.key.split('.')
     assertPath(path)
     const hasDefault = Object.hasOwn(field, 'defaultValue')
@@ -67,6 +93,7 @@ function projectDeclarativeFields(
       ...(field.group === undefined ? {} : { group: field.group }),
     }
   })
+  return { projected, visibleSources }
 }
 
 export function declarativeSchemaFormSnapshot(
@@ -75,11 +102,11 @@ export function declarativeSchemaFormSnapshot(
   locale: string,
   identity = 'embedded',
 ): SchemaFormSnapshotV1 {
-  const projected = projectDeclarativeFields(declarativeFields, value, identity)
+  const { projected, visibleSources } = projectDeclarativeFields(declarativeFields, value, identity)
   const issues: { readonly path: readonly string[]; readonly message: string }[] = []
   for (let index = 0; index < projected.length; index += 1) {
     const field = projected[index]!
-    const source = declarativeFields[index]!
+    const source = visibleSources[index]!
     if (field.readOnly === true) continue
     let message = hostFormValidationIssueText(field, field.value, locale)
     if (
@@ -319,7 +346,7 @@ function SchemaFormImpl(props: HostSchemaFormOptions) {
   const id = useId()
   const projected = useMemo(() => {
     if (declarativeFields !== undefined) {
-      return projectDeclarativeFields(declarativeFields, value, identity)
+      return projectDeclarativeFields(declarativeFields, value, identity).projected
     }
     return projectSchemaFields(schema as SchemaNode, value, value, identity, locale).map(field => {
       let node: SchemaNode | undefined = schema as SchemaNode

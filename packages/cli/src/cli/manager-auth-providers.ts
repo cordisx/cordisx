@@ -1,41 +1,45 @@
 import type { IncomingMessage } from 'node:http'
 import type { HomeConfigAuthProviderConfig } from '../config/home-config-web-auth.js'
+import {
+  AUTH_PROVIDER_ID_PATTERN,
+  type AuthProviderAuthorizationInputV1,
+  type AuthProviderAuthorizationResultV1,
+  type AuthProviderCallbackInputV1,
+  type AuthProviderCallbackResultV1,
+  type AuthProviderConfigFieldDescriptorV1,
+  type AuthProviderConfigFieldOptionV1,
+  type AuthProviderConfigFieldVisibilityV1,
+  type AuthProviderHostContextV1,
+  type AuthProviderKind,
+  type AuthProviderPluginV1,
+  type AuthProviderProtocolV1,
+  type AuthProviderRefreshProfileInputV1,
+  type AuthProviderStatusV1,
+  CORDISX_AUTH_PROVIDER_CONTRACT_V1,
+  isAuthProviderPluginV1,
+  type VerifiedExternalIdentityV1,
+} from '../auth-provider-contract.js'
 
-export type AuthProviderKind = 'oauth2' | 'oidc' | 'local'
-
-export interface VerifiedExternalIdentity {
-  readonly providerId: string
-  readonly subject: string
-  readonly displayName: string
-  readonly avatarUrl?: string
-  readonly meta?: Readonly<Record<string, string>>
+export type {
+  AuthProviderAuthorizationInputV1,
+  AuthProviderAuthorizationResultV1,
+  AuthProviderCallbackInputV1,
+  AuthProviderCallbackResultV1,
+  AuthProviderConfigFieldDescriptorV1,
+  AuthProviderConfigFieldOptionV1,
+  AuthProviderConfigFieldVisibilityV1,
+  AuthProviderHostContextV1,
+  AuthProviderKind,
+  AuthProviderPluginV1,
+  AuthProviderProtocolV1,
+  AuthProviderRefreshProfileInputV1,
+  AuthProviderStatusV1,
+  VerifiedExternalIdentityV1,
 }
 
-export interface AuthProviderConfigFieldOption {
-  readonly value: string | number | boolean
-  readonly label: string
-  readonly labelEn?: string
-}
-
-export interface AuthProviderConfigFieldDescriptor {
-  readonly key: string
-  readonly label: string
-  readonly labelEn?: string
-  readonly type: 'boolean' | 'string' | 'number' | 'integer' | 'enum' | 'select' | 'radio'
-  readonly placeholder?: string
-  readonly description?: string
-  readonly descriptionEn?: string
-  readonly required?: boolean
-  readonly secret?: boolean
-  readonly readOnly?: boolean
-  readonly copyable?: boolean
-  readonly defaultValue?: unknown
-  readonly min?: number
-  readonly max?: number
-  readonly step?: number
-  readonly options?: readonly AuthProviderConfigFieldOption[]
-  readonly icon?: import('../contracts.js').CordisXConfigFormIcon
-}
+export type VerifiedExternalIdentity = VerifiedExternalIdentityV1
+export type AuthProviderConfigFieldOption = AuthProviderConfigFieldOptionV1
+export type AuthProviderConfigFieldDescriptor = AuthProviderConfigFieldDescriptorV1
 
 export interface AuthProviderConfigSummary {
   readonly configured: boolean
@@ -54,11 +58,13 @@ export interface ManagerAuthProviderContext {
   readonly providerConfig: HomeConfigAuthProviderConfig | undefined
   readonly fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>
   readonly apiBaseUrl?: string
+  readonly resolveChannelAppCredentials?: AuthProviderHostContextV1['resolveChannelAppCredentials']
+  readonly resolveSecretEnv?: AuthProviderHostContextV1['resolveSecretEnv']
 }
 
 /**
- * Pluggable authentication provider contract (`ManagerAuthProviderV1`).
- * Host Auth Core delegates provider-specific login/callback flows strictly through this interface.
+ * Legacy Host-internal auth provider interface retained for programmatic test compatibility.
+ * External plugins should implement `AuthProviderPluginV1` (`cordisx.auth-provider/v1`).
  */
 export interface ManagerAuthProviderV1 {
   readonly id: string
@@ -67,6 +73,7 @@ export interface ManagerAuthProviderV1 {
   readonly kind: AuthProviderKind
   /** Optional provider icon (data:image/* URL, https: URL, or HostIcon token). */
   readonly icon?: string
+  readonly badgeColor?: string
   isEnabled(config: HomeConfigAuthProviderConfig | undefined): boolean
   describeConfig?(
     config: HomeConfigAuthProviderConfig | undefined,
@@ -75,7 +82,7 @@ export interface ManagerAuthProviderV1 {
   buildAuthorizeRedirect(
     request: IncomingMessage,
     context: ManagerAuthProviderContext,
-  ): Promise<{ readonly redirectUrl: string; readonly stateCookie?: string }>
+  ): Promise<{ readonly redirectUrl: string; readonly stateCookie?: string; readonly cookies?: readonly string[] }>
   handleCallback(
     request: IncomingMessage,
     url: URL,
@@ -86,32 +93,199 @@ export interface ManagerAuthProviderV1 {
   >
 }
 
-export class AuthProviderRegistry {
-  private readonly providers = new Map<string, ManagerAuthProviderV1>()
+export type AnyAuthProvider = AuthProviderPluginV1 | ManagerAuthProviderV1
 
-  register(provider: ManagerAuthProviderV1): void {
-    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/u.test(provider.id)) {
+/**
+ * Normalized runtime representation stored inside `ManagerAuthProviderRegistry`.
+ * Exposes both the canonical `cordisx.auth-provider/v1` API and legacy adapter properties.
+ */
+export interface RegisteredAuthProvider extends AuthProviderPluginV1 {
+  readonly label: string
+  readonly labelEn?: string
+  readonly kind: AuthProviderKind
+  isEnabled(config: HomeConfigAuthProviderConfig | undefined): boolean
+  describeConfig(
+    config: HomeConfigAuthProviderConfig | undefined,
+    context: ManagerAuthProviderContext,
+  ): Promise<AuthProviderConfigSummary>
+  buildAuthorizeRedirect(
+    request: IncomingMessage,
+    context: ManagerAuthProviderContext,
+  ): Promise<AuthProviderAuthorizationResultV1>
+}
+
+function toHostContext(
+  providerId: string,
+  context: ManagerAuthProviderContext,
+): AuthProviderHostContextV1 {
+  return {
+    homeDir: context.homeDir,
+    profileId: context.profileId,
+    publicOrigin: context.publicOrigin,
+    callbackUrl: `${context.publicOrigin}/api/auth/providers/${encodeURIComponent(providerId)}/callback`,
+    secure: context.secure,
+    env: context.env,
+    ...(context.fetchImpl ? { fetchImpl: context.fetchImpl } : {}),
+    ...(context.apiBaseUrl ? { apiBaseUrl: context.apiBaseUrl } : {}),
+    ...(context.resolveChannelAppCredentials
+      ? { resolveChannelAppCredentials: context.resolveChannelAppCredentials }
+      : {}),
+    ...(context.resolveSecretEnv ? { resolveSecretEnv: context.resolveSecretEnv } : {}),
+  }
+}
+
+function toLegacyContext(
+  config: HomeConfigAuthProviderConfig | undefined,
+  hostCtx: AuthProviderHostContextV1,
+): ManagerAuthProviderContext {
+  return {
+    homeDir: hostCtx.homeDir,
+    profileId: hostCtx.profileId,
+    publicOrigin: hostCtx.publicOrigin,
+    secure: hostCtx.secure,
+    env: hostCtx.env as NodeJS.ProcessEnv,
+    providerConfig: config,
+    ...(hostCtx.fetchImpl ? { fetchImpl: hostCtx.fetchImpl } : {}),
+    ...(hostCtx.apiBaseUrl ? { apiBaseUrl: hostCtx.apiBaseUrl } : {}),
+    ...(hostCtx.resolveChannelAppCredentials
+      ? { resolveChannelAppCredentials: hostCtx.resolveChannelAppCredentials }
+      : {}),
+    ...(hostCtx.resolveSecretEnv ? { resolveSecretEnv: hostCtx.resolveSecretEnv } : {}),
+  }
+}
+
+/** Normalize either a `cordisx.auth-provider/v1` plugin or a legacy `ManagerAuthProviderV1` into a canonical runtime provider. */
+export function normalizeAuthProvider(provider: AnyAuthProvider): RegisteredAuthProvider {
+  if (isAuthProviderPluginV1(provider)) {
+    const checkEnabled = (config: HomeConfigAuthProviderConfig | undefined) =>
+      provider.isEnabled ? provider.isEnabled(config) : config?.enabled === true
+    return {
+      contract: CORDISX_AUTH_PROVIDER_CONTRACT_V1,
+      id: provider.id,
+      displayName: provider.displayName,
+      ...(provider.displayNameEn ? { displayNameEn: provider.displayNameEn } : {}),
+      label: provider.displayName,
+      ...(provider.displayNameEn ? { labelEn: provider.displayNameEn } : {}),
+      protocol: provider.protocol,
+      kind: provider.protocol,
+      ...(provider.icon ? { icon: provider.icon } : {}),
+      ...(provider.badgeColor ? { badgeColor: provider.badgeColor } : {}),
+      ...(provider.configFields ? { configFields: provider.configFields } : {}),
+      isEnabled: checkEnabled,
+      async getStatus(config, hostCtx) {
+        const status = await provider.getStatus(config, hostCtx)
+        const configFields = status.configFields ?? provider.configFields
+        return {
+          ...status,
+          ...(configFields ? { configFields } : {}),
+        }
+      },
+      async describeConfig(config, context) {
+        const status = await provider.getStatus(config, toHostContext(provider.id, context))
+        const fields = status.configFields ?? provider.configFields
+        return {
+          configured: status.configured,
+          ...(status.callbackUrl ? { callbackUrl: status.callbackUrl } : {}),
+          ...(status.summary ? { summary: status.summary } : {}),
+          ...(status.summaryEn ? { summaryEn: status.summaryEn } : {}),
+          ...(fields ? { fields } : {}),
+        }
+      },
+      async createAuthorizationRequest(input) {
+        return await provider.createAuthorizationRequest(input)
+      },
+      async buildAuthorizeRedirect(request, context) {
+        return await provider.createAuthorizationRequest({
+          request,
+          config: context.providerConfig,
+          hostCtx: toHostContext(provider.id, context),
+        })
+      },
+      async handleCallback(input) {
+        return await provider.handleCallback(input)
+      },
+      ...(provider.refreshProfile
+        ? {
+          refreshProfile: (input: AuthProviderRefreshProfileInputV1) => provider.refreshProfile!(input),
+        }
+        : {}),
+    }
+  }
+
+  const protocol: AuthProviderProtocolV1 = provider.kind === 'oauth2' || provider.kind === 'oidc'
+    ? provider.kind
+    : 'custom'
+  return {
+    contract: CORDISX_AUTH_PROVIDER_CONTRACT_V1,
+    id: provider.id,
+    displayName: provider.label,
+    ...(provider.labelEn ? { displayNameEn: provider.labelEn } : {}),
+    label: provider.label,
+    ...(provider.labelEn ? { labelEn: provider.labelEn } : {}),
+    protocol,
+    kind: provider.kind,
+    ...(provider.icon ? { icon: provider.icon } : {}),
+    ...(provider.badgeColor ? { badgeColor: provider.badgeColor } : {}),
+    isEnabled: config => provider.isEnabled(config),
+    async getStatus(config, hostCtx) {
+      if (!provider.describeConfig) return { configured: provider.isEnabled(config) }
+      const desc = await provider.describeConfig(config, toLegacyContext(config, hostCtx))
+      return {
+        configured: desc.configured,
+        ...(desc.callbackUrl ? { callbackUrl: desc.callbackUrl } : {}),
+        ...(desc.summary ? { summary: desc.summary } : {}),
+        ...(desc.summaryEn ? { summaryEn: desc.summaryEn } : {}),
+        ...(desc.fields ? { configFields: desc.fields } : {}),
+      }
+    },
+    async describeConfig(config, context) {
+      if (!provider.describeConfig) return { configured: provider.isEnabled(config) }
+      return await provider.describeConfig(config, context)
+    },
+    async createAuthorizationRequest(input) {
+      return await provider.buildAuthorizeRedirect(input.request, toLegacyContext(input.config, input.hostCtx))
+    },
+    async buildAuthorizeRedirect(request, context) {
+      return await provider.buildAuthorizeRedirect(request, context)
+    },
+    async handleCallback(input) {
+      return await provider.handleCallback(input.request, input.url, toLegacyContext(input.config, input.hostCtx))
+    },
+  }
+}
+
+export class ManagerAuthProviderRegistry {
+  private readonly providers = new Map<string, RegisteredAuthProvider>()
+
+  register(provider: AnyAuthProvider): RegisteredAuthProvider {
+    if (!AUTH_PROVIDER_ID_PATTERN.test(provider.id)) {
       throw new Error(`Invalid auth provider id: ${provider.id}`)
     }
-    this.providers.set(provider.id, provider)
+    const normalized = normalizeAuthProvider(provider)
+    this.providers.set(normalized.id, normalized)
+    return normalized
   }
 
   unregister(providerId: string): boolean {
     return this.providers.delete(providerId)
   }
 
-  get(providerId: string): ManagerAuthProviderV1 | undefined {
+  get(providerId: string): RegisteredAuthProvider | undefined {
     return this.providers.get(providerId)
   }
 
-  list(): readonly ManagerAuthProviderV1[] {
+  list(): readonly RegisteredAuthProvider[] {
     return [...this.providers.values()]
   }
 }
 
-export const defaultAuthProviderRegistry = new AuthProviderRegistry()
+/** Backward-compatible alias for `ManagerAuthProviderRegistry`. */
+export const AuthProviderRegistry = ManagerAuthProviderRegistry
+export type AuthProviderRegistry = ManagerAuthProviderRegistry
 
-/** Register a pluggable auth provider (used by built-in or external auth plugins). */
-export function registerAuthProvider(provider: ManagerAuthProviderV1): void {
-  defaultAuthProviderRegistry.register(provider)
+export const defaultAuthProviderRegistry = new ManagerAuthProviderRegistry()
+
+/** Register a pluggable auth provider (used by external auth plugins, runtime loaders, and tests). */
+export function registerAuthProvider(provider: AnyAuthProvider): RegisteredAuthProvider {
+  return defaultAuthProviderRegistry.register(provider)
 }

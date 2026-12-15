@@ -29,8 +29,12 @@ export interface StartManagerWebOptions {
   readonly authorizeStreamSubscription?: ManagerWebStreamAuthorizer
   /** Optional deployer-configured LAN/public Web listener (never permits direct loopback auth). */
   readonly webAccess?: HomeConfigWebAccess
-  /** Optional pluggable auth provider registry (defaults to Host global registry). */
+  /** Optional pluggable auth provider registry (defaults to Host global registry + discovered auth plugins). */
   readonly authProviderRegistry?: AuthProviderRegistry
+  /** Optional extra directories to scan for `cordisx.auth-provider/v1` plugin packages. */
+  readonly authProviderPluginDirs?: readonly string[]
+  /** Explicitly enable/disable automatic auth provider plugin discovery (defaults to true when no custom registry is supplied). */
+  readonly discoverAuthPlugins?: boolean
   /** Optional HTTP fetch seam for auth providers in tests. */
   readonly authProviderFetch?: (input: string, init?: RequestInit) => Promise<Response>
   /** Optional API base URL override for auth providers in tests. */

@@ -15,11 +15,8 @@ import {
   type ManagerPrincipal,
   toSessionPrincipalV1,
 } from './manager-auth-principal.js'
-import type {
-  AuthProviderRegistry,
-  ManagerAuthProviderContext,
-  ManagerAuthProviderV1,
-} from './manager-auth-providers.js'
+import { buildAuthProviderHostContext } from './manager-auth-host-context.js'
+import type { AuthProviderRegistry, RegisteredAuthProvider } from './manager-auth-providers.js'
 import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-http.js'
 import { renderLoginPageHtml, sendHtmlPage } from './manager-web-login-page.js'
 
@@ -201,6 +198,7 @@ export interface ManagerWebAuthOptions {
   readonly profileId: string
   readonly accountStore: ManagerAccountStore | undefined
   readonly authProviderRegistry: AuthProviderRegistry
+  readonly ensureAuthProvidersLoaded?: () => Promise<void>
   readonly getPublicOrigin: () => string | undefined
   readonly requestOrigin: string
   readonly authProviderFetch?: (input: string, init?: RequestInit) => Promise<Response>
@@ -241,6 +239,7 @@ export interface ManagerWebAuthOptions {
 }
 
 async function loadWebAuthHomeConfig(homeDir: string | undefined, env?: NodeJS.ProcessEnv): Promise<{
+  readonly fullConfig?: HomeConfig
   readonly webAccess?: HomeConfigWebAccess
   readonly auth?: HomeConfigAuth
 }> {
@@ -248,6 +247,7 @@ async function loadWebAuthHomeConfig(homeDir: string | undefined, env?: NodeJS.P
   try {
     const config = await loadHomeConfig({ env: { ...(env ?? process.env), CORDISX_HOME: homeDir } })
     return {
+      fullConfig: config,
       ...(config.webAccess ? { webAccess: config.webAccess } : {}),
       ...(config.auth ? { auth: config.auth } : {}),
     }
@@ -256,57 +256,68 @@ async function loadWebAuthHomeConfig(homeDir: string | undefined, env?: NodeJS.P
   }
 }
 
-function buildProviderContext(input: {
+function buildHostContextForProvider(input: {
+  readonly providerId: string
   readonly request: IncomingMessage
   readonly auth: ManagerWebAuthOptions
   readonly webAccess?: HomeConfigWebAccess
-  readonly providerConfig?: HomeConfigAuthProviderConfig
-}): ManagerAuthProviderContext {
+  readonly fullConfig?: HomeConfig
+}) {
   const publicOrigin = input.auth.getPublicOrigin() ?? input.webAccess?.publicOrigin ?? input.auth.requestOrigin
-  return {
+  return buildAuthProviderHostContext({
+    providerId: input.providerId,
     homeDir: input.auth.homeDir,
     profileId: input.auth.profileId,
     publicOrigin,
     secure: isSecureRequest(input.request, publicOrigin),
     env: input.auth.env ?? process.env,
-    providerConfig: input.providerConfig,
     ...(input.auth.authProviderFetch ? { fetchImpl: input.auth.authProviderFetch } : {}),
     ...(input.auth.authProviderApiBaseUrl ? { apiBaseUrl: input.auth.authProviderApiBaseUrl } : {}),
-  }
+    ...(input.fullConfig ? { homeConfig: input.fullConfig } : {}),
+  })
 }
 
 async function describeRegisteredProviders(input: {
   readonly request: IncomingMessage
   readonly auth: ManagerWebAuthOptions
-  readonly cfg: { readonly webAccess?: HomeConfigWebAccess; readonly auth?: HomeConfigAuth }
+  readonly cfg: {
+    readonly fullConfig?: HomeConfig
+    readonly webAccess?: HomeConfigWebAccess
+    readonly auth?: HomeConfigAuth
+  }
   readonly includeConfig: boolean
 }) {
+  await input.auth.ensureAuthProvidersLoaded?.()
   const providerConfigs = input.cfg.auth?.providers ?? {}
   return await Promise.all(
-    input.auth.authProviderRegistry.list().map(async (provider: ManagerAuthProviderV1) => {
+    input.auth.authProviderRegistry.list().map(async (provider: RegisteredAuthProvider) => {
       const providerConfig = providerConfigs[provider.id]
-      const ctx = buildProviderContext({
+      const hostCtx = buildHostContextForProvider({
+        providerId: provider.id,
         request: input.request,
         auth: input.auth,
         ...(input.cfg.webAccess ? { webAccess: input.cfg.webAccess } : {}),
-        ...(providerConfig ? { providerConfig } : {}),
+        ...(input.cfg.fullConfig ? { fullConfig: input.cfg.fullConfig } : {}),
       })
       const enabled = provider.isEnabled(providerConfig)
-      const desc = provider.describeConfig
-        ? await provider.describeConfig(providerConfig, ctx)
-        : { configured: enabled }
+      const status = await provider.getStatus(providerConfig, hostCtx)
+      const fields = status.configFields ?? provider.configFields
       return {
         id: provider.id,
+        displayName: provider.displayName,
+        ...(provider.displayNameEn ? { displayNameEn: provider.displayNameEn } : {}),
         label: provider.label,
         ...(provider.labelEn ? { labelEn: provider.labelEn } : {}),
+        protocol: provider.protocol,
         kind: provider.kind,
         ...(provider.icon ? { icon: provider.icon } : {}),
+        ...(provider.badgeColor ? { badgeColor: provider.badgeColor } : {}),
         enabled,
-        configured: desc.configured,
-        ...(desc.callbackUrl ? { callbackUrl: desc.callbackUrl } : {}),
-        ...(desc.summary ? { summary: desc.summary } : {}),
-        ...(desc.summaryEn ? { summaryEn: desc.summaryEn } : {}),
-        ...(desc.fields ? { fields: desc.fields } : {}),
+        configured: status.configured,
+        ...(status.callbackUrl ? { callbackUrl: status.callbackUrl } : {}),
+        ...(status.summary ? { summary: status.summary } : {}),
+        ...(status.summaryEn ? { summaryEn: status.summaryEn } : {}),
+        ...(fields ? { configFields: fields, fields } : {}),
         ...(input.includeConfig ? { config: providerConfig ?? { enabled: false } } : {}),
       }
     }),
@@ -350,7 +361,13 @@ export async function handlePublicAuthRoutes(input: {
     const described = await describeRegisteredProviders({ request, auth, cfg, includeConfig: false })
     const enabledProviders = described
       .filter(p => p.enabled && p.configured)
-      .map(p => ({ id: p.id, label: p.label, kind: p.kind }))
+      .map(p => ({
+        id: p.id,
+        label: p.displayName,
+        kind: p.protocol,
+        ...(p.icon ? { icon: p.icon } : {}),
+        ...(p.badgeColor ? { badgeColor: p.badgeColor } : {}),
+      }))
     const mode = url.searchParams.get('mode') === 'add' ? 'add' : 'login'
     const next = sanitizeAuthNextPath(url.searchParams.get('next'))
     sendHtmlPage(
@@ -373,6 +390,7 @@ export async function handlePublicAuthRoutes(input: {
   if (request.method === 'GET' && providerRouteMatch) {
     const providerId = providerRouteMatch[1]!
     const action = providerRouteMatch[2]!
+    await auth.ensureAuthProvidersLoaded?.()
     const provider = auth.authProviderRegistry.get(providerId)
     if (!provider) {
       redirect303(response, '/login?error=provider_not_found')
@@ -380,11 +398,12 @@ export async function handlePublicAuthRoutes(input: {
     }
     const cfg = await loadWebAuthHomeConfig(auth.homeDir, auth.env)
     const providerConfig = cfg.auth?.providers?.[providerId]
-    const ctx = buildProviderContext({
+    const hostCtx = buildHostContextForProvider({
+      providerId,
       request,
       auth,
       ...(cfg.webAccess ? { webAccess: cfg.webAccess } : {}),
-      ...(providerConfig ? { providerConfig } : {}),
+      ...(cfg.fullConfig ? { fullConfig: cfg.fullConfig } : {}),
     })
 
     if (action === 'start') {
@@ -393,15 +412,20 @@ export async function handlePublicAuthRoutes(input: {
         return true
       }
       try {
-        const started = await provider.buildAuthorizeRedirect(request, ctx)
+        const started = await provider.createAuthorizationRequest({
+          request,
+          config: providerConfig,
+          hostCtx,
+        })
         const cookies: string[] = []
         if (started.stateCookie) cookies.push(started.stateCookie)
+        if (started.cookies) cookies.push(...started.cookies)
         if (url.searchParams.get('mode') === 'add') {
-          cookies.push(buildAuthModeCookie(providerId, 'add', ctx.secure, 600))
+          cookies.push(buildAuthModeCookie(providerId, 'add', hostCtx.secure, 600))
         }
         const next = sanitizeAuthNextPath(url.searchParams.get('next'))
         if (next !== '/') {
-          cookies.push(buildAuthNextCookie(providerId, next, ctx.secure, 600))
+          cookies.push(buildAuthNextCookie(providerId, next, hostCtx.secure, 600))
         }
         redirect303(response, started.redirectUrl, cookies.length > 0 ? cookies : undefined)
       } catch {
@@ -411,14 +435,19 @@ export async function handlePublicAuthRoutes(input: {
     }
 
     // action === 'callback'
-    const clearModeCookie = buildAuthModeCookie(providerId, '', ctx.secure, 0)
-    const clearNextCookie = buildAuthNextCookie(providerId, '', ctx.secure, 0)
+    const clearModeCookie = buildAuthModeCookie(providerId, '', hostCtx.secure, 0)
+    const clearNextCookie = buildAuthNextCookie(providerId, '', hostCtx.secure, 0)
     const nextTarget = readAuthNextCookie(request)
     if (!auth.accountStore) {
       redirect303(response, '/login?error=provider_not_configured', [clearModeCookie, clearNextCookie])
       return true
     }
-    const cb = await provider.handleCallback(request, url, ctx)
+    const cb = await provider.handleCallback({
+      request,
+      url,
+      config: providerConfig,
+      hostCtx,
+    })
     if (!cb.ok) {
       redirect303(response, `/login?error=${encodeURIComponent(cb.errorCode)}`, [
         ...(cb.clearCookies ?? []),
@@ -480,14 +509,14 @@ export async function handlePublicAuthRoutes(input: {
       subject: cb.identity.subject,
     })
     const keyringId = auth.addGrantToBrowserKeyring?.(request, minted.token, account.accountId)
-    const sessionCookie = buildAuthSessionCookie(minted.token, ctx.secure, AUTH_GRANT_MAX_AGE_SECONDS)
+    const sessionCookie = buildAuthSessionCookie(minted.token, hostCtx.secure, AUTH_GRANT_MAX_AGE_SECONDS)
     const responseCookies = [
       ...(cb.clearCookies ?? []),
       clearModeCookie,
       clearNextCookie,
       sessionCookie,
-      ...(keyringId ? [buildAuthKeyringCookie(keyringId, ctx.secure, AUTH_GRANT_MAX_AGE_SECONDS)] : []),
-      buildClearRendererSessionCookie(ctx.secure),
+      ...(keyringId ? [buildAuthKeyringCookie(keyringId, hostCtx.secure, AUTH_GRANT_MAX_AGE_SECONDS)] : []),
+      buildClearRendererSessionCookie(hostCtx.secure),
     ]
     redirect303(response, nextTarget, responseCookies)
     return true
@@ -729,6 +758,7 @@ export async function handleAuthenticatedAuthRoutes(input: {
         request,
         auth,
         cfg: {
+          fullConfig: updated,
           ...(updated.webAccess ? { webAccess: updated.webAccess } : {}),
           ...(updated.auth ? { auth: updated.auth } : {}),
         },

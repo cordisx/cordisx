@@ -214,6 +214,8 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
     ...(options.webAccess ? { webAccess: options.webAccess } : {}),
     getPublicOrigin: () => publicOrigin ?? options.webAccess?.publicOrigin ?? publicListenerOrigin,
     ...(options.authProviderRegistry ? { authProviderRegistry: options.authProviderRegistry } : {}),
+    ...(options.authProviderPluginDirs ? { authProviderPluginDirs: options.authProviderPluginDirs } : {}),
+    ...(options.discoverAuthPlugins !== undefined ? { discoverAuthPlugins: options.discoverAuthPlugins } : {}),
     ...(options.authProviderFetch ? { authProviderFetch: options.authProviderFetch } : {}),
     ...(options.authProviderApiBaseUrl ? { authProviderApiBaseUrl: options.authProviderApiBaseUrl } : {}),
     ...(options.env ? { env: options.env } : {}),

@@ -45,6 +45,14 @@
       "types": "./packages/cli/dist/src/agent-tools.d.ts",
       "default": "./packages/cli/dist/src/agent-tools.js"
     },
+    "./auth-provider": {
+      "types": "./packages/cli/dist/src/auth-provider-contract.d.ts",
+      "default": "./packages/cli/dist/src/auth-provider-contract.js"
+    },
+    "./auth-provider/v1": {
+      "types": "./packages/cli/dist/src/auth-provider-contract.d.ts",
+      "default": "./packages/cli/dist/src/auth-provider-contract.js"
+    },
     "./wallet-spend-provider/v1": {
       "types": "./packages/cli/dist/src/wallet-spend-provider.d.ts",
       "default": "./packages/cli/dist/src/wallet-spend-provider.js"

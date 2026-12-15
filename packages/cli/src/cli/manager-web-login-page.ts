@@ -171,6 +171,14 @@ export interface LoginPageProviderItem {
   readonly id: string
   readonly label: string
   readonly kind: string
+  readonly icon?: string
+  readonly badgeColor?: string
+}
+
+function sanitizeBadgeColor(color: string | undefined): string | undefined {
+  if (typeof color !== 'string') return undefined
+  const trimmed = color.trim()
+  return /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/u.test(trimmed) ? trimmed : undefined
 }
 
 export function renderLoginPageHtml(input: {
@@ -206,13 +214,15 @@ export function renderLoginPageHtml(input: {
   const providerSection = input.providers.length > 0
     ? `<div class="provider-list" data-auth-provider-list="true">${
       input.providers
-        .map(provider =>
-          `<a class="btn-primary" href="/api/auth/providers/${
+        .map(provider => {
+          const safeColor = sanitizeBadgeColor(provider.badgeColor)
+          const colorAttr = safeColor ? ` data-auth-provider-color="${escapeHtml(safeColor)}"` : ''
+          return `<a class="btn-primary" href="/api/auth/providers/${
             encodeURIComponent(provider.id)
-          }/start${startQuery}" data-auth-provider-button="${escapeHtml(provider.id)}">使用 ${
+          }/start${startQuery}" data-auth-provider-button="${escapeHtml(provider.id)}"${colorAttr}>使用 ${
             escapeHtml(provider.label)
           } ${isAddMode ? '添加账号' : '登录 / 注册'}</a>`
-        )
+        })
         .join('')
     }</div>`
     : `<div class="notice" role="status" data-auth-providers-empty="true">当前未启用外部账号登录方式，仅支持本机回环或有效匿名只读分享链接访问。</div>`

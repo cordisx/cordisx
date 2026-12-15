@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "auth-feishu",
+  "name": "@cordisx/plugin-auth-feishu",
+  "version": "0.1.0",
+  "kind": "auth-provider",
+  "displayName": "飞书登录",
+  "displayNameEn": "Feishu Sign-In",
+  "description": "Feishu / Lark OAuth2 authentication provider plugin implementing cordisx.auth-provider/v1.",
+  "authProvider": {
+    "contract": "cordisx.auth-provider/v1",
+    "providerId": "feishu",
+    "entry": "./dist/index.js"
+  }
+}
