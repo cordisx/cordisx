@@ -26,6 +26,8 @@ import {
   normalizeMeshControlDirectionAlias,
   normalizeMeshTransportKind,
 } from '../mesh/topology-types.js'
+import type { SshDiscoveryResponse, SshProbeRunner } from '../mesh/ssh-discovery.js'
+import { executeMeshDiscoverSshSubcommand } from './mesh-discover-ssh-command.js'
 import { managerRendererGatewayPaths } from './manager-renderer-gateway.js'
 import { executeMeshCapabilitiesSubcommand } from './mesh-capabilities-command.js'
 import { executeMeshSyncSubcommand } from './mesh-sync-command.js'
@@ -54,6 +56,7 @@ export const MESH_COMMAND_HELP = `Usage:
   cordisx mesh topology disconnect <nodeId> [--zone <zoneId>] [--reason <text>] [--endpoint <url>] [--profile <id>] [--json]
   cordisx mesh capabilities [nodeId] [--zone <zoneId>] [--via <nodeId>] [--endpoint <url>] [--profile <id>] [--json]
   cordisx mesh invoke <nodeId> <capabilityId> <action> [--params <json>] [--zone <zoneId>] [--via <nodeId>] [--timeout <ms>] [--endpoint <url>] [--profile <id>] [--json]
+  cordisx mesh discover-ssh [--profile <id>] [--json]
   cordisx mesh revoke <nodeId> [--zone <zoneId>] [--reason <text>] [--profile <id>] [--json]
 
 Symmetric Peer-to-Peer Mesh management (@cordisx/protocol/mesh/v1).`
@@ -184,6 +187,8 @@ export async function executeMeshCommand(
     readonly homedir?: string
     readonly fetch?: FetchLike
     readonly managerOrigin?: string
+    readonly sshConfigPath?: string
+    readonly runSshProbe?: SshProbeRunner
   } = {},
 ): Promise<{ readonly output: string }> {
   const env = options.env ?? process.env
@@ -207,10 +212,11 @@ export async function executeMeshCommand(
     'topology',
     'capabilities',
     'invoke',
+    'discover-ssh',
   ])
   if (!validSubcommands.has(subcommand)) {
     throw new CordisXMeshCommandError(
-      `Unknown mesh subcommand: "${subcommand}" (expected init, invite, join, peers, status, zones, policy, sync, topology, capabilities, invoke, or revoke)`,
+      `Unknown mesh subcommand: "${subcommand}" (expected init, invite, join, peers, status, zones, policy, sync, topology, capabilities, invoke, discover-ssh, or revoke)`,
       { code: 'invalid-request' },
     )
   }
@@ -422,6 +428,35 @@ export async function executeMeshCommand(
       }],
     })
 
+  const makeMeshError = (message: string, code?: string) => new CordisXMeshCommandError(message, code ? { code } : {})
+  const daemonSubcommandRequest = <T>(input: {
+    readonly endpointOverride?: string
+    readonly method: 'GET' | 'POST' | 'PUT' | 'DELETE'
+    readonly pathname: string
+    readonly body?: Record<string, unknown>
+    readonly strictHttpErrors?: boolean
+  }) =>
+    tryDaemonMeshRequest<T>({
+      managerOrigin: input.endpointOverride ?? daemonOrigin,
+      method: input.method,
+      pathname: input.pathname,
+      ...(input.body ? { body: input.body } : {}),
+      ...(input.strictHttpErrors !== undefined ? { strictHttpErrors: input.strictHttpErrors } : {}),
+      fetchImpl,
+    })
+
+  if (subcommand === 'discover-ssh') {
+    return await executeMeshDiscoverSshSubcommand({
+      positionals,
+      jsonOut,
+      options,
+      tryDaemonRequest: () =>
+        daemonSubcommandRequest<SshDiscoveryResponse>({ method: 'GET', pathname: '/api/mesh/discovery/ssh?refresh=1' }),
+      createLocalService,
+      createError: makeMeshError,
+    })
+  }
+
   if (subcommand === 'capabilities' || subcommand === 'invoke') {
     const viaNodeId = viaNodeIdRaw?.trim() || undefined
     if (viaNodeId !== undefined && !isValidMeshNodeId(viaNodeId)) {
@@ -437,17 +472,9 @@ export async function executeMeshCommand(
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       jsonOut,
       ...(endpointOverride ? { endpointOverride } : {}),
-      tryDaemonRequest: input =>
-        tryDaemonMeshRequest({
-          managerOrigin: input.endpointOverride ?? daemonOrigin,
-          method: input.method,
-          pathname: input.pathname,
-          ...(input.body ? { body: input.body } : {}),
-          ...(input.strictHttpErrors !== undefined ? { strictHttpErrors: input.strictHttpErrors } : {}),
-          fetchImpl,
-        }),
+      tryDaemonRequest: daemonSubcommandRequest,
       createLocalService,
-      createError: (message, code) => new CordisXMeshCommandError(message, code ? { code } : {}),
+      createError: makeMeshError,
     })
   }
 
@@ -467,16 +494,9 @@ export async function executeMeshCommand(
       ...(relayMembership !== undefined ? { relayMembership } : {}),
       ...(exportScopes ? { exportScopes } : {}),
       ...(maxDelegatedHops !== undefined ? { maxDelegatedHops } : {}),
-      tryDaemonRequest: input =>
-        tryDaemonMeshRequest({
-          managerOrigin: input.endpointOverride ?? daemonOrigin,
-          method: input.method,
-          pathname: input.pathname,
-          ...(input.body ? { body: input.body } : {}),
-          fetchImpl,
-        }),
+      tryDaemonRequest: daemonSubcommandRequest,
       createLocalService,
-      createError: (message, code) => new CordisXMeshCommandError(message, code ? { code } : {}),
+      createError: makeMeshError,
     })
   }
 
@@ -491,16 +511,9 @@ export async function executeMeshCommand(
       ...(runtimesJson ? { runtimesJson } : {}),
       ...(lockedKeysCsv !== undefined ? { lockedKeysCsv } : {}),
       rollbackFlag,
-      tryDaemonRequest: input =>
-        tryDaemonMeshRequest({
-          managerOrigin: daemonOrigin,
-          method: input.method,
-          pathname: input.pathname,
-          ...(input.body ? { body: input.body } : {}),
-          fetchImpl,
-        }),
+      tryDaemonRequest: daemonSubcommandRequest,
       createLocalService,
-      createError: (message, code) => new CordisXMeshCommandError(message, code ? { code } : {}),
+      createError: makeMeshError,
     })
   }
 

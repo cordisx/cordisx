@@ -35,6 +35,7 @@ const preservedRendererStyles = [
   'renderer/manager/manager-model-usage.css',
   'renderer/manager/manager-mesh-cluster.css',
   'renderer/manager/manager-mesh-topology.css',
+  'renderer/manager/manager-mesh-add.css',
   'renderer/manager/manager-record-summary.css',
   'renderer/manager/manager-catalog.css',
   'renderer/manager/manager-details.css',

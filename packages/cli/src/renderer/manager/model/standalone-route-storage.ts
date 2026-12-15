@@ -57,6 +57,15 @@ function safeRoute(value: unknown): ManagerRoute | undefined {
     return { kind: 'web-access' }
   }
   if (
+    route.kind === 'mesh-add'
+    && (keysAre(route, ['kind'])
+      || (keysAre(route, ['kind', 'from']) && (route.from === 'mesh' || route.from === 'mesh-topology')))
+  ) {
+    return route.from === 'mesh-topology'
+      ? { kind: 'mesh-add', from: 'mesh-topology' }
+      : { kind: 'mesh-add', from: 'mesh' }
+  }
+  if (
     (route.kind === 'marketplace-sources' || route.kind === 'notification-rules'
       || route.kind === 'chat-execution'
       || route.kind === 'about-acknowledgements' || route.kind === 'accounts'

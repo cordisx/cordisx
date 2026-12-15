@@ -7,9 +7,7 @@ import type { MarketplaceModel } from '../marketplace.js'
 import type { ManagerModel, ManagerSnapshot } from '../manager.js'
 import { HostThemeProjection } from '../host-theme.js'
 import { BrandMark } from '../host-ui/BrandMark.js'
-import { createBrandMarkElement } from '../host-ui/BrandMark.js'
 import { LoadingState } from '../host-ui/BrandLoader.js'
-import { createSidebarItem, type SidebarItemControl } from '../host-ui/SidebarItem.js'
 import { observeNativeRailActivation } from '../adapter/native-rail-activation.js'
 import { useWorkspacePaneActivation } from './use-workspace-pane-activation.js'
 import { notificationCenterForDocument } from '../notifications/host.js'
@@ -21,6 +19,7 @@ import { ManagerFrame } from './components/ManagerFrame.js'
 import { GuestShareLoadingSkeleton } from './components/GuestShareLoadingSkeleton.js'
 import { canKeepManagerContentWarm, ManagerContentKeepAlive } from './components/ManagerContentKeepAlive.js'
 import { ManagerHeader } from './components/ManagerHeader.js'
+import { PlaygroundManagerTrigger } from './components/PlaygroundManagerTrigger.js'
 import { SessionReviewSurfaces } from './components/SessionReviewSurfaces.js'
 import { managerAddress } from './model/browser-route.js'
 import { useManagerRouter } from './hooks/useManagerRouter.js'
@@ -113,6 +112,7 @@ function Content(
     MarketplacePluginPage,
     MarketplaceSourceEditPage,
     MarketplaceSourcesPage,
+    MeshAddNodePage,
     MeshClusterPage,
     MeshTopologyPage,
     MeshNodeDetailPage,
@@ -305,9 +305,33 @@ function Content(
         : current.kind === 'model-usage-pricing'
         ? <ModelUsagePricingPage snapshot={snapshot} />
         : current.kind === 'mesh'
-        ? <MeshClusterPage locale={locale} onOpenNode={openMeshNode('mesh')} {...notifProps} />
+        ? (
+          <MeshClusterPage
+            locale={locale}
+            onOpenNode={openMeshNode('mesh')}
+            onAddNode={() => route.navigate({ kind: 'mesh-add', from: 'mesh' })}
+            {...notifProps}
+          />
+        )
         : current.kind === 'mesh-topology'
-        ? <MeshTopologyPage locale={locale} onOpenNode={openMeshNode('mesh-topology')} {...notifProps} />
+        ? (
+          <MeshTopologyPage
+            locale={locale}
+            onOpenNode={openMeshNode('mesh-topology')}
+            onAddNode={() => route.navigate({ kind: 'mesh-add', from: 'mesh-topology' })}
+            {...notifProps}
+          />
+        )
+        : current.kind === 'mesh-add'
+        ? (
+          <MeshAddNodePage
+            locale={locale}
+            {...(current.from ? { from: current.from } : {})}
+            onBack={() => route.navigate({ kind: current.from === 'mesh-topology' ? 'mesh-topology' : 'mesh' })}
+            onOpenNode={openMeshNode(current.from === 'mesh-topology' ? 'mesh-topology' : 'mesh')}
+            {...notifProps}
+          />
+        )
         : current.kind === 'mesh-node'
         ? (
           <MeshNodeDetailPage
@@ -369,44 +393,6 @@ export interface ManagerAppProps {
   /** Host-owned presentation; workspace keeps its mounted route and draft while native navigation is active. */
   readonly presentationMode?: 'overlay' | 'workspace' | 'standalone'
   readonly setWorkspaceVisible?: (visible: boolean) => void
-}
-
-function PlaygroundManagerTrigger({ seat, open, onToggle, locale }: {
-  readonly seat: HTMLElement
-  readonly open: boolean
-  readonly onToggle: () => void
-  readonly locale: string
-}) {
-  const control = useRef<SidebarItemControl | undefined>(undefined)
-  const toggle = useRef(onToggle)
-  toggle.current = onToggle
-  useLayoutEffect(() => {
-    const item = createSidebarItem(seat.ownerDocument, {
-      id: 'host.manager',
-      label: 'CordisX',
-      secondary: 'UI Playground',
-      iconElement: createBrandMarkElement(seat.ownerDocument, 'cxsi-brand-mark'),
-      selected: open,
-      onActivate: () => toggle.current(),
-    })
-    item.primary.dataset.cordisxManagerTrigger = 'true'
-    item.primary.setAttribute('aria-label', managerCopy(locale, 'manager.trigger.manage'))
-    item.primary.setAttribute('aria-haspopup', 'dialog')
-    item.primary.setAttribute('aria-expanded', String(open))
-    control.current = item
-    seat.replaceChildren(item.element)
-    return () => {
-      item.element.remove()
-      control.current = undefined
-    }
-  }, [locale, seat])
-  useLayoutEffect(() => {
-    const item = control.current
-    if (item === undefined) return
-    item.setSelected(open)
-    item.primary.setAttribute('aria-expanded', String(open))
-  }, [open])
-  return null
 }
 
 export function ManagerApp(

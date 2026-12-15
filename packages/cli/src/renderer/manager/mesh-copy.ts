@@ -283,6 +283,66 @@ export const MESH_CLUSTER_COPY = Object.freeze(
       en: 'Failed to update capability access policy.',
       'zh-CN': '更新设备能力授权策略失败。',
     },
+    'mesh.add.pageTitle': { en: 'Add & pair node', 'zh-CN': '添加与配对节点' },
+    'mesh.add.modeGroupLabel': { en: 'Node pairing method', 'zh-CN': '节点接入方式' },
+    'mesh.add.modeSsh': { en: 'Auto-discover (SSH)', 'zh-CN': '自动发现（SSH）' },
+    'mesh.add.modeManual': { en: 'Manual pairing / Invite', 'zh-CN': '手动配对 / 邀请码' },
+    'mesh.add.sshVerifiedGroup': {
+      en: 'CordisX service detected (ready to enable)',
+      'zh-CN': '已发现 CordisX 服务（可启用）',
+    },
+    'mesh.add.sshUnavailableGroup': {
+      en: 'No CordisX service detected / SSH unreachable',
+      'zh-CN': '未检测到 CordisX 服务 / SSH 不可达',
+    },
+    'mesh.add.sshConnectedBadge': { en: 'Connected', 'zh-CN': '已连接' },
+    'mesh.add.sshReadyBadge': { en: 'CordisX ready', 'zh-CN': 'CordisX 运行中' },
+    'mesh.add.sshStoppedBadge': { en: 'Service stopped', 'zh-CN': '服务未运行' },
+    'mesh.add.sshMissingBadge': { en: 'Not detected', 'zh-CN': '未检测到服务' },
+    'mesh.add.sshUnreachableBadge': { en: 'Unreachable', 'zh-CN': 'SSH 不可达' },
+    'mesh.add.sshReasonStopped': {
+      en: 'CordisX is installed, but no running service was detected.',
+      'zh-CN': '未检测到运行中的 CordisX 服务',
+    },
+    'mesh.add.sshReasonMissing': {
+      en: 'No CordisX service detected on this host.',
+      'zh-CN': '未检测到运行中的 CordisX 服务',
+    },
+    'mesh.add.sshReasonTimeout': {
+      en: 'SSH passwordless auth is not ready or connection timed out.',
+      'zh-CN': 'SSH 免密未就绪或连接超时',
+    },
+    'mesh.add.sshReasonAuth': {
+      en: 'SSH passwordless auth is not ready or connection timed out.',
+      'zh-CN': 'SSH 免密未就绪或连接超时',
+    },
+    'mesh.add.sshReasonUnreachable': {
+      en: 'SSH host is currently unreachable.',
+      'zh-CN': 'SSH 主机当前不可达',
+    },
+    'mesh.add.sshEmptyTitle': { en: 'No SSH hosts discovered', 'zh-CN': '未发现可探测的 SSH 主机' },
+    'mesh.add.sshEmptyDesc': {
+      en: 'Add concrete Host entries to ~/.ssh/config with passwordless SSH, or switch to Manual pairing / Invite.',
+      'zh-CN': '在 ~/.ssh/config 中配置免密 SSH 主机别名即可自动探测远端 CordisX 服务，或切换至「手动配对 / 邀请码」。',
+    },
+    'mesh.add.sshLoadError': {
+      en: 'Failed to scan ~/.ssh/config hosts.',
+      'zh-CN': '扫描 ~/.ssh/config 主机失败，请稍后重试。',
+    },
+    'mesh.add.retry': { en: 'Retry', 'zh-CN': '重试' },
+    'mesh.add.enableAll': { en: 'Enable all ready', 'zh-CN': '启用全部可用' },
+    'mesh.add.enableSwitchLabel': { en: 'Enable SSH CordisX host', 'zh-CN': '启用该 SSH 节点' },
+    'mesh.add.enableSuccess': { en: 'Connected SSH CordisX node to Mesh.', 'zh-CN': '已通过 SSH 启用并接入节点。' },
+    'mesh.add.enableAllSuccess': { en: 'Connected all verified SSH nodes.', 'zh-CN': '已启用全部可用 SSH 节点。' },
+    'mesh.add.enableFailed': { en: 'Failed to enable SSH host.', 'zh-CN': '启用 SSH 节点失败。' },
+    'mesh.add.targetZone': { en: 'Target isolation zone', 'zh-CN': '目标隔离区' },
+    'mesh.add.manualActionLabel': { en: 'Pairing direction', 'zh-CN': '配对方式' },
+    'mesh.add.endpointOptional': { en: 'Endpoint override (optional)', 'zh-CN': '接入端点（可选）' },
+    'mesh.add.endpointPlaceholder': { en: 'e.g. https://10.0.0.20:19646', 'zh-CN': '例如 https://10.0.0.20:19646' },
+    'mesh.add.probing': {
+      en: 'Scanning ~/.ssh/config and verifying CordisX services…',
+      'zh-CN': '正在探测 ~/.ssh/config 主机与远端 CordisX 服务…',
+    },
   } as const satisfies Record<string, ProductCopyMessages>,
 )
 

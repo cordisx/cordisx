@@ -1,0 +1,188 @@
+/* Dedicated Mesh Add / Pair Node secondary page (/manager/mesh/add & /manager/mesh/topology/add). */
+.cxm-add-page {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  flex-direction: column;
+  gap: 16px;
+  padding-block: 6px 28px;
+}
+
+.cxm-add-bar {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+
+.cxm-add-bar-trailing {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cxm-add-bar-trailing .t-button {
+  border-radius: var(--cx-action-radius, 8px);
+}
+
+.cxm-add-zone-select {
+  min-width: 156px;
+}
+
+.cxm-add-mode-switch {
+  flex: none;
+}
+
+.cxm-discovery-stack {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.cxm-discovery-group {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cxm-discovery-group-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cx-muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.cxm-discovery-list {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cxm-discovery-row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--cx-border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--cx-surface-raised, var(--cx-surface));
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.cxm-discovery-row:hover {
+  border-color: color-mix(in srgb, var(--cx-text) 24%, var(--cx-border));
+}
+
+.cxm-discovery-row[data-state="unavailable"] {
+  background: color-mix(in srgb, var(--cx-text) 1.5%, var(--cx-surface));
+}
+
+.cxm-discovery-row[data-state="unavailable"] .cxm-node-row-icon {
+  color: var(--cx-muted);
+}
+
+.cxm-discovery-row[data-state="unavailable"] .t-switch.t-is-disabled {
+  opacity: 0.42;
+}
+
+.cxm-discovery-row-lead {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+}
+
+.cxm-discovery-row-control {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.cxm-discovery-row-control .t-button {
+  border-radius: var(--cx-action-radius, 8px);
+}
+
+.cxm-discovery-reason {
+  color: var(--cx-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.cxm-discovery-error {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-danger, #e34d59) 38%, var(--cx-border));
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: color-mix(
+    in srgb,
+    var(--cx-danger, #e34d59) 5%,
+    var(--cx-surface)
+  );
+  color: var(--cx-text);
+  font-size: 13px;
+}
+
+.cxm-discovery-error .t-button {
+  border-radius: var(--cx-action-radius, 8px);
+}
+
+.cxm-manual-stack {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cxm-manual-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.cxm-manual-actions .t-button {
+  border-radius: var(--cx-action-radius, 8px);
+}
+
+.cxm-invite-output {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--cx-border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: color-mix(in srgb, var(--cx-text) 2.5%, var(--cx-surface));
+}
+
+.cxm-invite-output .cxm-code {
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cxm-discovery-row {
+    transition: none;
+  }
+}
