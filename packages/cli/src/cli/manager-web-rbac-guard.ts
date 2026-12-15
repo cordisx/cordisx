@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { BrandingIconStore } from '../config/branding-icon-store.js'
 import type { ConfigLayerProvider } from '../config/layered-config.js'
 import { createHostLayeredConfigSystem } from '../config/layered-config-store.js'
 import type { ShellProjection } from '../independent-manager/shell-projection-contract.js'
@@ -24,6 +25,7 @@ import {
 } from './manager-auth-principal.js'
 import { discoverDynamicPermissionCatalog } from './manager-permission-catalog.js'
 import { ManagerRbacStore } from './manager-rbac-store.js'
+import { handleAuthenticatedBrandingRoutes } from './manager-web-branding-routes.js'
 import { handleAuthenticatedLayeredConfigRoutes } from './manager-web-config-routes.js'
 import { resolveShellRequestLocale } from './manager-shell-projection.js'
 import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-http.js'
@@ -525,6 +527,7 @@ export function createManagerWebGovernanceExtension(options: {
   readonly teamConfigLayerProvider?: ConfigLayerProvider
 }) {
   const rbacStore = options.homeDir ? new ManagerRbacStore(options.homeDir) : undefined
+  const brandingIconStore = options.homeDir ? new BrandingIconStore(options.homeDir) : undefined
   const layeredConfig = options.homeDir
     ? createHostLayeredConfigSystem({
       homeDir: options.homeDir,
@@ -539,6 +542,7 @@ export function createManagerWebGovernanceExtension(options: {
   return {
     rbacStore,
     layeredConfig,
+    brandingIconStore,
     resolvePolicy,
     async handleRoutes(input: {
       readonly request: IncomingMessage
@@ -555,6 +559,19 @@ export function createManagerWebGovernanceExtension(options: {
           ...(options.env ? { env: options.env } : {}),
           ...(options.accountStore ? { accountStore: options.accountStore } : {}),
           ...(rbacStore ? { rbacStore } : {}),
+        })
+      ) return true
+      if (
+        await handleAuthenticatedBrandingRoutes({
+          ...input,
+          ...(layeredConfig
+            ? {
+              engine: layeredConfig.engine,
+              platformStore: layeredConfig.platformStore,
+              userStore: layeredConfig.userStore,
+            }
+            : {}),
+          ...(brandingIconStore ? { iconStore: brandingIconStore } : {}),
         })
       ) return true
       return await handleAuthenticatedLayeredConfigRoutes({

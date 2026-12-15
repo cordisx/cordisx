@@ -709,6 +709,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     getCookieNames,
     rbacStore: governance.rbacStore,
     layeredConfig: governance.layeredConfig,
+    brandingIconStore: governance.brandingIconStore,
     resolvePolicy: governance.resolvePolicy,
     resolvePublicOrigin,
     getValidAuthGrant,

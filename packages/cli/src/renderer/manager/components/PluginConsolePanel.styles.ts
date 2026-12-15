@@ -1,4 +1,9 @@
-export const PLUGIN_CONSOLE_REACT_STYLES = String.raw`
+declare const __CORDISX_STANDALONE_EXTERNAL_STYLES__: boolean | undefined
+
+export const PLUGIN_CONSOLE_REACT_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_STYLES__ !== 'undefined'
+    && __CORDISX_STANDALONE_EXTERNAL_STYLES__
+  ? ''
+  : String.raw`
   .cxm-console-panel { display: grid; min-height: 0; flex: 1; grid-template-rows: auto minmax(0,1fr); gap: 0; overflow: hidden; }
   .cxm-console-controls { display: grid; min-width: 0; grid-template-columns: minmax(12rem,1fr) auto auto; align-items: center; gap: 6px; margin: 0; padding: 0; }
   /* Expand the whole controls grid, never its search cell into adjacent buttons.

@@ -11,6 +11,7 @@ import { RowActionButton, RowActions } from '../../host-ui/RowActions.js'
 import { SchemaForm } from '../../host-ui/SchemaForm.js'
 import type { ManagerSnapshot } from '../../manager.js'
 import { sortManagerSettingsNavigationItems } from '../../manager-settings-navigation.js'
+import { AppearanceBrandingSection } from '../components/AppearanceBrandingSection.js'
 import {
   applyManagerThemePreference,
   type ManagerThemePreference,
@@ -393,6 +394,13 @@ export function AppearancePage({
             applyManagerThemePreference(containerRef.current?.ownerDocument ?? document, nextTheme)
           }
         }}
+      />
+
+      <AppearanceBrandingSection
+        locale={locale}
+        view={view}
+        activeScope={isPlatformMode ? 'platform' : 'user'}
+        hasPageScopeSwitch={canSwitchScope}
       />
 
       <section className="cxf-section cxap-rail-section" aria-labelledby="cxap-rail-heading">
