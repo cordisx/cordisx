@@ -109,9 +109,13 @@ describe('CordisX branded loading screen and LoadingState primitive', () => {
       expect(typeof runtime.ui.LoadingState).toBe('function')
       expect(SHARED_REACT_STYLES).toContain('.cxh-brand-loader')
       expect(SHARED_REACT_STYLES).toContain('.cxh-loading-state')
+      expect(SHARED_REACT_STYLES).toContain('grid-column: 1 / -1')
       expect(SHARED_REACT_STYLES).toContain('[data-cordisx-app-theme="light"] .cxh-brand-loader')
       expect(SHARED_REACT_STYLES).toContain('@media (prefers-reduced-motion: reduce)')
       expect(REACT_MANAGER_STYLES).toContain('.cxh-brand-loader')
+      expect(REACT_MANAGER_STYLES).toContain(
+        '.cxr-browse-results:has(> :is([data-empty-presentation="hero"], .cxh-loading-state))',
+      )
     } finally {
       globalThis.__cordisxSharedReactRuntime?.dispose()
       dom.window.close()

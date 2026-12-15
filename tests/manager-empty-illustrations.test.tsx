@@ -57,17 +57,17 @@ describe('approved Host empty-state artwork', () => {
     }
   })
 
-  it('retains SVG DOM across loading, empty, search and theme updates, and never renders a loading action', async () => {
+  it('uses BrandLoaderMark during loading without actions and retains empty-state SVG DOM across empty, search and theme updates', async () => {
     const fixture = reactManagerFixture()
     const action = { label: 'Create', onClick: () => {} }
     try {
       await fixture.render(
         <EmptyState icon="plugins" family="plugins" state="loading" title="Loading" action={action} />,
       )
-      const svg = fixture.element('[data-empty-family="plugins"] svg')
+      expect(fixture.element('[data-empty-state="loading"] .cxh-brand-loader svg')).not.toBeNull()
       expect(fixture.element('[data-empty-state]').querySelector('button')).toBeNull()
       await fixture.render(<EmptyState icon="plugins" family="plugins" title="Empty" action={action} />)
-      expect(fixture.element('[data-empty-family="plugins"] svg')).toBe(svg)
+      const svg = fixture.element('[data-empty-family="plugins"] svg')
       fixture.document.getElementById('root')!.dataset.cordisxAppTheme = 'dark'
       await fixture.render(<EmptyState icon="plugins" family="plugins" state="search" title="No matches" />)
       expect(fixture.element('[data-empty-family="plugins"] svg')).toBe(svg)

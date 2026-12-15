@@ -185,6 +185,20 @@
   text-align: center;
 }
 
+.cxh-loading-state[data-loading-variant="fullscreen"],
+.cxh-loading-state[data-loading-variant="page"],
+.cxh-loading-state[data-loading-variant="panel"] {
+  grid-column: 1 / -1;
+  justify-self: stretch;
+  align-self: stretch;
+  width: 100%;
+}
+
+.cxh-loading-state.cxr-notice {
+  border: 0;
+  background: transparent;
+}
+
 .cxh-loading-state[data-loading-variant="fullscreen"] {
   width: 100%;
   min-height: 100dvh;
