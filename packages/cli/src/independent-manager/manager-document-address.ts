@@ -11,6 +11,7 @@ const single = [
   'model-usage',
   'accounts',
   'appearance',
+  'mesh',
   'model-connection-create',
   'marketplace-sources',
   'about-acknowledgements',
@@ -77,6 +78,7 @@ export function readManagerAddress(address: string): ManagerRoute | undefined {
     if (parts.length === 3 && safeId(id)) {
       if (kind === 'plugin' && includes(pluginPages, leaf)) return { kind, pluginId: id, page: leaf }
       if (kind === 'bundle' && includes(bundlePages, leaf)) return { kind: 'plugin-bundle', bundleId: id, page: leaf }
+      if (kind === 'mesh' && id === 'nodes' && leaf && safeId(leaf)) return { kind: 'mesh-node', nodeId: leaf }
     }
   } catch { /* Malformed escape, parameter or locator. */ }
   return unavailable

@@ -29,6 +29,7 @@ const preservedRendererStyles = [
   'renderer/manager/manager-accounts.css',
   'renderer/manager/manager-appearance.css',
   'renderer/manager/manager-model-usage.css',
+  'renderer/manager/manager-mesh-cluster.css',
   'renderer/manager/manager-record-summary.css',
   'renderer/manager/manager-catalog.css',
   'renderer/manager/manager-details.css',

@@ -38,6 +38,13 @@ export type ManagerRoute =
   | { readonly kind: 'model-usage-pricing' }
   | { readonly kind: 'accounts' }
   | { readonly kind: 'appearance' }
+  | { readonly kind: 'mesh' }
+  | {
+    readonly kind: 'mesh-node'
+    readonly nodeId: string
+    readonly displayName?: string
+    readonly tab?: 'overview' | 'sync'
+  }
   | {
     readonly kind: 'manager-content'
     readonly id: string

@@ -11,14 +11,50 @@ import type { MeshAuth, MeshAuthVerifyRequestResult } from './auth.js'
 import type { MeshGossipEngine } from './gossip-engine.js'
 import type { FetchLike, MeshPeerHttpClient } from './http-client.js'
 import type { MeshLocalTaskBridge } from './http-routes.js'
+import type { MeshModelProxyUpstreamAuthResolver } from './model-proxy.js'
 import type { MeshPeerRegistry } from './peer-registry.js'
-import type {
-  MeshEndpoint,
-  MeshNodeCapabilities,
-  MeshNodeDescriptor,
-  MeshNodeHealth,
-  MeshZoneId,
+import {
+  isValidMeshZoneId,
+  type MeshEndpoint,
+  type MeshNodeCapabilities,
+  type MeshNodeDescriptor,
+  type MeshNodeHealth,
+  type MeshZoneId,
 } from './protocol-v1.js'
+
+export class MeshSessionZoneIndex {
+  private readonly bySession = new Map<string, readonly string[]>()
+
+  set(remoteSessionId: string, zones: readonly string[]): void {
+    const cleaned = [...new Set(zones.map(z => z.trim()).filter(Boolean))]
+    if (cleaned.length === 0) this.bySession.delete(remoteSessionId)
+    else this.bySession.set(remoteSessionId, cleaned)
+  }
+
+  get(remoteSessionId: string): readonly string[] {
+    return this.bySession.get(remoteSessionId) ?? []
+  }
+
+  resolve(
+    session: {
+      readonly providerId?: string
+      readonly remoteSessionId?: string
+      readonly cwd?: string
+      readonly title?: string
+      readonly groupName?: string
+    },
+    resolver?: MeshNodeServiceOptions['resolveSessionZones'],
+  ): readonly string[] {
+    const out = new Set<string>(session.remoteSessionId ? (this.bySession.get(session.remoteSessionId) ?? []) : [])
+    if (resolver) {
+      for (const tag of resolver(session)) {
+        if (tag.trim()) out.add(tag.trim())
+      }
+    }
+    if (session.groupName?.startsWith('zone:') && isValidMeshZoneId(session.groupName)) out.add(session.groupName)
+    return [...out]
+  }
+}
 
 export interface MeshNodeServiceOptions {
   readonly homeDir: string
@@ -44,6 +80,7 @@ export interface MeshNodeServiceOptions {
   readonly now?: () => number
   readonly fetch?: FetchLike
   readonly autoInitIfPresent?: boolean
+  readonly resolveUpstreamAuth?: MeshModelProxyUpstreamAuthResolver
 }
 
 export interface MeshZoneRuntime {

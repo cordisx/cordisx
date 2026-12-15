@@ -1,5 +1,8 @@
-import type { ServerResponse } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isAdminPrincipal, isGuestPrincipal, type ManagerPrincipal } from '../cli/manager-auth-principal.js'
+import { decodePrincipalAssertionHeader } from './auth.js'
+import { handleMeshPhase2LocalManagerRoutes } from './http-routes-phase2.js'
+import { handleMeshTopologyLocalManagerRoutes } from './http-routes-topology.js'
 import { normalizeMeshGroups } from './identity-store.js'
 import type { MeshNodeService, VerifiedInboundMeshRequest } from './node-service.js'
 import {
@@ -8,6 +11,7 @@ import {
   isValidMeshPeerLinkPolicy,
   isValidMeshZoneId,
   MESH_DEFAULT_MAX_DELEGATED_HOPS,
+  MESH_HTTP_HEADERS,
   MESH_SCHEMA_VERSION,
   type MeshDelegatedRouteHop,
   type MeshPeerLinkPolicy,
@@ -15,6 +19,63 @@ import {
   type MeshZoneId,
   validateMeshDelegatedRoute,
 } from './protocol-v1.js'
+
+const MAX_MESH_BODY_BYTES = 2 * 1024 * 1024
+
+export async function readMeshRawBody(req: IncomingMessage, maxBytes = MAX_MESH_BODY_BYTES): Promise<Buffer | null> {
+  const chunks: Buffer[] = []
+  let total = 0
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array)
+    total += buf.byteLength
+    if (total > maxBytes) return null
+    chunks.push(buf)
+  }
+  return Buffer.concat(chunks)
+}
+
+export function parseMeshJsonObject(raw: Buffer): Record<string, unknown> | null {
+  if (raw.byteLength === 0) return {}
+  try {
+    const parsed: unknown = JSON.parse(raw.toString('utf8'))
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null
+  } catch {
+    return null
+  }
+}
+
+export function extractMeshHeaderAssertion(req: IncomingMessage): MeshPrincipalAssertion | null {
+  const headerVal = req.headers[MESH_HTTP_HEADERS.principalAssertion.toLowerCase()]
+  const encoded = typeof headerVal === 'string'
+    ? headerVal
+    : Array.isArray(headerVal)
+    ? headerVal[0]
+    : undefined
+  return decodePrincipalAssertionHeader(encoded)
+}
+
+export function inferLocalProviderRuntimeId(providerId: string): string {
+  if (providerId === 'acp-aiden' || providerId === 'aiden-local') return 'aiden'
+  if (providerId === 'agy-local' || providerId === 'agy' || providerId.startsWith('acp-agy-')) return 'agy'
+  if (
+    providerId === 'claude-code-local'
+    || providerId === 'claude-code'
+    || providerId.startsWith('acp-claude-code-')
+  ) {
+    return 'claude-code'
+  }
+  if (providerId.startsWith('acp-dsh-')) return 'dsh'
+  return 'codex'
+}
+
+export function mapMeshDiagnosticStatus(code: string): number {
+  if (code === 'permission-denied' || code === 'permission-scope-denied') return 403
+  if (code === 'task-not-found' || code === 'turn-not-found') return 404
+  if (code === 'invalid-request' || code === 'invalid-provider' || code === 'invalid-model') return 400
+  return 503
+}
 
 export function writeMeshJson(res: ServerResponse, status: number, payload: unknown): void {
   if (res.headersSent || res.writableEnded) return
@@ -310,16 +371,49 @@ export async function verifyTaskPrincipalAndDelegation(input: {
 export async function handleMeshLocalManagerApiRoutes(input: {
   readonly method: string
   readonly pathname: string
+  readonly searchParams?: URLSearchParams
   readonly body?: Record<string, unknown>
+  readonly rawBody?: Buffer
+  readonly contentType?: string
   readonly principal: ManagerPrincipal
   readonly response: ServerResponse
   readonly service: MeshNodeService
 }): Promise<boolean> {
-  const { method, pathname, body, principal, response, service } = input
+  const { method, pathname, searchParams, body, rawBody, contentType, principal, response, service } = input
   if (pathname !== '/api/mesh' && !pathname.startsWith('/api/mesh/')) return false
 
   if (isGuestPrincipal(principal)) {
     writeMeshJson(response, 403, { error: 'FORBIDDEN' })
+    return true
+  }
+
+  if (
+    await handleMeshTopologyLocalManagerRoutes({
+      method,
+      pathname,
+      ...(searchParams ? { searchParams } : {}),
+      ...(body ? { body } : {}),
+      principal,
+      response,
+      service,
+    })
+  ) {
+    return true
+  }
+
+  if (
+    await handleMeshPhase2LocalManagerRoutes({
+      method,
+      pathname,
+      ...(searchParams ? { searchParams } : {}),
+      ...(body ? { body } : {}),
+      ...(rawBody ? { rawBody } : {}),
+      ...(contentType ? { contentType } : {}),
+      principal,
+      response,
+      service,
+    })
+  ) {
     return true
   }
 

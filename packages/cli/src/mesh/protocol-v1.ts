@@ -76,6 +76,7 @@ export interface MeshNodeDescriptor {
   readonly lastSeenHlc: string
   readonly zoneId?: MeshZoneId
   readonly zoneIds?: readonly MeshZoneId[]
+  readonly deviceKind?: 'desktop' | 'server' | 'mobile' | 'remote-desktop' | 'gateway' | 'other'
 }
 
 export interface MeshInvitePayload {

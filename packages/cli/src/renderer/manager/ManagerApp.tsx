@@ -103,6 +103,8 @@ function Content(
     MarketplacePluginPage,
     MarketplaceSourceEditPage,
     MarketplaceSourcesPage,
+    MeshClusterPage,
+    MeshNodeDetailPage,
     ModelConnectionCreatePage,
     ModelServicesPage,
     ModelUsagePage,
@@ -246,6 +248,31 @@ function Content(
         ? <ModelUsagePage snapshot={snapshot} router={route} />
         : current.kind === 'model-usage-pricing'
         ? <ModelUsagePricingPage snapshot={snapshot} />
+        : current.kind === 'mesh'
+        ? (
+          <MeshClusterPage
+            locale={snapshot.localization.locale}
+            onOpenNode={(nodeId, displayName, tab) =>
+              route.navigate({
+                kind: 'mesh-node',
+                nodeId,
+                ...(displayName ? { displayName } : {}),
+                ...(tab ? { tab } : {}),
+              })}
+            {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
+          />
+        )
+        : current.kind === 'mesh-node'
+        ? (
+          <MeshNodeDetailPage
+            nodeId={current.nodeId}
+            {...(current.displayName ? { initialDisplayName: current.displayName } : {})}
+            {...(current.tab ? { initialTab: current.tab } : {})}
+            locale={snapshot.localization.locale}
+            onBack={() => route.navigate({ kind: 'mesh' })}
+            {...(notificationCenter === undefined ? {} : { notifications: notificationCenter })}
+          />
+        )
         : current.page === 'plugins' || current.page === 'plugin-bundles'
         ? <PluginsPage model={model} snapshot={snapshot} router={route} />
         : current.page === 'marketplace'

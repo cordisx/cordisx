@@ -18,7 +18,17 @@ import {
   type MeshZoneSummary,
   type PeerRevocationRecord,
 } from '../mesh/protocol-v1.js'
+import {
+  isValidMeshDeviceKind,
+  MESH_DEVICE_KINDS,
+  type MeshDeviceKind,
+  type MeshTransportKind,
+  normalizeMeshControlDirectionAlias,
+  normalizeMeshTransportKind,
+} from '../mesh/topology-types.js'
 import { managerRendererGatewayPaths } from './manager-renderer-gateway.js'
+import { executeMeshSyncSubcommand } from './mesh-sync-command.js'
+import { executeMeshTopologySubcommand } from './mesh-topology-command.js'
 import type { CordisXCliRuntime } from './run-runtime.js'
 import { rootFromConfigPath } from './run-support.js'
 import { readSupervisorState } from './supervisor-state.js'
@@ -32,6 +42,15 @@ export const MESH_COMMAND_HELP = `Usage:
   cordisx mesh zones [--profile <id>] [--json]
   cordisx mesh policy show <nodeId> [--zone <zoneId>] [--profile <id>] [--json]
   cordisx mesh policy set <nodeId> --zone <zoneId> [--direction <dir>] [--export-scopes <csv>] [--relay-membership <true|false>] [--max-delegated-hops <n>] [--profile <id>] [--json]
+  cordisx mesh sync status [--zone <zoneId>] [--profile <id>] [--json]
+  cordisx mesh sync publish [--file <path>] [--core <json>] [--plugins <json>] [--runtimes <json>] [--locked <csv>] [--zone <zoneId>] [--profile <id>] [--json]
+  cordisx mesh sync plan [--zone <zoneId>] [--profile <id>] [--json]
+  cordisx mesh sync apply [--zone <zoneId>] [--rollback] [--profile <id>] [--json]
+  cordisx mesh topology show [--zone <zoneId>] [--endpoint <url>] [--profile <id>] [--json]
+  cordisx mesh topology invite [--zone <zoneId>] [--direction <dir>] [--relay <true|false>] [--export <scopes>] [--endpoint <url>] [--profile <id>] [--json]
+  cordisx mesh topology connect <token> [--device <kind>] [--transport <kind>] [--direction <dir>] [--relay <true|false>] [--export <scopes>] [--endpoint <url>] [--profile <id>] [--json]
+  cordisx mesh topology link <nodeId> [--zone <zoneId>] [--direction <dir>] [--relay <true|false>] [--export <scopes>] [--device <kind>] [--transport <kind>] [--endpoint <url>] [--profile <id>] [--json]
+  cordisx mesh topology disconnect <nodeId> [--zone <zoneId>] [--reason <text>] [--endpoint <url>] [--profile <id>] [--json]
   cordisx mesh revoke <nodeId> [--zone <zoneId>] [--reason <text>] [--profile <id>] [--json]
 
 Symmetric Peer-to-Peer Mesh management (@cordisx/protocol/mesh/v1).`
@@ -101,7 +120,7 @@ async function resolveDefaultEndpointUrls(
 
 async function tryDaemonMeshRequest<T>(input: {
   readonly managerOrigin: string | undefined
-  readonly method: 'GET' | 'POST'
+  readonly method: 'GET' | 'POST' | 'PUT' | 'DELETE'
   readonly pathname: string
   readonly body?: Record<string, unknown>
   readonly fetchImpl: FetchLike
@@ -121,14 +140,15 @@ async function tryDaemonMeshRequest<T>(input: {
     const sessJson = (await sessRes.json()) as { token?: string }
     if (!sessJson.token) return { ok: false }
 
+    const hasJsonBody = input.method === 'POST' || input.method === 'PUT'
     const apiRes = await input.fetchImpl(`${origin}${input.pathname}`, {
       method: input.method,
       headers: {
         origin,
         authorization: `Bearer ${sessJson.token}`,
-        ...(input.method === 'POST' ? { 'content-type': 'application/json' } : {}),
+        ...(hasJsonBody ? { 'content-type': 'application/json' } : {}),
       },
-      ...(input.method === 'POST' ? { body: JSON.stringify(input.body ?? {}) } : {}),
+      ...(hasJsonBody ? { body: JSON.stringify(input.body ?? {}) } : {}),
     })
     if (!apiRes.ok) {
       if (apiRes.status === 400 || apiRes.status === 403) {
@@ -163,10 +183,21 @@ export async function executeMeshCommand(
     return { output: MESH_COMMAND_HELP }
   }
 
-  const validSubcommands = new Set(['init', 'invite', 'join', 'peers', 'status', 'revoke', 'zones', 'policy'])
+  const validSubcommands = new Set([
+    'init',
+    'invite',
+    'join',
+    'peers',
+    'status',
+    'revoke',
+    'zones',
+    'policy',
+    'sync',
+    'topology',
+  ])
   if (!validSubcommands.has(subcommand)) {
     throw new CordisXMeshCommandError(
-      `Unknown mesh subcommand: "${subcommand}" (expected init, invite, join, peers, status, zones, policy, or revoke)`,
+      `Unknown mesh subcommand: "${subcommand}" (expected init, invite, join, peers, status, zones, policy, sync, topology, or revoke)`,
       { code: 'invalid-request' },
     )
   }
@@ -182,6 +213,14 @@ export async function executeMeshCommand(
   let exportScopesCsv: string | undefined
   let relayMembershipRaw: string | undefined
   let maxDelegatedHopsRaw: string | undefined
+  let deviceKindRaw: string | undefined
+  let transportKindRaw: string | undefined
+  let filePath: string | undefined
+  let coreJson: string | undefined
+  let pluginsJson: string | undefined
+  let runtimesJson: string | undefined
+  let lockedKeysCsv: string | undefined
+  let rollbackFlag = false
   let profileId = 'default'
   const positionals: string[] = []
 
@@ -189,6 +228,8 @@ export async function executeMeshCommand(
     const arg = argv[i]!
     if (arg === '--json') {
       jsonOut = true
+    } else if (arg === '--rollback') {
+      rollbackFlag = true
     } else if (arg === '--help' || arg === '-h') {
       return { output: MESH_COMMAND_HELP }
     } else if (arg === '--name') {
@@ -197,7 +238,7 @@ export async function executeMeshCommand(
       groupsCsv = nextArgValue(argv, i++, arg)
     } else if (arg === '--ttl') {
       ttlRaw = nextArgValue(argv, i++, arg)
-    } else if (arg === '--endpoint') {
+    } else if (arg === '--endpoint' || arg === '--node') {
       endpointOverride = nextArgValue(argv, i++, arg)
     } else if (arg === '--reason') {
       reason = nextArgValue(argv, i++, arg)
@@ -205,12 +246,26 @@ export async function executeMeshCommand(
       zoneRaw = nextArgValue(argv, i++, arg)
     } else if (arg === '--direction') {
       directionRaw = nextArgValue(argv, i++, arg)
-    } else if (arg === '--export-scopes') {
+    } else if (arg === '--export-scopes' || arg === '--export') {
       exportScopesCsv = nextArgValue(argv, i++, arg)
-    } else if (arg === '--relay-membership') {
+    } else if (arg === '--relay-membership' || arg === '--relay') {
       relayMembershipRaw = nextArgValue(argv, i++, arg)
+    } else if (arg === '--device') {
+      deviceKindRaw = nextArgValue(argv, i++, arg)
+    } else if (arg === '--transport') {
+      transportKindRaw = nextArgValue(argv, i++, arg)
     } else if (arg === '--max-delegated-hops') {
       maxDelegatedHopsRaw = nextArgValue(argv, i++, arg)
+    } else if (arg === '--file') {
+      filePath = nextArgValue(argv, i++, arg)
+    } else if (arg === '--core') {
+      coreJson = nextArgValue(argv, i++, arg)
+    } else if (arg === '--plugins') {
+      pluginsJson = nextArgValue(argv, i++, arg)
+    } else if (arg === '--runtimes') {
+      runtimesJson = nextArgValue(argv, i++, arg)
+    } else if (arg === '--locked') {
+      lockedKeysCsv = nextArgValue(argv, i++, arg)
     } else if (arg === '--profile') {
       profileId = nextArgValue(argv, i++, arg)
     } else if (arg.startsWith('-')) {
@@ -234,14 +289,38 @@ export async function executeMeshCommand(
 
   let controlDirection: MeshControlDirection | undefined
   if (directionRaw !== undefined) {
-    const trimmedDir = directionRaw.trim() as MeshControlDirection
-    if (!MESH_CONTROL_DIRECTIONS.includes(trimmedDir)) {
+    const normalizedDir = normalizeMeshControlDirectionAlias(directionRaw)
+    if (!normalizedDir || !MESH_CONTROL_DIRECTIONS.includes(normalizedDir)) {
       throw new CordisXMeshCommandError(
         `Invalid --direction "${directionRaw}" (expected ${MESH_CONTROL_DIRECTIONS.join(', ')})`,
         { code: 'invalid-request' },
       )
     }
-    controlDirection = trimmedDir
+    controlDirection = normalizedDir
+  }
+
+  let deviceKind: MeshDeviceKind | undefined
+  if (deviceKindRaw !== undefined) {
+    const trimmedDevice = deviceKindRaw.trim().toLowerCase()
+    if (!isValidMeshDeviceKind(trimmedDevice)) {
+      throw new CordisXMeshCommandError(
+        `Invalid --device "${deviceKindRaw}" (expected ${MESH_DEVICE_KINDS.join(', ')})`,
+        { code: 'invalid-request' },
+      )
+    }
+    deviceKind = trimmedDevice
+  }
+
+  let transportKind: MeshTransportKind | undefined
+  if (transportKindRaw !== undefined) {
+    const normalizedTransport = normalizeMeshTransportKind(transportKindRaw)
+    if (!normalizedTransport) {
+      throw new CordisXMeshCommandError(
+        `Invalid --transport "${transportKindRaw}" (expected http|lan|ssh|usb|bluetooth|channel or [a-z0-9._-]+)`,
+        { code: 'invalid-request' },
+      )
+    }
+    transportKind = normalizedTransport
   }
 
   let relayMembership: boolean | undefined
@@ -320,6 +399,59 @@ export async function executeMeshCommand(
         priority: 10,
       }],
     })
+
+  if (subcommand === 'topology') {
+    return await executeMeshTopologySubcommand({
+      positionals,
+      ...(zoneId ? { zoneId } : {}),
+      jsonOut,
+      ...(displayName ? { displayName } : {}),
+      ...(groupsCsv ? { groupsCsv } : {}),
+      ttlMs: parseDurationToMs(ttlRaw, 10 * 60_000),
+      ...(endpointOverride ? { endpointOverride } : {}),
+      ...(reason ? { reason } : {}),
+      ...(deviceKind ? { deviceKind } : {}),
+      ...(transportKind ? { transportKind } : {}),
+      ...(controlDirection ? { controlDirection } : {}),
+      ...(relayMembership !== undefined ? { relayMembership } : {}),
+      ...(exportScopes ? { exportScopes } : {}),
+      ...(maxDelegatedHops !== undefined ? { maxDelegatedHops } : {}),
+      tryDaemonRequest: input =>
+        tryDaemonMeshRequest({
+          managerOrigin: input.endpointOverride ?? daemonOrigin,
+          method: input.method,
+          pathname: input.pathname,
+          ...(input.body ? { body: input.body } : {}),
+          fetchImpl,
+        }),
+      createLocalService,
+      createError: (message, code) => new CordisXMeshCommandError(message, code ? { code } : {}),
+    })
+  }
+
+  if (subcommand === 'sync') {
+    return await executeMeshSyncSubcommand({
+      positionals,
+      ...(zoneId ? { zoneId } : {}),
+      jsonOut,
+      ...(filePath ? { filePath } : {}),
+      ...(coreJson ? { coreJson } : {}),
+      ...(pluginsJson ? { pluginsJson } : {}),
+      ...(runtimesJson ? { runtimesJson } : {}),
+      ...(lockedKeysCsv !== undefined ? { lockedKeysCsv } : {}),
+      rollbackFlag,
+      tryDaemonRequest: input =>
+        tryDaemonMeshRequest({
+          managerOrigin: daemonOrigin,
+          method: input.method,
+          pathname: input.pathname,
+          ...(input.body ? { body: input.body } : {}),
+          fetchImpl,
+        }),
+      createLocalService,
+      createError: (message, code) => new CordisXMeshCommandError(message, code ? { code } : {}),
+    })
+  }
 
   if (subcommand === 'init') {
     if (positionals.length > 0) {

@@ -66,6 +66,12 @@ function title(route: ManagerRoute, snapshot: ManagerSnapshot, unresolvedTitle?:
   if (route.kind === 'model-usage-pricing') {
     return productLocale(locale) === 'zh-CN' ? '计价规则' : 'Pricing rules'
   }
+  if (route.kind === 'mesh') {
+    return managerCopy(locale, 'manager.nav.mesh')
+  }
+  if (route.kind === 'mesh-node') {
+    return route.displayName?.trim() || route.nodeId
+  }
   if (route.kind === 'guest-share') return ''
   if (route.kind === 'unavailable') return managerCopy(locale, 'manager.content.failed')
   if (route.kind === 'manager-content') {
@@ -211,7 +217,7 @@ function ManagerBreadcrumbs({ route, navigate, heading, model, snapshot }: {
   }
   if (
     route.kind === 'notification-rules' || route.kind === 'accounts' || route.kind === 'appearance'
-    || route.kind === 'model-usage'
+    || route.kind === 'model-usage' || route.kind === 'mesh'
   ) {
     return <h2>{heading}</h2>
   }
@@ -225,6 +231,20 @@ function ManagerBreadcrumbs({ route, navigate, heading, model, snapshot }: {
             onActivate: () => navigate({ kind: 'model-usage' }),
           },
           { key: 'pricing', label: heading },
+        ]}
+      />
+    )
+  }
+  if (route.kind === 'mesh-node') {
+    return (
+      <HostBreadcrumbs
+        segments={[
+          {
+            key: 'mesh',
+            label: managerCopy(snapshot.localization.locale, 'manager.nav.mesh'),
+            onActivate: () => navigate({ kind: 'mesh' }),
+          },
+          { key: route.nodeId, label: heading },
         ]}
       />
     )
@@ -379,6 +399,8 @@ export function ManagerHeader({
     ? <HostIcon token="overview" />
     : router.route.kind === 'model-usage'
     ? <HostIcon token="host:analytics" surfaceToken="host:analytics" />
+    : router.route.kind === 'mesh' || router.route.kind === 'mesh-node'
+    ? <HostIcon token="host:nodes" surfaceToken="host:nodes" />
     : router.route.kind === 'primary'
     ? router.route.page === 'about'
       ? <BrandMark />

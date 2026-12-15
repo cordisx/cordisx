@@ -66,6 +66,8 @@ export function managerAddress(route: ManagerRoute, snapshot: ManagerSnapshot): 
       return normalized.url ? undefined : prefix + 'add-source'
     case 'model-usage-pricing':
       return prefix + 'model-usage/pricing'
+    case 'mesh-node':
+      return prefix + ['mesh', 'nodes', normalized.nodeId].map(encodeURIComponent).join('/')
     case 'guest-share':
       return `/share/${encodeURIComponent(normalized.shareId)}`
     case 'permission':
