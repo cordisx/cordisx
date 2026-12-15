@@ -55,4 +55,10 @@ export interface StartManagerWebOptions {
   readonly usageOverview?: UsageOverviewService | undefined
   /** Optional reserved `team` configuration layer provider plugged into the layered config engine. */
   readonly teamConfigLayerProvider?: ConfigLayerProvider
+  /** Enable/disable automatic `@cordisx/plugin-browser-cdp` server/Mesh runtime wiring (defaults to true). */
+  readonly discoverBrowserCdpPlugin?: boolean
+  /** Optional extra directories to scan for `@cordisx/plugin-browser-cdp`. */
+  readonly browserCdpPluginDirs?: readonly string[]
+  /** Optional host options forwarded to `createBrowserCdpPluginHost` (primarily for tests). */
+  readonly browserCdpHostOptions?: Readonly<Record<string, unknown>>
 }

@@ -315,6 +315,8 @@ export function normalizeCapabilityPolicy(
   }
 }
 
+const ENDPOINT_HEALTH_STATES = new Set(['healthy', 'degraded', 'draining', 'reconciling', 'offline'])
+
 export function validateDeviceEndpointRegistration(
   registration: MeshDeviceEndpointRegistration,
 ): MeshDeviceEndpointRegistration {
@@ -335,6 +337,9 @@ export function validateDeviceEndpointRegistration(
   }
   if (!isValidMeshTransportKind(registration.carrier)) {
     throw new Error(`Invalid device endpoint carrier "${String(registration.carrier)}"`)
+  }
+  if (registration.health !== undefined && !ENDPOINT_HEALTH_STATES.has(registration.health)) {
+    throw new Error(`Invalid device endpoint health "${String(registration.health)}"`)
   }
   const parentNodeId = registration.parentNodeId ?? registration.hostNodeId
   if (parentNodeId !== undefined && !isValidMeshNodeId(parentNodeId)) {

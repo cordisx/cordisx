@@ -37,6 +37,7 @@ import {
 const LOCAL_NODE_CAPS_RE = /^\/api\/mesh\/nodes\/([^/]+)\/capabilities$/u
 const LOCAL_NODE_CAP_POLICY_RE = /^\/api\/mesh\/nodes\/([^/]+)\/capabilities\/([^/]+)\/policy$/u
 const LOCAL_NODE_CAP_INVOKE_RE = /^\/api\/mesh\/nodes\/([^/]+)\/capabilities\/([^/]+)\/invoke$/u
+const PEER_CAP_INVOKE_BY_ID_RE = /^\/mesh\/v1\/capabilities\/([^/]+)\/invoke$/u
 
 export interface MeshNodeCapabilitiesResponse {
   readonly schemaVersion: 'mesh/v1'
@@ -562,10 +563,12 @@ export async function handleMeshCapabilityPeerRoutes(input: {
 }): Promise<boolean> {
   const { request, response, url, method, parsedBody, verified, service } = input
 
+  const peerInvokeByIdMatch = PEER_CAP_INVOKE_BY_ID_RE.exec(url.pathname)
   if (
     url.pathname !== '/mesh/v1/capabilities'
     && url.pathname !== '/mesh/v1/capabilities/invoke'
     && url.pathname !== '/mesh/v1/capabilities/policy'
+    && !peerInvokeByIdMatch
   ) {
     return false
   }
@@ -721,8 +724,18 @@ export async function handleMeshCapabilityPeerRoutes(input: {
     return true
   }
 
-  if (url.pathname === '/mesh/v1/capabilities/invoke') {
-    const capabilityId = typeof parsedBody.capabilityId === 'string' ? parsedBody.capabilityId.trim() : ''
+  if (url.pathname === '/mesh/v1/capabilities/invoke' || peerInvokeByIdMatch) {
+    const pathCapabilityId = peerInvokeByIdMatch ? decodeURIComponent(peerInvokeByIdMatch[1]!).trim() : undefined
+    const bodyCapabilityId = typeof parsedBody.capabilityId === 'string' ? parsedBody.capabilityId.trim() : ''
+    if (pathCapabilityId && bodyCapabilityId && pathCapabilityId !== bodyCapabilityId) {
+      writeJson(response, 400, {
+        ok: false,
+        error: 'INVALID_REQUEST',
+        message: 'capabilityId in path and body must match',
+      })
+      return true
+    }
+    const capabilityId = pathCapabilityId || bodyCapabilityId
     const action = typeof parsedBody.action === 'string' ? parsedBody.action.trim() : ''
     const params = parsedBody.params && typeof parsedBody.params === 'object' && !Array.isArray(parsedBody.params)
       ? (parsedBody.params as Record<string, unknown>)

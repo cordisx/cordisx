@@ -11,10 +11,15 @@ import type {
   PublicBrowserProfile,
 } from '../src/types.js'
 import {
+  apply as applyBrowserCdpUiPlugin,
+  BROWSER_CDP_SETTINGS_PAGE_ID,
+  BROWSER_CDP_SETTINGS_ROUTE_PATH,
   type BrowserCdpApiClient,
   BrowserCdpPane,
   BrowserProfilesPage,
   type BrowserProfilesResponse,
+  inject as browserCdpUiInject,
+  name as browserCdpUiName,
   registerBrowserCdpPaneProvider,
 } from '../src/ui/index.js'
 
@@ -348,5 +353,107 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     expect(detailNonAdmin?.querySelector('[data-layered-scope-switch="true"]')).toBeNull()
     const runAsInput = detailNonAdmin?.querySelector('[data-schema-field="runAsUser"] input') as HTMLInputElement
     expect(runAsInput?.disabled).toBe(true)
+  })
+
+  it('activates cleanly via Web Manager plugin entry (apply) registering BrowserCdpPane + 浏览器配置 Settings page', async () => {
+    expect(browserCdpUiName).toBe('browser-cdp')
+    expect(browserCdpUiInject).toEqual(['slots', 'pages', 'routes'])
+
+    const registeredPages: Array<{
+      metadata: Readonly<Record<string, unknown>>
+      mount: (ctx: { container: HTMLElement; signal?: AbortSignal; localization?: { locale?: string } }) => unknown
+    }> = []
+    const registeredRoutes: Array<Readonly<Record<string, unknown>>> = []
+    const registeredSlots: Array<{
+      options: Readonly<Record<string, unknown>>
+      contribution: Readonly<Record<string, unknown>>
+    }> = []
+    const effectCleanups: Array<() => void> = []
+
+    const api = createMockApiClient()
+    const dispose = applyBrowserCdpUiPlugin(
+      {
+        effect: cb => {
+          const cleanup = cb()
+          if (typeof cleanup === 'function') effectCleanups.push(cleanup)
+        },
+        pages: {
+          register: (metadata, mount) => {
+            const entry = { metadata, mount }
+            registeredPages.push(entry)
+            return () => {
+              const i = registeredPages.indexOf(entry)
+              if (i >= 0) registeredPages.splice(i, 1)
+            }
+          },
+        },
+        routes: {
+          register: definition => {
+            registeredRoutes.push(definition)
+            return () => {
+              const i = registeredRoutes.indexOf(definition)
+              if (i >= 0) registeredRoutes.splice(i, 1)
+            }
+          },
+        },
+        slots: {
+          register: (options, contribution) => {
+            const entry = { options, contribution }
+            registeredSlots.push(entry)
+            return () => {
+              const i = registeredSlots.indexOf(entry)
+              if (i >= 0) registeredSlots.splice(i, 1)
+            }
+          },
+        },
+      },
+      { apiClient: api, createRoot },
+    )
+
+    // 1. Conversation pane registered into cordisx.conversation-pane/v1 queue
+    expect(globalThis.__CORDISX_CONVERSATION_PANE_QUEUE_V1__?.some(p => p.type === 'browser-cdp')).toBe(true)
+
+    // 2. 浏览器配置 Settings page + route + Connections navigation item registered cleanly
+    expect(registeredPages).toHaveLength(1)
+    expect(registeredPages[0]?.metadata.id).toBe(BROWSER_CDP_SETTINGS_PAGE_ID)
+    expect((registeredPages[0]?.metadata.title as { fallback?: string })?.fallback).toBe('浏览器配置')
+    expect(registeredRoutes).toHaveLength(1)
+    expect(registeredRoutes[0]?.path).toBe(BROWSER_CDP_SETTINGS_ROUTE_PATH)
+    expect(registeredRoutes[0]?.outlet).toBe('manager.content')
+    expect(registeredSlots).toHaveLength(1)
+    expect(registeredSlots[0]?.options.name).toBe('manager.settings.navigation-items')
+    expect(registeredSlots[0]?.contribution).toEqual({
+      route: { id: BROWSER_CDP_SETTINGS_PAGE_ID },
+      placement: 'settings',
+      settingsGroup: 'connections',
+    })
+
+    // 3. Mounting the registered page renders BrowserProfilesPage inside the Web Manager seat
+    const seat = document.createElement('div')
+    document.body.appendChild(seat)
+    const abortController = new AbortController()
+    let unmountPage: unknown
+    await act(async () => {
+      unmountPage = registeredPages[0]!.mount({
+        container: seat,
+        signal: abortController.signal,
+        localization: { locale: 'zh-CN' },
+      })
+      await Promise.resolve()
+    })
+    expect(seat.querySelector('[data-action="create-profile"]')).not.toBeNull()
+    await act(async () => {
+      abortController.abort()
+      if (typeof unmountPage === 'function') unmountPage()
+    })
+    seat.remove()
+
+    // 4. Reversible disposal removes all registrations cleanly
+    expect(effectCleanups).toHaveLength(1)
+    dispose()
+    expect(registeredPages).toHaveLength(0)
+    expect(registeredRoutes).toHaveLength(0)
+    expect(registeredSlots).toHaveLength(0)
+    expect(globalThis.__CORDISX_CONVERSATION_PANE_QUEUE_V1__).toHaveLength(0)
   })
 })

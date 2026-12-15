@@ -289,6 +289,7 @@ describe('3-layer ProfileStore, authenticated HTTP/WS routes, RBAC & Mesh abstra
     expect(meshEp?.kind).toBe('browser')
     expect(meshEp?.deviceClass).toBe('abstract')
     expect(meshEp?.carrier).toBe('cdp')
+    expect(meshEp?.health).toBe('healthy')
     expect(meshEp?.parentNodeId).toBe('node-mac-studio')
     expect(JSON.stringify(meshEp)).not.toContain('secret-token-999')
 
@@ -309,19 +310,45 @@ describe('3-layer ProfileStore, authenticated HTTP/WS routes, RBAC & Mesh abstra
     })
     expect(interactForbidden.status).toBe(403)
 
-    // 5. Mesh capability fail-closed enforcement: view-only rejects click; comment-inspect allows inspect-point
+    // 5. Mesh capability handler aligns 1:1 with #860 MeshCapabilityHandler & enforces fail-closed levels
     expect(registeredCapability).toBeDefined()
-    await expect(
-      registeredCapability!.invoke('click', { sessionId: session.sessionId, x: 10, y: 10 }, {
-        accessLevel: 'view-only',
-      }),
-    ).rejects.toThrow(/denied/i)
-    const meshInspect = (await registeredCapability!.invoke(
-      'inspect-point',
-      { sessionId: session.sessionId, x: 30, y: 50 },
-      { accessLevel: 'comment-inspect' },
-    )) as { selector: string }
-    expect(meshInspect.selector).toBe('h1.hero-title')
+    expect(registeredCapability!.id).toBe('browser-cdp')
+    const descriptor = await registeredCapability!.describe()
+    expect(descriptor.id).toBe('browser-cdp')
+    expect(descriptor.kind).toBe('browser')
+    expect(descriptor.deviceClass).toBe('abstract')
+    expect(descriptor.carrier).toBe('cdp')
+    expect(descriptor.transport).toBe('mesh-tunnel')
+    expect(descriptor.defaultAccessLevel).toBe('disabled')
+    expect(registeredCapability!.requiredAccessLevel?.('list-sessions', {})).toBe('view-only')
+    expect(registeredCapability!.requiredAccessLevel?.('inspect-point', {})).toBe('comment-inspect')
+    expect(registeredCapability!.requiredAccessLevel?.('click', {})).toBe('interact')
+    expect(registeredCapability!.requiredAccessLevel?.('stop-session', {})).toBe('full-control')
+    expect(registeredCapability!.requiredAccessLevel?.('unknown-action', {})).toBe('full-control')
+
+    const denied = await registeredCapability!.invoke({
+      capabilityId: 'browser-cdp',
+      action: 'click',
+      params: { sessionId: session.sessionId, x: 10, y: 10 },
+      callerNodeId: 'node-server-a',
+      targetNodeId: 'node-mac-studio',
+      isRemoteCaller: true,
+      accessLevel: 'view-only',
+    })
+    expect(denied.ok).toBe(false)
+    expect(denied.errorCode).toBe('MESH_CAPABILITY_FORBIDDEN')
+
+    const meshInspect = await registeredCapability!.invoke({
+      capabilityId: 'browser-cdp',
+      action: 'inspect-point',
+      params: { sessionId: session.sessionId, x: 30, y: 50 },
+      callerNodeId: 'node-server-a',
+      targetNodeId: 'node-mac-studio',
+      isRemoteCaller: true,
+      accessLevel: 'comment-inspect',
+    })
+    expect(meshInspect.ok).toBe(true)
+    expect((meshInspect.data as { selector: string }).selector).toBe('h1.hero-title')
 
     // 6. Remote Mesh node forwarding route
     const remoteRes = await fetch(`${base}/api/browser-cdp/remote/node-linux-gpu/invoke`, {
