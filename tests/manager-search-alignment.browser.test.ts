@@ -212,7 +212,11 @@ it.skipIf(!executable)(
               await run(
                 `document.querySelector('.cxh-search-toolbar-actions button:not(:disabled)').focus();await Fixture.settle()`,
               )
-              expect(await evaluate(`getComputedStyle(document.querySelector('.cxh-search-field')).backgroundColor`))
+              expect(
+                await evaluate(
+                  `getComputedStyle(document.querySelector('.cxh-search-toolbar .cxh-search-field')).backgroundColor`,
+                ),
+              )
                 .toBe('rgba(0, 0, 0, 0)')
               await run(`document.querySelector('.cxr-content input').focus()`)
             }

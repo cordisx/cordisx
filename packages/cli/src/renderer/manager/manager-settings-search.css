@@ -1,0 +1,136 @@
+.cxr-standalone-settings .cxr-nav:has(> .cxr-standalone-settings-search) {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+.cxr-standalone-settings-search {
+  flex: none;
+  padding: 8px 8px 6px;
+}
+
+.cxr-standalone-settings
+  .cxr-nav:has(> .cxr-standalone-settings-search)
+  .cxr-standalone-settings-scroll {
+  padding-top: 4px;
+}
+
+.cxr-standalone-settings-search .cxh-search-field {
+  height: 30px;
+  min-width: 0;
+  gap: 6px;
+  padding: 0 5px 0 8px;
+  border: 1px solid color-mix(in srgb, var(--cx-border) 88%, transparent);
+  border-radius: var(--cx-action-radius, 8px);
+  background: color-mix(
+    in srgb,
+    var(--cx-surface) 78%,
+    var(--cx-surface-raised)
+  );
+  color: var(--cx-text);
+  font-size: 12.5px;
+  line-height: 1.35;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.cxr-standalone-settings-search .cxh-search-field:hover:not(:focus-within) {
+  border-color: color-mix(in srgb, var(--cx-text) 22%, var(--cx-border));
+}
+
+.cxr-standalone-settings-search .cxh-search-field:focus-within {
+  border-color: color-mix(in srgb, var(--cx-primary) 72%, var(--cx-border));
+  background: var(--cx-surface);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cx-primary) 24%, transparent);
+}
+
+.cxr-standalone-settings-search .cxh-search-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--cx-muted);
+}
+
+.cxr-standalone-settings-search .cxh-search-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.cxr-standalone-settings-search .cxh-search-field input {
+  color: var(--cx-text);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.cxr-standalone-settings-search .cxh-search-field input::placeholder {
+  color: var(--cx-muted);
+  opacity: 0.85;
+}
+
+.cxr-standalone-settings-search .cxh-search-clear {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--cx-muted);
+}
+
+.cxr-standalone-settings-search .cxh-search-clear svg {
+  width: 13px;
+  height: 13px;
+}
+
+.cxr-standalone-settings-search .cxh-search-clear:focus-visible {
+  outline: 2px solid var(--cx-primary);
+  outline-offset: -1px;
+}
+
+.cxr-standalone-settings-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 24px 12px;
+  text-align: center;
+}
+
+.cxr-standalone-settings-empty-text {
+  color: var(--cx-muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.cxr-standalone-settings-empty-clear {
+  padding: 4px 10px;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-action-radius, 8px);
+  background: transparent;
+  color: var(--cx-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.cxr-standalone-settings-empty-clear:hover {
+  background: var(--cx-hover);
+  border-color: color-mix(in srgb, var(--cx-text) 24%, var(--cx-border));
+}
+
+.cxr-standalone-settings-empty-clear:focus-visible {
+  outline: 2px solid var(--cx-primary);
+  outline-offset: 1px;
+}
+
+@media (max-width: 760px) {
+  .cxr-standalone-settings-search {
+    padding: 8px var(--cx-column-inset, 12px) 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cxr-standalone-settings-search .cxh-search-field,
+  .cxr-standalone-settings-empty-clear {
+    transition: none;
+  }
+}
