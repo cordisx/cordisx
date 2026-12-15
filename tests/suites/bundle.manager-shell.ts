@@ -48,6 +48,7 @@ export async function verifyManagerShell(context: Awaited<ReturnType<typeof veri
       'model-services',
       'model-usage',
       'chat-execution',
+      'pane-observability',
       'share-links',
       'accounts',
       'roles',

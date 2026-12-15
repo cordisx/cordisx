@@ -274,11 +274,11 @@ describe('Plugin-extensible Settings registration contract', () => {
       const generalGroup = settingsNav.querySelector('[data-settings-group="general"]')!
       expect(generalGroup.querySelector('[data-settings-plugin-item="alerts:prefs"]')).not.toBeNull()
 
-      // 「会话」 has 执行与审批 + 链接管理
+      // 「会话」 has 执行与审批 + 记录与录屏 + 链接管理
       const sessionsTabs = [...settingsNav.querySelectorAll('[data-settings-group="sessions"] [data-tab]')].map(
         el => el.getAttribute('data-tab'),
       )
-      expect(sessionsTabs).toEqual(['chat-execution', 'share-links'])
+      expect(sessionsTabs).toEqual(['chat-execution', 'pane-observability', 'share-links'])
 
       // 「账号」 has 账号管理 + 角色组 + 登录方式 + API 密钥
       const accountsTabs = [...settingsNav.querySelectorAll('[data-settings-group="accounts"] [data-tab]')].map(
