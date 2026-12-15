@@ -13,16 +13,26 @@ import type {
   CordisXTurnStart,
   CordisXTurnSubmitInput,
 } from '../contracts.js'
+import type { ManagerPrincipal } from '../cli/manager-auth-principal.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import type { MeshRemoteProviderCatalogEntry, MeshTasksModelsWireResponse } from '../providers/mesh-peer-provider.js'
-import { decodePrincipalAssertionHeader } from './auth.js'
+import {
+  handleMeshPhase2PeerRoutes,
+  isPeerSignedModelProxyRequest,
+  parseMeshLocalManagerHttpRequest,
+} from './http-routes-phase2.js'
 import {
   checkInboundEdgeControl,
   decodeDelegatedRouteQueryParam,
+  extractMeshHeaderAssertion as extractHeaderAssertion,
   extractZoneHint,
   handleMeshLocalManagerApiRoutes,
+  inferLocalProviderRuntimeId,
+  mapMeshDiagnosticStatus as mapDiagnosticStatus,
   maybeForwardDelegatedRequest,
   parseDurationToMs,
+  parseMeshJsonObject as parseJsonObject,
+  readMeshRawBody as readRawBody,
   verifyTaskPrincipalAndDelegation,
   writeMeshJson as writeJson,
 } from './http-routes-support.js'
@@ -30,11 +40,9 @@ import type { MeshNodeService } from './node-service.js'
 import {
   canMeshEdgeExportScope,
   isValidMeshZoneId,
-  MESH_HTTP_HEADERS,
   MESH_SCHEMA_VERSION,
   type MeshHeartbeatRequest,
   type MeshPairJoinRequest,
-  type MeshPrincipalAssertion,
   type MeshRuntimeId,
   type MeshTaskCreateRequest,
   type MeshTaskCreateResponse,
@@ -50,8 +58,6 @@ import {
 } from './protocol-v1.js'
 
 export { handleMeshLocalManagerApiRoutes, parseDurationToMs }
-
-const MAX_MESH_BODY_BYTES = 2 * 1024 * 1024
 
 export interface MeshLocalTaskBridge {
   providerStatuses?(): readonly {
@@ -91,61 +97,6 @@ export interface MeshLocalTaskBridge {
   readonly realtimeHub?: SessionRealtimeHub
 }
 
-async function readRawBody(req: IncomingMessage, maxBytes = MAX_MESH_BODY_BYTES): Promise<Buffer | null> {
-  const chunks: Buffer[] = []
-  let total = 0
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array)
-    total += buf.byteLength
-    if (total > maxBytes) return null
-    chunks.push(buf)
-  }
-  return Buffer.concat(chunks)
-}
-
-function parseJsonObject(raw: Buffer): Record<string, unknown> | null {
-  if (raw.byteLength === 0) return {}
-  try {
-    const parsed: unknown = JSON.parse(raw.toString('utf8'))
-    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null
-  } catch {
-    return null
-  }
-}
-
-function extractHeaderAssertion(req: IncomingMessage): MeshPrincipalAssertion | null {
-  const headerVal = req.headers[MESH_HTTP_HEADERS.principalAssertion.toLowerCase()]
-  const encoded = typeof headerVal === 'string'
-    ? headerVal
-    : Array.isArray(headerVal)
-    ? headerVal[0]
-    : undefined
-  return decodePrincipalAssertionHeader(encoded)
-}
-
-function inferLocalProviderRuntimeId(providerId: string): string {
-  if (providerId === 'acp-aiden' || providerId === 'aiden-local') return 'aiden'
-  if (providerId === 'agy-local' || providerId === 'agy' || providerId.startsWith('acp-agy-')) return 'agy'
-  if (
-    providerId === 'claude-code-local'
-    || providerId === 'claude-code'
-    || providerId.startsWith('acp-claude-code-')
-  ) {
-    return 'claude-code'
-  }
-  if (providerId.startsWith('acp-dsh-')) return 'dsh'
-  return 'codex'
-}
-
-function mapDiagnosticStatus(code: string): number {
-  if (code === 'permission-denied' || code === 'permission-scope-denied') return 403
-  if (code === 'task-not-found' || code === 'turn-not-found') return 404
-  if (code === 'invalid-request' || code === 'invalid-provider' || code === 'invalid-model') return 400
-  return 503
-}
-
 /**
  * Handle Peer-to-Peer `/mesh/v1/*` requests (authenticated by Mutual Ed25519 or Pairing Invite + PoP).
  */
@@ -156,7 +107,7 @@ export async function handleMeshPeerHttpRoutes(input: {
 }): Promise<boolean> {
   const { request, response, service } = input
   const rawUrl = request.url ?? '/'
-  if (!rawUrl.startsWith('/mesh/v1/')) return false
+  if (!rawUrl.startsWith('/mesh/v1/') && !isPeerSignedModelProxyRequest(request, rawUrl)) return false
 
   let url: URL
   try {
@@ -252,6 +203,21 @@ export async function handleMeshPeerHttpRoutes(input: {
         message: error instanceof Error ? error.message : String(error),
       })
     }
+    return true
+  }
+
+  if (
+    await handleMeshPhase2PeerRoutes({
+      request,
+      response,
+      url,
+      method,
+      rawBody,
+      parsedBody: parsedBodyForZone,
+      verified,
+      service,
+    })
+  ) {
     return true
   }
 
@@ -990,4 +956,26 @@ export async function handleMeshPeerHttpRoutes(input: {
 
   writeJson(response, 404, { ok: false, error: 'NOT_FOUND' })
   return true
+}
+
+export async function handleMeshLocalManagerHttpRequest(input: {
+  readonly request: IncomingMessage
+  readonly response: ServerResponse
+  readonly url: URL
+  readonly principal: ManagerPrincipal
+  readonly service: MeshNodeService
+}): Promise<boolean> {
+  const parsed = await parseMeshLocalManagerHttpRequest(input.request, input.response, input.url.pathname)
+  if (!parsed.ok) return true
+  return await handleMeshLocalManagerApiRoutes({
+    method: parsed.method,
+    pathname: input.url.pathname,
+    searchParams: input.url.searchParams,
+    ...(parsed.body ? { body: parsed.body } : {}),
+    ...(parsed.rawBody ? { rawBody: parsed.rawBody } : {}),
+    ...(parsed.contentType ? { contentType: parsed.contentType } : {}),
+    principal: input.principal,
+    response: input.response,
+    service: input.service,
+  })
 }

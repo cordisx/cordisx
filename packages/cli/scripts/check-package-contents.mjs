@@ -64,6 +64,7 @@ try {
     'renderer/manager/manager-session-review.css',
     'renderer/manager/manager-navigation.css',
     'renderer/manager/manager-content.css',
+    'renderer/manager/manager-mesh-cluster.css',
     'renderer/manager/manager-record-summary.css',
     'renderer/manager/manager-catalog.css',
     'renderer/manager/manager-details.css',

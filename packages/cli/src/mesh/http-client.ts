@@ -9,6 +9,15 @@ export interface MeshHttpResponse<T = unknown> {
   readonly errorMessage?: string
 }
 
+export interface MeshRawHttpResponse {
+  readonly ok: boolean
+  readonly status: number
+  readonly contentType: string
+  readonly headers: Readonly<Record<string, string>>
+  readonly body: Uint8Array
+  readonly errorMessage?: string
+}
+
 export interface MeshSseFrame {
   readonly event: string
   readonly id?: string
@@ -230,6 +239,111 @@ export class MeshPeerHttpClient {
     }
 
     return { ok: false, status: 503, errorCode: 'PEER_UNREACHABLE', errorMessage: lastError }
+  }
+
+  /**
+   * Forward an arbitrary signed HTTP request (e.g. OpenAI/Responses model proxy payload)
+   * over mutual-Ed25519 Mesh HTTP transport and return raw bytes + safe headers.
+   */
+  async requestPeerRaw(input: {
+    readonly peer: Pick<MeshNodeDescriptor, 'nodeId' | 'endpoints'>
+    readonly method: MeshHttpMethod
+    readonly pathAndQuery: string
+    readonly rawBody?: Uint8Array
+    readonly contentType?: string
+    readonly principalAssertion?: MeshPrincipalAssertion
+    readonly authOverride?: MeshAuth
+    readonly timeoutMs?: number
+    readonly customHeaders?: Readonly<Record<string, string>>
+  }): Promise<MeshRawHttpResponse> {
+    if (this.closed) {
+      return {
+        ok: false,
+        status: 503,
+        contentType: 'application/json; charset=utf-8',
+        headers: {},
+        body: Buffer.from(JSON.stringify({ ok: false, error: 'CLIENT_CLOSED' }), 'utf8'),
+        errorMessage: 'Mesh HTTP client is closed',
+      }
+    }
+    const auth = input.authOverride ?? this.getAuth()
+    if (!auth) {
+      return {
+        ok: false,
+        status: 503,
+        contentType: 'application/json; charset=utf-8',
+        headers: {},
+        body: Buffer.from(JSON.stringify({ ok: false, error: 'MESH_UNINITIALIZED' }), 'utf8'),
+        errorMessage: 'Mesh auth is not initialized',
+      }
+    }
+    const urls = selectOrderedEndpointUrls(input.peer.endpoints)
+    if (urls.length === 0) {
+      return {
+        ok: false,
+        status: 503,
+        contentType: 'application/json; charset=utf-8',
+        headers: {},
+        body: Buffer.from(JSON.stringify({ ok: false, error: 'NO_HTTP_ENDPOINT' }), 'utf8'),
+        errorMessage: `Peer ${input.peer.nodeId} has no HTTP/HTTPS endpoints`,
+      }
+    }
+    const bodyBytes = input.rawBody ?? new Uint8Array(0)
+    const timeoutMs = input.timeoutMs ?? 60_000
+    let lastError = 'Peer unreachable'
+
+    for (const baseUrl of urls) {
+      const signedHeaders = auth.signHttpRequest({
+        method: input.method,
+        pathAndQuery: input.pathAndQuery,
+        ...(bodyBytes.byteLength > 0 ? { body: bodyBytes } : {}),
+        ...(input.principalAssertion ? { principalAssertion: input.principalAssertion } : {}),
+      })
+      const controller = new AbortController()
+      const untrack = this.trackController(input.peer.nodeId, controller)
+      const timer = setTimeout(() => controller.abort(), timeoutMs)
+      timer.unref?.()
+      try {
+        const res = await this.fetchImpl(`${baseUrl}${input.pathAndQuery}`, {
+          method: input.method,
+          headers: {
+            ...(input.contentType ? { 'content-type': input.contentType } : {}),
+            ...(input.customHeaders ?? {}),
+            ...signedHeaders,
+          },
+          ...(bodyBytes.byteLength > 0 && input.method !== 'GET' && input.method !== 'HEAD'
+            ? { body: Buffer.from(bodyBytes) }
+            : {}),
+          signal: controller.signal,
+        })
+        const outHeaders: Record<string, string> = {}
+        res.headers.forEach((v, k) => {
+          outHeaders[k.toLowerCase()] = v
+        })
+        const respBody = new Uint8Array(await res.arrayBuffer())
+        return {
+          ok: res.ok,
+          status: res.status,
+          contentType: outHeaders['content-type'] ?? 'application/octet-stream',
+          headers: outHeaders,
+          body: respBody,
+        }
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : String(error)
+      } finally {
+        clearTimeout(timer)
+        untrack()
+      }
+    }
+
+    return {
+      ok: false,
+      status: 503,
+      contentType: 'application/json; charset=utf-8',
+      headers: {},
+      body: Buffer.from(JSON.stringify({ ok: false, error: 'PEER_UNREACHABLE', message: lastError }), 'utf8'),
+      errorMessage: lastError,
+    }
   }
 
   async openPeerSseStream(input: {

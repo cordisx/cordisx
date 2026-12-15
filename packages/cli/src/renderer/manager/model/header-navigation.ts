@@ -9,7 +9,7 @@ export function managerHeaderBackRoute(
 ): ManagerRoute | undefined {
   if (
     route.kind === 'primary' || route.kind === 'accounts' || route.kind === 'appearance'
-    || route.kind === 'model-usage'
+    || route.kind === 'model-usage' || route.kind === 'mesh'
   ) return undefined
   if (route.kind === 'manager-content') {
     return managerContentParent === undefined
@@ -27,5 +27,6 @@ export function managerHeaderBackRoute(
   if (route.kind === 'model-usage-pricing') return { kind: 'model-usage' }
   if (route.kind === 'model-connection-create') return { kind: 'primary', page: 'model-services' }
   if (route.kind === 'about-acknowledgements') return { kind: 'primary', page: 'about' }
+  if (route.kind === 'mesh-node') return { kind: 'mesh' }
   return { kind: 'primary', page: 'plugins' }
 }

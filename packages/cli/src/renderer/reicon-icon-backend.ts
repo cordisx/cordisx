@@ -50,6 +50,7 @@ import Loader from 'reicon/icons/Loader'
 import Login from 'reicon/icons/Login'
 import MinusCircle from 'reicon/icons/MinusCircle'
 import MoreH from 'reicon/icons/MoreH'
+import Nodes from 'reicon/icons/Nodes'
 import Palette from 'reicon/icons/Palette'
 import Pause from 'reicon/icons/Pause'
 import People from 'reicon/icons/People'
@@ -174,6 +175,7 @@ export const BUILTIN_HOST_SURFACE_ICON_KEYS = [
   'host:loader',
   'host:log-in',
   'host:marketplace',
+  'host:nodes',
   'host:people',
   'host:pin',
   'host:pinned',
@@ -209,6 +211,7 @@ const HOST_SURFACE_GLYPHS = Object.freeze(
     'host:loader': Loader,
     'host:log-in': Login,
     'host:marketplace': Shop,
+    'host:nodes': Nodes,
     'host:people': People,
     'host:pin': PinTack,
     'host:pinned': PinTack,

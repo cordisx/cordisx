@@ -70,6 +70,7 @@ function rememberableSettingsRoute(snapshot: ManagerSnapshot, route: ManagerRout
     || route.kind === 'marketplace-sources'
     || route.kind === 'accounts'
     || route.kind === 'appearance'
+    || route.kind === 'mesh'
   ) {
     return route
   }
@@ -78,6 +79,7 @@ function rememberableSettingsRoute(snapshot: ManagerSnapshot, route: ManagerRout
   }
   if (route.kind === 'marketplace-source-edit') return { kind: 'marketplace-sources' }
   if (route.kind === 'model-usage-pricing') return { kind: 'model-usage' }
+  if (route.kind === 'mesh-node') return { kind: 'mesh' }
   const page = primaryFor(route)
   return page === 'about' ? { kind: 'primary', page: 'model-services' } : { kind: 'primary', page }
 }

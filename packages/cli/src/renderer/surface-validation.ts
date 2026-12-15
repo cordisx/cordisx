@@ -107,6 +107,7 @@ export const CORDISX_HOST_ICON_TOKENS = [
   'host:loader',
   'host:log-in',
   'host:marketplace',
+  'host:nodes',
   'host:people',
   'host:more',
   'host:new',

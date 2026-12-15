@@ -7,6 +7,7 @@ export const MANAGER_NAVIGATION_COPY = {
   'manager.nav.plugin-bundles': { en: 'Plugin bundles', 'zh-CN': '插件包' },
   'manager.nav.extension-points': { en: 'Extension points', 'zh-CN': '扩展点' },
   'manager.nav.routes': { en: 'Routes', 'zh-CN': '路由' },
+  'manager.nav.mesh': { en: 'Node cluster', 'zh-CN': '节点集群' },
   'manager.nav.marketplace': { en: 'Marketplace', 'zh-CN': '插件商店' },
   'manager.nav.about': { en: 'About CordisX', 'zh-CN': '关于 CordisX' },
   'manager.nav.group.resources': { en: 'Resources', 'zh-CN': '资源' },

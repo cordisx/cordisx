@@ -43,6 +43,8 @@ export function StandaloneSettingsNavigation({
       notificationRules: '通知规则',
       manageGroup: '管理',
       accounts: '账号与分享',
+      connectionsGroup: '连接',
+      mesh: '节点集群',
       pluginSettingsGroup: '插件设置',
     }
     : {
@@ -57,6 +59,8 @@ export function StandaloneSettingsNavigation({
       notificationRules: 'Notification rules',
       manageGroup: 'Manage',
       accounts: 'Accounts & Shares',
+      connectionsGroup: 'Connections',
+      mesh: 'Node cluster',
       pluginSettingsGroup: 'Plugin settings',
     }
 
@@ -64,7 +68,8 @@ export function StandaloneSettingsNavigation({
   const notifications = route.kind === 'notification-rules'
   const accountsActive = route.kind === 'accounts'
   const modelUsageActive = route.kind === 'model-usage' || route.kind === 'model-usage-pricing'
-  const primary = appearanceActive || notifications || accountsActive || modelUsageActive
+  const meshActive = route.kind === 'mesh' || route.kind === 'mesh-node'
+  const primary = appearanceActive || notifications || accountsActive || modelUsageActive || meshActive
       || route.kind === 'manager-content'
     ? undefined
     : primaryFor(route)
@@ -297,6 +302,24 @@ export function StandaloneSettingsNavigation({
             dataTab: 'routes',
             active: primary === 'routes' ? 'current' : undefined,
             onClick: () => onSelect({ kind: 'primary', page: 'routes' }),
+          })}
+        </div>
+
+        <div
+          className="cxr-nav-group"
+          role="group"
+          aria-label={copy.connectionsGroup}
+          data-settings-group="connections"
+        >
+          <div className="cxr-nav-group-label">{copy.connectionsGroup}</div>
+          {item({
+            key: 'mesh',
+            label: copy.mesh,
+            icon: 'host:nodes',
+            surfaceToken: 'host:nodes',
+            dataTab: 'mesh',
+            active: meshActive ? 'current' : undefined,
+            onClick: () => onSelect({ kind: 'mesh' }),
           })}
         </div>
       </div>

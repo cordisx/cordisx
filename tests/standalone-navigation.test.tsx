@@ -147,6 +147,7 @@ it('consolidates bottom rail utilities into one Settings entry while preserving 
       'accounts',
       'extension-points',
       'routes',
+      'mesh',
     ])
     const pluginsTab = settingsPanel.querySelector<HTMLButtonElement>('[data-tab="plugins"]')!
     expect(pluginsTab.getAttribute('aria-current')).toBe('page')
@@ -540,6 +541,7 @@ it('matches main header icon with left settings sidebar icon across all settings
     { route: { kind: 'accounts' }, navTab: 'accounts', expectedIcon: 'host:people' },
     { route: { kind: 'primary', page: 'extension-points' }, navTab: 'extension-points', expectedIcon: 'outlets' },
     { route: { kind: 'primary', page: 'routes' }, navTab: 'routes', expectedIcon: 'routes' },
+    { route: { kind: 'mesh' }, navTab: 'mesh', expectedIcon: 'host:nodes' },
   ]
   const snapshot = {
     localization: { locale: 'zh-CN', direction: 'ltr', version: 1 },

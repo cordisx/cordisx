@@ -51,7 +51,7 @@ function safeRoute(value: unknown): ManagerRoute | undefined {
     (route.kind === 'marketplace-sources' || route.kind === 'notification-rules'
       || route.kind === 'about-acknowledgements' || route.kind === 'accounts'
       || route.kind === 'appearance' || route.kind === 'model-usage'
-      || route.kind === 'model-usage-pricing')
+      || route.kind === 'model-usage-pricing' || route.kind === 'mesh')
     && keysAre(route, ['kind'])
   ) return { kind: route.kind }
   return undefined

@@ -17,6 +17,8 @@ import {
   type MeshInitOptions,
 } from './identity-store.js'
 import { MeshPeerRegistry } from './peer-registry.js'
+import { MeshPhase2Coordinator } from './phase2-coordinator.js'
+import { MeshTopologyService } from './topology-service.js'
 import {
   canMeshEdgeControl,
   canMeshEdgeRelayMembership,
@@ -45,6 +47,7 @@ import {
 import {
   type MeshNodeServiceOptions,
   MeshPeerFleetCoordinator,
+  MeshSessionZoneIndex,
   type MeshZoneRuntime,
   type VerifiedInboundMeshRequest,
 } from './node-service-fleet.js'
@@ -63,11 +66,13 @@ export class MeshNodeService {
   readonly peerRegistry: MeshPeerRegistry
   readonly accountStore: ManagerAccountStore
   readonly httpClient: MeshPeerHttpClient
+  readonly phase2: MeshPhase2Coordinator
+  readonly topology: MeshTopologyService
   private readonly gossip: MeshGossipEngine
   private readonly now: () => number
   private readonly replayCache = new MeshNonceReplayCache(MESH_REPLAY_WINDOW_MS * 2)
   private readonly zoneRuntimes = new Map<MeshZoneId, MeshZoneRuntime>()
-  private readonly sessionZones = new Map<string, readonly string[]>()
+  private readonly sessionZones = new MeshSessionZoneIndex()
   private identity: LoadedMeshIdentity | undefined
   private auth: MeshAuth | undefined
   private hlcClock: MeshHlcClock | undefined
@@ -84,6 +89,21 @@ export class MeshNodeService {
     this.httpClient = new MeshPeerHttpClient(() => this.auth, {
       ...(options.fetch ? { fetch: options.fetch } : {}),
     })
+    this.phase2 = new MeshPhase2Coordinator({
+      homeDir: options.homeDir,
+      httpClient: this.httpClient,
+      now: this.now,
+      getSelfDescriptor: (endpointOverride, zoneId) => this.getSelfDescriptor(endpointOverride, zoneId),
+      getSigningKey: () => this.identity?.keypair.privateKeyObject,
+      getZoneRuntime: zoneId => this.zoneRuntimes.get(zoneId),
+      listZoneRuntimes: () => [...this.zoneRuntimes.values()],
+      ensureInitialized: async zoneId => {
+        if (!this.identity) await this.init(zoneId ? { zoneId } : {})
+      },
+      ...(options.fetch ? { fetch: options.fetch } : {}),
+      ...(options.resolveUpstreamAuth ? { resolveUpstreamAuth: options.resolveUpstreamAuth } : {}),
+    })
+    this.topology = new MeshTopologyService(options.homeDir)
     this.fleetCoordinator = new MeshPeerFleetCoordinator({
       peerRegistry: this.peerRegistry,
       httpClient: this.httpClient,
@@ -141,30 +161,15 @@ export class MeshNodeService {
   }
 
   setSessionZones(remoteSessionId: string, zones: readonly string[]): void {
-    const cleaned = [...new Set(zones.map(z => z.trim()).filter(Boolean))]
-    if (cleaned.length === 0) this.sessionZones.delete(remoteSessionId)
-    else this.sessionZones.set(remoteSessionId, cleaned)
+    this.sessionZones.set(remoteSessionId, zones)
   }
 
   getSessionZones(remoteSessionId: string): readonly string[] {
-    return this.sessionZones.get(remoteSessionId) ?? []
+    return this.sessionZones.get(remoteSessionId)
   }
 
-  resolveItemZones(session: {
-    readonly providerId?: string
-    readonly remoteSessionId?: string
-    readonly cwd?: string
-    readonly title?: string
-    readonly groupName?: string
-  }): readonly string[] {
-    const out = new Set<string>(session.remoteSessionId ? (this.sessionZones.get(session.remoteSessionId) ?? []) : [])
-    if (this.options.resolveSessionZones) {
-      for (const tag of this.options.resolveSessionZones(session)) {
-        if (tag.trim()) out.add(tag.trim())
-      }
-    }
-    if (session.groupName?.startsWith('zone:') && isValidMeshZoneId(session.groupName)) out.add(session.groupName)
-    return [...out]
+  resolveItemZones(session: Parameters<MeshSessionZoneIndex['resolve']>[0]): readonly string[] {
+    return this.sessionZones.resolve(session, this.options.resolveSessionZones)
   }
 
   getLocalTaskBridge(): MeshLocalTaskBridge | undefined {

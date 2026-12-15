@@ -52,6 +52,7 @@ export async function verifyManagerShell(context: Awaited<ReturnType<typeof veri
       'accounts',
       'extension-points',
       'routes',
+      'mesh',
     ])
   managerNavigation?.querySelector<HTMLButtonElement>('[data-tab="notification-rules"]')?.click()
   await settle()
