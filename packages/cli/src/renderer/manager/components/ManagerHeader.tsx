@@ -118,6 +118,9 @@ function title(route: ManagerRoute, snapshot: ManagerSnapshot, unresolvedTitle?:
   if (route.kind === 'mesh-node') {
     return route.displayName?.trim() || route.nodeId
   }
+  if (route.kind === 'mesh-add') {
+    return productLocale(locale) === 'zh-CN' ? '添加与配对节点' : 'Add & pair node'
+  }
   if (route.kind === 'guest-share') return ''
   if (route.kind === 'unavailable') return managerCopy(locale, 'manager.content.failed')
   if (route.kind === 'manager-content') {
@@ -338,7 +341,7 @@ function ManagerBreadcrumbs({ route, navigate, heading, model, snapshot }: {
       />
     )
   }
-  if (route.kind === 'mesh-node') {
+  if (route.kind === 'mesh-node' || route.kind === 'mesh-add') {
     const fromTopology = route.from === 'mesh-topology'
     return (
       <HostBreadcrumbs
@@ -351,7 +354,7 @@ function ManagerBreadcrumbs({ route, navigate, heading, model, snapshot }: {
             ),
             onActivate: () => navigate({ kind: fromTopology ? 'mesh-topology' : 'mesh' }),
           },
-          { key: route.nodeId, label: heading },
+          { key: route.kind === 'mesh-node' ? route.nodeId : 'add', label: heading },
         ]}
       />
     )
@@ -522,7 +525,7 @@ export function ManagerHeader({
     ? <HostIcon token="host:cluster" surfaceToken="host:cluster" />
     : router.route.kind === 'mesh-topology'
     ? <HostIcon token="host:nodes" surfaceToken="host:nodes" />
-    : router.route.kind === 'mesh-node'
+    : router.route.kind === 'mesh-node' || router.route.kind === 'mesh-add'
     ? router.route.from === 'mesh-topology'
       ? <HostIcon token="host:nodes" surfaceToken="host:nodes" />
       : <HostIcon token="host:cluster" surfaceToken="host:cluster" />

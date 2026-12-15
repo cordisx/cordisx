@@ -6,8 +6,7 @@ import { ConfigProvider } from 'tdesign-react/es/config-provider/index.js'
 import type { MarketplaceModel } from '../marketplace.js'
 import type { ManagerModel, ManagerSnapshot } from '../manager.js'
 import { HostThemeProjection } from '../host-theme.js'
-import { BrandMark } from '../host-ui/BrandMark.js'
-import { createBrandMarkElement } from '../host-ui/BrandMark.js'
+import { BrandMark, createBrandMarkElement } from '../host-ui/BrandMark.js'
 import { LoadingState } from '../host-ui/BrandLoader.js'
 import { createSidebarItem, type SidebarItemControl } from '../host-ui/SidebarItem.js'
 import { observeNativeRailActivation } from '../adapter/native-rail-activation.js'
@@ -21,6 +20,7 @@ import { ManagerFrame } from './components/ManagerFrame.js'
 import { GuestShareLoadingSkeleton } from './components/GuestShareLoadingSkeleton.js'
 import { canKeepManagerContentWarm, ManagerContentKeepAlive } from './components/ManagerContentKeepAlive.js'
 import { ManagerHeader } from './components/ManagerHeader.js'
+import { isMeshManagerRoute, MeshRouteContent } from './components/MeshRouteContent.js'
 import { SessionReviewSurfaces } from './components/SessionReviewSurfaces.js'
 import { managerAddress } from './model/browser-route.js'
 import { useManagerRouter } from './hooks/useManagerRouter.js'
@@ -113,9 +113,6 @@ function Content(
     MarketplacePluginPage,
     MarketplaceSourceEditPage,
     MarketplaceSourcesPage,
-    MeshClusterPage,
-    MeshTopologyPage,
-    MeshNodeDetailPage,
     ModelConnectionCreatePage,
     ModelDefaultsPage,
     ModelServicesPage,
@@ -196,15 +193,6 @@ function Content(
   }
   const locale = snapshot.localization.locale
   const notifProps = notificationCenter === undefined ? {} : { notifications: notificationCenter }
-  const openMeshNode =
-    (from: 'mesh' | 'mesh-topology') => (nodeId: string, displayName?: string, tab?: 'overview' | 'sync') =>
-      route.navigate({
-        kind: 'mesh-node',
-        nodeId,
-        from,
-        ...(displayName ? { displayName } : {}),
-        ...(tab ? { tab } : {}),
-      })
   const suspenseKey = current.kind === 'primary' ? `primary:${current.page}` : current.kind
   return (
     <ManagerPageSuspense key={suspenseKey} locale={locale}>
@@ -304,22 +292,8 @@ function Content(
         ? <ModelUsagePage snapshot={snapshot} router={route} />
         : current.kind === 'model-usage-pricing'
         ? <ModelUsagePricingPage snapshot={snapshot} />
-        : current.kind === 'mesh'
-        ? <MeshClusterPage locale={locale} onOpenNode={openMeshNode('mesh')} {...notifProps} />
-        : current.kind === 'mesh-topology'
-        ? <MeshTopologyPage locale={locale} onOpenNode={openMeshNode('mesh-topology')} {...notifProps} />
-        : current.kind === 'mesh-node'
-        ? (
-          <MeshNodeDetailPage
-            nodeId={current.nodeId}
-            {...(current.displayName ? { initialDisplayName: current.displayName } : {})}
-            {...(current.tab ? { initialTab: current.tab } : {})}
-            {...(current.from ? { from: current.from } : {})}
-            locale={locale}
-            onBack={() => route.navigate({ kind: current.from === 'mesh-topology' ? 'mesh-topology' : 'mesh' })}
-            {...notifProps}
-          />
-        )
+        : isMeshManagerRoute(current)
+        ? <MeshRouteContent current={current} locale={locale} router={route} {...notifProps} />
         : current.page === 'plugins' || current.page === 'plugin-bundles'
         ? <PluginsPage model={model} snapshot={snapshot} router={route} />
         : current.page === 'marketplace'

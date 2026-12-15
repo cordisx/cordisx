@@ -594,13 +594,14 @@ describe('MeshClusterPage, MeshTopologyPage & MeshNodeDetailPage UI, routing & l
     vi.stubGlobal('fetch', fetchMock)
 
     const onOpenNode = vi.fn()
+    const onAddNode = vi.fn()
     const container = document.createElement('div')
     document.body.appendChild(container)
     const root = createRoot(container)
 
     try {
       await act(async () => {
-        root.render(<MeshClusterPage locale="zh-CN" onOpenNode={onOpenNode} />)
+        root.render(<MeshClusterPage locale="zh-CN" onOpenNode={onOpenNode} onAddNode={onAddNode} />)
       })
       await act(async () => {
         await Promise.resolve()
@@ -646,24 +647,14 @@ describe('MeshClusterPage, MeshTopologyPage & MeshNodeDetailPage UI, routing & l
       })
       expect(onOpenNode).toHaveBeenCalledWith('node_333333333333333333333333', 'Phone Bridge C', 'overview')
 
-      // Open Add / Invite Node dialog and generate invite token
+      // Clicking `+` navigates to the dedicated secondary Add & Pair Node page (no cramped modal)
       const addNodeBtn = container.querySelector<HTMLButtonElement>('[data-mesh-topology-add-btn]')!
       await act(async () => {
         addNodeBtn.click()
         await Promise.resolve()
       })
-      expect(document.body.querySelector('[data-mesh-add-dialog="true"]')).not.toBeNull()
-      const genInviteBtn = document.body.querySelector<HTMLButtonElement>('[data-mesh-dialog-invite-submit]')!
-      await act(async () => {
-        genInviteBtn.click()
-        await Promise.resolve()
-      })
-      expect(
-        fetchMock.mock.calls.some(([u, init]) => u === '/api/mesh/topology/invite' && init?.method === 'POST'),
-      ).toBe(true)
-      expect(document.body.querySelector('[data-mesh-generated-invite="true"]')?.textContent).toContain(
-        'mesh-invite-demo-token',
-      )
+      expect(onAddNode).toHaveBeenCalledTimes(1)
+      expect(document.body.querySelector('[data-mesh-add-dialog="true"]')).toBeNull()
     } finally {
       await act(async () => root.unmount())
     }
@@ -674,13 +665,14 @@ describe('MeshClusterPage, MeshTopologyPage & MeshNodeDetailPage UI, routing & l
     vi.stubGlobal('fetch', fetchMock)
 
     const onOpenNode = vi.fn()
+    const onAddNode = vi.fn()
     const container = document.createElement('div')
     document.body.appendChild(container)
     const root = createRoot(container)
 
     try {
       await act(async () => {
-        root.render(<MeshTopologyPage locale="zh-CN" onOpenNode={onOpenNode} />)
+        root.render(<MeshTopologyPage locale="zh-CN" onOpenNode={onOpenNode} onAddNode={onAddNode} />)
       })
       await act(async () => {
         await Promise.resolve()
@@ -725,6 +717,14 @@ describe('MeshClusterPage, MeshTopologyPage & MeshNodeDetailPage UI, routing & l
         await Promise.resolve()
       })
       expect(onOpenNode).toHaveBeenCalledWith('node_222222222222222222222222', 'Devbox Linux B', 'overview')
+
+      // Clicking `+` on Topology Overview also navigates to dedicated Add & Pair Node secondary page
+      const addBtn = container.querySelector<HTMLButtonElement>('[data-mesh-topology-add-btn]')!
+      await act(async () => {
+        addBtn.click()
+        await Promise.resolve()
+      })
+      expect(onAddNode).toHaveBeenCalledTimes(1)
     } finally {
       await act(async () => root.unmount())
     }

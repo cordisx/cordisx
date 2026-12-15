@@ -82,6 +82,7 @@ export function readManagerAddress(address: string): ManagerRoute | undefined {
     if (!id || id.length > 1024 || /[\p{Cc}]/u.test(id)) return unavailable
     if (parts.length === 2) {
       if (kind === 'mesh' && id === 'nodes') return { kind: 'mesh' }
+      if (kind === 'mesh' && id === 'add') return { kind: 'mesh-add', from: 'mesh' }
       if (kind === 'mesh' && id === 'topology') return { kind: 'mesh-topology' }
       if (kind === 'model-usage' && id === 'pricing') return { kind: 'model-usage-pricing' }
       if (kind === 'model-services' && id === 'defaults') return { kind: 'model-defaults' }
@@ -98,6 +99,9 @@ export function readManagerAddress(address: string): ManagerRoute | undefined {
       if (kind === 'plugin' && includes(pluginPages, leaf)) return { kind, pluginId: id, page: leaf }
       if (kind === 'bundle' && includes(bundlePages, leaf)) return { kind: 'plugin-bundle', bundleId: id, page: leaf }
       if (kind === 'mesh' && id === 'nodes' && leaf && safeId(leaf)) return { kind: 'mesh-node', nodeId: leaf }
+      if (kind === 'mesh' && id === 'topology' && leaf === 'add') {
+        return { kind: 'mesh-add', from: 'mesh-topology' }
+      }
       if (kind === 'accounts' && (leaf === 'overview' || leaf === 'permissions')) {
         return { kind: 'account-detail', accountId: id, tab: leaf }
       }

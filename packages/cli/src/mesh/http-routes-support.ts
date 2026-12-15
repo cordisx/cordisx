@@ -3,6 +3,10 @@ import { isAdminPrincipal, isGuestPrincipal, type ManagerPrincipal } from '../cl
 import { decodePrincipalAssertionHeader } from './auth.js'
 import { handleMeshCapabilityLocalManagerRoutes } from './http-routes-capabilities.js'
 import { handleMeshPhase2LocalManagerRoutes } from './http-routes-phase2.js'
+import {
+  handleMeshDiscoveryLocalManagerRoutes,
+  type MeshDiscoveryRouteDependencies,
+} from '../manager-web-mesh-discovery-routes.js'
 import { handleMeshTopologyLocalManagerRoutes } from './http-routes-topology.js'
 import { normalizeMeshGroups } from './identity-store.js'
 import type { MeshNodeService, VerifiedInboundMeshRequest } from './node-service.js'
@@ -380,12 +384,30 @@ export async function handleMeshLocalManagerApiRoutes(input: {
   readonly canManageMesh?: boolean
   readonly response: ServerResponse
   readonly service: MeshNodeService
+  readonly discoveryDeps?: MeshDiscoveryRouteDependencies
 }): Promise<boolean> {
-  const { method, pathname, searchParams, body, rawBody, contentType, principal, response, service } = input
+  const { method, pathname, searchParams, body, rawBody, contentType, principal, response, service, discoveryDeps } =
+    input
   if (pathname !== '/api/mesh' && !pathname.startsWith('/api/mesh/')) return false
 
   if (isGuestPrincipal(principal)) {
     writeMeshJson(response, 403, { error: 'FORBIDDEN' })
+    return true
+  }
+
+  if (
+    await handleMeshDiscoveryLocalManagerRoutes({
+      method,
+      pathname,
+      ...(searchParams ? { searchParams } : {}),
+      ...(body ? { body } : {}),
+      principal,
+      ...(input.canManageMesh !== undefined ? { canManageMesh: input.canManageMesh } : {}),
+      response,
+      service,
+      ...(discoveryDeps ? { discoveryDeps } : {}),
+    })
+  ) {
     return true
   }
 

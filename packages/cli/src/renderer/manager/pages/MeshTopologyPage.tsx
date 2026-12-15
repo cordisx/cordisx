@@ -11,23 +11,24 @@ import { SearchToolbar } from '../../host-ui/SearchToolbar.js'
 import type { NotificationCenter } from '../../notifications/model.js'
 import { managerCopy } from '../../ui-copy.js'
 import { MeshTopologyGraph, type MeshTopologySelection } from '../components/MeshTopologyGraph.js'
-import { MeshTopologyAddDialog } from '../components/MeshTopologyInspector.js'
 import { meshCopy, type MeshCopyKey } from '../mesh-copy.js'
 import { matchesMeshNodeQuery, useMeshClusterData } from '../model/useMeshClusterData.js'
 
 export interface MeshTopologyPageProps {
   readonly locale: string
   readonly onOpenNode?: (nodeId: string, displayName?: string, tab?: 'overview' | 'sync') => void
+  readonly onAddNode?: () => void
   readonly notifications?: NotificationCenter | undefined
 }
 
 /**
  * Dedicated `连接 / 拓扑概览` (`/manager/mesh/topology`) interactive topology canvas page.
  * Gives `PanZoomCanvas` generous full-height viewport space with compact top search/highlight,
- * isolation-zone filter, and `+` add/pair modal trigger; clicking any node or link navigates
- * cleanly into its secondary detail page with back breadcrumb returning to `拓扑概览`.
+ * isolation-zone filter, and `+` navigation into the dedicated Add/Pair Node secondary page;
+ * clicking any node or link navigates cleanly into its secondary detail page with back breadcrumb
+ * returning to `拓扑概览`.
  */
-export function MeshTopologyPage({ locale, onOpenNode, notifications }: MeshTopologyPageProps) {
+export function MeshTopologyPage({ locale, onOpenNode, onAddNode, notifications }: MeshTopologyPageProps) {
   const t = useCallback((key: MeshCopyKey) => meshCopy(locale, key), [locale])
   const {
     loading,
@@ -35,14 +36,10 @@ export function MeshTopologyPage({ locale, onOpenNode, notifications }: MeshTopo
     effectiveTopology,
     allZoneIds,
     edgeByTarget,
-    loadAll,
-    setTopologyGraph,
-    notify,
   } = useMeshClusterData(notifications)
 
   const [query, setQuery] = useState('')
   const [selectedZone, setSelectedZone] = useState<string>('all')
-  const [addDialogOpen, setAddDialogOpen] = useState(false)
   const pageRef = useRef<HTMLElement>(null)
   const zoneSelectRef = useRef<HTMLSpanElement>(null)
   const zoneFilterLabel = t('mesh.filter.allZones')
@@ -96,10 +93,6 @@ export function MeshTopologyPage({ locale, onOpenNode, notifications }: MeshTopo
     onOpenNode(edge.targetNodeId, target?.displayName, 'sync')
   }, [effectiveTopology, onOpenNode])
 
-  const defaultInviteZone: MeshZoneId = selectedZone !== 'all'
-    ? (selectedZone as MeshZoneId)
-    : (allZoneIds[0] as MeshZoneId | undefined) ?? 'zone:default'
-
   return (
     <section
       ref={pageRef}
@@ -139,7 +132,7 @@ export function MeshTopologyPage({ locale, onOpenNode, notifications }: MeshTopo
                     icon="add"
                     label={t('mesh.topology.addNode')}
                     data-mesh-topology-add-btn="true"
-                    onClick={() => setAddDialogOpen(true)}
+                    onClick={() => onAddNode?.()}
                   />
                 </ActionGroup>
               )
@@ -180,18 +173,6 @@ export function MeshTopologyPage({ locale, onOpenNode, notifications }: MeshTopo
             />
           )}
       </div>
-
-      <MeshTopologyAddDialog
-        open={addDialogOpen}
-        locale={locale}
-        defaultZoneId={defaultInviteZone}
-        onClose={() => setAddDialogOpen(false)}
-        onUpdated={nextGraph => {
-          setTopologyGraph(nextGraph)
-          void loadAll(true)
-        }}
-        onNotify={notify}
-      />
     </section>
   )
 }

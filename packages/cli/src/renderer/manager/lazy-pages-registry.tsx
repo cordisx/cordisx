@@ -161,6 +161,10 @@ export const MANAGER_LAZY_PAGES = Object.freeze({
     pageFile: 'MarketplaceSourcesPage.tsx',
     loader: async () => (await import('./pages/MarketplaceSourcesPage.js')).MarketplaceSourcesPage,
   }),
+  MeshAddNodePage: defineLazyManagerPage({
+    pageFile: 'MeshAddNodePage.tsx',
+    loader: async () => (await import('./pages/MeshAddNodePage.js')).MeshAddNodePage,
+  }),
   MeshClusterPage: defineLazyManagerPage({
     pageFile: 'MeshClusterPage.tsx',
     loader: async () => (await import('./pages/MeshClusterPage.js')).MeshClusterPage,

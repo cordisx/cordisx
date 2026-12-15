@@ -42,7 +42,7 @@ export function managerHeaderBackRoute(
     return { kind: 'primary', page: 'model-services' }
   }
   if (route.kind === 'about-acknowledgements') return { kind: 'primary', page: 'about' }
-  if (route.kind === 'mesh-node') {
+  if (route.kind === 'mesh-node' || route.kind === 'mesh-add') {
     if (route.from === 'mesh-topology') return { kind: 'mesh-topology' }
     if (route.from === 'mesh') return { kind: 'mesh' }
     return previous?.kind === 'mesh-topology' ? { kind: 'mesh-topology' } : { kind: 'mesh' }

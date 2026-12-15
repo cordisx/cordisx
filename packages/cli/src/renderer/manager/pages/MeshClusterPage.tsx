@@ -12,7 +12,7 @@ import type { NotificationCenter } from '../../notifications/model.js'
 import { managerCopy } from '../../ui-copy.js'
 import { ManagerBrowseResults } from '../components/ManagerBrowseResults.js'
 import { DeviceGlyphSvg } from '../components/MeshTopologyGraph.js'
-import { MeshTopologyAddDialog, transportKindLabel } from '../components/MeshTopologyInspector.js'
+import { transportKindLabel } from '../components/MeshTopologyInspector.js'
 import { meshCopy, type MeshCopyKey } from '../mesh-copy.js'
 import {
   meshDeviceKindCopyKey as deviceKindCopyKey,
@@ -25,6 +25,7 @@ import { matchesMeshNodeQuery, useMeshClusterData } from '../model/useMeshCluste
 export interface MeshClusterPageProps {
   readonly locale: string
   readonly onOpenNode?: (nodeId: string, displayName?: string, tab?: 'overview' | 'sync') => void
+  readonly onAddNode?: () => void
   readonly notifications?: NotificationCenter | undefined
 }
 
@@ -34,7 +35,7 @@ export interface MeshClusterPageProps {
  * 1. Top `SearchToolbar` with search input, compact zone filter, and compact `+` `IconButton`;
  * 2. Clean list of connected nodes & devices navigating into `← 节点与设备 / <节点名>`.
  */
-export function MeshClusterPage({ locale, onOpenNode, notifications }: MeshClusterPageProps) {
+export function MeshClusterPage({ locale, onOpenNode, onAddNode, notifications }: MeshClusterPageProps) {
   const t = useCallback((key: MeshCopyKey) => meshCopy(locale, key), [locale])
   const {
     loading,
@@ -42,14 +43,10 @@ export function MeshClusterPage({ locale, onOpenNode, notifications }: MeshClust
     effectiveTopology,
     allZoneIds,
     edgeByTarget,
-    loadAll,
-    setTopologyGraph,
-    notify,
   } = useMeshClusterData(notifications)
 
   const [query, setQuery] = useState('')
   const [selectedZone, setSelectedZone] = useState<string>('all')
-  const [addDialogOpen, setAddDialogOpen] = useState(false)
   const pageRef = useRef<HTMLElement>(null)
   const zoneSelectRef = useRef<HTMLSpanElement>(null)
   const zoneFilterLabel = t('mesh.filter.allZones')
@@ -85,10 +82,6 @@ export function MeshClusterPage({ locale, onOpenNode, notifications }: MeshClust
       return matchesMeshNodeQuery(node, edgeByTarget.get(node.nodeId), normalizedQuery)
     })
   }, [edgeByTarget, effectiveTopology, normalizedQuery, selectedZone])
-
-  const defaultInviteZone: MeshZoneId = selectedZone !== 'all'
-    ? (selectedZone as MeshZoneId)
-    : (allZoneIds[0] as MeshZoneId | undefined) ?? 'zone:default'
 
   return (
     <section
@@ -129,7 +122,7 @@ export function MeshClusterPage({ locale, onOpenNode, notifications }: MeshClust
                     icon="add"
                     label={t('mesh.topology.addNode')}
                     data-mesh-topology-add-btn="true"
-                    onClick={() => setAddDialogOpen(true)}
+                    onClick={() => onAddNode?.()}
                   />
                 </ActionGroup>
               )
@@ -244,18 +237,6 @@ export function MeshClusterPage({ locale, onOpenNode, notifications }: MeshClust
             </div>
           )}
       </ManagerBrowseResults>
-
-      <MeshTopologyAddDialog
-        open={addDialogOpen}
-        locale={locale}
-        defaultZoneId={defaultInviteZone}
-        onClose={() => setAddDialogOpen(false)}
-        onUpdated={nextGraph => {
-          setTopologyGraph(nextGraph)
-          void loadAll(true)
-        }}
-        onNotify={notify}
-      />
     </section>
   )
 }
