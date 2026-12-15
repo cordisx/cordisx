@@ -6,8 +6,9 @@ import { ConfigProvider } from 'tdesign-react/es/config-provider/index.js'
 import type { MarketplaceModel } from '../marketplace.js'
 import type { ManagerModel, ManagerSnapshot } from '../manager.js'
 import { HostThemeProjection } from '../host-theme.js'
-import { BrandMark } from '../host-ui/BrandMark.js'
+import { BrandMark, createBrandMarkElement } from '../host-ui/BrandMark.js'
 import { LoadingState } from '../host-ui/BrandLoader.js'
+import { createSidebarItem, type SidebarItemControl } from '../host-ui/SidebarItem.js'
 import { observeNativeRailActivation } from '../adapter/native-rail-activation.js'
 import { useWorkspacePaneActivation } from './use-workspace-pane-activation.js'
 import { notificationCenterForDocument } from '../notifications/host.js'
@@ -19,7 +20,6 @@ import { ManagerFrame } from './components/ManagerFrame.js'
 import { GuestShareLoadingSkeleton } from './components/GuestShareLoadingSkeleton.js'
 import { canKeepManagerContentWarm, ManagerContentKeepAlive } from './components/ManagerContentKeepAlive.js'
 import { ManagerHeader } from './components/ManagerHeader.js'
-import { PlaygroundManagerTrigger } from './components/PlaygroundManagerTrigger.js'
 import { SessionReviewSurfaces } from './components/SessionReviewSurfaces.js'
 import { managerAddress } from './model/browser-route.js'
 import { useManagerRouter } from './hooks/useManagerRouter.js'
@@ -94,45 +94,7 @@ function Content(
     readonly policy?: import('../../rbac-policy.js').EvaluatedPermissionPolicy
   },
 ) {
-  const {
-    AboutPage,
-    AccountDetailPage,
-    AccountsPage,
-    AcknowledgementsPage,
-    ApiKeyDetailPage,
-    ApiKeysPage,
-    AppearancePage,
-    AuthProvidersPage,
-    AuthProviderDetailPage,
-    AuthGlobalPolicyPage,
-    ChatExecutionPage,
-    ExtensionPointDetailPage,
-    ExtensionPointsPage,
-    MarketplacePage,
-    MarketplacePluginPage,
-    MarketplaceSourceEditPage,
-    MarketplaceSourcesPage,
-    MeshAddNodePage,
-    MeshClusterPage,
-    MeshTopologyPage,
-    MeshNodeDetailPage,
-    ModelConnectionCreatePage,
-    ModelDefaultsPage,
-    ModelServicesPage,
-    ModelUsagePage,
-    ModelUsagePricingPage,
-    NavigationDetailPage,
-    NotificationRulesPage,
-    PermissionDetailPage,
-    PluginBundleDetailPage,
-    PluginDetailPage,
-    PluginsPage,
-    RoleGroupDetailPage,
-    RoleGroupsPage,
-    RoutesPage,
-    ShareLinksPage,
-    WebAccessPage,
-  } = MANAGER_LAZY_PAGES
+  const P = MANAGER_LAZY_PAGES
   const current = route.route
   if (current.kind === 'guest-share') {
     return <GuestShareLoadingSkeleton locale={snapshot.localization.locale} />
@@ -209,18 +171,18 @@ function Content(
   return (
     <ManagerPageSuspense key={suspenseKey} locale={locale}>
       {current.kind === 'plugin'
-        ? <PluginDetailPage model={model} snapshot={snapshot} router={route} />
+        ? <P.PluginDetailPage model={model} snapshot={snapshot} router={route} />
         : current.kind === 'plugin-bundle'
-        ? <PluginBundleDetailPage model={model} snapshot={snapshot} router={route} />
+        ? <P.PluginBundleDetailPage model={model} snapshot={snapshot} router={route} />
         : current.kind === 'permission'
-        ? <PermissionDetailPage model={model} snapshot={snapshot} router={route} />
+        ? <P.PermissionDetailPage model={model} snapshot={snapshot} router={route} />
         : current.kind === 'extension-point'
-        ? <ExtensionPointDetailPage model={model} snapshot={snapshot} router={route} />
+        ? <P.ExtensionPointDetailPage model={model} snapshot={snapshot} router={route} />
         : current.kind === 'route' || current.kind === 'page'
-        ? <NavigationDetailPage snapshot={snapshot} router={route} />
+        ? <P.NavigationDetailPage snapshot={snapshot} router={route} />
         : current.kind === 'marketplace-plugin'
         ? (
-          <MarketplacePluginPage
+          <P.MarketplacePluginPage
             manager={model}
             marketplace={marketplace}
             snapshot={snapshot}
@@ -231,7 +193,7 @@ function Content(
         )
         : current.kind === 'marketplace-source-edit'
         ? (
-          <MarketplaceSourceEditPage
+          <P.MarketplaceSourceEditPage
             locale={snapshot.localization.locale}
             currentUrl={current.url}
             pluginManagement={pluginManagement}
@@ -241,7 +203,7 @@ function Content(
         )
         : current.kind === 'marketplace-sources'
         ? (
-          <MarketplaceSourcesPage
+          <P.MarketplaceSourcesPage
             marketplace={marketplace}
             locale={snapshot.localization.locale}
             pluginManagement={pluginManagement}
@@ -253,7 +215,7 @@ function Content(
         )
         : current.kind === 'model-connection-create'
         ? (
-          <ModelConnectionCreatePage
+          <P.ModelConnectionCreatePage
             registry={model.modelProviders}
             locale={snapshot.localization.locale}
             close={route.back}
@@ -261,18 +223,18 @@ function Content(
           />
         )
         : current.kind === 'model-defaults'
-        ? <ModelDefaultsPage registry={model.modelProviders} locale={snapshot.localization.locale} />
+        ? <P.ModelDefaultsPage registry={model.modelProviders} locale={snapshot.localization.locale} />
         : current.kind === 'about-acknowledgements'
-        ? <AcknowledgementsPage locale={locale} />
+        ? <P.AcknowledgementsPage locale={locale} />
         : current.kind === 'notification-rules'
-        ? <NotificationRulesPage center={notificationCenter!} locale={locale} />
+        ? <P.NotificationRulesPage center={notificationCenter!} locale={locale} />
         : current.kind === 'chat-execution'
-        ? <ChatExecutionPage model={model} locale={locale} {...notifProps} />
+        ? <P.ChatExecutionPage model={model} locale={locale} {...notifProps} />
         : current.kind === 'accounts'
-        ? <AccountsPage locale={locale} router={route} {...notifProps} />
+        ? <P.AccountsPage locale={locale} router={route} {...notifProps} />
         : current.kind === 'account-detail'
         ? (
-          <AccountDetailPage
+          <P.AccountDetailPage
             accountId={current.accountId}
             initialTab={current.tab ?? 'overview'}
             locale={locale}
@@ -281,32 +243,32 @@ function Content(
           />
         )
         : current.kind === 'roles'
-        ? <RoleGroupsPage locale={locale} router={route} {...notifProps} />
+        ? <P.RoleGroupsPage locale={locale} router={route} {...notifProps} />
         : current.kind === 'role-detail'
-        ? <RoleGroupDetailPage roleId={current.roleId} locale={locale} router={route} {...notifProps} />
+        ? <P.RoleGroupDetailPage roleId={current.roleId} locale={locale} router={route} {...notifProps} />
         : current.kind === 'auth-providers'
-        ? <AuthProvidersPage locale={locale} router={route} {...notifProps} />
+        ? <P.AuthProvidersPage locale={locale} router={route} {...notifProps} />
         : current.kind === 'auth-provider'
-        ? <AuthProviderDetailPage providerId={current.providerId} locale={locale} router={route} {...notifProps} />
+        ? <P.AuthProviderDetailPage providerId={current.providerId} locale={locale} router={route} {...notifProps} />
         : current.kind === 'auth-global-policy'
-        ? <AuthGlobalPolicyPage locale={locale} router={route} {...notifProps} />
+        ? <P.AuthGlobalPolicyPage locale={locale} router={route} {...notifProps} />
         : current.kind === 'api-keys'
-        ? <ApiKeysPage locale={locale} router={route} {...notifProps} />
+        ? <P.ApiKeysPage locale={locale} router={route} {...notifProps} />
         : current.kind === 'api-key-detail'
-        ? <ApiKeyDetailPage keyId={current.keyId} locale={locale} router={route} {...notifProps} />
+        ? <P.ApiKeyDetailPage keyId={current.keyId} locale={locale} router={route} {...notifProps} />
         : current.kind === 'web-access'
-        ? <WebAccessPage locale={locale} {...notifProps} />
+        ? <P.WebAccessPage locale={locale} {...notifProps} />
         : current.kind === 'share-links'
-        ? <ShareLinksPage locale={locale} {...notifProps} />
+        ? <P.ShareLinksPage locale={locale} {...notifProps} />
         : current.kind === 'appearance'
-        ? <AppearancePage snapshot={snapshot} />
+        ? <P.AppearancePage snapshot={snapshot} />
         : current.kind === 'model-usage'
-        ? <ModelUsagePage snapshot={snapshot} router={route} />
+        ? <P.ModelUsagePage snapshot={snapshot} router={route} />
         : current.kind === 'model-usage-pricing'
-        ? <ModelUsagePricingPage snapshot={snapshot} />
+        ? <P.ModelUsagePricingPage snapshot={snapshot} />
         : current.kind === 'mesh'
         ? (
-          <MeshClusterPage
+          <P.MeshClusterPage
             locale={locale}
             onOpenNode={openMeshNode('mesh')}
             onAddNode={() => route.navigate({ kind: 'mesh-add', from: 'mesh' })}
@@ -315,7 +277,7 @@ function Content(
         )
         : current.kind === 'mesh-topology'
         ? (
-          <MeshTopologyPage
+          <P.MeshTopologyPage
             locale={locale}
             onOpenNode={openMeshNode('mesh-topology')}
             onAddNode={() => route.navigate({ kind: 'mesh-add', from: 'mesh-topology' })}
@@ -324,7 +286,7 @@ function Content(
         )
         : current.kind === 'mesh-add'
         ? (
-          <MeshAddNodePage
+          <P.MeshAddNodePage
             locale={locale}
             {...(current.from ? { from: current.from } : {})}
             onBack={() => route.navigate({ kind: current.from === 'mesh-topology' ? 'mesh-topology' : 'mesh' })}
@@ -334,7 +296,7 @@ function Content(
         )
         : current.kind === 'mesh-node'
         ? (
-          <MeshNodeDetailPage
+          <P.MeshNodeDetailPage
             nodeId={current.nodeId}
             {...(current.displayName ? { initialDisplayName: current.displayName } : {})}
             {...(current.tab ? { initialTab: current.tab } : {})}
@@ -345,10 +307,10 @@ function Content(
           />
         )
         : current.page === 'plugins' || current.page === 'plugin-bundles'
-        ? <PluginsPage model={model} snapshot={snapshot} router={route} />
+        ? <P.PluginsPage model={model} snapshot={snapshot} router={route} />
         : current.page === 'marketplace'
         ? (
-          <MarketplacePage
+          <P.MarketplacePage
             marketplace={marketplace}
             manager={model}
             snapshot={snapshot}
@@ -360,7 +322,7 @@ function Content(
         )
         : current.page === 'model-services'
         ? (
-          <ModelServicesPage
+          <P.ModelServicesPage
             registry={model.modelProviders}
             locale={snapshot.localization.locale}
             onCreate={() => route.navigate({ kind: 'model-connection-create' })}
@@ -369,10 +331,10 @@ function Content(
           />
         )
         : current.page === 'extension-points'
-        ? <ExtensionPointsPage snapshot={snapshot} router={route} />
+        ? <P.ExtensionPointsPage snapshot={snapshot} router={route} />
         : current.page === 'routes'
-        ? <RoutesPage snapshot={snapshot} router={route} />
-        : <AboutPage model={model} snapshot={snapshot} router={route} />}
+        ? <P.RoutesPage snapshot={snapshot} router={route} />
+        : <P.AboutPage model={model} snapshot={snapshot} router={route} />}
     </ManagerPageSuspense>
   )
 }
@@ -393,6 +355,44 @@ export interface ManagerAppProps {
   /** Host-owned presentation; workspace keeps its mounted route and draft while native navigation is active. */
   readonly presentationMode?: 'overlay' | 'workspace' | 'standalone'
   readonly setWorkspaceVisible?: (visible: boolean) => void
+}
+
+function PlaygroundManagerTrigger({ seat, open, onToggle, locale }: {
+  readonly seat: HTMLElement
+  readonly open: boolean
+  readonly onToggle: () => void
+  readonly locale: string
+}) {
+  const control = useRef<SidebarItemControl | undefined>(undefined)
+  const toggle = useRef(onToggle)
+  toggle.current = onToggle
+  useLayoutEffect(() => {
+    const item = createSidebarItem(seat.ownerDocument, {
+      id: 'host.manager',
+      label: 'CordisX',
+      secondary: 'UI Playground',
+      iconElement: createBrandMarkElement(seat.ownerDocument, 'cxsi-brand-mark'),
+      selected: open,
+      onActivate: () => toggle.current(),
+    })
+    item.primary.dataset.cordisxManagerTrigger = 'true'
+    item.primary.setAttribute('aria-label', managerCopy(locale, 'manager.trigger.manage'))
+    item.primary.setAttribute('aria-haspopup', 'dialog')
+    item.primary.setAttribute('aria-expanded', String(open))
+    control.current = item
+    seat.replaceChildren(item.element)
+    return () => {
+      item.element.remove()
+      control.current = undefined
+    }
+  }, [locale, seat])
+  useLayoutEffect(() => {
+    const item = control.current
+    if (item === undefined) return
+    item.setSelected(open)
+    item.primary.setAttribute('aria-expanded', String(open))
+  }, [open])
+  return null
 }
 
 export function ManagerApp(
