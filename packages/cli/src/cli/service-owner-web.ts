@@ -6,6 +6,7 @@ import type { NativeModelProviderCatalogEntry } from '../launcher/native-model-p
 import type { PluginManagementService } from '../management/service.js'
 import { startServiceManager } from './manager-supervisor.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
+import type { LocalMultiRuntimeHistoryCatalog } from '../local-history/index.js'
 import type { MeshLocalTaskBridge } from '../mesh/http-routes.js'
 import { MeshNodeService } from '../mesh/node-service.js'
 import type { MeshEndpoint } from '../mesh/protocol-v1.js'
@@ -130,6 +131,7 @@ export async function startOwnerWebManager(
       | (ControlPlanePlatformSource & {
         getFleet?(): ProviderFleet | undefined
         readonly realtimeHub?: SessionRealtimeHub
+        readonly localHistory?: LocalMultiRuntimeHistoryCatalog
       })
       | undefined
   },
@@ -173,10 +175,12 @@ export async function startOwnerWebManager(
       return await platform.readTask({ session: target })
     }
     : undefined
+  const localHistory = input.localHistory ?? input.platform?.()?.localHistory
   const manager = await startServiceManager({
     ...input,
     meshService,
     ...(readSharedSession ? { readSharedSession } : {}),
+    ...(localHistory ? { localHistory } : {}),
   })
   activeOrigin = manager.origin
   activePublicOrigin = manager.publicListenerOrigin

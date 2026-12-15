@@ -17,6 +17,7 @@ function initialHistory(storage?: Storage, standaloneStorage?: Storage): readonl
       restored.kind === 'primary'
       || restored.kind === 'appearance'
       || restored.kind === 'accounts'
+      || restored.kind === 'model-usage'
       || restored.kind === 'notification-rules'
     ) {
       return [restored]

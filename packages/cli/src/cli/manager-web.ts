@@ -22,6 +22,8 @@ import type { AuthProviderRegistry } from './manager-auth-providers.js'
 import { createManagerWebAuthController } from './manager-web-auth-controller.js'
 import type { StartManagerWebOptions } from './manager-web-options.js'
 import { handleManagerWebServiceRoutes } from './manager-web-service-routes.js'
+import { handleManagerWebUsageRoutes } from './manager-web-usage-routes.js'
+import { UsageOverviewService } from '../local-history/index.js'
 import type { ManagerOwner } from './manager-owner.js'
 import type { ManagerRendererGatewayProof } from './manager-renderer-gateway.js'
 import { createManagerRendererGraphSession } from './manager-renderer-graph-session.js'
@@ -111,6 +113,13 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
   const staticCache = new ManagerWebStaticAssetCache()
   const compressionCache = new ManagerWebCompressionCache()
   const shellHomeDir = options.homeDir ?? owner.homeDir
+  const ownedUsageOverview = options.usageOverview
+    ? undefined
+    : new UsageOverviewService({
+      ...(options.localHistory ? { localHistory: options.localHistory } : {}),
+      ...(options.env ? { env: options.env } : {}),
+    })
+  const usageOverview = options.usageOverview ?? ownedUsageOverview
   const sessions = new Map<string, BrowserSession>()
   const browserSessionId = createManagerBrowserSessionIdIssuer(options.rendererGateway)
   const resumes = new managerResume.ManagerSessionResumeGrants(
@@ -549,6 +558,17 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
       if (request.method === 'GET' && url.pathname === '/api/model-preferences') {
         return scopedReply(await scopedRequest({ kind: 'codex', operation: 'model-preferences:read', input: {} }))
       }
+      if (
+        await handleManagerWebUsageRoutes({
+          request,
+          response,
+          url,
+          principal: session.principal,
+          usageOverview,
+          activeSession,
+          revoked,
+        })
+      ) return
       if (request.method === 'GET' && url.pathname === '/api/state') {
         if (isGuestPrincipal(session.principal)) {
           return json(response, 200, authController.guestStateProjection(owner, session.principal))
@@ -904,6 +924,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
     revokeUrl,
     bootstrapCacheStats: () => bootstrapCache.stats(),
     async close(input: { readonly preserveResume?: boolean } = {}) {
+      ownedUsageOverview?.close()
       devChannel.close()
       bootstrapCache.clear()
       compressionCache.clear()

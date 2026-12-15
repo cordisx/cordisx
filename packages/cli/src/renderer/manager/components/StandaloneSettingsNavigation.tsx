@@ -63,7 +63,9 @@ export function StandaloneSettingsNavigation({
   const appearanceActive = route.kind === 'appearance'
   const notifications = route.kind === 'notification-rules'
   const accountsActive = route.kind === 'accounts'
-  const primary = appearanceActive || notifications || accountsActive || route.kind === 'manager-content'
+  const modelUsageActive = route.kind === 'model-usage'
+  const primary = appearanceActive || notifications || accountsActive || modelUsageActive
+      || route.kind === 'manager-content'
     ? undefined
     : primaryFor(route)
   const modelsActive = primary === 'model-services'
@@ -185,6 +187,15 @@ export function StandaloneSettingsNavigation({
             dataTab: 'model-services',
             active: modelsActive ? 'current' : undefined,
             onClick: () => onSelect({ kind: 'primary', page: 'model-services' }),
+          })}
+          {item({
+            key: 'model-usage',
+            label: managerCopy(locale, 'manager.nav.model-usage'),
+            icon: 'host:analytics',
+            surfaceToken: 'host:analytics',
+            dataTab: 'model-usage',
+            active: modelUsageActive ? 'current' : undefined,
+            onClick: () => onSelect({ kind: 'model-usage' }),
           })}
         </div>
 

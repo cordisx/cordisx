@@ -34,3 +34,17 @@ export type {
   TailReadOptions,
   TailReadResult,
 } from './types.js'
+export {
+  scanAidenSessionUsage,
+  scanAntigravityTranscriptUsage,
+  scanClaudeTranscriptUsage,
+  scanCodexRolloutUsage,
+  scanTranscriptUsage,
+  type SessionUsageBucket,
+  type SessionUsageObservation,
+} from './usage-overview-scanner.js'
+export {
+  aggregateUsageOverview,
+  UsageOverviewService,
+  type UsageOverviewServiceOptions,
+} from './usage-overview-service.js'

@@ -425,6 +425,11 @@ export class LocalMultiRuntimeHistoryCatalog {
     return [...ids].sort()
   }
 
+  async listIndexedSessions(): Promise<readonly LocalIndexedSession[]> {
+    await this.ensureFresh()
+    return this.sessions
+  }
+
   hasSessionForProvider(providerId: string): boolean {
     for (const s of this.sessions) {
       if (s.providerId === providerId) return true

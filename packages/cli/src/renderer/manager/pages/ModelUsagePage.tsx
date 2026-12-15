@@ -1,0 +1,400 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type {
+  UsageOverviewQuery,
+  UsageOverviewRange,
+  UsageOverviewResponse,
+  UsageOverviewSessionRow,
+} from '../../../usage-overview-contracts.js'
+import { LoadingState } from '../../host-ui/BrandLoader.js'
+import { EmptyState } from '../../host-ui/EmptyState.js'
+import { HostIcon } from '../../host-ui/HostIcon.js'
+import type { ManagerSnapshot } from '../../manager.js'
+import { managerCopy } from '../../ui-copy.js'
+import type { ManagerRouter } from '../model/routes.js'
+import { formatCompactTokens, formatExactTokens, formatPercent } from './model-usage/formatters.js'
+import { UsageBreakdownTable, type UsageDimensionTab } from './model-usage/UsageBreakdownTable.js'
+import { UsageTrendChart } from './model-usage/UsageTrendChart.js'
+
+const RANGE_OPTIONS: readonly {
+  readonly id: UsageOverviewRange
+  readonly copyKey: Parameters<typeof managerCopy>[1]
+}[] = [
+  { id: '24h', copyKey: 'usage.range.24h' },
+  { id: '7d', copyKey: 'usage.range.7d' },
+  { id: '30d', copyKey: 'usage.range.30d' },
+  { id: 'all', copyKey: 'usage.range.all' },
+]
+
+export type LoadUsageOverviewFn = (
+  query: UsageOverviewQuery,
+  signal: AbortSignal,
+) => Promise<UsageOverviewResponse>
+
+async function defaultLoadUsageOverview(
+  query: UsageOverviewQuery,
+  signal: AbortSignal,
+): Promise<UsageOverviewResponse> {
+  const params = new URLSearchParams({ range: query.range })
+  if (query.providerId) params.set('providerId', query.providerId)
+  if (query.model) params.set('model', query.model)
+  if (query.refresh) params.set('refresh', '1')
+  const response = await fetch(`/api/usage/overview?${params.toString()}`, {
+    credentials: 'same-origin',
+    signal,
+  })
+  if (!response.ok) {
+    throw new Error(`HTTP_${response.status}`)
+  }
+  return await response.json() as UsageOverviewResponse
+}
+
+/** Multi-dimensional model and provider token usage overview inside Settings / Models. */
+export function ModelUsagePage({
+  snapshot,
+  router,
+  loadOverview = defaultLoadUsageOverview,
+}: {
+  readonly snapshot: ManagerSnapshot
+  readonly router?: Pick<ManagerRouter, 'navigate'>
+  readonly loadOverview?: LoadUsageOverviewFn
+}) {
+  const locale = snapshot.localization.locale
+  const t = useCallback((key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key), [locale])
+
+  const [range, setRange] = useState<UsageOverviewRange>('7d')
+  const [providerId, setProviderId] = useState<string | undefined>(undefined)
+  const [model, setModel] = useState<string | undefined>(undefined)
+  const [dimension, setDimension] = useState<UsageDimensionTab>('model')
+  const [data, setData] = useState<UsageOverviewResponse | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
+  const [error, setError] = useState(false)
+
+  const requestSeq = useRef(0)
+  const abortRef = useRef<AbortController | null>(null)
+  const hasDataRef = useRef(false)
+
+  const fetchOverview = useCallback(async (forceRefresh = false) => {
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    const seq = ++requestSeq.current
+    if (forceRefresh || hasDataRef.current) setRefreshing(true)
+    else setLoading(true)
+    setError(false)
+    try {
+      const next = await loadOverview(
+        {
+          range,
+          ...(providerId ? { providerId } : {}),
+          ...(model ? { model } : {}),
+          ...(forceRefresh ? { refresh: true } : {}),
+        },
+        controller.signal,
+      )
+      if (seq !== requestSeq.current || controller.signal.aborted) return
+      hasDataRef.current = true
+      setData(next)
+      setError(false)
+    } catch {
+      if (seq !== requestSeq.current || controller.signal.aborted) return
+      setError(true)
+    } finally {
+      if (seq === requestSeq.current && !controller.signal.aborted) {
+        setLoading(false)
+        setRefreshing(false)
+      }
+    }
+  }, [loadOverview, model, providerId, range])
+
+  useEffect(() => {
+    void fetchOverview(false)
+    return () => {
+      abortRef.current?.abort()
+    }
+  }, [fetchOverview])
+
+  const conversationsEntry = useMemo(
+    () => snapshot.settingsNavigationItems?.find(item => item.owner === 'conversations' && !item.disabled),
+    [snapshot.settingsNavigationItems],
+  )
+
+  const handleOpenSession = useCallback((session: UsageOverviewSessionRow) => {
+    if (!router || !conversationsEntry) return
+    router.navigate({
+      kind: 'manager-content',
+      id: conversationsEntry.id,
+      reference: {
+        id: 'web-chat-session',
+        params: {
+          providerId: session.providerId,
+          sessionId: session.sessionId,
+        },
+      },
+    })
+  }, [conversationsEntry, router])
+
+  const clearFilters = useCallback(() => {
+    setProviderId(undefined)
+    setModel(undefined)
+  }, [])
+
+  const availableProviders = data?.availableFilters.providers ?? []
+  const availableModels = data?.availableFilters.models ?? []
+  const showProviderSelect = availableProviders.length > 1 || providerId !== undefined
+  const showModelSelect = availableModels.length > 1 || model !== undefined
+  const hasActiveFilter = providerId !== undefined || model !== undefined
+
+  const activeProviderLabel = useMemo(() => {
+    if (!providerId) return undefined
+    return availableProviders.find(item => item.id === providerId)?.label ?? providerId
+  }, [availableProviders, providerId])
+
+  const summary = data?.summary
+  const isEmpty = !loading && !error && data !== null && summary !== undefined
+    && summary.sessionCount === 0 && summary.totalTokens === 0
+  const outputShare = summary && summary.totalTokens > 0 ? summary.outputTokens / summary.totalTokens : 0
+
+  return (
+    <div className="cxmu-page cxr-settings-column" data-model-usage-page="true">
+      <div className="cxmu-toolbar">
+        <div className="cxmu-segmented" role="group" aria-label={t('usage.range.label')}>
+          {RANGE_OPTIONS.map(opt => (
+            <button
+              key={opt.id}
+              type="button"
+              className="cxmu-segment-btn"
+              aria-pressed={range === opt.id}
+              data-usage-range={opt.id}
+              onClick={() => setRange(opt.id)}
+            >
+              {t(opt.copyKey)}
+            </button>
+          ))}
+        </div>
+
+        <div className="cxmu-toolbar-controls">
+          {showProviderSelect
+            ? (
+              <select
+                className="cxmu-select"
+                aria-label={t('usage.filter.provider')}
+                data-usage-provider-filter="true"
+                value={providerId ?? ''}
+                onChange={event => setProviderId(event.target.value || undefined)}
+              >
+                <option value="">{t('usage.filter.providerAll')}</option>
+                {availableProviders.map(item => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            )
+            : null}
+
+          {showModelSelect
+            ? (
+              <select
+                className="cxmu-select"
+                aria-label={t('usage.filter.model')}
+                data-usage-model-filter="true"
+                value={model ?? ''}
+                onChange={event => setModel(event.target.value || undefined)}
+              >
+                <option value="">{t('usage.filter.modelAll')}</option>
+                {availableModels.map(item => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            )
+            : null}
+
+          <button
+            type="button"
+            className="cxmu-refresh-btn"
+            aria-label={t('usage.action.refresh')}
+            title={t('usage.action.refresh')}
+            data-usage-refresh="true"
+            data-refreshing={refreshing ? 'true' : undefined}
+            disabled={loading || refreshing}
+            onClick={() => void fetchOverview(true)}
+          >
+            <HostIcon token="host:refresh" surfaceToken="host:refresh" size={16} />
+          </button>
+        </div>
+      </div>
+
+      {hasActiveFilter
+        ? (
+          <div className="cxmu-filter-chips" data-usage-filter-chips="true">
+            {providerId
+              ? (
+                <button
+                  type="button"
+                  className="cxmu-filter-chip"
+                  data-usage-clear-provider="true"
+                  onClick={() => setProviderId(undefined)}
+                >
+                  <span>
+                    {t('usage.filter.provider')}: {activeProviderLabel}
+                  </span>
+                  <span className="cxmu-filter-chip-close" aria-hidden="true">×</span>
+                </button>
+              )
+              : null}
+            {model
+              ? (
+                <button
+                  type="button"
+                  className="cxmu-filter-chip"
+                  data-usage-clear-model="true"
+                  onClick={() => setModel(undefined)}
+                >
+                  <span>
+                    {t('usage.filter.model')}: {model}
+                  </span>
+                  <span className="cxmu-filter-chip-close" aria-hidden="true">×</span>
+                </button>
+              )
+              : null}
+            <button
+              type="button"
+              className="cxmu-clear-btn"
+              data-usage-clear-all="true"
+              onClick={clearFilters}
+            >
+              {t('usage.filter.clear')}
+            </button>
+          </div>
+        )
+        : null}
+
+      {loading && data === null
+        ? <LoadingState variant="panel" label={t('usage.loading')} data-usage-loading="true" />
+        : error && data === null
+        ? (
+          <EmptyState
+            icon="diagnostics"
+            state="error"
+            title={t('usage.error.title')}
+            description={t('usage.error.description')}
+            action={{
+              label: t('usage.action.retry'),
+              onClick: () => void fetchOverview(true),
+            }}
+          />
+        )
+        : isEmpty
+        ? (
+          <EmptyState
+            family="model-services"
+            icon="models-read"
+            state="empty"
+            title={t('usage.empty.title')}
+            description={hasActiveFilter ? t('usage.empty.filtered') : t('usage.empty.description')}
+            action={hasActiveFilter
+              ? { label: t('usage.filter.clear'), onClick: clearFilters }
+              : undefined}
+          />
+        )
+        : data && summary
+        ? (
+          <>
+            <div className="cxmu-kpi-grid" data-usage-kpi-strip="true">
+              <div className="cxmu-kpi-card" data-usage-kpi="total">
+                <span className="cxmu-kpi-label">{t('usage.kpi.totalTokens')}</span>
+                <span className="cxmu-kpi-value" title={`${formatExactTokens(summary.totalTokens, locale)} tokens`}>
+                  {formatCompactTokens(summary.totalTokens)}
+                </span>
+                <span className="cxmu-kpi-sub">
+                  <span>
+                    {t('usage.kpi.avgPerTurn')} {formatCompactTokens(summary.avgTokensPerTurn)}
+                  </span>
+                </span>
+              </div>
+
+              <div className="cxmu-kpi-card" data-usage-kpi="input">
+                <span className="cxmu-kpi-label">{t('usage.kpi.inputAndCache')}</span>
+                <span className="cxmu-kpi-value" title={`${formatExactTokens(summary.inputTokens, locale)} tokens`}>
+                  {formatCompactTokens(summary.inputTokens)}
+                </span>
+                <span
+                  className="cxmu-kpi-sub"
+                  title={`${formatExactTokens(summary.cachedInputTokens, locale)} tokens`}
+                >
+                  <span className="cxmu-kpi-pill">
+                    {t('usage.kpi.cacheHit')} {formatPercent(summary.cacheHitRate)}
+                  </span>
+                </span>
+              </div>
+
+              <div className="cxmu-kpi-card" data-usage-kpi="output">
+                <span className="cxmu-kpi-label">{t('usage.kpi.outputTokens')}</span>
+                <span className="cxmu-kpi-value" title={`${formatExactTokens(summary.outputTokens, locale)} tokens`}>
+                  {formatCompactTokens(summary.outputTokens)}
+                </span>
+                <span
+                  className="cxmu-kpi-sub"
+                  title={summary.reasoningTokens > 0
+                    ? `${formatExactTokens(summary.reasoningTokens, locale)} tokens`
+                    : undefined}
+                >
+                  {summary.reasoningTokens > 0
+                    ? (
+                      <span>
+                        {t('usage.kpi.reasoning')} {formatCompactTokens(summary.reasoningTokens)}
+                      </span>
+                    )
+                    : <span>{formatPercent(outputShare)} {t('usage.kpi.outputShare')}</span>}
+                </span>
+              </div>
+
+              <div className="cxmu-kpi-card" data-usage-kpi="activity">
+                <span className="cxmu-kpi-label">{t('usage.kpi.activity')}</span>
+                <span className="cxmu-kpi-value">
+                  {formatExactTokens(summary.sessionCount, locale)}
+                  <span className="cxmu-kpi-unit">{t('usage.kpi.sessions')}</span>
+                </span>
+                <span className="cxmu-kpi-sub">
+                  <span>
+                    {formatExactTokens(summary.turnCount, locale)} {t('usage.kpi.turns')}
+                  </span>
+                  {summary.toolCallCount > 0
+                    ? (
+                      <span>
+                        · {formatCompactTokens(summary.toolCallCount)} {t('usage.kpi.tools')}
+                      </span>
+                    )
+                    : null}
+                </span>
+              </div>
+            </div>
+
+            <UsageTrendChart byDay={data.byDay} locale={locale} />
+
+            <UsageBreakdownTable
+              dimension={dimension}
+              onDimensionChange={setDimension}
+              byModel={data.byModel}
+              byProvider={data.byProvider}
+              byProject={data.byProject}
+              topSessions={data.topSessions}
+              activeModel={model}
+              activeProviderId={providerId}
+              onToggleModel={clicked => setModel(prev => (prev === clicked ? undefined : clicked))}
+              onToggleProvider={clicked => setProviderId(prev => (prev === clicked ? undefined : clicked))}
+              onOpenSession={handleOpenSession}
+              canOpenSession={Boolean(router && conversationsEntry)}
+              locale={locale}
+            />
+
+            <p className="cxmu-footnote">{t('usage.footnote')}</p>
+          </>
+        )
+        : null}
+    </div>
+  )
+}

@@ -60,6 +60,9 @@ function title(route: ManagerRoute, snapshot: ManagerSnapshot, unresolvedTitle?:
       ? '界面与导航'
       : 'Interface & Navigation'
   }
+  if (route.kind === 'model-usage') {
+    return managerCopy(locale, 'manager.nav.model-usage')
+  }
   if (route.kind === 'guest-share') return ''
   if (route.kind === 'unavailable') return managerCopy(locale, 'manager.content.failed')
   if (route.kind === 'manager-content') {
@@ -203,7 +206,10 @@ function ManagerBreadcrumbs({ route, navigate, heading, model, snapshot }: {
       />
     )
   }
-  if (route.kind === 'notification-rules' || route.kind === 'accounts' || route.kind === 'appearance') {
+  if (
+    route.kind === 'notification-rules' || route.kind === 'accounts' || route.kind === 'appearance'
+    || route.kind === 'model-usage'
+  ) {
     return <h2>{heading}</h2>
   }
   if (route.kind === 'marketplace-source-edit') {
@@ -354,6 +360,8 @@ export function ManagerHeader({
     ? <HostIcon token="host:people" surfaceToken="host:people" />
     : router.route.kind === 'appearance'
     ? <HostIcon token="overview" />
+    : router.route.kind === 'model-usage'
+    ? <HostIcon token="host:analytics" surfaceToken="host:analytics" />
     : router.route.kind === 'primary'
     ? router.route.page === 'about'
       ? <BrandMark />

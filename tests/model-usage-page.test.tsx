@@ -1,0 +1,422 @@
+import { JSDOM } from 'jsdom'
+import React, { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  isManagerDocumentAddress,
+  readManagerAddress,
+} from '../packages/cli/src/independent-manager/manager-document-address.js'
+import type { ManagerSnapshot } from '../packages/cli/src/renderer/manager.js'
+import { StandaloneSettingsNavigation } from '../packages/cli/src/renderer/manager/components/StandaloneSettingsNavigation.js'
+import { managerHeaderBackRoute } from '../packages/cli/src/renderer/manager/model/header-navigation.js'
+import type { ManagerRoute } from '../packages/cli/src/renderer/manager/model/routes.js'
+import { ModelUsagePage } from '../packages/cli/src/renderer/manager/pages/ModelUsagePage.js'
+import type { UsageOverviewQuery, UsageOverviewResponse } from '../packages/cli/src/usage-overview-contracts.js'
+
+const savedGlobals = {
+  window: globalThis.window,
+  document: globalThis.document,
+  HTMLElement: globalThis.HTMLElement,
+  Element: globalThis.Element,
+  Node: globalThis.Node,
+  MutationObserver: globalThis.MutationObserver,
+  IS_REACT_ACT_ENVIRONMENT: globalThis.IS_REACT_ACT_ENVIRONMENT,
+}
+
+afterEach(() => {
+  Object.assign(globalThis, savedGlobals)
+})
+
+function attachDom(lang = 'zh-CN'): JSDOM {
+  const dom = new JSDOM(`<!doctype html><html lang="${lang}"><body><div id="root"></div></body></html>`, {
+    url: 'http://127.0.0.1:4310/manager/model-usage',
+  })
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    Element: dom.window.Element,
+    Node: dom.window.Node,
+    MutationObserver: dom.window.MutationObserver,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })
+  return dom
+}
+
+function makeSnapshot(locale = 'zh-CN'): ManagerSnapshot {
+  return {
+    localization: { locale },
+    plugins: [],
+    navigation: { routes: [], pages: [] },
+    settingsNavigationItems: [
+      {
+        id: 'conversations:web-chat',
+        owner: 'conversations',
+        title: '对话',
+        pageTitle: '对话',
+        icon: 'host:chat',
+        disabled: false,
+        route: { id: 'web-chat' },
+      },
+    ],
+  } as unknown as ManagerSnapshot
+}
+
+function sampleOverview(overrides: Partial<UsageOverviewResponse> = {}): UsageOverviewResponse {
+  return {
+    range: '7d',
+    generatedAt: '2026-12-15T12:00:00.000Z',
+    coverage: {
+      observedSources: 18,
+      scannedFiles: 18,
+      skippedSources: 0,
+      partial: true,
+      runtimes: ['codex', 'claude-code', 'agy'],
+    },
+    summary: {
+      totalTokens: 12_418_920,
+      inputTokens: 10_200_000,
+      cachedInputTokens: 6_548_400,
+      outputTokens: 2_218_920,
+      reasoningTokens: 420_000,
+      cacheHitRate: 0.642,
+      sessionCount: 42,
+      turnCount: 318,
+      toolCallCount: 612,
+      avgTokensPerTurn: 39_053,
+    },
+    byDay: [
+      {
+        date: '2026-12-13',
+        totalTokens: 3_100_000,
+        inputTokens: 2_600_000,
+        cachedInputTokens: 1_500_000,
+        outputTokens: 500_000,
+        turns: 82,
+        sessions: 11,
+      },
+      {
+        date: '2026-12-14',
+        totalTokens: 4_800_000,
+        inputTokens: 3_900_000,
+        cachedInputTokens: 2_600_000,
+        outputTokens: 900_000,
+        turns: 120,
+        sessions: 16,
+      },
+      {
+        date: '2026-12-15',
+        totalTokens: 4_518_920,
+        inputTokens: 3_700_000,
+        cachedInputTokens: 2_448_400,
+        outputTokens: 818_920,
+        turns: 116,
+        sessions: 15,
+      },
+    ],
+    byModel: [
+      {
+        model: 'gpt-5.4',
+        providerIds: ['openai'],
+        totalTokens: 7_418_920,
+        inputTokens: 6_200_000,
+        cachedInputTokens: 4_200_000,
+        outputTokens: 1_218_920,
+        reasoningTokens: 320_000,
+        cacheHitRate: 4_200_000 / 6_200_000,
+        turns: 190,
+        sessions: 24,
+        share: 7_418_920 / 12_418_920,
+      },
+      {
+        model: 'claude-sonnet-4-6',
+        providerIds: ['claude-code-local'],
+        totalTokens: 5_000_000,
+        inputTokens: 4_000_000,
+        cachedInputTokens: 2_348_400,
+        outputTokens: 1_000_000,
+        reasoningTokens: 100_000,
+        cacheHitRate: 2_348_400 / 4_000_000,
+        turns: 128,
+        sessions: 18,
+        share: 5_000_000 / 12_418_920,
+      },
+    ],
+    byProvider: [
+      {
+        providerId: 'openai',
+        label: 'Codex (OpenAI)',
+        runtime: 'codex',
+        totalTokens: 7_418_920,
+        inputTokens: 6_200_000,
+        cachedInputTokens: 4_200_000,
+        outputTokens: 1_218_920,
+        reasoningTokens: 320_000,
+        cacheHitRate: 4_200_000 / 6_200_000,
+        turns: 190,
+        sessions: 24,
+        share: 7_418_920 / 12_418_920,
+      },
+      {
+        providerId: 'claude-code-local',
+        label: 'Claude Code',
+        runtime: 'claude-code',
+        totalTokens: 5_000_000,
+        inputTokens: 4_000_000,
+        cachedInputTokens: 2_348_400,
+        outputTokens: 1_000_000,
+        reasoningTokens: 100_000,
+        cacheHitRate: 2_348_400 / 4_000_000,
+        turns: 128,
+        sessions: 18,
+        share: 5_000_000 / 12_418_920,
+      },
+    ],
+    byProject: [
+      {
+        project: 'cordisx',
+        cwd: '/workspace/cordisx',
+        totalTokens: 12_418_920,
+        inputTokens: 10_200_000,
+        cachedInputTokens: 6_548_400,
+        outputTokens: 2_218_920,
+        cacheHitRate: 0.642,
+        turns: 318,
+        sessions: 42,
+        share: 1,
+      },
+    ],
+    topSessions: [
+      {
+        sessionId: 'sess-top-1',
+        providerId: 'openai',
+        providerLabel: 'Codex (OpenAI)',
+        runtime: 'codex',
+        title: 'Build usage overview page',
+        model: 'gpt-5.4',
+        project: 'cordisx',
+        cwd: '/workspace/cordisx',
+        totalTokens: 2_450_000,
+        inputTokens: 2_000_000,
+        cachedInputTokens: 1_500_000,
+        outputTokens: 450_000,
+        reasoningTokens: 90_000,
+        turns: 34,
+        toolCalls: 68,
+        updatedAt: '2026-12-15T11:45:00.000Z',
+      },
+    ],
+    availableFilters: {
+      providers: [
+        { id: 'openai', label: 'Codex (OpenAI)' },
+        { id: 'claude-code-local', label: 'Claude Code' },
+      ],
+      models: ['gpt-5.4', 'claude-sonnet-4-6'],
+    },
+    ...overrides,
+  }
+}
+
+describe('ModelUsagePage and Settings route integration', () => {
+  it('registers /manager/model-usage as a top-level Settings route inside the Models group', async () => {
+    expect(isManagerDocumentAddress('/manager/model-usage')).toBe(true)
+    expect(readManagerAddress('/manager/model-usage')).toEqual({ kind: 'model-usage' })
+    expect(managerHeaderBackRoute({ kind: 'model-usage' })).toBeUndefined()
+
+    const dom = attachDom('zh-CN')
+    const container = dom.window.document.getElementById('root')!
+    const root = createRoot(container)
+    const selected: ManagerRoute[] = []
+    try {
+      await act(async () => {
+        root.render(
+          <StandaloneSettingsNavigation
+            locale="zh-CN"
+            route={{ kind: 'model-usage' }}
+            onSelect={route => selected.push(route)}
+          />,
+        )
+      })
+      const modelsGroup = container.querySelector('[aria-label="模型"]')
+      expect(modelsGroup).not.toBeNull()
+      const tabs = [...modelsGroup!.querySelectorAll<HTMLButtonElement>('[data-tab]')].map(el => ({
+        tab: el.dataset.tab,
+        label: el.textContent?.trim(),
+        current: el.getAttribute('aria-current'),
+      }))
+      expect(tabs).toEqual([
+        { tab: 'model-services', label: '模型服务', current: null },
+        { tab: 'model-usage', label: '消耗概览', current: 'page' },
+      ])
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      dom.window.close()
+    }
+  })
+
+  it('renders loading, populated KPI + SVG chart + multi-dimension switching, cross-filtering, and session open', async () => {
+    const dom = attachDom('zh-CN')
+    const container = dom.window.document.getElementById('root')!
+    const root = createRoot(container)
+
+    let resolveInitial!: (value: UsageOverviewResponse) => void
+    const calls: UsageOverviewQuery[] = []
+    const loadOverview = vi.fn(async (query: UsageOverviewQuery) => {
+      calls.push(query)
+      if (calls.length === 1) {
+        return await new Promise<UsageOverviewResponse>(resolve => {
+          resolveInitial = resolve
+        })
+      }
+      return sampleOverview({ range: query.range })
+    })
+    const navigate = vi.fn()
+
+    try {
+      await act(async () => {
+        root.render(
+          <ModelUsagePage
+            snapshot={makeSnapshot('zh-CN')}
+            router={{ navigate }}
+            loadOverview={loadOverview}
+          />,
+        )
+      })
+
+      // Initial loading state uses unified LoadingState
+      expect(container.querySelector('[data-usage-loading="true"]')?.textContent).toContain('正在统计消耗数据…')
+
+      await act(async () => {
+        resolveInitial(sampleOverview())
+      })
+
+      // 4 KPI cards populated
+      expect(container.querySelector('[data-usage-kpi="total"] .cxmu-kpi-value')?.textContent).toBe('12.42M')
+      expect(container.querySelector('[data-usage-kpi="input"] .cxmu-kpi-pill')?.textContent).toContain('64.2%')
+      expect(container.querySelector('[data-usage-kpi="output"] .cxmu-kpi-value')?.textContent).toBe('2.22M')
+      expect(container.querySelector('[data-usage-kpi="activity"] .cxmu-kpi-value')?.textContent).toContain('42')
+
+      // SVG stacked bar chart rendered with hover tooltip
+      const dayBar = container.querySelector('[data-usage-day-bar="2026-12-14"]') as SVGGElement | null
+      expect(dayBar).not.toBeNull()
+      await act(async () => {
+        dayBar!.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }))
+        dayBar!.dispatchEvent(new dom.window.FocusEvent('focus', { bubbles: true }))
+      })
+      expect(container.querySelector('[data-usage-chart-tooltip="true"]')?.textContent).toContain('2026-12-14')
+
+      // Clicking a model row cross-filters and displays a clear chip
+      const modelRow = container.querySelector('[data-usage-model-row="gpt-5.4"]') as HTMLTableRowElement
+      expect(modelRow).not.toBeNull()
+      await act(async () => {
+        modelRow.click()
+      })
+      expect(calls.at(-1)).toEqual({ range: '7d', model: 'gpt-5.4' })
+      expect(container.querySelector('[data-usage-clear-model="true"]')?.textContent).toContain('gpt-5.4')
+
+      // Clear filter chip restores unfiltered query
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-usage-clear-all="true"]')?.click()
+      })
+      expect(calls.at(-1)).toEqual({ range: '7d' })
+
+      // Switch dimension tabs: provider -> project -> sessions
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-usage-dimension="provider"]')?.click()
+      })
+      expect(container.querySelector('[data-usage-table="provider"]')?.textContent).toContain('Codex (OpenAI)')
+
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-usage-dimension="project"]')?.click()
+      })
+      expect(container.querySelector('[data-usage-table="project"]')?.textContent).toContain('cordisx')
+
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-usage-dimension="sessions"]')?.click()
+      })
+      const sessionRow = container.querySelector<HTMLTableRowElement>('[data-usage-session-row="sess-top-1"]')
+      expect(sessionRow).not.toBeNull()
+      await act(async () => {
+        sessionRow!.click()
+      })
+      expect(navigate).toHaveBeenCalledWith({
+        kind: 'manager-content',
+        id: 'conversations:web-chat',
+        reference: {
+          id: 'web-chat-session',
+          params: { providerId: 'openai', sessionId: 'sess-top-1' },
+        },
+      })
+
+      // Switch time range to 30d
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-usage-range="30d"]')?.click()
+      })
+      expect(calls.at(-1)).toEqual({ range: '30d' })
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      dom.window.close()
+    }
+  })
+
+  it('renders unified EmptyState in empty and error states in English locale', async () => {
+    const dom = attachDom('en-US')
+    const container = dom.window.document.getElementById('root')!
+    const root = createRoot(container)
+
+    const emptyResponse = sampleOverview({
+      summary: {
+        totalTokens: 0,
+        inputTokens: 0,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+        cacheHitRate: 0,
+        sessionCount: 0,
+        turnCount: 0,
+        toolCallCount: 0,
+        avgTokensPerTurn: 0,
+      },
+      byDay: [],
+      byModel: [],
+      byProvider: [],
+      byProject: [],
+      topSessions: [],
+      availableFilters: { providers: [], models: [] },
+    })
+
+    let shouldFail = true
+    const loadOverview = vi.fn(async () => {
+      if (shouldFail) throw new Error('HTTP_503')
+      return emptyResponse
+    })
+
+    try {
+      await act(async () => {
+        root.render(
+          <ModelUsagePage
+            snapshot={makeSnapshot('en-US')}
+            loadOverview={loadOverview}
+          />,
+        )
+      })
+      expect(container.textContent).toContain('Failed to load')
+
+      // Click Retry -> succeeds with empty state
+      shouldFail = false
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-empty-action]')?.click()
+      })
+      expect(container.textContent).toContain('No data yet')
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      dom.window.close()
+    }
+  })
+})

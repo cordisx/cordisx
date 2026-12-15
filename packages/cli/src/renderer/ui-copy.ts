@@ -25,6 +25,7 @@ import { CONSOLE_COPY } from './ui-copy/console.js'
 import { FORM_COPY } from './ui-copy/form.js'
 import { EMPTY_STATE_COPY } from './ui-copy/empty-state.js'
 import { MODEL_CATALOG_COPY } from './ui-copy/model-catalog.js'
+import { MODEL_USAGE_COPY } from './ui-copy/usage.js'
 
 export type { CordisXProductLocale } from './ui-copy/types.js'
 
@@ -50,6 +51,7 @@ const catalog = {
   ...PERMISSION_COPY,
   ...FORM_COPY,
   ...MODEL_CATALOG_COPY,
+  ...MODEL_USAGE_COPY,
   ...EMPTY_STATE_COPY,
 }
 
