@@ -21,6 +21,7 @@ import {
   toSessionPrincipalV1,
 } from './manager-auth-principal.js'
 import type { AuthProviderRegistry } from './manager-auth-providers.js'
+import { createManagerWebBrowserCdpBridge } from './browser-cdp-runtime-loader.js'
 import { createManagerWebAuthController } from './manager-web-auth-controller.js'
 import { handlePublicBrandingRoutes } from './manager-web-branding-routes.js'
 import type { StartManagerWebOptions } from './manager-web-options.js'
@@ -270,6 +271,13 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
     retireSession: async (token, terminationReason) =>
       await retireSession(token, false, false, false, terminationReason),
     retireSessionsWhere,
+  })
+  const browserCdp = await createManagerWebBrowserCdpBridge({
+    homeDir: shellHomeDir,
+    profileId: owner.profileId,
+    options,
+    authController,
+    getSessionPrincipal: token => getSessionByToken(token)?.principal,
   })
   const issueResumedSession = async () => {
     if (!await owner.isCurrent().catch(() => false)) return undefined
@@ -598,6 +606,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
           revoked,
         })
       ) return
+      if (await browserCdp.handleHttp({ request, response, url, principal: session.principal, policy })) return
       if (request.method === 'GET' && url.pathname === '/api/state') {
         if (isGuestPrincipal(session.principal)) {
           return json(response, 200, authController.guestStateProjection(owner, session.principal))
@@ -904,58 +913,52 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
     [...sessions.values()].find(s => s.id === id)?.principal
   const principalStreamAuthorizer = authController.wrapStreamAuthorizer(getPrincipalBySessionId)
   if (options.onUnavailable) server.on('error', options.onUnavailable)
-  if (options.realtimeHub) {
-    streamController = attachManagerWebStream({
-      server,
+  const attachStream = (
+    targetServer: Server,
+    getAuthority: (req?: IncomingMessage) => string,
+    getManagerOrigin: (req?: IncomingMessage) => string,
+  ) =>
+    options.realtimeHub && attachManagerWebStream({
+      server: targetServer,
       owner,
       hub: options.realtimeHub,
-      getAuthority: () => authority,
-      getManagerOrigin: () => managerOrigin,
+      getAuthority,
+      getManagerOrigin,
       getSession: token => sessions.get(token),
       ...(options.rendererGateway === undefined ? {} : { rendererGateway: options.rendererGateway }),
       ...(options.authorizeStreamSubscription === undefined
         ? {}
         : { authorizeSubscription: options.authorizeStreamSubscription }),
       authorizePrincipal: principalStreamAuthorizer,
+      ...(browserCdp.ignoreStreamPathnames ? { ignorePathnames: browserCdp.ignoreStreamPathnames } : {}),
     })
-  }
+  streamController = attachStream(server, () => authority, () => managerOrigin)
+  browserCdp.attachServer(server, () => managerOrigin)
   const localOrigin = await listenManagerWeb(server, publicOrigin === undefined ? options.recovery : undefined)
   managerOrigin = publicOrigin ?? localOrigin
   authority = new URL(managerOrigin).host
   if (options.webAccess?.enabled) {
     const bindHost = options.webAccess.bindHost ?? '0.0.0.0'
-    const bindPort = options.webAccess.port ?? 19646
-    publicServer = createServer((request, response) => {
-      void handleHttpRequest(request, response, true)
-    })
+    publicServer = createServer((request, response) => void handleHttpRequest(request, response, true))
     if (options.onUnavailable) publicServer.on('error', options.onUnavailable)
-    const bound = await listenManagerWebPublic(publicServer, bindHost, bindPort)
+    const bound = await listenManagerWebPublic(publicServer, bindHost, options.webAccess.port ?? 19646)
     publicListenerOrigin = options.webAccess.publicOrigin
       ?? `http://${bindHost === '0.0.0.0' ? '127.0.0.1' : bindHost}:${bound.port}`
     publicListenerAuthority = options.webAccess.publicOrigin ? new URL(options.webAccess.publicOrigin).host : undefined
-    if (options.realtimeHub) {
-      publicStreamController = attachManagerWebStream({
-        server: publicServer,
-        owner,
-        hub: options.realtimeHub,
-        getAuthority: req =>
-          publicListenerAuthority
-            ?? (req?.headers.host && isManagerBrowserOrigin(`http://${req.headers.host}`)
-              ? req.headers.host
-              : new URL(publicListenerOrigin!).host),
-        getManagerOrigin: req =>
-          publicListenerAuthority === undefined && req?.headers.host
-            && isManagerBrowserOrigin(`http://${req.headers.host}`)
-            ? `http://${req.headers.host}`
-            : publicListenerOrigin!,
-        getSession: token => sessions.get(token),
-        ...(options.rendererGateway === undefined ? {} : { rendererGateway: options.rendererGateway }),
-        ...(options.authorizeStreamSubscription === undefined
-          ? {}
-          : { authorizeSubscription: options.authorizeStreamSubscription }),
-        authorizePrincipal: principalStreamAuthorizer,
-      })
-    }
+    const resolvePublicOrigin = (req?: IncomingMessage) =>
+      publicListenerAuthority === undefined && req?.headers.host && isManagerBrowserOrigin(`http://${req.headers.host}`)
+        ? `http://${req.headers.host}`
+        : publicListenerOrigin!
+    publicStreamController = attachStream(
+      publicServer,
+      req =>
+        publicListenerAuthority
+          ?? (req?.headers.host && isManagerBrowserOrigin(`http://${req.headers.host}`)
+            ? req.headers.host
+            : new URL(publicListenerOrigin!).host),
+      resolvePublicOrigin,
+    )
+    browserCdp.attachServer(publicServer, resolvePublicOrigin)
   }
   return {
     url: issueUrl(),
@@ -980,6 +983,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
       await Promise.allSettled([...sessions.keys()].map(token => retireSession(token, preserve)))
       await streamController?.close()
       await publicStreamController?.close()
+      await browserCdp.close()
       resumes.close(preserve)
       server.closeAllConnections()
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))

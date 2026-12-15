@@ -67,6 +67,8 @@ export interface AttachManagerWebStreamOptions {
   readonly maxSubscriptionsPerSocket?: number
   readonly maxSocketsPerSession?: number
   readonly heartbeatIntervalMs?: number
+  /** Optional sibling WebSocket pathnames on the same HTTP server to leave unhandled by this listener. */
+  readonly ignorePathnames?: readonly string[]
 }
 
 export type ManagerSessionTerminationReason =
@@ -517,6 +519,14 @@ export function attachManagerWebStream(options: AttachManagerWebStreamOptions): 
   }
 
   const onUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+    if (options.ignorePathnames && options.ignorePathnames.length > 0) {
+      try {
+        const preUrl = new URL(request.url ?? '', 'http://127.0.0.1')
+        if (options.ignorePathnames.includes(preUrl.pathname)) return
+      } catch {
+        // Fall through to standard validation below.
+      }
+    }
     void (async () => {
       if (closed) return rejectUpgrade(socket, 503, 'Service Unavailable')
       const authority = options.getAuthority(request)

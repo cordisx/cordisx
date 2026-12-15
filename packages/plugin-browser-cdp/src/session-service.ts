@@ -163,7 +163,7 @@ export class BrowserCdpSessionService {
       accessLevel: session.meshAccessLevel,
       browserVersion: session.browserVersion,
       activeUrl: session.activeUrl,
-      health: session.status === 'connected' ? 'online' : session.status === 'error' ? 'degraded' : 'offline',
+      health: session.status === 'connected' ? 'healthy' : session.status === 'error' ? 'degraded' : 'offline',
     })
   }
 
@@ -462,6 +462,24 @@ export class BrowserCdpSessionService {
     if (action === 'list-sessions') {
       return { sessions: this.listSessions() }
     }
+    if (action === 'launch-session') {
+      const profileId = typeof params.profileId === 'string' && params.profileId.trim()
+        ? params.profileId.trim()
+        : undefined
+      const discoveredEndpointId = typeof params.discoveredEndpointId === 'string'
+          && params.discoveredEndpointId.trim()
+        ? params.discoveredEndpointId.trim()
+        : undefined
+      const session = await this.startSession({
+        accountId: typeof params.accountId === 'string' && params.accountId.trim()
+          ? params.accountId.trim()
+          : 'mesh-remote',
+        policy: { isAdmin: true, can: () => true },
+        profileId,
+        discoveredEndpointId,
+      })
+      return { session }
+    }
     const sessionId = typeof params.sessionId === 'string'
       ? params.sessionId
       : [...this.sessions.keys()][0]
@@ -473,6 +491,16 @@ export class BrowserCdpSessionService {
     switch (action) {
       case 'list-targets':
         return { targets: await this.listTargets(sessionId) }
+      case 'activate-target':
+        if (!targetId) throw makeError('TARGET_ID_REQUIRED', 'targetId is required for activate-target.', 400)
+        return { targets: await this.activateTarget(sessionId, targetId) }
+      case 'create-target':
+        return {
+          targets: await this.createTarget(sessionId, typeof params.url === 'string' ? params.url : 'about:blank'),
+        }
+      case 'close-target':
+        if (!targetId) throw makeError('TARGET_ID_REQUIRED', 'targetId is required for close-target.', 400)
+        return { targets: await this.closeTarget(sessionId, targetId) }
       case 'inspect-point':
         return await this.inspect(sessionId, {
           x: Number(params.x ?? 0),
@@ -482,6 +510,7 @@ export class BrowserCdpSessionService {
       case 'screenshot':
         return await this.screenshot(sessionId, {
           box: params.box as ViewportBox | undefined,
+          format: params.format === 'jpeg' || params.format === 'webp' ? params.format : 'png',
           targetId,
         })
       case 'navigate':
@@ -515,6 +544,28 @@ export class BrowserCdpSessionService {
           targetId,
         )
         return { ok: true }
+      case 'press-key': {
+        const allowedKeys = new Set([
+          'Enter',
+          'Escape',
+          'Tab',
+          'Backspace',
+          'ArrowUp',
+          'ArrowDown',
+          'ArrowLeft',
+          'ArrowRight',
+        ])
+        const key = typeof params.key === 'string' ? params.key : ''
+        if (!allowedKeys.has(key)) {
+          throw makeError('INVALID_KEY', `Unsupported press-key value "${key}".`, 400)
+        }
+        await this.interact(
+          sessionId,
+          { kind: 'pressKey', key: key as Extract<BrowserLightInteractAction, { kind: 'pressKey' }>['key'] },
+          targetId,
+        )
+        return { ok: true }
+      }
       case 'insert-text':
         await this.interact(sessionId, { kind: 'insertText', text: String(params.text ?? '') }, targetId)
         return { ok: true }

@@ -279,6 +279,40 @@ export interface ConversationPaneRegistryV1 {
 }
 
 /**
+ * Mesh node & abstract device endpoint health enum aligned 1:1 with `@cordisx/protocol/mesh/v1`.
+ */
+export type MeshEndpointHealth = 'healthy' | 'degraded' | 'draining' | 'reconciling' | 'offline'
+
+/** Transport mechanism advertised by a Mesh capability descriptor. */
+export type MeshCapabilityTransport = 'local' | 'mesh-tunnel'
+
+export interface MeshCapabilityEndpointRef {
+  readonly id: string
+  readonly label: string
+  readonly kind?: string | undefined
+  readonly deviceClass?: 'physical' | 'abstract' | undefined
+  readonly carrier?: string | undefined
+  readonly metadata?: Readonly<Record<string, unknown>> | undefined
+}
+
+export interface MeshCapabilityDescriptor {
+  readonly id: string
+  readonly kind: 'browser' | (string & {})
+  readonly deviceClass?: 'abstract' | 'physical' | undefined
+  readonly carrier?: 'cdp' | (string & {}) | undefined
+  readonly label: string
+  readonly description?: string | undefined
+  readonly version: string
+  readonly available: boolean
+  readonly unavailableReason?: string | undefined
+  readonly transport: MeshCapabilityTransport
+  readonly actions: readonly string[]
+  readonly actionLevels?: Readonly<Record<string, Exclude<BrowserMeshAccessLevel, 'disabled'>>> | undefined
+  readonly endpoints?: readonly MeshCapabilityEndpointRef[] | undefined
+  readonly defaultAccessLevel?: BrowserMeshAccessLevel | undefined
+}
+
+/**
  * Abstract Mesh device endpoint registration aligned with CordisX Mesh capabilities contract.
  */
 export interface MeshDeviceEndpointRegistration {
@@ -288,38 +322,52 @@ export interface MeshDeviceEndpointRegistration {
   readonly deviceClass: 'abstract' | 'physical'
   readonly carrier: 'cdp' | (string & {})
   readonly parentNodeId?: string | undefined
-  readonly zoneIds?: readonly string[] | undefined
-  readonly capabilityId: string
-  readonly health?: 'online' | 'degraded' | 'offline' | undefined
+  readonly hostNodeId?: string | undefined
+  readonly zoneIds?: readonly `zone:${string}`[] | undefined
+  readonly capabilityId?: string | undefined
+  readonly capabilityIds?: readonly string[] | undefined
+  readonly defaultAccessLevel?: BrowserMeshAccessLevel | undefined
+  readonly endpointUrl?: string | undefined
+  readonly health?: MeshEndpointHealth | undefined
   readonly metadata?: Readonly<Record<string, unknown>> | undefined
 }
 
 export interface MeshCapabilityInvokeContext {
-  readonly callerAccountId?: string | undefined
-  readonly callerNodeId?: string | undefined
-  readonly sourceZoneId?: string | undefined
+  readonly capabilityId: string
+  readonly action: string
+  readonly params: Readonly<Record<string, unknown>>
+  readonly callerNodeId: string
+  readonly targetNodeId: string
+  readonly isRemoteCaller: boolean
+  readonly zoneId?: `zone:${string}` | undefined
   readonly accessLevel: BrowserMeshAccessLevel
+  readonly signal?: AbortSignal | undefined
+}
+
+export interface MeshCapabilityInvokeResult {
+  readonly ok: boolean
+  readonly data?: unknown
+  readonly errorCode?: string | undefined
+  readonly errorMessage?: string | undefined
+  readonly durationMs?: number | undefined
 }
 
 export interface MeshCapabilityHandler {
-  readonly capabilityId: string
-  readonly kind: string
-  readonly label: string
-  readonly version: string
-  readonly actions: readonly string[]
-  readonly invoke: (
+  readonly id: string
+  describe(): Promise<MeshCapabilityDescriptor> | MeshCapabilityDescriptor
+  requiredAccessLevel?(
     action: string,
     params: Readonly<Record<string, unknown>>,
-    context: MeshCapabilityInvokeContext,
-  ) => Promise<unknown>
+  ): Exclude<BrowserMeshAccessLevel, 'disabled'>
+  invoke(context: MeshCapabilityInvokeContext): Promise<MeshCapabilityInvokeResult>
 }
 
 export interface MeshRegistryAdapter {
   readonly localNodeId?: string | undefined
-  registerMeshDeviceEndpoint(endpoint: MeshDeviceEndpointRegistration): void
-  unregisterMeshDeviceEndpoint(id: string): void
-  registerMeshCapabilityHandler?(handler: MeshCapabilityHandler): void
-  unregisterMeshCapabilityHandler?(capabilityId: string): void
+  registerMeshDeviceEndpoint(endpoint: MeshDeviceEndpointRegistration): void | (() => void)
+  unregisterMeshDeviceEndpoint(id: string): void | boolean
+  registerMeshCapabilityHandler?(handler: MeshCapabilityHandler): void | (() => void)
+  unregisterMeshCapabilityHandler?(capabilityId: string): void | boolean
   invokeRemoteNodeCapability?(input: {
     readonly nodeId: string
     readonly capabilityId: string

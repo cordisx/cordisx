@@ -186,6 +186,10 @@ export class MeshNodeService {
     return this.options.getRealtimeHub?.()
   }
 
+  getSelfNodeIdSync(): string | undefined {
+    return this.identity?.nodeId
+  }
+
   private ensureZoneRuntime(loaded: LoadedMeshIdentity, zoneId: MeshZoneId, meshId: string): MeshZoneRuntime {
     const existing = this.zoneRuntimes.get(zoneId)
     if (existing && existing.meshId === meshId && existing.auth.nodeId === loaded.nodeId) {
