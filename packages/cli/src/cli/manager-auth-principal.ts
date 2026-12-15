@@ -391,3 +391,17 @@ export async function stampManagerTaskBindingPayload(input: {
   }
   return modified ? JSON.stringify(envelope) : input.rawPayload
 }
+
+/** Restricted `/api/state` projection for anonymous read-only share guests. */
+export function buildGuestStateProjection(
+  owner: { readonly appId: string; readonly profileId: string },
+  principal: ManagerPrincipal,
+) {
+  return {
+    owner: { appId: owner.appId, profileId: owner.profileId },
+    principal: toSessionPrincipalV1(principal),
+    management: { status: 'restricted' as const },
+    services: { status: 'restricted' as const },
+    rendererPlugins: { status: 'restricted' as const, allowedPluginIds: ['conversations'] },
+  }
+}

@@ -14,6 +14,7 @@ import {
   type PersistedAuthKeyringRecord,
 } from './manager-auth-session-store.js'
 import {
+  buildGuestStateProjection,
   evaluateGuestRendererBinding,
   filterGuestTaskListResponse,
   isGuestBlockedApiPath,
@@ -943,15 +944,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       }
       return false
     },
-    guestStateProjection(owner: { readonly appId: string; readonly profileId: string }, principal: ManagerPrincipal) {
-      return {
-        owner: { appId: owner.appId, profileId: owner.profileId },
-        principal: toSessionPrincipalV1(principal),
-        management: { status: 'restricted' },
-        services: { status: 'restricted' },
-        rendererPlugins: { status: 'restricted', allowedPluginIds: ['conversations'] },
-      }
-    },
+    guestStateProjection: buildGuestStateProjection,
     evaluateBinding(principal: ManagerPrincipal, channel: string, payload: string, policy?: EvaluatedPermissionPolicy) {
       return policy
         ? authorizeRendererBinding(principal, policy, channel, payload)

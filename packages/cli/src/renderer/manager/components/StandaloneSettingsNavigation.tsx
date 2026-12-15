@@ -89,11 +89,8 @@ export function StandaloneSettingsNavigation({
     || policy.hasAnyPluginConfigAccess()
     || policy.hasAnyPluginPermissionAccess()
   const canManageAccounts = policy.isAdmin || policy.can('host.accounts.manage')
-<<<<<<< HEAD
   const canManageMesh = policy.isAdmin || policy.can('host.mesh.manage') || policy.can('host.settings.platform')
-=======
   const canUseApiKeys = policy.roleId !== 'guest'
->>>>>>> f1c75227 (feat(auth,ui): implement Platform Admin and User Personal API Keys with unified Settings UI)
   const canManagePlatform = policy.isAdmin || policy.can('host.settings.platform') || canManageAccounts
   const canViewDiagnostics = canManagePlugins
   const zh = locale.toLowerCase().startsWith('zh')

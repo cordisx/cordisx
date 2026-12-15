@@ -422,39 +422,20 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
         deleteCookie: id => resumes.deleteCookie(id),
       })
     }
-    const resumeMatch = /^\/api\/session\/resume\/([a-f0-9]{64})$/u.exec(url.pathname)
-    if (resumeMatch) {
-      if (
-        request.method !== 'POST' || origin !== managerOrigin
-        || !request.headers['content-type']?.startsWith('application/json')
-      ) return json(response, 403, { error: 'INVALID_ORIGIN' })
-      try {
-        const input = object(await body(request))
-        if (!input) return json(response, 400, { error: 'INVALID_REQUEST' })
-        const validResumeRequest = Object.keys(input).length === 0
-          || Object.keys(input).length === 1 && typeof input.attempt === 'string'
-            && /^[a-f0-9]{64}$/u.test(input.attempt)
-        if (
-          publicOrigin === undefined && validResumeRequest
-          && !resumes.hasRecovery(resumeMatch[1]!, request.headers.cookie)
-        ) {
-          return json(response, 401, { error: 'RESUME_EXPIRED' })
-        }
-        const exchanged = await managerResume.exchangeManagerSessionResume({
-          id: resumeMatch[1]!,
-          cookie: request.headers.cookie,
-          payload: input,
-          grants: resumes,
-          retireOriginal: async session => await retireSession(session, true),
-          retireIssued: async session => await retireSession(session, false, false, true),
-          issue: issueResumedSession,
-        })
-        if (exchanged.cookies) response.setHeader('set-cookie', exchanged.cookies)
-        return json(response, exchanged.status, exchanged.value)
-      } catch {
-        return json(response, 400, { error: 'INVALID_REQUEST' })
-      }
-    }
+    if (
+      await managerResume.handleManagerSessionResumeHttp({
+        request,
+        response,
+        pathname: url.pathname,
+        origin,
+        managerOrigin,
+        publicOrigin,
+        grants: resumes,
+        retireOriginal: async session => await retireSession(session, true),
+        retireIssued: async session => await retireSession(session, false, false, true),
+        issue: issueResumedSession,
+      })
+    ) return
     const apiKeyAuth = await authController.authenticateApiKey(request)
     if (apiKeyAuth && !apiKeyAuth.ok) {
       return json(response, 401, { error: apiKeyAuth.error })
