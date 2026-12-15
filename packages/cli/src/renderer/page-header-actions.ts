@@ -1,5 +1,12 @@
 import pageHeaderActionsCss from './page-header-actions.css?inline'
 import type { CordisXLocalizedText, CordisXPageHeaderAction, CordisXPageHeaderActionV4 } from '../contracts.js'
+
+declare const __CORDISX_STANDALONE_EXTERNAL_STYLES__: boolean | undefined
+
+const inlinePageHeaderActionsCss = typeof __CORDISX_STANDALONE_EXTERNAL_STYLES__ !== 'undefined'
+    && __CORDISX_STANDALONE_EXTERNAL_STYLES__
+  ? ''
+  : pageHeaderActionsCss
 import { assertLocalizedText, immutableSnapshot } from './validation.js'
 import { assertPageHeaderAction } from './navigation-pages.js'
 import type { CordisXPageHeaderTextVisual, CordisXPageHeaderVisual } from '../contracts.js'
@@ -33,9 +40,9 @@ export function mountPageHeaderActions(options: {
   const hasStandaloneStyles = standaloneStyle?.tagName === 'LINK'
     && standaloneStyle.getAttribute('href') === '/manager-host.css'
     && standaloneStyle.getAttribute('rel') === 'stylesheet'
-  if (!hasStandaloneStyles) {
+  if (!hasStandaloneStyles && inlinePageHeaderActionsCss.length > 0) {
     const style = document.createElement('style')
-    style.textContent = pageHeaderActionsCss
+    style.textContent = inlinePageHeaderActionsCss
     chrome.append(style)
     disposers.push(() => style.remove())
   }

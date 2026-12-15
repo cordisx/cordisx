@@ -31,6 +31,7 @@ export type ManagerRoute =
   | { readonly kind: 'marketplace-sources' }
   | { readonly kind: 'marketplace-source-edit'; readonly url?: string }
   | { readonly kind: 'model-connection-create' }
+  | { readonly kind: 'model-defaults' }
   | { readonly kind: 'about-acknowledgements' }
   | { readonly kind: 'notification-rules' }
   | { readonly kind: 'chat-execution' }
@@ -97,7 +98,9 @@ export function primaryFor(route: ManagerRoute): ManagerPrimaryPage {
   if (route.kind === 'primary') {
     return route.page === 'plugin-bundles' ? 'plugins' : route.page
   }
-  if (route.kind === 'model-connection-create' || route.kind === 'chat-execution') return 'model-services'
+  if (
+    route.kind === 'model-connection-create' || route.kind === 'model-defaults' || route.kind === 'chat-execution'
+  ) return 'model-services'
   if (route.kind === 'extension-point') return 'extension-points'
   if (route.kind === 'route' || route.kind === 'page') return 'routes'
   if (route.kind === 'about-acknowledgements') return 'about'

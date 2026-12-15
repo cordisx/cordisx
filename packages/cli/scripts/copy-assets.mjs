@@ -49,6 +49,7 @@ const preservedRendererStyles = [
   'renderer/manager/desktop-web-manager-modal.css',
   'renderer/manager/pages/model-services.css',
   'renderer/manager/pages/model-catalog/model-catalog.css',
+  'renderer/manager/pages/model-catalog/layered-model-preferences.css',
 ]
 
 verifyEmptyStateAssets(source)

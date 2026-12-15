@@ -29,6 +29,7 @@ import { useModelTransfer } from './model-catalog/useModelTransfer.js'
 import { ServiceEditorSubPage } from './model-catalog/SharedModelServices.js'
 import { useSharedModelServicesController } from './model-catalog/useSharedModelServices.js'
 import { resolveModelPreferencesClient, useModelPreferences } from './model-catalog/useModelPreferences.js'
+import { useManagerModelDefaultPreferences } from '../model/model-default-preferences.js'
 import { sharedServiceToProviderSnapshot, UnifiedProviderCard } from './model-catalog/UnifiedProviderCards.js'
 import {
   type ModelServicesSecondaryPage,
@@ -40,11 +41,17 @@ const empty: ModelProviderSnapshot = { providers: [], entries: [], loading: fals
 const noop = () => () => {}
 const emptyCatalog: CatalogClientState = { epoch: '', sequence: 0, views: [], connected: false, loading: false }
 
-export function ModelServicesPage({ registry, locale, onCreate, onSecondaryPageChange }: {
+export function ModelServicesPage({
+  registry,
+  locale,
+  onCreate,
+  onOpenModelDefaults,
+  onSecondaryPageChange,
+}: {
   readonly registry: ModelProviderRegistry | undefined
   readonly locale: string
   readonly onCreate?: (() => void) | undefined
-  readonly onOpenExecution?: (() => void) | undefined
+  readonly onOpenModelDefaults?: (() => void) | undefined
   readonly onSecondaryPageChange?: (page: ModelServicesSecondaryPage | undefined) => void
 }) {
   const state = useSyncExternalStore(registry?.subscribe ?? noop, registry?.snapshot ?? (() => empty))
@@ -67,6 +74,7 @@ export function ModelServicesPage({ registry, locale, onCreate, onSecondaryPageC
   })
   const sharedById = useMemo(() => new Map(shared.services.map(item => [item.id, item])), [shared.services])
   const preferencesClient = resolveModelPreferencesClient(registry?.standaloneModelServices, client, sharedClient)
+  const layeredModelPrefs = useManagerModelDefaultPreferences()
   const modelPreferences = useModelPreferences({
     client: preferencesClient,
     locale,
@@ -75,6 +83,24 @@ export function ModelServicesPage({ registry, locale, onCreate, onSecondaryPageC
       void client?.refresh()
     },
   })
+  const providerModelPreferencesFor = (providerId: string) => {
+    const base = modelPreferences.forProvider(providerId)
+    if (!layeredModelPrefs.layeredMeta.synced) return base
+    return {
+      ...base,
+      setDefault: async (modelId: string) => {
+        await base.setDefault(modelId)
+        if (
+          !layeredModelPrefs.layeredMeta.locked.defaultProvider && !layeredModelPrefs.layeredMeta.locked.defaultModel
+        ) {
+          layeredModelPrefs.updatePreferences({
+            defaultProvider: providerId,
+            defaultModel: modelId.trim(),
+          })
+        }
+      },
+    }
+  }
   useEffect(() => {
     if (!modelPreferences.error) return
     const timer = setTimeout(() => modelPreferences.clearError(), 5_000)
@@ -241,6 +267,17 @@ export function ModelServicesPage({ registry, locale, onCreate, onSecondaryPageC
                 copy={value => t(`catalog.${value}`)}
                 onChange={setFilters}
               />
+              {onOpenModelDefaults
+                ? (
+                  <IconButton
+                    tag="button"
+                    icon="configuration"
+                    label={zh ? '默认模型偏好' : 'Default model preferences'}
+                    data-open-model-defaults="true"
+                    onClick={onOpenModelDefaults}
+                  />
+                )
+                : null}
               {catalog.canCreateConnection && client && onCreate && !shared.available
                 ? (
                   <IconButton
@@ -412,7 +449,7 @@ export function ModelServicesPage({ registry, locale, onCreate, onSecondaryPageC
                   onExpandedChange={open => {
                     if (!normalized) setProviderExpanded(view.bindingRef, open)
                   }}
-                  modelPreferences={modelPreferences.forProvider(view.providerId)}
+                  modelPreferences={providerModelPreferencesFor(view.providerId)}
                   {...(transfer.exporting
                     ? {
                       exportSelection: {
@@ -467,7 +504,7 @@ export function ModelServicesPage({ registry, locale, onCreate, onSecondaryPageC
                     if (!normalized) setProviderExpanded(provider.providerId, open)
                   }}
                   resetKey={`${normalized}:${[...filters].sort().join(',')}`}
-                  modelPreferences={modelPreferences.forProvider(provider.providerId)}
+                  modelPreferences={providerModelPreferencesFor(provider.providerId)}
                   searching={normalized.length > 0}
                 />
               )
@@ -496,7 +533,7 @@ export function ModelServicesPage({ registry, locale, onCreate, onSecondaryPageC
                   if (!normalized) setProviderExpanded(`shared:${service.id}`, open)
                 }}
                 resetKey={`${normalized}:${[...filters].sort().join(',')}`}
-                modelPreferences={modelPreferences.forProvider(service.id)}
+                modelPreferences={providerModelPreferencesFor(service.id)}
                 searching={normalized.length > 0}
               />
             ))}

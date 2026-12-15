@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createDefaultHomeConfig, updateHomeConfigAtomic } from '../packages/cli/src/config/home-config.js'
 import {
   type ConfigLayerProvider,
+  CONVERSATIONS_UI_CONFIG_NAMESPACE,
+  HOST_MODEL_PREFERENCES_CONFIG_NAMESPACE,
   HOST_PLATFORM_CONFIG_NAMESPACE,
   HOST_UI_CONFIG_NAMESPACE,
   LayeredConfigEngine,
@@ -305,6 +307,305 @@ describe('Multi-Layer Configuration Engine (default -> platform -> [team] -> use
       expect(lockedAttempt.status).toBe(403)
       const lockedBody = await lockedAttempt.json() as { error: string }
       expect(lockedBody.error).toBe('CONFIG_KEY_LOCKED')
+    } finally {
+      await web.close()
+    }
+  })
+
+  it('validates and resolves host.model-preferences & conversations.ui layers, locks, and isolation between two users over HTTP', async () => {
+    // 1. Schema validation & normalization unit assertions for both new namespaces
+    const modelResolved = resolveLayeredConfig({
+      spec: HOST_MODEL_PREFERENCES_CONFIG_NAMESPACE,
+      platform: {
+        values: {
+          defaultProvider: 'openai',
+          defaultModel: 'gpt-5.4',
+          defaultEffort: 'medium',
+          fastMode: false,
+        },
+        lockedKeys: ['defaultEffort'],
+      },
+      team: {
+        values: { defaultModel: 'gpt-5.4-mini', defaultEffort: 'high' },
+      },
+      user: {
+        values: { defaultModel: 'gpt-5.4-pro', defaultEffort: 'xhigh', fastMode: true },
+      },
+    })
+    expect(modelResolved.effective.defaultProvider).toBe('openai')
+    expect(modelResolved.provenance.defaultProvider).toBe('platform')
+    expect(modelResolved.effective.defaultModel).toBe('gpt-5.4-pro')
+    expect(modelResolved.provenance.defaultModel).toBe('user')
+    expect(modelResolved.effective.defaultEffort).toBe('medium')
+    expect(modelResolved.provenance.defaultEffort).toBe('platform')
+    expect(modelResolved.locked.defaultEffort).toBe(true)
+    expect(modelResolved.effective.fastMode).toBe(true)
+    expect(modelResolved.provenance.fastMode).toBe('user')
+
+    const badEffort = validateUserLayerMutation({
+      spec: HOST_MODEL_PREFERENCES_CONFIG_NAMESPACE,
+      currentResolution: modelResolved,
+      values: { defaultEffort: 'invalid-level' },
+    })
+    expect(badEffort.ok).toBe(false)
+    if (!badEffort.ok) expect(badEffort.status).toBe(400)
+
+    const convResolved = resolveLayeredConfig({
+      spec: CONVERSATIONS_UI_CONFIG_NAMESPACE,
+      platform: {
+        values: {
+          defaultTopCollapsed: false,
+          groupMode: 'project',
+          showSessionTimeline: true,
+        },
+        lockedKeys: ['groupMode'],
+      },
+      user: {
+        values: {
+          defaultTopCollapsed: true,
+          groupMode: 'tag',
+          showSessionTimeline: false,
+          statusDockLayout: {
+            version: 2,
+            hiddenIds: ['token-rate'],
+            topLeftOrder: ['runtime'],
+          },
+        },
+      },
+    })
+    expect(convResolved.effective.defaultTopCollapsed).toBe(true)
+    expect(convResolved.provenance.defaultTopCollapsed).toBe('user')
+    expect(convResolved.effective.groupMode).toBe('project')
+    expect(convResolved.provenance.groupMode).toBe('platform')
+    expect(convResolved.locked.groupMode).toBe(true)
+    expect(convResolved.effective.showSessionTimeline).toBe(false)
+    expect(convResolved.effective.statusDockLayout).toEqual({
+      version: 2,
+      hiddenIds: ['token-rate'],
+      topLeftOrder: ['runtime'],
+      topRightOrder: [],
+      bottomLeftOrder: [],
+      bottomRightOrder: [],
+    })
+
+    const badGroupMode = validateUserLayerMutation({
+      spec: CONVERSATIONS_UI_CONFIG_NAMESPACE,
+      currentResolution: convResolved,
+      values: { groupMode: 'not-a-mode' },
+    })
+    expect(badGroupMode.ok).toBe(false)
+    if (!badGroupMode.ok) expect(badGroupMode.status).toBe(400)
+
+    // 2. End-to-end HTTP multi-user isolation, lock enforcement, and reset for both namespaces
+    const owner = createFakeOwner(homeDir)
+    const { AuthProviderRegistry } = await import('../packages/cli/src/cli/manager-auth-providers.js')
+    const registry = new AuthProviderRegistry()
+    registry.register({
+      id: 'mock-oauth',
+      label: 'Mock OAuth',
+      kind: 'oauth2',
+      isEnabled: cfg => Boolean(cfg?.enabled),
+      buildAuthorizeRedirect: async () => ({ redirectUrl: '/mock' }),
+      handleCallback: async (_req, url) => ({
+        ok: true,
+        identity: {
+          providerId: 'mock-oauth',
+          subject: url.searchParams.get('subject') ?? 'sub_x',
+          displayName: url.searchParams.get('name') ?? 'User',
+        },
+      }),
+    })
+
+    const web = await startManagerWeb(owner, {
+      homeDir,
+      authProviderRegistry: registry,
+      webAccess: { enabled: true, bindHost: '127.0.0.1', port: 0 },
+    })
+
+    try {
+      const origin = web.publicListenerOrigin!
+      const admin = await mintCookie({
+        baseOrigin: origin,
+        homeDir,
+        subject: 'sub_admin_prefs',
+        displayName: 'Admin',
+        role: 'admin',
+      })
+      const alice = await mintCookie({
+        baseOrigin: origin,
+        homeDir,
+        subject: 'sub_alice_prefs',
+        displayName: 'Alice',
+        role: 'member',
+      })
+      const bob = await mintCookie({
+        baseOrigin: origin,
+        homeDir,
+        subject: 'sub_bob_prefs',
+        displayName: 'Bob',
+        role: 'member',
+      })
+
+      // Admin sets platform defaults and locks `defaultEffort` on host.model-preferences
+      const setModelPlatform = await fetch(`${origin}/api/config/platform/host.model-preferences`, {
+        method: 'PUT',
+        headers: { cookie: admin.cookie, origin, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          values: {
+            defaultProvider: 'openai',
+            defaultModel: 'gpt-5.4',
+            defaultEffort: 'medium',
+            fastMode: false,
+          },
+          lockedKeys: ['defaultEffort'],
+        }),
+      })
+      expect(setModelPlatform.status).toBe(200)
+
+      // Alice customizes her model & fastMode; Bob customizes his provider & model
+      const aliceModelPut = await fetch(`${origin}/api/config/user/host.model-preferences`, {
+        method: 'PUT',
+        headers: { cookie: alice.cookie, origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ values: { defaultModel: 'o3', fastMode: true } }),
+      })
+      expect(aliceModelPut.status).toBe(200)
+
+      const bobModelPut = await fetch(`${origin}/api/config/user/host.model-preferences`, {
+        method: 'PUT',
+        headers: { cookie: bob.cookie, origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ values: { defaultProvider: 'anthropic', defaultModel: 'claude-opus-4-6' } }),
+      })
+      expect(bobModelPut.status).toBe(200)
+
+      // Locked key `defaultEffort` rejects Alice's mutation with 403 CONFIG_KEY_LOCKED
+      const aliceLockedEffort = await fetch(`${origin}/api/config/user/host.model-preferences`, {
+        method: 'PUT',
+        headers: { cookie: alice.cookie, origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ values: { defaultEffort: 'high' } }),
+      })
+      expect(aliceLockedEffort.status).toBe(403)
+      expect((await aliceLockedEffort.json() as { error: string }).error).toBe('CONFIG_KEY_LOCKED')
+
+      // Verify Alice vs Bob isolation on host.model-preferences
+      const aliceModelRead = await (await fetch(`${origin}/api/config/layers/host.model-preferences`, {
+        headers: { cookie: alice.cookie },
+      })).json() as {
+        effective: Record<string, unknown>
+        provenance: Record<string, string>
+        locked: Record<string, boolean>
+      }
+      expect(aliceModelRead.effective.defaultProvider).toBe('openai')
+      expect(aliceModelRead.effective.defaultModel).toBe('o3')
+      expect(aliceModelRead.effective.fastMode).toBe(true)
+      expect(aliceModelRead.provenance.defaultModel).toBe('user')
+      expect(aliceModelRead.locked.defaultEffort).toBe(true)
+
+      const bobModelRead = await (await fetch(`${origin}/api/config/layers/host.model-preferences`, {
+        headers: { cookie: bob.cookie },
+      })).json() as { effective: Record<string, unknown>; provenance: Record<string, string> }
+      expect(bobModelRead.effective.defaultProvider).toBe('anthropic')
+      expect(bobModelRead.effective.defaultModel).toBe('claude-opus-4-6')
+      expect(bobModelRead.effective.fastMode).toBe(false)
+      expect(bobModelRead.provenance.fastMode).toBe('platform')
+
+      // Reset Alice's defaultModel restores platform default (`gpt-5.4`)
+      const aliceModelReset = await fetch(`${origin}/api/config/user/host.model-preferences/defaultModel`, {
+        method: 'DELETE',
+        headers: { cookie: alice.cookie, origin },
+      })
+      expect(aliceModelReset.status).toBe(200)
+      const aliceModelResetBody = await aliceModelReset.json() as {
+        effective: Record<string, unknown>
+        provenance: Record<string, string>
+      }
+      expect(aliceModelResetBody.effective.defaultModel).toBe('gpt-5.4')
+      expect(aliceModelResetBody.provenance.defaultModel).toBe('platform')
+
+      // Admin sets platform defaults & locks `listCollapsed` on conversations.ui
+      const setConvPlatform = await fetch(`${origin}/api/config/platform/conversations.ui`, {
+        method: 'PUT',
+        headers: { cookie: admin.cookie, origin, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          values: {
+            defaultTopCollapsed: false,
+            groupMode: 'project',
+            listCollapsed: false,
+            showSessionTimeline: true,
+          },
+          lockedKeys: ['listCollapsed'],
+        }),
+      })
+      expect(setConvPlatform.status).toBe(200)
+
+      // Alice & Bob save independent personal conversations.ui overrides
+      const aliceConvPut = await fetch(`${origin}/api/config/user/conversations.ui`, {
+        method: 'PUT',
+        headers: { cookie: alice.cookie, origin, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          values: {
+            defaultTopCollapsed: true,
+            showSessionTimeline: false,
+            statusDockLayout: {
+              version: 2,
+              hiddenIds: ['token-usage'],
+              topLeftOrder: ['token-rate'],
+            },
+          },
+        }),
+      })
+      expect(aliceConvPut.status).toBe(200)
+
+      const bobConvPut = await fetch(`${origin}/api/config/user/conversations.ui`, {
+        method: 'PUT',
+        headers: { cookie: bob.cookie, origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ values: { groupMode: 'model', defaultBottomCollapsed: true } }),
+      })
+      expect(bobConvPut.status).toBe(200)
+
+      // Locked key `listCollapsed` rejects Alice's mutation with 403 CONFIG_KEY_LOCKED
+      const aliceLockedList = await fetch(`${origin}/api/config/user/conversations.ui`, {
+        method: 'PUT',
+        headers: { cookie: alice.cookie, origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ values: { listCollapsed: true } }),
+      })
+      expect(aliceLockedList.status).toBe(403)
+      expect((await aliceLockedList.json() as { error: string }).error).toBe('CONFIG_KEY_LOCKED')
+
+      // Verify Alice vs Bob isolation on conversations.ui
+      const aliceConvRead = await (await fetch(`${origin}/api/config/layers/conversations.ui`, {
+        headers: { cookie: alice.cookie },
+      })).json() as {
+        effective: Record<string, unknown>
+        provenance: Record<string, string>
+        locked: Record<string, boolean>
+      }
+      expect(aliceConvRead.effective.defaultTopCollapsed).toBe(true)
+      expect(aliceConvRead.effective.groupMode).toBe('project')
+      expect(aliceConvRead.provenance.groupMode).toBe('platform')
+      expect(aliceConvRead.effective.showSessionTimeline).toBe(false)
+      expect(aliceConvRead.locked.listCollapsed).toBe(true)
+
+      const bobConvRead = await (await fetch(`${origin}/api/config/layers/conversations.ui`, {
+        headers: { cookie: bob.cookie },
+      })).json() as { effective: Record<string, unknown>; provenance: Record<string, string> }
+      expect(bobConvRead.effective.defaultTopCollapsed).toBe(false)
+      expect(bobConvRead.effective.defaultBottomCollapsed).toBe(true)
+      expect(bobConvRead.effective.groupMode).toBe('model')
+      expect(bobConvRead.provenance.groupMode).toBe('user')
+      expect(bobConvRead.effective.showSessionTimeline).toBe(true)
+
+      // Alice resets `showSessionTimeline` -> restores platform default (`true`)
+      const aliceConvReset = await fetch(`${origin}/api/config/user/conversations.ui/showSessionTimeline`, {
+        method: 'DELETE',
+        headers: { cookie: alice.cookie, origin },
+      })
+      expect(aliceConvReset.status).toBe(200)
+      const aliceConvResetBody = await aliceConvReset.json() as {
+        effective: Record<string, unknown>
+        provenance: Record<string, string>
+      }
+      expect(aliceConvResetBody.effective.showSessionTimeline).toBe(true)
+      expect(aliceConvResetBody.provenance.showSessionTimeline).toBe('platform')
     } finally {
       await web.close()
     }
