@@ -82,6 +82,10 @@ export interface AuthProviderHostContextV1 {
   readonly publicOrigin: string
   readonly callbackUrl: string
   readonly secure: boolean
+  /** Concrete configured instance slug (defaults to provider type `id` for legacy singleton usage). */
+  readonly instanceId?: string
+  /** Optional instance-scoped cookie suffix (aligned with multi-instance host isolation). */
+  readonly cookieSuffix?: string
   readonly env: Readonly<Record<string, string | undefined>>
   readonly fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>
   readonly apiBaseUrl?: string
@@ -97,6 +101,9 @@ export interface AuthProviderHostContextV1 {
 export interface AuthProviderStatusV1 {
   readonly configured: boolean
   readonly callbackUrl?: string
+  /** Optional dynamic display name override (e.g. admin-customized OIDC / SSO label). */
+  readonly displayName?: string
+  readonly displayNameEn?: string
   readonly summary?: string
   readonly summaryEn?: string
   readonly configFields?: readonly AuthProviderConfigFieldDescriptorV1[]
@@ -151,6 +158,10 @@ export interface AuthProviderPluginV1 {
   readonly id: string
   readonly displayName: string
   readonly displayNameEn?: string
+  readonly defaultDisplayName?: string
+  readonly defaultDisplayNameEn?: string
+  readonly description?: string
+  readonly descriptionEn?: string
   readonly protocol: AuthProviderProtocolV1
   /** Optional provider icon (`data:image/*` URL, `https:` URL, or `host:*` icon token). */
   readonly icon?: string
@@ -197,6 +208,15 @@ export interface AuthProviderPluginManifestV1 {
 }
 
 export const AUTH_PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/u
+
+const COOKIE_SUFFIX_PATTERN = /^[a-z0-9_-]{1,24}$/u
+
+/** Build an instance-scoped cookie name when `cookieSuffix` is provided (matches multi-instance cookie isolation). */
+export function scopedAuthCookieName(baseName: string, cookieSuffix?: string): string {
+  const clean = cookieSuffix?.trim().toLowerCase() ?? ''
+  if (!clean || !COOKIE_SUFFIX_PATTERN.test(clean)) return baseName
+  return `${baseName}_${clean}`
+}
 
 /** Type guard validating a runtime object conforms to `cordisx.auth-provider/v1`. */
 export function isAuthProviderPluginV1(value: unknown): value is AuthProviderPluginV1 {

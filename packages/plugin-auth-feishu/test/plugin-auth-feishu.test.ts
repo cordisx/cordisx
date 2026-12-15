@@ -113,6 +113,7 @@ describe('@cordisx/plugin-auth-feishu standalone package', () => {
     }
 
     const hostCtx = createHostContext({
+      cookieSuffix: 'f0e1d2c3',
       fetchImpl,
       resolveSecretEnv: name => name === 'CUSTOM_FEISHU_SECRET' ? 'secret-val' : undefined,
     })
@@ -129,9 +130,10 @@ describe('@cordisx/plugin-auth-feishu standalone package', () => {
       hostCtx,
     })
     const state = new URL(authReq.redirectUrl).searchParams.get('state')!
+    expect(authReq.stateCookie).toContain(`cordisx_auth_state_feishu_f0e1d2c3=${state}`)
 
     const badCb = await provider.handleCallback({
-      request: createFakeRequest(`cordisx_auth_state_feishu=${state}`),
+      request: createFakeRequest(`cordisx_auth_state_feishu_f0e1d2c3=${state}`),
       url: new URL(`https://cordisx.example.test/api/auth/providers/feishu/callback?code=c1&state=wrong`),
       config,
       hostCtx,
@@ -140,7 +142,7 @@ describe('@cordisx/plugin-auth-feishu standalone package', () => {
     if (!badCb.ok) expect(badCb.errorCode).toBe('invalid_state')
 
     const goodCb = await provider.handleCallback({
-      request: createFakeRequest(`cordisx_auth_state_feishu=${state}`),
+      request: createFakeRequest(`cordisx_auth_state_feishu_f0e1d2c3=${state}`),
       url: new URL(`https://cordisx.example.test/api/auth/providers/feishu/callback?code=c1&state=${state}`),
       config,
       hostCtx,

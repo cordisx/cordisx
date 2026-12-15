@@ -8,7 +8,15 @@ import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
 const source = new URL('./check-clean-dev.mjs', import.meta.url)
-const outputs = ['channel-runtime', 'schemastery-ui', 'plugin-auth-feishu', 'cli']
+const outputs = [
+  'channel-runtime',
+  'schemastery-ui',
+  'plugin-auth-feishu',
+  'plugin-auth-github',
+  'plugin-auth-google',
+  'plugin-auth-oidc',
+  'cli',
+]
 
 test('clean-dev backs up on the checkout filesystem and restores outputs after preparation fails', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'cordisx-backup-test-'))
@@ -29,7 +37,7 @@ const path = require('node:path');
 const root = process.cwd();
 const backups = fs.readdirSync(root).filter(name => name.startsWith('.cordisx-clean-dev-'));
 if (backups.length !== 1) process.exit(42);
-for (const name of ['channel-runtime', 'schemastery-ui', 'plugin-auth-feishu', 'cli']) {
+for (const name of ['channel-runtime', 'schemastery-ui', 'plugin-auth-feishu', 'plugin-auth-github', 'plugin-auth-google', 'plugin-auth-oidc', 'cli']) {
   if (!fs.existsSync(path.join(root, backups[0], 'packages', name, 'dist/original'))) process.exit(43);
   const dist = path.join(root, 'packages', name, 'dist');
   fs.mkdirSync(dist, {recursive: true});

@@ -152,6 +152,7 @@ export class ManagerAccountStore {
     readonly autoApproveAdminSubjects?: readonly string[]
     readonly bootstrapFirstAdmin?: boolean
     readonly allowSelfRegistration?: boolean
+    readonly defaultRole?: AccountRole
   }): Promise<{
     readonly account: ManagerAccountRecord
     readonly created: boolean
@@ -210,9 +211,14 @@ export class ManagerAccountStore {
         }
       }
 
+      const createdRole: AccountRole = shouldGrantAdmin
+        ? 'admin'
+        : input.defaultRole && VALID_ROLES.has(input.defaultRole)
+        ? input.defaultRole
+        : 'viewer'
       const created: ManagerAccountRecord = {
         accountId: `acc_${randomBytes(12).toString('base64url')}`,
-        role: shouldGrantAdmin ? 'admin' : 'viewer',
+        role: createdRole,
         status: shouldGrantAdmin ? 'active' : 'pending',
         displayName: input.displayName.trim() || input.subject,
         ...(input.avatarUrl ? { avatarUrl: input.avatarUrl } : {}),

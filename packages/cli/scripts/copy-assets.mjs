@@ -66,27 +66,28 @@ await mkdir(channelRuntimeDestination, { recursive: true })
 await cp(channelRuntimeSource, channelRuntimeDestination, { recursive: true, force: true })
 // Bundle default standalone auth provider plugin packages so Host discovers them
 // via the exact same `cordisx.auth-provider/v1` plugin loader when installed from npm.
-const bundledFeishuAuthSource = fileURLToPath(new URL('../../plugin-auth-feishu', import.meta.url))
-const bundledFeishuAuthDestination = fileURLToPath(
-  new URL('../dist/bundled-auth-providers/@cordisx/plugin-auth-feishu', import.meta.url),
-)
-await rm(bundledFeishuAuthDestination, { recursive: true, force: true })
-await mkdir(bundledFeishuAuthDestination, { recursive: true })
-for (
-  const entry of [
-    'package.json',
-    'cordisx.plugin.json',
-    'dist',
-    'assets',
-    'README.md',
-    'LICENSE',
-    'CORDISX-INDEPENDENT-PLUGIN-EXCEPTION.md',
-  ]
-) {
-  await cp(path.join(bundledFeishuAuthSource, entry), path.join(bundledFeishuAuthDestination, entry), {
-    recursive: true,
-    force: true,
-  })
+const bundledAuthProvidersRoot = fileURLToPath(new URL('../dist/bundled-auth-providers/@cordisx', import.meta.url))
+await rm(bundledAuthProvidersRoot, { recursive: true, force: true })
+for (const authPluginName of ['plugin-auth-feishu', 'plugin-auth-github', 'plugin-auth-google', 'plugin-auth-oidc']) {
+  const sourceDir = fileURLToPath(new URL(`../../${authPluginName}`, import.meta.url))
+  const destinationDir = path.join(bundledAuthProvidersRoot, authPluginName)
+  await mkdir(destinationDir, { recursive: true })
+  for (
+    const entry of [
+      'package.json',
+      'cordisx.plugin.json',
+      'dist',
+      'assets',
+      'README.md',
+      'LICENSE',
+      'CORDISX-INDEPENDENT-PLUGIN-EXCEPTION.md',
+    ]
+  ) {
+    await cp(path.join(sourceDir, entry), path.join(destinationDir, entry), {
+      recursive: true,
+      force: true,
+    })
+  }
 }
 // Mirror every release-owned Skill into dist so the npm package and CLI
 // launcher use the same immutable source trees without publishing source paths.

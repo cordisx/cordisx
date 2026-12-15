@@ -163,7 +163,7 @@ async function scanDirectoryForAuthPlugins(
 
   let entries
   try {
-    entries = await readdir(rootDir, { withFileTypes: true })
+    entries = (await readdir(rootDir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))
   } catch {
     return candidates
   }
@@ -174,7 +174,7 @@ async function scanDirectoryForAuthPlugins(
     if (entry.name.startsWith('@')) {
       let scopedEntries
       try {
-        scopedEntries = await readdir(childDir, { withFileTypes: true })
+        scopedEntries = (await readdir(childDir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))
       } catch {
         continue
       }

@@ -40,6 +40,8 @@ export interface FeishuAuthHostContext {
   readonly publicOrigin: string
   readonly callbackUrl: string
   readonly secure: boolean
+  readonly instanceId?: string
+  readonly cookieSuffix?: string
   readonly env: Readonly<Record<string, string | undefined>>
   readonly fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>
   readonly apiBaseUrl?: string
@@ -72,6 +74,10 @@ export interface FeishuAuthProviderPlugin {
   readonly id: 'feishu'
   readonly displayName: string
   readonly displayNameEn: string
+  readonly defaultDisplayName: string
+  readonly defaultDisplayNameEn: string
+  readonly description: string
+  readonly descriptionEn: string
   readonly protocol: 'oauth2'
   readonly icon?: string
   readonly badgeColor: string
@@ -166,12 +172,35 @@ function safeStringEqual(a: string, b: string): boolean {
   return timingSafeEqual(bufA, bufB)
 }
 
-function buildStateCookie(state: string, secure: boolean, maxAgeSeconds = 600): string {
+const COOKIE_SUFFIX_PATTERN = /^[a-z0-9_-]{1,24}$/u
+
+function scopedCookieName(baseName: string, cookieSuffix?: string): string {
+  const clean = cookieSuffix?.trim().toLowerCase() ?? ''
+  if (!clean || !COOKIE_SUFFIX_PATTERN.test(clean)) return baseName
+  return `${baseName}_${clean}`
+}
+
+function sanitizeCookieSegment(value: string): string {
+  const clean = value.trim().toLowerCase().replace(/[^a-z0-9_-]/gu, '_')
+  return clean || 'feishu'
+}
+
+function stateCookieBaseForInstance(instanceId: string): string {
+  return instanceId === 'feishu' ? FEISHU_STATE_COOKIE_NAME : `cordisx_auth_state_${sanitizeCookieSegment(instanceId)}`
+}
+
+function buildStateCookie(
+  state: string,
+  secure: boolean,
+  maxAgeSeconds = 600,
+  cookieName = FEISHU_STATE_COOKIE_NAME,
+  instanceId = 'feishu',
+): string {
   const parts = [
-    `${FEISHU_STATE_COOKIE_NAME}=${state}`,
+    `${cookieName}=${state}`,
     'HttpOnly',
     'SameSite=Lax',
-    'Path=/api/auth/providers/feishu',
+    `Path=/api/auth/providers/${encodeURIComponent(instanceId)}`,
     `Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`,
   ]
   if (secure) parts.push('Secure')
@@ -210,6 +239,7 @@ async function resolveFeishuCredentials(
 function normalizeFeishuUserInfo(
   userData: Record<string, unknown>,
   appId?: string,
+  instanceId = 'feishu',
 ): FeishuVerifiedExternalIdentity | undefined {
   const openId = typeof userData.open_id === 'string' ? userData.open_id.trim() : ''
   if (!openId) return undefined
@@ -220,10 +250,11 @@ function normalizeFeishuUserInfo(
     .find((v): v is string => typeof v === 'string' && v.startsWith('http'))
   const meta: Record<string, string> = {}
   if (appId) meta.appId = appId
+  if (instanceId !== 'feishu') meta.providerType = 'feishu'
   if (typeof userData.union_id === 'string' && userData.union_id) meta.unionId = userData.union_id
   if (typeof userData.tenant_key === 'string' && userData.tenant_key) meta.tenantKey = userData.tenant_key
   return {
-    providerId: 'feishu',
+    providerId: instanceId,
     subject: openId,
     displayName,
     ...(avatarUrl ? { avatarUrl } : {}),
@@ -234,6 +265,7 @@ function normalizeFeishuUserInfo(
 async function fetchFeishuUserInfo(input: {
   readonly userAccessToken: string
   readonly appId?: string
+  readonly instanceId?: string
   readonly fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>
   readonly apiBaseUrl?: string
 }): Promise<FeishuVerifiedExternalIdentity> {
@@ -247,7 +279,7 @@ async function fetchFeishuUserInfo(input: {
   const userJson = asRecord(await userRes.json())
   const userData = asRecord(userJson?.data)
   if (userJson?.code !== 0 || !userData) throw new Error('FEISHU_USER_INFO_INVALID')
-  const identity = normalizeFeishuUserInfo(userData, input.appId)
+  const identity = normalizeFeishuUserInfo(userData, input.appId, input.instanceId)
   if (!identity) throw new Error('FEISHU_USER_INFO_INVALID')
   return identity
 }
@@ -256,6 +288,7 @@ async function exchangeFeishuCode(input: {
   readonly appId: string
   readonly appSecret: string
   readonly code: string
+  readonly instanceId?: string
   readonly fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>
   readonly apiBaseUrl?: string
 }): Promise<FeishuVerifiedExternalIdentity> {
@@ -289,6 +322,7 @@ async function exchangeFeishuCode(input: {
   return await fetchFeishuUserInfo({
     userAccessToken,
     appId: input.appId,
+    ...(input.instanceId ? { instanceId: input.instanceId } : {}),
     ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
     ...(input.apiBaseUrl ? { apiBaseUrl: input.apiBaseUrl } : {}),
   })
@@ -312,6 +346,10 @@ export function createFeishuAuthProvider(): FeishuAuthProviderPlugin {
     id: 'feishu',
     displayName: '飞书',
     displayNameEn: 'Feishu',
+    defaultDisplayName: '飞书',
+    defaultDisplayNameEn: 'Feishu',
+    description: '支持复用渠道飞书应用或配置多个独立飞书 / Lark 租户 OAuth2 登录。',
+    descriptionEn: 'Feishu / Lark OAuth2 sign-in with optional channel app reuse or multiple enterprise tenants.',
     protocol: 'oauth2',
     badgeColor: '#3370ff',
     ...(FEISHU_PROVIDER_ICON ? { icon: FEISHU_PROVIDER_ICON } : {}),
@@ -355,43 +393,61 @@ export function createFeishuAuthProvider(): FeishuAuthProviderPlugin {
       authorizeUrl.searchParams.set('app_id', creds.appId)
       authorizeUrl.searchParams.set('redirect_uri', redirectUri)
       authorizeUrl.searchParams.set('state', state)
+      const instanceId = hostCtx.instanceId?.trim() || 'feishu'
+      const stateCookieBase = stateCookieBaseForInstance(instanceId)
+      const stateCookieName = scopedCookieName(stateCookieBase, hostCtx.cookieSuffix)
       return {
         redirectUrl: authorizeUrl.toString(),
-        stateCookie: buildStateCookie(state, hostCtx.secure, 600),
+        stateCookie: buildStateCookie(state, hostCtx.secure, 600, stateCookieName, instanceId),
       }
     },
     async handleCallback({ request, url, config, hostCtx }) {
-      const clearCookie = buildStateCookie('', hostCtx.secure, 0)
+      const instanceId = hostCtx.instanceId?.trim() || 'feishu'
+      const stateCookieBase = stateCookieBaseForInstance(instanceId)
+      const stateCookieName = scopedCookieName(stateCookieBase, hostCtx.cookieSuffix)
+      const clearCookies = stateCookieName !== stateCookieBase
+        ? [
+          buildStateCookie('', hostCtx.secure, 0, stateCookieName, instanceId),
+          buildStateCookie('', hostCtx.secure, 0, stateCookieBase, instanceId),
+        ]
+        : [buildStateCookie('', hostCtx.secure, 0, stateCookieName, instanceId)]
       const cookies = parseCookies(request.headers.cookie)
-      const expectedState = cookies.get(FEISHU_STATE_COOKIE_NAME) ?? ''
+      const scopedState = cookies.get(stateCookieName) ?? ''
+      const legacyState = stateCookieName !== stateCookieBase
+        ? (cookies.get(stateCookieBase) ?? '')
+        : ''
+      const expectedState = scopedState || legacyState
       const actualState = url.searchParams.get('state') ?? ''
       const code = url.searchParams.get('code') ?? ''
       if (!expectedState || !actualState || !safeStringEqual(expectedState, actualState) || !code) {
-        return { ok: false, errorCode: 'invalid_state', clearCookies: [clearCookie] }
+        return { ok: false, errorCode: 'invalid_state', clearCookies }
       }
       const creds = await resolveFeishuCredentials(config, hostCtx)
       if (!creds) {
-        return { ok: false, errorCode: 'provider_not_configured', clearCookies: [clearCookie] }
+        return { ok: false, errorCode: 'provider_not_configured', clearCookies }
       }
       try {
         const identity = await exchangeFeishuCode({
           appId: creds.appId,
           appSecret: creds.appSecret,
           code,
+          instanceId,
           ...(hostCtx.fetchImpl ? { fetchImpl: hostCtx.fetchImpl } : {}),
           ...(hostCtx.apiBaseUrl ? { apiBaseUrl: hostCtx.apiBaseUrl } : {}),
         })
-        return { ok: true, identity, clearCookies: [clearCookie] }
+        return { ok: true, identity, clearCookies }
       } catch {
-        return { ok: false, errorCode: 'oauth_failed', clearCookies: [clearCookie] }
+        return { ok: false, errorCode: 'oauth_failed', clearCookies }
       }
     },
     async refreshProfile({ subject, hostCtx, currentMeta }) {
       const userAccessToken = currentMeta?.userAccessToken?.trim()
       if (!userAccessToken) return undefined
+      const instanceId = hostCtx.instanceId?.trim() || 'feishu'
       try {
         const refreshed = await fetchFeishuUserInfo({
           userAccessToken,
+          instanceId,
           ...(currentMeta?.appId ? { appId: currentMeta.appId } : {}),
           ...(hostCtx.fetchImpl ? { fetchImpl: hostCtx.fetchImpl } : {}),
           ...(hostCtx.apiBaseUrl ? { apiBaseUrl: hostCtx.apiBaseUrl } : {}),

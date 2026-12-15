@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "auth-google",
+  "name": "@cordisx/plugin-auth-google",
+  "version": "0.1.0",
+  "kind": "auth-provider",
+  "displayName": "Google 登录",
+  "displayNameEn": "Google Sign-In",
+  "description": "Google OAuth2 / OIDC authentication provider plugin implementing cordisx.auth-provider/v1.",
+  "authProvider": {
+    "contract": "cordisx.auth-provider/v1",
+    "providerId": "google",
+    "entry": "./dist/index.js"
+  }
+}

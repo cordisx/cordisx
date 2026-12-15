@@ -150,10 +150,12 @@ export async function readChannelAdapterAppCredentials(input: {
 /** Build a provider-agnostic `AuthProviderHostContextV1` for invoking auth provider lifecycle hooks. */
 export function buildAuthProviderHostContext(input: {
   readonly providerId: string
+  readonly instanceId?: string
   readonly homeDir: string | undefined
   readonly profileId: string
   readonly publicOrigin: string
   readonly secure: boolean
+  readonly cookieSuffix?: string
   readonly env: Readonly<Record<string, string | undefined>>
   readonly fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>
   readonly apiBaseUrl?: string
@@ -162,12 +164,15 @@ export function buildAuthProviderHostContext(input: {
   const configuredEnvVars = input.homeConfig?.environmentVariables as
     | readonly { readonly name: string; readonly value?: string }[]
     | undefined
+  const effectiveInstanceId = input.instanceId ?? input.providerId
   return {
     homeDir: input.homeDir,
     profileId: input.profileId,
     publicOrigin: input.publicOrigin,
-    callbackUrl: `${input.publicOrigin}/api/auth/providers/${encodeURIComponent(input.providerId)}/callback`,
+    callbackUrl: `${input.publicOrigin}/api/auth/providers/${encodeURIComponent(effectiveInstanceId)}/callback`,
     secure: input.secure,
+    instanceId: effectiveInstanceId,
+    ...(input.cookieSuffix ? { cookieSuffix: input.cookieSuffix } : {}),
     env: input.env,
     ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
     ...(input.apiBaseUrl ? { apiBaseUrl: input.apiBaseUrl } : {}),

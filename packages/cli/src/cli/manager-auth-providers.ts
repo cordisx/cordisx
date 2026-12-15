@@ -54,6 +54,7 @@ export interface ManagerAuthProviderContext {
   readonly profileId: string
   readonly publicOrigin: string
   readonly secure: boolean
+  readonly cookieSuffix?: string
   readonly env: NodeJS.ProcessEnv
   readonly providerConfig: HomeConfigAuthProviderConfig | undefined
   readonly fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>
@@ -124,6 +125,7 @@ function toHostContext(
     publicOrigin: context.publicOrigin,
     callbackUrl: `${context.publicOrigin}/api/auth/providers/${encodeURIComponent(providerId)}/callback`,
     secure: context.secure,
+    ...(context.cookieSuffix ? { cookieSuffix: context.cookieSuffix } : {}),
     env: context.env,
     ...(context.fetchImpl ? { fetchImpl: context.fetchImpl } : {}),
     ...(context.apiBaseUrl ? { apiBaseUrl: context.apiBaseUrl } : {}),
@@ -143,6 +145,7 @@ function toLegacyContext(
     profileId: hostCtx.profileId,
     publicOrigin: hostCtx.publicOrigin,
     secure: hostCtx.secure,
+    ...(hostCtx.cookieSuffix ? { cookieSuffix: hostCtx.cookieSuffix } : {}),
     env: hostCtx.env as NodeJS.ProcessEnv,
     providerConfig: config,
     ...(hostCtx.fetchImpl ? { fetchImpl: hostCtx.fetchImpl } : {}),
@@ -164,6 +167,10 @@ export function normalizeAuthProvider(provider: AnyAuthProvider): RegisteredAuth
       id: provider.id,
       displayName: provider.displayName,
       ...(provider.displayNameEn ? { displayNameEn: provider.displayNameEn } : {}),
+      ...(provider.defaultDisplayName ? { defaultDisplayName: provider.defaultDisplayName } : {}),
+      ...(provider.defaultDisplayNameEn ? { defaultDisplayNameEn: provider.defaultDisplayNameEn } : {}),
+      ...(provider.description ? { description: provider.description } : {}),
+      ...(provider.descriptionEn ? { descriptionEn: provider.descriptionEn } : {}),
       label: provider.displayName,
       ...(provider.displayNameEn ? { labelEn: provider.displayNameEn } : {}),
       protocol: provider.protocol,

@@ -8,11 +8,28 @@ export interface HomeConfigWebAccess {
   readonly publicOrigin?: string
 }
 
-/** Generic per-provider auth configuration stored under `HomeConfig.auth.providers[providerId]`. */
+/** Generic per-provider auth configuration stored under `HomeConfig.auth.providers[providerId]` or `HomeConfig.auth.instances[].config`. */
 export type HomeConfigAuthProviderConfig = Readonly<Record<string, unknown>>
+
+/** Concrete configured login instance combining a registered auth provider type with instance-specific config. */
+export interface HomeConfigAuthInstance {
+  readonly id: string
+  readonly type: string
+  readonly displayName: string
+  /** Controls login (`禁止登录` when false): hides from `/login` and blocks `/start` & `/callback` with `403 LOGIN_DISABLED`. */
+  readonly enabled: boolean
+  /** Controls new-user registration (`禁止注册` when false): existing bound accounts still sign in, new unbound users receive `403 REGISTRATION_DISABLED`. */
+  readonly allowRegistration?: boolean
+  /** Optional per-instance default role ID override for new registrations via this instance. */
+  readonly defaultRoleId?: string
+  readonly config?: HomeConfigAuthProviderConfig
+}
 
 /** Provider-agnostic Host Web authentication configuration. */
 export interface HomeConfigAuth {
+  /** Concrete configured login instances (`type` references a registered `cordisx.auth-provider/v1` driver). */
+  readonly instances?: readonly HomeConfigAuthInstance[]
+  /** Legacy per-provider config map retained for zero-migration backward compatibility. */
   readonly providers?: Readonly<Record<string, HomeConfigAuthProviderConfig>>
 }
 
@@ -105,20 +122,89 @@ export function parseHomeConfigAuthProviderConfig(
   return output
 }
 
+export function parseHomeConfigAuthInstance(
+  value: unknown,
+  label: string,
+): HomeConfigAuthInstance {
+  const input = record(value, label)
+  rejectUnknownKeys(
+    input,
+    ['id', 'type', 'displayName', 'enabled', 'allowRegistration', 'defaultRoleId', 'config'],
+    label,
+  )
+  const id = nonEmptyString(input.id, `${label}.id`)
+  if (!PROVIDER_ID_PATTERN.test(id)) {
+    throw new Error(`${label}.id is invalid: ${id}`)
+  }
+  const type = nonEmptyString(input.type, `${label}.type`)
+  if (!PROVIDER_ID_PATTERN.test(type)) {
+    throw new Error(`${label}.type is invalid: ${type}`)
+  }
+  const displayName = nonEmptyString(input.displayName, `${label}.displayName`)
+  if (displayName.length > 64) {
+    throw new Error(`${label}.displayName must be at most 64 characters`)
+  }
+  if (typeof input.enabled !== 'boolean') {
+    throw new Error(`${label}.enabled must be a boolean`)
+  }
+  const allowRegistration = parseOptionalBoolean(input.allowRegistration, `${label}.allowRegistration`)
+  let defaultRoleId: string | undefined
+  if (input.defaultRoleId !== undefined) {
+    const rawRole = nonEmptyString(input.defaultRoleId, `${label}.defaultRoleId`)
+    if (!PROVIDER_ID_PATTERN.test(rawRole)) {
+      throw new Error(`${label}.defaultRoleId is invalid: ${rawRole}`)
+    }
+    defaultRoleId = rawRole
+  }
+  const config = input.config === undefined
+    ? undefined
+    : parseHomeConfigAuthProviderConfig(input.config, `${label}.config`)
+  return {
+    id,
+    type,
+    displayName,
+    enabled: input.enabled,
+    ...(allowRegistration === undefined ? {} : { allowRegistration }),
+    ...(defaultRoleId === undefined ? {} : { defaultRoleId }),
+    ...(config === undefined ? {} : { config }),
+  }
+}
+
 export function parseHomeConfigAuth(value: unknown, label = 'config.auth'): HomeConfigAuth {
   const input = record(value, label)
-  rejectUnknownKeys(input, ['providers'], label)
-  if (input.providers === undefined) return {}
-  const rawProviders = record(input.providers, `${label}.providers`)
-  const providers: Record<string, HomeConfigAuthProviderConfig> = Object.create(null) as Record<
-    string,
-    HomeConfigAuthProviderConfig
-  >
-  for (const [providerId, rawConfig] of Object.entries(rawProviders)) {
-    if (!PROVIDER_ID_PATTERN.test(providerId)) {
-      throw new Error(`${label}.providers.${providerId} has an invalid provider id`)
+  rejectUnknownKeys(input, ['instances', 'providers'], label)
+  let instances: HomeConfigAuthInstance[] | undefined
+  if (input.instances !== undefined) {
+    if (!Array.isArray(input.instances)) {
+      throw new Error(`${label}.instances must be an array`)
     }
-    providers[providerId] = parseHomeConfigAuthProviderConfig(rawConfig, `${label}.providers.${providerId}`)
+    if (input.instances.length > 64) {
+      throw new Error(`${label}.instances has too many entries`)
+    }
+    const seen = new Set<string>()
+    instances = []
+    for (let index = 0; index < input.instances.length; index += 1) {
+      const parsed = parseHomeConfigAuthInstance(input.instances[index], `${label}.instances[${index}]`)
+      if (seen.has(parsed.id)) {
+        throw new Error(`${label}.instances contains duplicate id: ${parsed.id}`)
+      }
+      seen.add(parsed.id)
+      instances.push(parsed)
+    }
   }
-  return { providers }
+  let providers: Record<string, HomeConfigAuthProviderConfig> | undefined
+  if (input.providers !== undefined) {
+    const rawProviders = record(input.providers, `${label}.providers`)
+    providers = Object.create(null) as Record<string, HomeConfigAuthProviderConfig>
+    for (const [providerId, rawConfig] of Object.entries(rawProviders)) {
+      if (!PROVIDER_ID_PATTERN.test(providerId)) {
+        throw new Error(`${label}.providers.${providerId} has an invalid provider id`)
+      }
+      providers[providerId] = parseHomeConfigAuthProviderConfig(rawConfig, `${label}.providers.${providerId}`)
+    }
+  }
+  return {
+    ...(instances === undefined ? {} : { instances }),
+    ...(providers === undefined ? {} : { providers }),
+  }
 }

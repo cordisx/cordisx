@@ -23,6 +23,9 @@ import {
   updateHomeConfigAtomic,
 } from '../packages/cli/src/config/home-config.js'
 import { cordisxAuthProvider as feishuPlugin } from '../packages/plugin-auth-feishu/src/index.js'
+import { cordisxAuthProvider as githubPlugin } from '../packages/plugin-auth-github/src/index.js'
+import { cordisxAuthProvider as googlePlugin } from '../packages/plugin-auth-google/src/index.js'
+import { cordisxAuthProvider as oidcPlugin } from '../packages/plugin-auth-oidc/src/index.js'
 
 function createFakeOwner(homeDir: string): ManagerOwner {
   return {
@@ -481,12 +484,221 @@ describe('Extensible Auth Provider Plugin Contract (cordisx.auth-provider/v1) & 
     }
   })
 
-  it('contains zero hardcoded Feishu-specific logic in Host auth controller, routes, loader, or host context', async () => {
+  it('discovers all 4 bundled SSO providers (feishu, github, google, oidc), renders icons on /login, runs PKCE+cookieSuffix flows, and never leaks secrets', async () => {
+    for (const plugin of [feishuPlugin, githubPlugin, googlePlugin, oidcPlugin]) {
+      const typed: AuthProviderPluginV1 = plugin
+      expect(isAuthProviderPluginV1(typed)).toBe(true)
+    }
+
+    const config = parseHomeConfig({
+      ...createDefaultHomeConfig(),
+      webAccess: { enabled: true, bindHost: '127.0.0.1', port: 0 },
+      auth: {
+        providers: {
+          feishu: {
+            enabled: true,
+            useChannelFeishuApp: false,
+            appId: 'cli_multi_feishu',
+            appSecretEnv: 'MULTI_FEISHU_SECRET',
+            bootstrapFirstAdmin: true,
+          },
+          github: {
+            enabled: true,
+            clientId: 'Ov23li_multi_gh',
+            clientSecretEnv: 'MULTI_GITHUB_SECRET',
+            bootstrapFirstAdmin: true,
+          },
+          google: {
+            enabled: true,
+            clientId: 'multi-google.apps.googleusercontent.com',
+            clientSecretEnv: 'MULTI_GOOGLE_SECRET',
+            hostedDomain: 'example.test',
+            bootstrapFirstAdmin: true,
+          },
+          oidc: {
+            enabled: true,
+            displayName: 'Acme SSO',
+            issuerUrl: 'https://sso.example.test',
+            clientId: 'cordisx-multi',
+            clientSecretEnv: 'MULTI_OIDC_SECRET',
+            bootstrapFirstAdmin: true,
+          },
+        },
+      },
+    })
+    await updateHomeConfigAtomic(() => config, { env: { ...process.env, CORDISX_HOME: homeDir } })
+
+    const authProviderFetch = async (url: string): Promise<Response> => {
+      if (url === 'https://github.com/login/oauth/access_token') {
+        return new Response(JSON.stringify({ access_token: 'gho_multi' }), { status: 200 })
+      }
+      if (url === 'https://api.github.com/user') {
+        return new Response(
+          JSON.stringify({ id: 1001, login: 'gh-pilot', name: 'GH Pilot', avatar_url: 'https://gh.test/u.png' }),
+          { status: 200 },
+        )
+      }
+      if (url === 'https://api.github.com/user/emails') {
+        return new Response(JSON.stringify([{ email: 'gh@example.test', primary: true, verified: true }]), {
+          status: 200,
+        })
+      }
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'ya29.multi' }), { status: 200 })
+      }
+      if (url === 'https://openidconnect.googleapis.com/v1/userinfo') {
+        return new Response(
+          JSON.stringify({
+            sub: 'goog-sub-1',
+            name: 'Google Pilot',
+            email: 'pilot@example.test',
+            email_verified: true,
+            hd: 'example.test',
+            picture: 'https://google.test/p.png',
+          }),
+          { status: 200 },
+        )
+      }
+      if (url === 'https://sso.example.test/.well-known/openid-configuration') {
+        return new Response(
+          JSON.stringify({
+            issuer: 'https://sso.example.test',
+            authorization_endpoint: 'https://sso.example.test/authorize',
+            token_endpoint: 'https://sso.example.test/token',
+            userinfo_endpoint: 'https://sso.example.test/userinfo',
+          }),
+          { status: 200 },
+        )
+      }
+      if (url === 'https://sso.example.test/token') {
+        return new Response(JSON.stringify({ access_token: 'oidc-multi-tok' }), { status: 200 })
+      }
+      if (url === 'https://sso.example.test/userinfo') {
+        return new Response(
+          JSON.stringify({ sub: 'oidc-sub-1', name: 'Acme Pilot', email: 'acme@example.test' }),
+          { status: 200 },
+        )
+      }
+      return new Response('not found', { status: 404 })
+    }
+
+    const web = await startManagerWeb(createFakeOwner(homeDir), {
+      homeDir,
+      ...(config.webAccess ? { webAccess: config.webAccess } : {}),
+      authProviderFetch,
+      authCookieSuffix: 'deadbeef',
+      env: {
+        ...process.env,
+        CORDISX_HOME: homeDir,
+        MULTI_FEISHU_SECRET: 'SECRET_FEISHU_NEVER_LEAK',
+        MULTI_GITHUB_SECRET: 'SECRET_GITHUB_NEVER_LEAK',
+        MULTI_GOOGLE_SECRET: 'SECRET_GOOGLE_NEVER_LEAK',
+        MULTI_OIDC_SECRET: 'SECRET_OIDC_NEVER_LEAK',
+      },
+    })
+
+    try {
+      const providersRes = await fetch(`${web.localOrigin}/api/auth/providers`)
+      expect(providersRes.status).toBe(200)
+      const providersText = await providersRes.text()
+      for (
+        const secret of [
+          'SECRET_FEISHU_NEVER_LEAK',
+          'SECRET_GITHUB_NEVER_LEAK',
+          'SECRET_GOOGLE_NEVER_LEAK',
+          'SECRET_OIDC_NEVER_LEAK',
+        ]
+      ) {
+        expect(providersText).not.toContain(secret)
+      }
+      const parsed = JSON.parse(providersText) as {
+        providers: Array<{ id: string; displayName: string; callbackUrl?: string; configured: boolean; icon?: string }>
+      }
+      expect(parsed.providers.map(p => p.id)).toEqual(['feishu', 'github', 'google', 'oidc'])
+      for (const id of ['feishu', 'github', 'google', 'oidc']) {
+        const entry = parsed.providers.find(p => p.id === id)!
+        expect(entry.configured).toBe(true)
+        expect(entry.callbackUrl).toBe(`${web.publicListenerOrigin}/api/auth/providers/${id}/callback`)
+        expect(entry.icon?.startsWith('data:image/svg+xml;base64,')).toBe(true)
+      }
+      expect(parsed.providers.find(p => p.id === 'oidc')?.displayName).toBe('Acme SSO')
+
+      // /login renders stacked buttons for all 4 providers, each with its brand icon
+      const loginRes = await fetch(`${web.localOrigin}/login`)
+      expect(loginRes.status).toBe(200)
+      const loginHtml = await loginRes.text()
+      expect(loginHtml).toContain('data-auth-provider-button="feishu"')
+      expect(loginHtml).toContain('data-auth-provider-button="github"')
+      expect(loginHtml).toContain('data-auth-provider-button="google"')
+      expect(loginHtml).toContain('data-auth-provider-button="oidc"')
+      expect(loginHtml).toContain('使用 飞书 登录 / 注册')
+      expect(loginHtml).toContain('使用 GitHub 登录 / 注册')
+      expect(loginHtml).toContain('使用 Google 登录 / 注册')
+      expect(loginHtml).toContain('使用 Acme SSO 登录 / 注册')
+      expect((loginHtml.match(/class="provider-icon"/gu) ?? []).length).toBe(4)
+
+      // End-to-end OAuth + PKCE + cookieSuffix callback for GitHub, Google, and Generic OIDC
+      // (First OAuth user becomes initial admin -> '/'; subsequent new OAuth users start as pending -> '/login?status=pending')
+      let adminSessionToken = ''
+      for (const providerId of ['github', 'google', 'oidc'] as const) {
+        const startRes = await fetch(`${web.localOrigin}/api/auth/providers/${providerId}/start`, {
+          redirect: 'manual',
+        })
+        expect(startRes.status).toBe(303)
+        const authorizeUrl = new URL(startRes.headers.get('location')!)
+        expect(authorizeUrl.searchParams.get('code_challenge_method')).toBe('S256')
+        const state = authorizeUrl.searchParams.get('state')!
+        const setCookies = startRes.headers.getSetCookie()
+        const stateCookie = extractCookieValue(setCookies, `cordisx_auth_state_${providerId}_deadbeef`)!
+        const pkceCookie = extractCookieValue(setCookies, `cordisx_auth_pkce_${providerId}_deadbeef`)!
+        expect(stateCookie).toBe(state)
+        expect(pkceCookie.length).toBeGreaterThan(20)
+
+        const cookieStr =
+          `cordisx_auth_state_${providerId}_deadbeef=${stateCookie}; cordisx_auth_pkce_${providerId}_deadbeef=${pkceCookie}`
+        const badRes = await fetch(
+          `${web.localOrigin}/api/auth/providers/${providerId}/callback?code=c1&state=wrong`,
+          { redirect: 'manual', headers: { cookie: cookieStr } },
+        )
+        expect(badRes.status).toBe(303)
+        expect(badRes.headers.get('location')).toBe('/login?error=invalid_state')
+
+        const cbRes = await fetch(
+          `${web.localOrigin}/api/auth/providers/${providerId}/callback?code=c1&state=${state}`,
+          { redirect: 'manual', headers: { cookie: cookieStr } },
+        )
+        expect(cbRes.status).toBe(303)
+        if (providerId === 'github') {
+          expect(cbRes.headers.get('location')).toBe('/')
+          adminSessionToken = extractCookieValue(cbRes.headers.getSetCookie(), 'cordisx_auth_session') ?? ''
+          expect(adminSessionToken).toMatch(/^[a-f0-9]{64}$/u)
+        } else {
+          expect(cbRes.headers.get('location')).toBe('/login?status=pending')
+        }
+      }
+
+      // Verify all 3 OAuth providers persisted distinct identities on their accounts
+      const accountsRes = await fetch(`${web.localOrigin}/api/accounts`, {
+        headers: { cookie: `cordisx_auth_session=${adminSessionToken}` },
+      })
+      expect(accountsRes.status).toBe(200)
+      const accountsJson = (await accountsRes.json()) as {
+        accounts: Array<{ displayName: string; status: string; identities?: Array<{ providerId: string }> }>
+      }
+      const recordedProviders = accountsJson.accounts.flatMap(a => (a.identities ?? []).map(i => i.providerId)).sort()
+      expect(recordedProviders).toEqual(['github', 'google', 'oidc'])
+    } finally {
+      await web.close()
+    }
+  })
+
+  it('contains zero hardcoded provider-specific logic in Host auth controller, routes, loader, or host context', async () => {
     const hostAuthFiles = [
       'packages/cli/src/auth-provider-contract.ts',
       'packages/cli/src/cli/manager-auth-providers.ts',
       'packages/cli/src/cli/manager-auth-plugin-loader.ts',
       'packages/cli/src/cli/manager-auth-host-context.ts',
+      'packages/cli/src/cli/manager-auth-instances.ts',
       'packages/cli/src/cli/manager-web-auth-controller.ts',
       'packages/cli/src/cli/manager-web-auth-routes.ts',
       'packages/cli/src/cli/manager-web-login-page.ts',
@@ -494,7 +706,9 @@ describe('Extensible Auth Provider Plugin Contract (cordisx.auth-provider/v1) & 
     const repoRoot = path.resolve(import.meta.dirname, '..')
     for (const rel of hostAuthFiles) {
       const content = await readFile(path.join(repoRoot, rel), 'utf8')
-      expect(content, `${rel} must not contain hardcoded Feishu/Lark references`).not.toMatch(/feishu|lark/iu)
+      expect(content, `${rel} must not contain hardcoded Feishu/Lark/GitHub/Google references`).not.toMatch(
+        /feishu|lark|github|google/iu,
+      )
     }
   })
 })

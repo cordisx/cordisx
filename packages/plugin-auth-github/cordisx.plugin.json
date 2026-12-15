@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "auth-github",
+  "name": "@cordisx/plugin-auth-github",
+  "version": "0.1.0",
+  "kind": "auth-provider",
+  "displayName": "GitHub 登录",
+  "displayNameEn": "GitHub Sign-In",
+  "description": "GitHub OAuth2 authentication provider plugin implementing cordisx.auth-provider/v1.",
+  "authProvider": {
+    "contract": "cordisx.auth-provider/v1",
+    "providerId": "github",
+    "entry": "./dist/index.js"
+  }
+}

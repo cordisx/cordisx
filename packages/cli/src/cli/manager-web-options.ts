@@ -39,6 +39,8 @@ export interface StartManagerWebOptions {
   readonly authProviderFetch?: (input: string, init?: RequestInit) => Promise<Response>
   /** Optional API base URL override for auth providers in tests. */
   readonly authProviderApiBaseUrl?: string
+  /** Optional instance-scoped cookie suffix for multi-instance OAuth state/PKCE cookie isolation. */
+  readonly authCookieSuffix?: string
   /** Optional environment override for reading auth secrets/config. */
   readonly env?: NodeJS.ProcessEnv
   /** Optional symmetric Peer-to-Peer Mesh service (`/mesh/v1/*` and `/api/mesh/*`). */

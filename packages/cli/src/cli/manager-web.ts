@@ -218,6 +218,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
     ...(options.discoverAuthPlugins !== undefined ? { discoverAuthPlugins: options.discoverAuthPlugins } : {}),
     ...(options.authProviderFetch ? { authProviderFetch: options.authProviderFetch } : {}),
     ...(options.authProviderApiBaseUrl ? { authProviderApiBaseUrl: options.authProviderApiBaseUrl } : {}),
+    ...(options.authCookieSuffix ? { cookieSuffix: options.authCookieSuffix } : {}),
     ...(options.env ? { env: options.env } : {}),
     ...(options.meshService ? { meshService: options.meshService } : {}),
     ...(options.readSharedSession ? { readSharedSession: options.readSharedSession } : {}),
