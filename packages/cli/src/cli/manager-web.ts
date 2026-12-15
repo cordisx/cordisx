@@ -22,6 +22,7 @@ import {
 } from './manager-auth-principal.js'
 import type { AuthProviderRegistry } from './manager-auth-providers.js'
 import { createManagerWebBrowserCdpBridge } from './browser-cdp-runtime-loader.js'
+import { createManagerWebPaneControlBridge } from '../pane-control/http-routes.js'
 import { createManagerWebAuthController } from './manager-web-auth-controller.js'
 import { handlePublicBrandingRoutes } from './manager-web-branding-routes.js'
 import type { StartManagerWebOptions } from './manager-web-options.js'
@@ -272,6 +273,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
       await retireSession(token, false, false, false, terminationReason),
     retireSessionsWhere,
   })
+  const paneControl = createManagerWebPaneControlBridge(options.paneCommandHub)
   const browserCdp = await createManagerWebBrowserCdpBridge({
     homeDir: shellHomeDir,
     profileId: owner.profileId,
@@ -607,7 +609,8 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
           revoked,
         })
       ) return
-      if (await browserCdp.handleHttp({ request, response, url, principal: session.principal, policy })) return
+      const paneCtx = { request, response, url, principal: session.principal, policy }
+      if (await browserCdp.handleHttp(paneCtx) || await paneControl.handleHttp({ ...paneCtx, activeSession })) return
       if (request.method === 'GET' && url.pathname === '/api/state') {
         if (isGuestPrincipal(session.principal)) {
           return json(response, 200, authController.guestStateProjection(owner, session.principal))
@@ -984,7 +987,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
       await Promise.allSettled([...sessions.keys()].map(token => retireSession(token, preserve)))
       await streamController?.close()
       await publicStreamController?.close()
-      await browserCdp.close()
+      await Promise.all([browserCdp.close(), paneControl.close()])
       resumes.close(preserve)
       server.closeAllConnections()
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))

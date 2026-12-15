@@ -144,6 +144,21 @@ export async function prepareCliCommand(
     await runMeshCommand(argv.slice(1), runtime)
     return
   }
+  if (argv[0] === 'pane') {
+    const { runPaneCommand } = await import('./pane-command.js')
+    await runPaneCommand(argv.slice(1), runtime)
+    return
+  }
+  if (argv[0] === 'browser') {
+    const { runBrowserCommand } = await import('./browser-command.js')
+    await runBrowserCommand(argv.slice(1), runtime)
+    return
+  }
+  if (argv[0] === 'device') {
+    const { runDeviceCommand } = await import('./device-command.js')
+    await runDeviceCommand(argv.slice(1), runtime)
+    return
+  }
   if (argv[0] === 'service-owner') {
     const { runServiceOwner } = await import('./service-owner.js')
     await runServiceOwner(runtime)
