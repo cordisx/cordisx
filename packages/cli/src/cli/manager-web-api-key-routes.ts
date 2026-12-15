@@ -6,6 +6,23 @@ import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-
 
 const API_KEY_ITEM_ROUTE = /^\/api\/auth\/api-keys\/([^/]+)$/u
 
+/** Build an ephemeral per-request session envelope for a verified API key request. */
+export function createApiKeySession(keyId: string, principal: ManagerPrincipal) {
+  return {
+    id: `apikey_${keyId}`,
+    principal,
+    deadline: Date.now() + 60_000,
+    timer: undefined as unknown as NodeJS.Timeout,
+    controller: new AbortController(),
+    managedServicesUsed: false,
+    channelCredentialsUsed: false,
+    managedServicesStateful: false,
+    channelCredentialsStateful: false,
+    rendererCommands: false,
+    rendererChannels: [] as string[],
+  }
+}
+
 /**
  * Handle authenticated API key lifecycle routes:
  * - `GET    /api/auth/api-keys` (`?scope=all` for admin audit)

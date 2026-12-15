@@ -64,8 +64,9 @@ async function mintAccountCookie(input: {
     }`,
     { redirect: 'manual' },
   )
-  const cookie = res.headers.getSetCookie().find(c => c.startsWith('cordisx_auth_session='))?.split(';')[0] ?? ''
-  expect(cookie).toContain('cordisx_auth_session=')
+  const cookie = res.headers.getSetCookie().find(c => /^cordisx_auth_session(?:_[a-z0-9_-]+)?=/u.test(c))?.split(';')[0]
+    ?? ''
+  expect(cookie).toMatch(/^cordisx_auth_session(?:_[a-z0-9_-]+)?=/u)
   return { accountId: created.account.accountId, cookie }
 }
 

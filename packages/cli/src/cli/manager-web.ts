@@ -10,6 +10,7 @@ import {
 import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { extractApiKeyFromRequest } from '../auth/api-keys.js'
+import { createApiKeySession } from './manager-web-api-key-routes.js'
 import type { HomeConfigWebAccess } from '../config/home-config-web-auth.js'
 import type { PluginManagementRpcOperation } from '../launcher/management-rpc.js'
 import {
@@ -462,19 +463,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
     let token = ''
     let session: BrowserSession
     if (apiKeyAuth?.ok) {
-      session = {
-        id: `apikey_${apiKeyAuth.key.id}`,
-        principal: apiKeyAuth.principal,
-        deadline: Date.now() + 60_000,
-        timer: undefined as unknown as NodeJS.Timeout,
-        controller: new AbortController(),
-        managedServicesUsed: false,
-        channelCredentialsUsed: false,
-        managedServicesStateful: false,
-        channelCredentialsStateful: false,
-        rendererCommands: false,
-        rendererChannels: [],
-      }
+      session = createApiKeySession(apiKeyAuth.key.id, apiKeyAuth.principal)
     } else {
       token = authController.extractSessionToken(request, url.pathname)
       let previousSession = sessions.get(token)

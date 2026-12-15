@@ -394,45 +394,8 @@ function compoundFillCommands(commands: readonly NormalizedVectorCommand[]): rea
   return commands.filter((command, index) => command.op !== 'close' || index === commands.length - 1)
 }
 
-const CIRCLE_KAPPA = (4 * (Math.SQRT2 - 1)) / 3
-
 function compileFragment(fragment: string): NormalizedVectorDescriptor {
   const paths: NormalizedVectorPath[] = []
-  for (const match of fragment.matchAll(/<circle\b([^>]*)\/?>(?:<\/circle>)?/g)) {
-    const attrs = attributes(match[1] ?? '')
-    const cx = Number(attrs.cx ?? 0)
-    const cy = Number(attrs.cy ?? 0)
-    const r = Number(attrs.r)
-    if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r) || r <= 0) {
-      throw new Error('Reicon circle lacks valid geometry')
-    }
-    const kr = r * CIRCLE_KAPPA
-    const commands: NormalizedVectorCommand[] = [
-      { op: 'move', x: cx + r, y: cy },
-      { op: 'cubic', x1: cx + r, y1: cy + kr, x2: cx + kr, y2: cy + r, x: cx, y: cy + r },
-      { op: 'cubic', x1: cx - kr, y1: cy + r, x2: cx - r, y2: cy + kr, x: cx - r, y: cy },
-      { op: 'cubic', x1: cx - r, y1: cy - kr, x2: cx - kr, y2: cy - r, x: cx, y: cy - r },
-      { op: 'cubic', x1: cx + kr, y1: cy - r, x2: cx + r, y2: cy - kr, x: cx + r, y: cy },
-      { op: 'close' },
-    ]
-    if (attrs.fill !== undefined && attrs.fill !== 'none') {
-      paths.push({
-        paint: 'fill',
-        ...(attrs['fill-rule'] === undefined ? {} : { fillRule: attrs['fill-rule'] as 'nonzero' | 'evenodd' }),
-        ...(attrs.opacity === undefined ? {} : { opacity: Number(attrs.opacity) }),
-        commands,
-      })
-    } else {
-      paths.push({
-        paint: 'stroke',
-        strokeWidth: Number(attrs['stroke-width'] ?? 1.5),
-        lineCap: (attrs['stroke-linecap'] ?? 'round') as 'butt' | 'round' | 'square',
-        lineJoin: (attrs['stroke-linejoin'] ?? 'round') as 'miter' | 'round' | 'bevel',
-        ...(attrs.opacity === undefined ? {} : { opacity: Number(attrs.opacity) }),
-        commands,
-      })
-    }
-  }
   for (const match of fragment.matchAll(/<path\b([^>]*)\/?>(?:<\/path>)?/g)) {
     const attrs = attributes(match[1] ?? '')
     if (attrs.d === undefined) throw new Error('Reicon path lacks geometry')
