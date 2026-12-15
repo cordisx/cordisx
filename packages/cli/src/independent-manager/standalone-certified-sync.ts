@@ -4,6 +4,7 @@ import { createCertifiedWebVerifier } from '../renderer/certified-web-verifier.j
 export interface StandaloneCertifiedAdopter {
   replace(snapshot: CertifiedWebSnapshot): void
   clear(): void
+  resetSession?(): void
   bindRefresh?(refresh: () => Promise<boolean>): void
 }
 
@@ -32,12 +33,32 @@ export async function createStandaloneCertifiedSync(input: {
     settleInitial = resolve
   })
 
+  let activePublicKey = structuredClone(input.publicKey)
+  let activeAliasRemap: ReadonlyMap<string, string> | undefined
+  const forwardSnapshot = (snapshot: CertifiedWebSnapshot): void => {
+    if (!adopter) return
+    if (!activeAliasRemap || activeAliasRemap.size === 0) {
+      adopter.replace(snapshot)
+      return
+    }
+    const remapped: CertifiedWebSnapshot = Object.freeze({
+      ...snapshot,
+      artifacts: Object.freeze(
+        snapshot.artifacts.map(item => {
+          const mappedAlias = activeAliasRemap!.get(item.alias)
+          return mappedAlias === undefined ? item : Object.freeze({ ...item, alias: mappedAlias })
+        }),
+      ),
+    })
+    adopter.replace(remapped)
+  }
+
   let verifier = await createCertifiedWebVerifier({
     ...(input.window.crypto ? { crypto: input.window.crypto } : {}),
-    publicKey: structuredClone(input.publicKey),
+    publicKey: structuredClone(activePublicKey),
     scope: input.scope,
     sink: {
-      replace: snapshot => adopter?.replace(snapshot),
+      replace: forwardSnapshot,
       clear: () => adopter?.clear(),
     },
   })
@@ -120,21 +141,30 @@ export async function createStandaloneCertifiedSync(input: {
     async rebind(
       nextScope: Readonly<{ rendererId: string; profileId: string; ownerGeneration: string }>,
       nextRequestBinding: (requestId: string) => Promise<Record<string, unknown>>,
+      options?: Readonly<{
+        readonly publicKey?: JsonWebKey
+        readonly aliasRemap?: ReadonlyMap<string, string>
+      }>,
     ): Promise<boolean> {
       if (closed) return false
       detachTimers()
+      while (pollRunning) await pollRunning
+      if (closed) return false
       const previousVerifier = verifier
+      if (options?.publicKey !== undefined) activePublicKey = structuredClone(options.publicKey)
+      activeAliasRemap = options?.aliasRemap
       requestBinding = nextRequestBinding
       verifier = await createCertifiedWebVerifier({
         ...(input.window.crypto ? { crypto: input.window.crypto } : {}),
-        publicKey: structuredClone(input.publicKey),
+        publicKey: structuredClone(activePublicKey),
         scope: nextScope,
         sink: {
-          replace: snapshot => adopter?.replace(snapshot),
+          replace: forwardSnapshot,
           clear: () => adopter?.clear(),
         },
       })
       previousVerifier.close()
+      adopter?.resetSession?.()
       const accepted = await refresh()
       if (!closed && admitted) {
         timer = setInterval(poll, 5_000)

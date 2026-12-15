@@ -17,6 +17,7 @@ import type { CordisXPermissionPolicyRecordV4 } from '../permission-contracts.js
 type PolicyBroker = {
   replaceCertifiedWebSnapshot(snapshot: import('../certified-web-snapshot.js').CertifiedWebSnapshot): void
   clearCertifiedWebSnapshot(): void
+  resetCertifiedWebSession?(): void
   bindCertifiedWebRefresh(refresh: () => Promise<boolean>): void
   bindOwnerAgentRuntimeOnce(
     review: (input: {
@@ -73,6 +74,7 @@ export function prepareStandalonePolicyRuntime(metadata: CordisXRuntimeMetadata)
         standaloneCertifiedAdopter({
           replace: snapshot => broker.replaceCertifiedWebSnapshot(snapshot),
           clear: () => broker.clearCertifiedWebSnapshot(),
+          resetSession: () => broker.resetCertifiedWebSession?.(),
           bindRefresh: refresh => broker.bindCertifiedWebRefresh(refresh),
         })
       }

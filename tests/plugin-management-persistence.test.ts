@@ -221,4 +221,63 @@ describe('plugin management persistence', () => {
       }
     }, target.configPath)).rejects.toThrow('duplicate URL')
   })
+
+  it('preserves official marketplace trust across edits without trusted and legacy migration when missing', async () => {
+    const target = await fixture()
+    // Editing local metadata without specifying `trusted` must preserve `trusted: true`.
+    const edited = await updatePluginManagementConfig(target, {
+      kind: 'source-edit',
+      url: OFFICIAL_MARKETPLACE_DISCOVERY_SOURCE,
+      source: {
+        url: OFFICIAL_MARKETPLACE_DISCOVERY_SOURCE,
+        enabled: true,
+        local: { name: 'Official' },
+      },
+    })
+    expect(edited.sources.find(source => source.url === OFFICIAL_MARKETPLACE_DISCOVERY_SOURCE)).toMatchObject({
+      trusted: true,
+      local: { name: 'Official' },
+    })
+
+    // Explicitly revoking trust (`trusted: false`) is still respected and preserved on subsequent edits.
+    const revoked = await updatePluginManagementConfig(target, {
+      kind: 'source-edit',
+      url: OFFICIAL_MARKETPLACE_DISCOVERY_SOURCE,
+      source: {
+        url: OFFICIAL_MARKETPLACE_DISCOVERY_SOURCE,
+        enabled: true,
+        trusted: false,
+      },
+    })
+    expect(revoked.sources.find(source => source.url === OFFICIAL_MARKETPLACE_DISCOVERY_SOURCE)?.trusted).toBe(false)
+
+    // When legacy migration inserts a missing official source, it defaults to trusted: true (third-party stays false).
+    await updateHomeConfigAtomic(config => ({
+      ...config,
+      marketplaceSources: [],
+      apps: {
+        ...config.apps,
+        codex: {
+          ...config.apps.codex!,
+          profiles: {
+            ...config.apps.codex!.profiles,
+            default: { displayName: 'Default', dataMode: 'host-isolated' },
+          },
+        },
+      },
+    }), target.configPath)
+    const migrated = await migrateLegacyPluginManagementSources(target, {
+      sources: [
+        { url: OFFICIAL_MARKETPLACE_DISCOVERY_SOURCE, enabled: true },
+        { url: 'https://third-party.example/marketplace.json', enabled: true },
+      ],
+    })
+    expect(migrated.migrated).toBe(true)
+    expect(migrated.management.sources.find(source => source.url === OFFICIAL_MARKETPLACE_DISCOVERY_SOURCE)?.trusted)
+      .toBe(true)
+    expect(
+      migrated.management.sources.find(source => source.url === 'https://third-party.example/marketplace.json')
+        ?.trusted,
+    ).toBe(false)
+  })
 })

@@ -32,7 +32,8 @@ interface PendingRequest {
   readonly timer: ReturnType<typeof setTimeout>
 }
 interface DocumentWatch {
-  readonly token: string
+  readonly watchOwnerKey: string
+  readonly getToken: () => string | undefined
   readonly documentId: string
   readonly listeners: Set<
     { readonly listener: (result: CordisXOwnerDocumentLoadResultV1) => void; readonly active: () => boolean }
@@ -105,6 +106,9 @@ function identityKey(
 ): string {
   return JSON.stringify([identity.source, identity.id ?? identity.pluginId, moduleGeneration])
 }
+function pluginGenerationKey(pluginId: string, moduleGeneration: string): string {
+  return JSON.stringify([pluginId, moduleGeneration])
+}
 
 /** One renderer transport. Principal tokens are supplied only by bound clients. */
 export class BrowserOwnerDocumentBridge {
@@ -168,12 +172,12 @@ export class BrowserOwnerDocumentBridge {
     })
   }
 
-  #watchKey(token: string, documentId: string): string {
-    return `${token}\0${documentId}`
+  #watchKey(watchOwnerKey: string, documentId: string): string {
+    return `${watchOwnerKey}\0${documentId}`
   }
 
   #publish(watch: DocumentWatch, result: CordisXOwnerDocumentLoadResultV1): void {
-    if (this.#disposed || this.#watches.get(this.#watchKey(watch.token, watch.documentId)) !== watch) return
+    if (this.#disposed || this.#watches.get(this.#watchKey(watch.watchOwnerKey, watch.documentId)) !== watch) return
     const key = resultKey(result)
     if (key === watch.lastKey) return
     watch.lastKey = key
@@ -186,13 +190,18 @@ export class BrowserOwnerDocumentBridge {
   }
 
   async #poll(watch: DocumentWatch): Promise<void> {
-    if (watch.polling || this.#disposed || this.#watches.get(this.#watchKey(watch.token, watch.documentId)) !== watch) {
+    if (
+      watch.polling || this.#disposed
+      || this.#watches.get(this.#watchKey(watch.watchOwnerKey, watch.documentId)) !== watch
+    ) {
       return
     }
+    const token = watch.getToken()
+    if (token === undefined) return
     watch.polling = true
     try {
       const result = immutable(
-        await this.request(watch.token, {
+        await this.request(token, {
           operation: 'load',
           documentId: watch.documentId,
         }) as CordisXOwnerDocumentLoadResultV1,
@@ -215,19 +224,22 @@ export class BrowserOwnerDocumentBridge {
   }
 
   watch(
-    token: string,
+    tokenOrOwner: string | { readonly watchOwnerKey: string; readonly getToken: () => string | undefined },
     documentId: string,
     listener: (result: CordisXOwnerDocumentLoadResultV1) => void,
     active: () => boolean,
   ): Disposable<void> {
     if (this.#disposed) throw new Error('owner document bridge is disposed')
     if (this.#listenerCount >= MAX_LISTENERS) throw new Error('owner document listener limit reached')
-    const key = this.#watchKey(token, documentId)
+    const watchOwnerKey = typeof tokenOrOwner === 'string' ? tokenOrOwner : tokenOrOwner.watchOwnerKey
+    const getToken = typeof tokenOrOwner === 'string' ? () => tokenOrOwner : tokenOrOwner.getToken
+    const key = this.#watchKey(watchOwnerKey, documentId)
     let watch = this.#watches.get(key)
     if (watch === undefined) {
       if (this.#watches.size >= MAX_WATCHES) throw new Error('owner document watch limit reached')
       watch = {
-        token,
+        watchOwnerKey,
+        getToken,
         documentId,
         listeners: new Set(),
         polling: false,
@@ -256,8 +268,8 @@ export class BrowserOwnerDocumentBridge {
     }
   }
 
-  publish(token: string, documentId: string, result: CordisXOwnerDocumentLoadResultV1): void {
-    const watch = this.#watches.get(this.#watchKey(token, documentId))
+  publish(watchOwnerKey: string, documentId: string, result: CordisXOwnerDocumentLoadResultV1): void {
+    const watch = this.#watches.get(this.#watchKey(watchOwnerKey, documentId))
     if (watch !== undefined) this.#publish(watch, result)
   }
 
@@ -286,18 +298,21 @@ class BoundOwnerDocuments implements CordisXOwnerDocumentsV1 {
   #disposed = false
   #subscriptions = new Set<Disposable<void>>()
   #bridge: BrowserOwnerDocumentBridge | undefined
-  #token: string | undefined
+  #watchOwnerKey: string
+  #getToken: (() => string | undefined) | undefined
   #active: () => boolean
   #onDispose: (() => void) | undefined
 
   constructor(
     bridge: BrowserOwnerDocumentBridge | undefined,
-    token: string | undefined,
+    watchOwnerKey: string,
+    getToken: () => string | undefined,
     active: () => boolean,
     onDispose: () => void,
   ) {
     this.#bridge = bridge
-    this.#token = token
+    this.#watchOwnerKey = watchOwnerKey
+    this.#getToken = getToken
     this.#active = active
     this.#onDispose = onDispose
   }
@@ -312,12 +327,13 @@ class BoundOwnerDocuments implements CordisXOwnerDocumentsV1 {
       return unavailable('invalid-request', error instanceof Error ? error.message : 'documentId is invalid', false)
     }
     if (!this.#live()) return unavailable('stale-generation', 'plugin generation is stale')
-    if (this.#bridge === undefined || this.#token === undefined) {
+    const token = this.#getToken?.()
+    if (this.#bridge === undefined || token === undefined) {
       return unavailable('bridge-unavailable', 'owner document bridge is unavailable')
     }
     try {
       return immutable(
-        await this.#bridge.request(this.#token, { operation: 'load', documentId }) as CordisXOwnerDocumentLoadResultV1,
+        await this.#bridge.request(token, { operation: 'load', documentId }) as CordisXOwnerDocumentLoadResultV1,
       )
     } catch {
       return unavailable('host-unavailable', 'owner document request failed')
@@ -336,7 +352,8 @@ class BoundOwnerDocuments implements CordisXOwnerDocumentsV1 {
       }
       const value = jsonValue(command.value, 'value')
       if (!this.#live()) return unavailable('stale-generation', 'plugin generation is stale')
-      if (this.#bridge === undefined || this.#token === undefined) {
+      const token = this.#getToken?.()
+      if (this.#bridge === undefined || token === undefined) {
         return unavailable('bridge-unavailable', 'owner document bridge is unavailable')
       }
       // The launcher is the commit authority. Once it returns accepted, a
@@ -344,7 +361,7 @@ class BoundOwnerDocuments implements CordisXOwnerDocumentsV1 {
       let result: CordisXOwnerDocumentReplaceResultV1
       try {
         result = immutable(
-          await this.#bridge.request(this.#token, {
+          await this.#bridge.request(token, {
             operation: 'replace',
             documentId: command.documentId,
             expectedRevision: command.expectedRevision,
@@ -356,7 +373,7 @@ class BoundOwnerDocuments implements CordisXOwnerDocumentsV1 {
         return ownerDocumentWriteResultUnknown()
       }
       if (result.status === 'accepted') {
-        this.#bridge.publish(this.#token, command.documentId, { status: 'loaded', snapshot: result.snapshot })
+        this.#bridge.publish(this.#watchOwnerKey, command.documentId, { status: 'loaded', snapshot: result.snapshot })
       }
       return result
     } catch (error) {
@@ -372,9 +389,16 @@ class BoundOwnerDocuments implements CordisXOwnerDocumentsV1 {
     assertDocumentId(documentId)
     if (typeof listener !== 'function') throw new Error('owner document listener is invalid')
     if (!this.#live()) throw new Error('owner document client is stale')
-    if (this.#bridge === undefined || this.#token === undefined) throw new Error('owner document bridge is unavailable')
+    if (this.#bridge === undefined || this.#getToken?.() === undefined) {
+      throw new Error('owner document bridge is unavailable')
+    }
     let unsubscribe!: Disposable<void>
-    const release = this.#bridge.watch(this.#token, documentId, listener, () => this.#live())
+    const release = this.#bridge.watch(
+      { watchOwnerKey: this.#watchOwnerKey, getToken: () => this.#getToken?.() },
+      documentId,
+      listener,
+      () => this.#live(),
+    )
     unsubscribe = () => {
       release()
       this.#subscriptions.delete(unsubscribe)
@@ -393,7 +417,7 @@ class BoundOwnerDocuments implements CordisXOwnerDocumentsV1 {
     this.#disposed = true
     for (const unsubscribe of [...this.#subscriptions]) unsubscribe()
     this.#subscriptions.clear()
-    this.#token = undefined
+    this.#getToken = undefined
     this.#bridge = undefined
     this.#onDispose?.()
     this.#onDispose = undefined
@@ -404,6 +428,10 @@ export class CordisXOwnerDocumentBroker {
   #clients = new Set<BoundOwnerDocuments>()
   #bridge: BrowserOwnerDocumentBridge | undefined
   #bindings = new Map<string, string>()
+  #initialAliases = new Map<
+    string,
+    { readonly source: string; readonly pluginId: string; readonly moduleGeneration: string }
+  >()
   #models: import('./platform-models-binding.js').BrowserPlatformModelsBridge | undefined
   #tasks: import('./platform-tasks-binding.js').BrowserPlatformTasksBridge | undefined
   #mcpApps: import('./platform-mcp-apps-binding.js').BrowserPlatformMcpAppsBridge | undefined
@@ -471,7 +499,60 @@ export class CordisXOwnerDocumentBroker {
   }
 
   registerBindings(bindings: readonly OwnerDocumentPrincipalBinding[]): void {
-    for (const binding of bindings) this.#bindings.set(identityKey(binding, binding.moduleGeneration), binding.token)
+    for (const binding of bindings) {
+      this.#bindings.set(identityKey(binding, binding.moduleGeneration), binding.token)
+      const pgKey = pluginGenerationKey(binding.pluginId, binding.moduleGeneration)
+      if (!this.#initialAliases.has(pgKey)) {
+        this.#initialAliases.set(pgKey, {
+          source: binding.source,
+          pluginId: binding.pluginId,
+          moduleGeneration: binding.moduleGeneration,
+        })
+      }
+    }
+  }
+
+  /**
+   * Atomically rebind per-renderer principal tokens after a seamless standalone
+   * reconnect and return the `newAlias -> initialAlias` translation map.
+   */
+  rebindStandalonePrincipals(
+    nextBindings: readonly OwnerDocumentPrincipalBinding[],
+  ): ReadonlyMap<string, string> | undefined {
+    const byPluginGen = new Map<string, OwnerDocumentPrincipalBinding>()
+    for (const item of nextBindings) {
+      if (
+        !item || typeof item !== 'object'
+        || typeof item.source !== 'string' || item.source.length === 0
+        || typeof item.pluginId !== 'string' || item.pluginId.length === 0
+        || typeof item.moduleGeneration !== 'string' || item.moduleGeneration.length === 0
+        || typeof item.token !== 'string' || !/^[a-f0-9]{64}$/u.test(item.token)
+      ) {
+        return undefined
+      }
+      const pgKey = pluginGenerationKey(item.pluginId, item.moduleGeneration)
+      if (byPluginGen.has(pgKey)) return undefined
+      byPluginGen.set(pgKey, item)
+    }
+    const updates: Array<
+      { readonly key: string; readonly token: string; readonly nextAlias: string; readonly initialAlias: string }
+    > = []
+    for (const [pgKey, initial] of this.#initialAliases) {
+      const next = byPluginGen.get(pgKey)
+      if (next === undefined) return undefined
+      updates.push({
+        key: identityKey({ source: initial.source, pluginId: initial.pluginId }, initial.moduleGeneration),
+        token: next.token,
+        nextAlias: next.source,
+        initialAlias: initial.source,
+      })
+    }
+    const aliasRemap = new Map<string, string>()
+    for (const update of updates) {
+      this.#bindings.set(update.key, update.token)
+      aliasRemap.set(update.nextAlias, update.initialAlias)
+    }
+    return aliasRemap
   }
 
   modelsAvailable(): boolean {
@@ -522,7 +603,8 @@ export class CordisXOwnerDocumentBroker {
     listener: (event: import('../platform-task-stream.js').CordisXTaskStreamEvent) => void,
     refreshAuthorizationRequestId?: () => Promise<string | undefined>,
   ): Promise<import('../platform-task-stream.js').CordisXTaskStreamSubscribeResult> {
-    const token = this.#bindings.get(identityKey(identity, moduleGeneration))
+    const key = identityKey(identity, moduleGeneration)
+    const token = this.#bindings.get(key)
     if (!token || !this.#taskStream) {
       return { ok: false, error: { code: 'unavailable', message: 'Task stream unavailable' } }
     }
@@ -534,7 +616,10 @@ export class CordisXOwnerDocumentBroker {
         ? {
           refreshAuth: async () => {
             const nextRequestId = await refreshAuthorizationRequestId()
-            return nextRequestId ? { token, authorizationRequestId: nextRequestId } : undefined
+            const currentToken = this.#bindings.get(key)
+            return nextRequestId && currentToken
+              ? { token: currentToken, authorizationRequestId: nextRequestId }
+              : undefined
           },
         }
         : {}),
@@ -632,10 +717,12 @@ export class CordisXOwnerDocumentBroker {
   }
 
   bind(input: BoundOwnerDocumentInput): CordisXOwnerDocumentsV1 & { dispose(): void } {
+    const key = identityKey(input.identity, input.moduleGeneration)
     let client!: BoundOwnerDocuments
     client = new BoundOwnerDocuments(
       this.#bridge,
-      this.#bindings.get(identityKey(input.identity, input.moduleGeneration)),
+      key,
+      () => this.#bindings.get(key),
       input.active,
       () => this.#clients.delete(client),
     )

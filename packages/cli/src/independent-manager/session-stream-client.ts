@@ -65,6 +65,7 @@ interface ActiveEntry {
   readonly refreshAuth: (() => Promise<CordisXStreamSubscribeAuth | undefined>) | undefined
   lastSeq: number | undefined
   confirmedOnce: boolean
+  needsAuthRefresh: boolean
   awaitingReconnectConfirm: boolean
   unsubscribed: boolean
   pending: PendingConfirm | undefined
@@ -122,6 +123,9 @@ export class SessionStreamClient {
     if (this.isClosed() || !/^[a-f0-9]{64}$/u.test(nextToken)) return
     this.sessionToken = nextToken
     this.reconnectAttempt = 0
+    for (const entry of this.subscriptions.values()) {
+      if (!entry.unsubscribed) entry.needsAuthRefresh = true
+    }
     this.teardownSocket(1000, 'session-rebound')
     if (this.subscriptions.size > 0) {
       this.ensureSocket()
@@ -328,8 +332,9 @@ export class SessionStreamClient {
       this.startPing()
       for (const entry of [...this.subscriptions.values()]) {
         if (entry.unsubscribed) continue
-        if (entry.confirmedOnce) {
-          entry.awaitingReconnectConfirm = true
+        if (entry.confirmedOnce || entry.needsAuthRefresh) {
+          if (entry.confirmedOnce) entry.awaitingReconnectConfirm = true
+          entry.needsAuthRefresh = false
           if (entry.refreshAuth) {
             void entry.refreshAuth().then(refreshed => {
               if (refreshed) entry.auth = refreshed
@@ -458,6 +463,7 @@ export class SessionStreamClient {
       refreshAuth: input.refreshAuth,
       lastSeq: undefined,
       confirmedOnce: false,
+      needsAuthRefresh: false,
       awaitingReconnectConfirm: false,
       unsubscribed: false,
       pending: undefined,

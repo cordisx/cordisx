@@ -768,6 +768,10 @@ export const createRuntimeHandle = (runtimeScope: RuntimeClosureScope): CordisXR
     if (runtimeScope.disposed || runtimeScope.metadata()!.hostKind !== 'standalone') return false
     return await (runtimeScope.managedServiceBridge()?.adoptAccounts(input) ?? Promise.resolve(false))
   },
+  rebindStandalonePrincipalBindings: bindings => {
+    if (runtimeScope.disposed || runtimeScope.metadata()!.hostKind !== 'standalone') return undefined
+    return runtimeScope.ownerDocumentBroker()!.rebindStandalonePrincipals(bindings)
+  },
   configuredPluginGraphGenerations: () =>
     runtimeScope.metadata()!.hostKind === 'standalone'
       ? configuredStartupGraphGenerations(runtimeScope.controllers()!)

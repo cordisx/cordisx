@@ -68,6 +68,11 @@ export abstract class PlatformCertifiedWebBroker extends PlatformAgentRuntimeBro
     this.fenceChangedWebReferences(previous)
   }
 
+  /** Reset monotonic snapshot sequence when standalone transport binds a new renderer session. */
+  resetCertifiedWebSession(): void {
+    this.certifiedWebSequence = 0
+  }
+
   private fenceChangedWebReferences(previous: ReadonlyMap<string, unknown>): void {
     this.batchChanges(() => {
       for (const registration of this.registrations.values()) {
