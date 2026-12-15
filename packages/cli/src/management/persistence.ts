@@ -75,7 +75,7 @@ export function normalizePluginManagementSource(source: PluginManagementSourceIn
   return {
     url,
     enabled: source.enabled,
-    trusted: source.trusted ?? false,
+    trusted: source.trusted ?? url === OFFICIAL_MARKETPLACE_DISCOVERY_SOURCE,
     ...(local === undefined ? {} : { local }),
   }
 }
@@ -261,7 +261,10 @@ export function planPluginManagementConfig(
     const index = config.marketplaceSources.findIndex(item => item.url === url)
     if (index < 0) throw new Error('Marketplace source does not exist.')
     const previous = config.marketplaceSources[index]!
-    const source = normalizePluginManagementSource(request.source)
+    const source = normalizePluginManagementSource({
+      ...request.source,
+      ...(request.source.trusted === undefined ? { trusted: previous.trusted } : {}),
+    })
     if (previous.url === OFFICIAL_MARKETPLACE_DISCOVERY_SOURCE && source.url !== previous.url) {
       throw new Error('The Official Marketplace source URL cannot be changed.')
     }
@@ -345,7 +348,10 @@ export async function migrateLegacyPluginManagementSources(
       const definitionIndex = definitionIndexes.get(source.url)
       if (definitionIndex === undefined) {
         definitionIndexes.set(source.url, definitions.length)
-        definitions.push({ ...source, trusted: false })
+        definitions.push({
+          ...source,
+          trusted: source.url === OFFICIAL_MARKETPLACE_DISCOVERY_SOURCE,
+        })
       } else {
         const existing = definitions[definitionIndex]!
         const local = existing.local === undefined && source.local === undefined

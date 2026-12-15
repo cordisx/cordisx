@@ -33,6 +33,7 @@ import type { TerminalDisconnectReason } from './reconnect-classifier.js'
 import {
   computeGraphFingerprint,
   createStandaloneReconnectController,
+  extractOwnerDocumentBindings,
   type StandaloneReconnectController,
 } from './standalone-reconnect-controller.js'
 import {
@@ -592,6 +593,7 @@ export function startStandaloneManager(input: {
         ? bootstrap.immutableBundleUrl
         : undefined
       const initialProfileId = currentScope.profileId
+      const initialGeneration = currentScope.generation
       const initialGraphFingerprint = computeGraphFingerprint(initialGraphs)
       const useImmutableBundle = typeof bootstrap.immutableBundleUrl === 'string'
         && immutableBundleUrlPattern.test(bootstrap.immutableBundleUrl)
@@ -828,17 +830,44 @@ export function startStandaloneManager(input: {
             pump?.stopTransport()
             certifiedSync?.pause()
           },
-          applyHotSwap: async ({ token: nextToken, resumeId: nextResume, scope: nextScope }) => {
+          applyHotSwap: async ({
+            token: nextToken,
+            resumeId: nextResume,
+            scope: nextScope,
+            certifiedWebPublicKey: nextCertifiedPublicKey,
+            ownerDocumentBindings: nextOwnerDocumentBindings,
+          }) => {
+            if (
+              certifiedSync !== undefined && nextScope.generation !== initialGeneration
+              && nextCertifiedPublicKey === undefined
+            ) return 'upgrade'
+            const hasInitialBindings = (extractOwnerDocumentBindings(bootstrapConfigPayload)?.length ?? 0) > 0
+            if (
+              typeof startedRuntime.rebindStandalonePrincipalBindings === 'function'
+              && (initialGraphs.length > 0 || hasInitialBindings) && nextOwnerDocumentBindings === undefined
+            ) return 'upgrade'
             const reboundResource = resourceAuth?.rebind ? await resourceAuth.rebind(nextToken) : true
             if (!reboundResource || closed) return 'retry'
             if (!lifecycle?.rebindScope(nextScope)) return 'upgrade'
-            sessionToken = nextToken
-            currentToken = nextToken
-            currentScope = nextScope
-            removeBindings?.rebindSession(nextToken)
-            permissionSigner?.updateScope(nextScope)
+            const nextPump = startPump(nextToken, nextResume)
+            pump = nextPump
+            if (!await nextPump.admitted || closed) {
+              nextPump.stopTransport()
+              return 'retry'
+            }
+            const aliasRemap = typeof startedRuntime.rebindStandalonePrincipalBindings === 'function'
+                && nextOwnerDocumentBindings !== undefined
+              ? startedRuntime.rebindStandalonePrincipalBindings(nextOwnerDocumentBindings)
+              : undefined
+            if (
+              typeof startedRuntime.rebindStandalonePrincipalBindings === 'function'
+              && nextOwnerDocumentBindings !== undefined && aliasRemap === undefined
+            ) {
+              nextPump.stopTransport()
+              return 'upgrade'
+            }
             if (certifiedSync) {
-              void certifiedSync.rebind(
+              const certifiedOk = await certifiedSync.rebind(
                 {
                   rendererId: nextScope.rendererId,
                   profileId: nextScope.profileId,
@@ -849,15 +878,21 @@ export function startStandaloneManager(input: {
                     channel: 'certified-trust',
                     payload: JSON.stringify({ requestId }),
                   }, nextToken),
+                {
+                  ...(nextCertifiedPublicKey === undefined ? {} : { publicKey: nextCertifiedPublicKey }),
+                  ...(aliasRemap === undefined ? {} : { aliasRemap }),
+                },
               ).catch(() => false)
+              if (!certifiedOk || closed) {
+                nextPump.stopTransport()
+                return 'retry'
+              }
             }
-            const nextPump = startPump(nextToken, nextResume)
-            pump = nextPump
-            const nextAdmitted = await nextPump.admitted
-            if (!nextAdmitted || closed) {
-              nextPump.stopTransport()
-              return 'retry'
-            }
+            sessionToken = nextToken
+            currentToken = nextToken
+            currentScope = nextScope
+            permissionSigner?.updateScope(nextScope)
+            removeBindings?.rebindSession(nextToken)
             startHeartbeat()
             return 'ok'
           },

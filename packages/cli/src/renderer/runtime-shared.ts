@@ -324,6 +324,7 @@ export interface CordisXRuntimeMetadata {
   readonly standaloneCertifiedAdopter?: (sink: {
     replace(snapshot: import('../certified-web-snapshot.js').CertifiedWebSnapshot): void
     clear(): void
+    resetSession?(): void
     bindRefresh?(refresh: () => Promise<boolean>): void
   }) => void
   /** Service-attached native clients must not fall back to browser-local policy storage. */
@@ -622,6 +623,10 @@ export interface CordisXRuntimeHandle extends ManagerModel {
   adoptStandaloneManagedServiceAccounts?(
     input: import('../managed-service-account-adoption.js').ManagedServiceAccountAdoption,
   ): Promise<boolean>
+  /** Rebind per-renderer owner principal tokens after a seamless standalone reconnect. */
+  rebindStandalonePrincipalBindings?(
+    bindings: readonly import('../launcher/owner-document-rpc.js').OwnerDocumentPrincipalBinding[],
+  ): ReadonlyMap<string, string> | undefined
   /** Host-private registry readback for confirming an attached renderer's snapshot. */
   pluginRegistryEpoch(): number
   /** Vite-only transfer of the document-scoped Certified channel across a same-document Host restart. */

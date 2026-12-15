@@ -1,3 +1,4 @@
+import type { OwnerDocumentPrincipalBinding } from '../launcher/owner-document-rpc.js'
 import { type ManagerRendererGraph, parseManagerRendererGraph } from './graph-stage-loader.js'
 import { computeReconnectDelayMs, type TerminalDisconnectReason } from './reconnect-classifier.js'
 import { type PrincipalWindow, publishSessionPrincipal } from './standalone-session-principal.js'
@@ -6,6 +7,24 @@ const tokenPattern = /^[a-f0-9]{64}$/u
 const scopePattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
 
 export type ReconnectScope = Readonly<{ rendererId: string; generation: string; profileId: string }>
+
+export function isCertifiedWebPublicKey(value: unknown): value is JsonWebKey {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const jwk = value as Record<string, unknown>
+  return jwk.kty === 'EC' && jwk.crv === 'P-256' && typeof jwk.x === 'string' && typeof jwk.y === 'string'
+}
+
+export function extractOwnerDocumentBindings(
+  bootstrapConfig: unknown,
+): readonly OwnerDocumentPrincipalBinding[] | undefined {
+  if (bootstrapConfig === null || typeof bootstrapConfig !== 'object' || Array.isArray(bootstrapConfig)) {
+    return undefined
+  }
+  const metadata = (bootstrapConfig as { metadata?: unknown }).metadata
+  if (metadata === null || typeof metadata !== 'object' || Array.isArray(metadata)) return undefined
+  const bindings = (metadata as { ownerDocumentBindings?: unknown }).ownerDocumentBindings
+  return Array.isArray(bindings) ? bindings as readonly OwnerDocumentPrincipalBinding[] : undefined
+}
 
 export function computeGraphFingerprint(graphs: readonly ManagerRendererGraph[]): string {
   return graphs.map(graph => `${graph.pluginId}=${graph.moduleGeneration}`).sort().join('\n')
@@ -62,6 +81,8 @@ export function createStandaloneReconnectController(input: {
     readonly token: string
     readonly resumeId: string | undefined
     readonly scope: ReconnectScope
+    readonly certifiedWebPublicKey?: JsonWebKey
+    readonly ownerDocumentBindings?: readonly OwnerDocumentPrincipalBinding[]
   }) => Promise<'ok' | 'upgrade' | 'retry'>
   readonly onConnectionStateChange?: (state: 'connected' | 'reconnecting' | 'reconnected' | 'upgrading') => void
   readonly onTerminalDisconnect: (reason: TerminalDisconnectReason) => void
@@ -225,10 +246,21 @@ export function createStandaloneReconnectController(input: {
         return
       }
 
+      const nextBootstrapConfig = freshBootstrap.bootstrapConfig !== null
+          && typeof freshBootstrap.bootstrapConfig === 'object'
+          && !Array.isArray(freshBootstrap.bootstrapConfig)
+        ? freshBootstrap.bootstrapConfig as Readonly<Record<string, unknown>>
+        : undefined
+      const nextCertifiedWebPublicKey = isCertifiedWebPublicKey(nextBootstrapConfig?.certifiedWebPublicKey)
+        ? nextBootstrapConfig.certifiedWebPublicKey
+        : undefined
+      const nextOwnerDocumentBindings = extractOwnerDocumentBindings(nextBootstrapConfig)
       const swapResult = await input.applyHotSwap({
         token: candidateToken,
         resumeId: nextResumeCandidate,
         scope: nextScope,
+        ...(nextCertifiedWebPublicKey === undefined ? {} : { certifiedWebPublicKey: nextCertifiedWebPublicKey }),
+        ...(nextOwnerDocumentBindings === undefined ? {} : { ownerDocumentBindings: nextOwnerDocumentBindings }),
       })
       if (swapResult === 'upgrade') {
         void input.revokeServer(candidateToken, false)
