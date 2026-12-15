@@ -203,6 +203,7 @@ export const BUILTIN_HOST_SURFACE_ICON_KEYS = [
   'host:sidebar-expand',
   'host:sun',
   'host:user',
+  'host:video-record',
 ] as const
 
 export type BuiltinHostSurfaceIconKey = typeof BUILTIN_HOST_SURFACE_ICON_KEYS[number]
@@ -210,6 +211,11 @@ export type BuiltinHostSurfaceIconKey = typeof BUILTIN_HOST_SURFACE_ICON_KEYS[nu
 const Dice = createIcon('Dice', {
   O: `<path d="M7 3H17C19.2091 3 21 4.79086 21 7V17C21 19.2091 19.2091 21 17 21H7C4.79086 21 3 19.2091 3 17V7C3 4.79086 4.79086 3 7 3Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 8H8.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M16 8H16.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 12H12.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M8 16H8.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M16 16H16.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`,
   F: `<path d="M7 3H17C19.2091 3 21 4.79086 21 7V17C21 19.2091 19.2091 21 17 21H7C4.79086 21 3 19.2091 3 17V7C3 4.79086 4.79086 3 7 3Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 8H8.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M16 8H16.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 12H12.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M8 16H8.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M16 16H16.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`,
+})
+
+const VideoRecord = createIcon('VideoRecord', {
+  O: `<path d="M5 7H14C15.1046 7 16 7.89543 16 9V15C16 16.1046 15.1046 17 14 17H5C3.89543 17 3 16.1046 3 15V9C3 7.89543 3.89543 7 5 7Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M16 10.5L21 8V16L16 13.5V10.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>`,
+  F: `<path d="M5 7H14C15.1046 7 16 7.89543 16 9V15C16 16.1046 15.1046 17 14 17H5C3.89543 17 3 16.1046 3 15V9C3 7.89543 3.89543 7 5 7Z" fill="currentColor"/><path d="M16 10.5L21 8V16L16 13.5V10.5Z" fill="currentColor"/>`,
 })
 
 const HOST_SURFACE_GLYPHS = Object.freeze(
@@ -249,6 +255,7 @@ const HOST_SURFACE_GLYPHS = Object.freeze(
     'host:sidebar-expand': SidebarRight,
     'host:sun': Sun,
     'host:user': User,
+    'host:video-record': VideoRecord,
   } as const satisfies Readonly<Record<BuiltinHostSurfaceIconKey, IconFunction>>,
 )
 

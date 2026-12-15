@@ -7,6 +7,10 @@ calling loopback `/control-plane/v1` without fabricating `--source-session`),
 prefer [the Unified Control Plane guide](control-plane.md) (`cordisx task` and
 `cordisx codex chats send|steer|turn-status`).
 
+To inspect recent user actions or recordings from CordisX sidebar panes on demand,
+run `cordisx pane-activity summary` (or `tail` / `list` / `recordings`, auto-scoped
+to `CORDISX_CONVERSATION_ID`/`CORDISX_THREAD_ID`, or pass `--all` / `--since 15m`).
+
 Inside an agent session using the Host MCP bridge, check
 `codex_capabilities.unifiedSessions` on the running Host;
 scoped external runtime tool servers may expose only the session and Channel

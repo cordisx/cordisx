@@ -42,6 +42,7 @@ const BUILTIN_ITEM_KEYWORDS: Readonly<Record<string, string>> = Object.freeze({
   'model-services': 'provider openai claude gemini',
   'model-usage': 'token cost pricing 花费 计价',
   'chat-execution': 'approval sandbox 沙箱',
+  'pane-observability': 'record recording log logs storage activity 录屏 日志 操作记录 存储',
   'share-links': 'anonymous 分享 匿名',
   accounts: 'user member',
   roles: 'role rbac permission 权限',
@@ -82,6 +83,7 @@ type BuiltinDirectTab =
   | 'appearance'
   | 'model-usage'
   | 'chat-execution'
+  | 'pane-observability'
   | 'share-links'
   | 'accounts'
   | 'roles'
@@ -129,6 +131,7 @@ const LABELS = {
     '模型',
     '会话',
     '执行与审批',
+    '记录与录屏',
     '链接管理',
     '账号',
     '账号管理',
@@ -155,6 +158,7 @@ const LABELS = {
     'Models',
     'Sessions',
     'Execution & approvals',
+    'Activity & recording',
     'Share links',
     'Accounts',
     'Accounts',
@@ -222,6 +226,7 @@ export function StandaloneSettingsNavigation({
     modelsGroup,
     sessionsGroup,
     chatExecution,
+    paneObservability,
     shareLinks,
     accountsGroup,
     accounts,
@@ -248,7 +253,8 @@ export function StandaloneSettingsNavigation({
   const authProvidersActive = kind === 'auth-providers' || kind === 'auth-provider' || kind === 'auth-global-policy'
   const apiKeysActive = kind === 'api-keys' || kind === 'api-key-detail'
   const primary = kind === 'appearance' || modelUsageActive || meshActive || meshTopologyActive
-      || kind === 'chat-execution' || kind === 'share-links' || accountsActive || rolesActive || authProvidersActive
+      || kind === 'chat-execution' || kind === 'pane-observability' || kind === 'share-links' || accountsActive
+      || rolesActive || authProvidersActive
       || apiKeysActive || kind === 'web-access' || kind === 'notification-rules' || kind === 'manager-content'
     ? undefined
     : primaryFor(route)
@@ -302,6 +308,7 @@ export function StandaloneSettingsNavigation({
       sessionsGroup,
       [
         ['chat-execution', chatExecution, 'host:shield-check', kind === 'chat-execution', canManageModels],
+        ['pane-observability', paneObservability, 'host:video-record', kind === 'pane-observability', canUseApiKeys],
         ['share-links', shareLinks, 'host:link', kind === 'share-links', canManageShares],
       ],
     ],

@@ -944,6 +944,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       }
       return false
     },
+    paneObservability: governance.paneObservability,
     guestStateProjection: buildGuestStateProjection,
     evaluateBinding(principal: ManagerPrincipal, channel: string, payload: string, policy?: EvaluatedPermissionPolicy) {
       return policy

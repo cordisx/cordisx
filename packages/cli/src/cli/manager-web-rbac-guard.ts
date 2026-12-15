@@ -4,6 +4,7 @@ import { type ApiKeyAuthResult, ApiKeyStore, authenticateApiKeyRequest } from '.
 import { BrandingIconStore } from '../config/branding-icon-store.js'
 import type { ConfigLayerProvider } from '../config/layered-config.js'
 import { createHostLayeredConfigSystem } from '../config/layered-config-store.js'
+import { PaneObservabilityService } from '../pane-observability/index.js'
 import type { ShellProjection } from '../independent-manager/shell-projection-contract.js'
 import { rendererManagementWrite } from '../management/renderer-operation-mode.js'
 import { platformObservation } from '../platform-observation.js'
@@ -29,6 +30,7 @@ import { ManagerRbacStore } from './manager-rbac-store.js'
 import { handleAuthenticatedApiKeyRoutes } from './manager-web-api-key-routes.js'
 import { handleAuthenticatedBrandingRoutes } from './manager-web-branding-routes.js'
 import { handleAuthenticatedLayeredConfigRoutes } from './manager-web-config-routes.js'
+import { handleAuthenticatedPaneObservabilityRoutes } from './manager-web-pane-observability-routes.js'
 import { resolveShellRequestLocale } from './manager-shell-projection.js'
 import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-http.js'
 
@@ -537,6 +539,14 @@ export function createManagerWebGovernanceExtension(options: {
       ...(options.teamConfigLayerProvider ? { teamProvider: options.teamConfigLayerProvider } : {}),
     })
     : undefined
+  const paneObservability = options.homeDir && layeredConfig
+    ? new PaneObservabilityService({
+      homeDir: options.homeDir,
+      engine: layeredConfig.engine,
+      platformStore: layeredConfig.platformStore,
+      userStore: layeredConfig.userStore,
+    })
+    : undefined
   const resolvePolicy = (principal: ManagerPrincipal): Promise<EvaluatedPermissionPolicy> =>
     resolvePrincipalPolicy(principal, {
       ...(options.accountStore ? { accountStore: options.accountStore } : {}),
@@ -553,6 +563,7 @@ export function createManagerWebGovernanceExtension(options: {
     rbacStore,
     apiKeyStore,
     layeredConfig,
+    paneObservability,
     brandingIconStore,
     resolvePolicy,
     authenticateApiKey,
@@ -590,6 +601,12 @@ export function createManagerWebGovernanceExtension(options: {
             }
             : {}),
           ...(brandingIconStore ? { iconStore: brandingIconStore } : {}),
+        })
+      ) return true
+      if (
+        await handleAuthenticatedPaneObservabilityRoutes({
+          ...input,
+          service: paneObservability,
         })
       ) return true
       return await handleAuthenticatedLayeredConfigRoutes({

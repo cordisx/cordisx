@@ -201,6 +201,10 @@ export const MANAGER_LAZY_PAGES = Object.freeze({
     pageFile: 'NotificationRulesPage.tsx',
     loader: async () => (await import('./pages/NotificationRulesPage.js')).NotificationRulesPage,
   }),
+  PaneObservabilityPage: defineLazyManagerPage({
+    pageFile: 'PaneObservabilityPage.tsx',
+    loader: async () => (await import('./pages/PaneObservabilityPage.js')).PaneObservabilityPage,
+  }),
   PermissionDetailPage: defineLazyManagerPage({
     pageFile: 'PermissionDetailPage.tsx',
     loader: async () => (await import('./pages/PermissionDetailPage.js')).PermissionDetailPage,

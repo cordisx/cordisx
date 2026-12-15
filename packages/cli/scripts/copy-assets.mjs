@@ -53,6 +53,7 @@ const preservedRendererStyles = [
   'renderer/manager/pages/model-services.css',
   'renderer/manager/pages/model-catalog/model-catalog.css',
   'renderer/manager/pages/model-catalog/layered-model-preferences.css',
+  'renderer/manager/pages/pane-observability.css',
 ]
 
 verifyEmptyStateAssets(source)

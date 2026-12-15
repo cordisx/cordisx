@@ -92,6 +92,26 @@ function requireCapability(
   return true
 }
 
+function extractActionContext(
+  request: IncomingMessage,
+  body: Record<string, unknown>,
+  accountId: string,
+): { readonly conversationId?: string; readonly paneId?: string; readonly accountId: string } {
+  const headerConv = request.headers['x-cordisx-conversation-id']
+  const headerPane = request.headers['x-cordisx-pane-id']
+  const conversationId = typeof body.conversationId === 'string' && body.conversationId.trim()
+    ? body.conversationId.trim()
+    : typeof headerConv === 'string' && headerConv.trim()
+    ? headerConv.trim()
+    : undefined
+  const paneId = typeof body.paneId === 'string' && body.paneId.trim()
+    ? body.paneId.trim()
+    : typeof headerPane === 'string' && headerPane.trim()
+    ? headerPane.trim()
+    : undefined
+  return { ...(conversationId ? { conversationId } : {}), ...(paneId ? { paneId } : {}), accountId }
+}
+
 function handleError(response: ServerResponse, error: unknown): void {
   const typed = error as { status?: number; code?: string; message?: string }
   const status = typeof typed?.status === 'number' ? typed.status : 500
@@ -214,11 +234,14 @@ export async function handleBrowserCdpHttpRequest(context: BrowserCdpHttpRouteCo
     if (subPath === '/sessions' && method === 'POST') {
       if (!requireCapability(response, policy, 'view')) return true
       const body = await readJsonBody(request)
+      const actionCtx = extractActionContext(request, body, principal.accountId)
       const session = await service.startSession({
         accountId: principal.accountId,
         policy,
         profileId: typeof body.profileId === 'string' ? body.profileId : undefined,
         discoveredEndpointId: typeof body.discoveredEndpointId === 'string' ? body.discoveredEndpointId : undefined,
+        conversationId: actionCtx.conversationId,
+        paneId: actionCtx.paneId,
       })
       sendJson(response, 201, { session })
       return true
@@ -298,6 +321,7 @@ export async function handleBrowserCdpHttpRequest(context: BrowserCdpHttpRouteCo
         action,
         url: typeof body.url === 'string' ? body.url : undefined,
         targetId: typeof body.targetId === 'string' ? body.targetId : undefined,
+        context: extractActionContext(request, body, principal.accountId),
       })
       sendJson(response, 200, result)
       return true
@@ -325,6 +349,7 @@ export async function handleBrowserCdpHttpRequest(context: BrowserCdpHttpRouteCo
         x: Number(body.x ?? 0),
         y: Number(body.y ?? 0),
         targetId: typeof body.targetId === 'string' ? body.targetId : undefined,
+        context: extractActionContext(request, body, principal.accountId),
       })
       sendJson(response, 200, { inspected: result })
       return true
@@ -340,6 +365,7 @@ export async function handleBrowserCdpHttpRequest(context: BrowserCdpHttpRouteCo
         box,
         format,
         targetId: typeof body.targetId === 'string' ? body.targetId : undefined,
+        context: extractActionContext(request, body, principal.accountId),
       })
       sendJson(response, 200, { screenshot })
       return true
@@ -359,6 +385,7 @@ export async function handleBrowserCdpHttpRequest(context: BrowserCdpHttpRouteCo
         decodeURIComponent(interactMatch[1]!),
         action,
         typeof body.targetId === 'string' ? body.targetId : undefined,
+        extractActionContext(request, body, principal.accountId),
       )
       sendJson(response, 200, { ok: true })
       return true

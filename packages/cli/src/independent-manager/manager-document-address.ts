@@ -8,6 +8,7 @@ const primary = ['plugins', 'model-services', 'marketplace', 'about', 'extension
 const single = [
   'notification-rules',
   'chat-execution',
+  'pane-observability',
   'model-usage',
   'accounts',
   'roles',

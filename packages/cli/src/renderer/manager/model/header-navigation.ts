@@ -10,6 +10,7 @@ export function managerHeaderBackRoute(
   if (
     route.kind === 'primary'
     || route.kind === 'chat-execution'
+    || route.kind === 'pane-observability'
     || route.kind === 'accounts'
     || route.kind === 'roles'
     || route.kind === 'auth-providers'

@@ -1,6 +1,6 @@
 import type { Server } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { MeshRegistryAdapter } from './types.js'
+import type { BrowserCdpObservabilityHooks, DiscoveredChromeEndpoint, MeshRegistryAdapter } from './types.js'
 import type { CdpClient, CdpClientOptions } from './cdp-client.js'
 import type { DiscoverChromeOptions } from './discovery.js'
 import {
@@ -13,7 +13,6 @@ import { ManagedBrowserProcessManager, type ManagedBrowserProcessManagerOptions 
 import { BrowserProfileStore } from './profile-store.js'
 import type { BrowserPolicyLike, BrowserPrincipalLike } from './rbac.js'
 import { BrowserCdpSessionService } from './session-service.js'
-import type { DiscoveredChromeEndpoint } from './types.js'
 
 export * from './types.js'
 export * from './rbac.js'
@@ -31,6 +30,7 @@ export interface CreateBrowserCdpPluginHostOptions {
   readonly profileStorePath?: string | undefined
   readonly processManagerOptions?: ManagedBrowserProcessManagerOptions | undefined
   readonly meshAdapter?: MeshRegistryAdapter | undefined
+  readonly observabilityHooks?: BrowserCdpObservabilityHooks | undefined
   readonly cdpClientFactory?: ((wsUrl: string, options?: CdpClientOptions) => CdpClient) | undefined
   readonly discoverFn?: ((options?: DiscoverChromeOptions) => Promise<readonly DiscoveredChromeEndpoint[]>) | undefined
   readonly fetchFn?: ((input: string, init?: RequestInit) => Promise<Response>) | undefined
@@ -67,6 +67,7 @@ export function createBrowserCdpPluginHost(
     profileStore,
     processManager,
     meshAdapter: options.meshAdapter,
+    observabilityHooks: options.observabilityHooks,
     cdpClientFactory: options.cdpClientFactory,
     discoverFn: options.discoverFn,
     fetchFn: options.fetchFn,

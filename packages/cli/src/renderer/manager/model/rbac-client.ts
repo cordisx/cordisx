@@ -79,7 +79,7 @@ export function canAccessManagerRoute(
   ) {
     return true
   }
-  if (route.kind === 'api-keys' || route.kind === 'api-key-detail') {
+  if (route.kind === 'api-keys' || route.kind === 'api-key-detail' || route.kind === 'pane-observability') {
     return policy.roleId !== 'guest'
   }
   if (
