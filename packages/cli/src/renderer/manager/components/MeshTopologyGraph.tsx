@@ -215,12 +215,38 @@ function healthColor(health: MeshTopologyNode['health']): string {
 }
 
 export function DeviceGlyphSvg({ kind }: { readonly kind: MeshDeviceKind }) {
-  if (kind === 'desktop') {
+  if (kind === 'desktop' || kind === 'laptop') {
     return (
       <g stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" fill="none">
         <rect x="2.5" y="3.5" width="15" height="10" rx="2" />
-        <path d="M7.5 16.5H12.5" />
-        <path d="M10 13.5V16.5" />
+        <path d={kind === 'laptop' ? 'M1.8 16H18.2' : 'M7.5 16.5H12.5'} />
+        {kind === 'desktop' ? <path d="M10 13.5V16.5" /> : null}
+      </g>
+    )
+  }
+  if (kind === 'browser') {
+    return (
+      <g stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" fill="none">
+        <rect x="2.5" y="3.2" width="15" height="13.6" rx="2" />
+        <path d="M2.5 7.2H17.5" />
+        <path d="M5.5 5.2H5.51M8 5.2H8.01" />
+        <circle cx="10" cy="12" r="2.3" />
+      </g>
+    )
+  }
+  if (kind === 'terminal') {
+    return (
+      <g stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" fill="none">
+        <rect x="2.5" y="3.5" width="15" height="13" rx="2" />
+        <path d="M6 8.2L8.5 10.2L6 12.2M10.5 12.2H14" />
+      </g>
+    )
+  }
+  if (kind === 'container' || kind === 'sandbox') {
+    return (
+      <g stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" fill="none">
+        <path d="M10 2.8L16.5 6.4V13.6L10 17.2L3.5 13.6V6.4L10 2.8Z" />
+        <path d="M3.5 6.4L10 10L16.5 6.4M10 10V17.2" />
       </g>
     )
   }
@@ -233,7 +259,7 @@ export function DeviceGlyphSvg({ kind }: { readonly kind: MeshDeviceKind }) {
       </g>
     )
   }
-  if (kind === 'mobile') {
+  if (kind === 'mobile' || kind === 'simulator') {
     return (
       <g stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" fill="none">
         <rect x="5.5" y="2.5" width="9" height="15" rx="2" />
@@ -241,7 +267,7 @@ export function DeviceGlyphSvg({ kind }: { readonly kind: MeshDeviceKind }) {
       </g>
     )
   }
-  if (kind === 'remote-desktop') {
+  if (kind === 'remote-desktop' || kind === 'desktop-session') {
     return (
       <g stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" fill="none">
         <rect x="2.5" y="3.5" width="15" height="10" rx="2" />

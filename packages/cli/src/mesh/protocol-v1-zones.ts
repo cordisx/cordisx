@@ -90,6 +90,52 @@ export interface MeshDelegatedRouteHop {
   readonly signature: string
 }
 
+export type MeshCapabilityAccessLevel =
+  | 'disabled'
+  | 'view-only'
+  | 'comment-inspect'
+  | 'interact'
+  | 'full-control'
+
+export type MeshCapabilityTransport = 'local' | 'mesh-tunnel'
+
+export interface MeshCapabilityEndpointRef {
+  readonly id: string
+  readonly label: string
+  readonly kind?: string
+  readonly deviceClass?: 'physical' | 'abstract'
+  readonly carrier?: string
+  readonly metadata?: Readonly<Record<string, unknown>>
+}
+
+export interface MeshAdvertisedCapabilitySummary {
+  readonly id: string
+  readonly kind: string
+  readonly deviceClass?: 'physical' | 'abstract'
+  readonly carrier?: string
+  readonly label: string
+  readonly version: string
+  readonly available: boolean
+  readonly transport: MeshCapabilityTransport
+  readonly actions: readonly string[]
+  readonly accessLevel?: MeshCapabilityAccessLevel
+  readonly enabled?: boolean
+  readonly endpoints?: readonly MeshCapabilityEndpointRef[]
+}
+
+export interface MeshAdvertisedDeviceEndpoint {
+  readonly id: string
+  readonly displayName: string
+  readonly kind: string
+  readonly deviceClass: 'physical' | 'abstract'
+  readonly carrier: string
+  readonly health?: 'healthy' | 'degraded' | 'draining' | 'reconciling' | 'offline'
+  readonly capabilityId?: string
+  readonly capabilityIds?: readonly string[]
+  readonly endpointUrl?: string
+  readonly metadata?: Readonly<Record<string, unknown>>
+}
+
 export type MeshDelegatedRouteValidationResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: string }
@@ -250,4 +296,78 @@ export function validateMeshDelegatedRoute(
     seenNodeIds.add(hop.nodeId)
   }
   return { ok: true }
+}
+
+const CAPABILITY_ACCESS_LEVELS = new Set(['disabled', 'view-only', 'comment-inspect', 'interact', 'full-control'])
+const CAPABILITY_TRANSPORTS = new Set(['local', 'mesh-tunnel'])
+const DEVICE_CLASSES = new Set(['physical', 'abstract'])
+const HEALTH_STATES = new Set(['healthy', 'degraded', 'draining', 'reconciling', 'offline'])
+const CAPABILITY_ID_RE = /^[a-z0-9][a-z0-9._:-]{0,63}$/u
+
+export function isValidMeshAdvertisedCapabilities(value: unknown): value is readonly MeshAdvertisedCapabilitySummary[] {
+  return (
+    Array.isArray(value)
+    && value.length <= 64
+    && value.every(
+      entry =>
+        isRecord(entry)
+        && typeof entry.id === 'string'
+        && CAPABILITY_ID_RE.test(entry.id)
+        && isNonEmptyString(entry.kind)
+        && (entry.deviceClass === undefined
+          || (typeof entry.deviceClass === 'string' && DEVICE_CLASSES.has(entry.deviceClass)))
+        && (entry.carrier === undefined || isNonEmptyString(entry.carrier))
+        && isNonEmptyString(entry.label)
+        && isNonEmptyString(entry.version)
+        && typeof entry.available === 'boolean'
+        && typeof entry.transport === 'string'
+        && CAPABILITY_TRANSPORTS.has(entry.transport)
+        && Array.isArray(entry.actions)
+        && entry.actions.length <= 64
+        && entry.actions.every(action => isNonEmptyString(action))
+        && (entry.accessLevel === undefined
+          || (typeof entry.accessLevel === 'string' && CAPABILITY_ACCESS_LEVELS.has(entry.accessLevel)))
+        && (entry.enabled === undefined || typeof entry.enabled === 'boolean')
+        && (entry.endpoints === undefined
+          || (Array.isArray(entry.endpoints)
+            && entry.endpoints.length <= 64
+            && entry.endpoints.every(
+              ep =>
+                isRecord(ep)
+                && isNonEmptyString(ep.id)
+                && isNonEmptyString(ep.label)
+                && (ep.kind === undefined || isNonEmptyString(ep.kind))
+                && (ep.deviceClass === undefined
+                  || (typeof ep.deviceClass === 'string' && DEVICE_CLASSES.has(ep.deviceClass)))
+                && (ep.carrier === undefined || isNonEmptyString(ep.carrier))
+                && (ep.metadata === undefined || isRecord(ep.metadata)),
+            ))),
+    )
+  )
+}
+
+export function isValidMeshAdvertisedDeviceEndpoints(value: unknown): value is readonly MeshAdvertisedDeviceEndpoint[] {
+  return (
+    Array.isArray(value)
+    && value.length <= 128
+    && value.every(
+      ep =>
+        isRecord(ep)
+        && typeof ep.id === 'string'
+        && CAPABILITY_ID_RE.test(ep.id)
+        && isNonEmptyString(ep.displayName)
+        && isNonEmptyString(ep.kind)
+        && typeof ep.deviceClass === 'string'
+        && DEVICE_CLASSES.has(ep.deviceClass)
+        && isNonEmptyString(ep.carrier)
+        && (ep.health === undefined || (typeof ep.health === 'string' && HEALTH_STATES.has(ep.health)))
+        && (ep.capabilityId === undefined
+          || (typeof ep.capabilityId === 'string' && CAPABILITY_ID_RE.test(ep.capabilityId)))
+        && (ep.capabilityIds === undefined
+          || (Array.isArray(ep.capabilityIds)
+            && ep.capabilityIds.every(cid => typeof cid === 'string' && CAPABILITY_ID_RE.test(cid))))
+        && (ep.endpointUrl === undefined || isNonEmptyString(ep.endpointUrl))
+        && (ep.metadata === undefined || isRecord(ep.metadata)),
+    )
+  )
 }

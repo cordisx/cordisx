@@ -172,6 +172,69 @@ const MOCK_MODEL_PROXY = {
   ],
 }
 
+const MOCK_CAPABILITIES = {
+  schemaVersion: 'mesh/v1',
+  ok: true,
+  nodeId: 'node_222222222222222222222222',
+  displayName: 'Devbox Linux B',
+  isSelf: false,
+  zoneId: 'zone:work',
+  capabilities: [
+    {
+      descriptor: {
+        id: 'desktop-cua',
+        kind: 'desktop-session',
+        deviceClass: 'abstract',
+        carrier: 'cua-driver',
+        label: 'Desktop CUA (Background GUI)',
+        description: 'Background native GUI observation & automation via cua-driver without stealing focus.',
+        version: '0.9.1',
+        available: true,
+        transport: 'mesh-tunnel',
+        actions: ['list-apps', 'list-windows', 'snapshot', 'screenshot', 'click', 'scroll', 'type', 'key'],
+      },
+      policy: {
+        capabilityId: 'desktop-cua',
+        enabled: true,
+        accessLevel: 'view-only',
+        allowedSourceZones: ['zone:work'],
+      },
+      effectiveAccessLevel: 'view-only',
+      sourceNodeId: 'node_222222222222222222222222',
+    },
+    {
+      descriptor: {
+        id: 'browser-cdp',
+        kind: 'browser',
+        deviceClass: 'abstract',
+        carrier: 'cdp',
+        label: 'Chrome Browser (CDP)',
+        description: 'Remote browser inspection & automation over Chrome DevTools Protocol.',
+        version: '1.0.0',
+        available: false,
+        unavailableReason: 'No active Chrome CDP endpoint attached',
+        transport: 'mesh-tunnel',
+        actions: ['list-targets', 'screenshot', 'click', 'navigate'],
+        endpoints: [{
+          id: 'cdp:chrome-work',
+          label: 'Chrome (Work)',
+          kind: 'browser',
+          deviceClass: 'abstract',
+          carrier: 'cdp',
+        }],
+      },
+      policy: {
+        capabilityId: 'browser-cdp',
+        enabled: false,
+        accessLevel: 'disabled',
+      },
+      effectiveAccessLevel: 'disabled',
+      sourceNodeId: 'node_222222222222222222222222',
+    },
+  ],
+  deviceEndpoints: [],
+}
+
 function createMeshFetchMock() {
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : String(input)
@@ -227,6 +290,30 @@ function createMeshFetchMock() {
     }
     if (url === '/api/mesh/sync/apply' && init?.method === 'POST') {
       return new Response(JSON.stringify({ ok: true, zoneId: 'zone:work', appliedRevision: 4 }), { status: 200 })
+    }
+    if (url.startsWith('/api/mesh/nodes/') && url.endsWith('/capabilities')) {
+      return new Response(JSON.stringify(MOCK_CAPABILITIES), { status: 200 })
+    }
+    if (url.includes('/capabilities/') && url.endsWith('/policy') && init?.method === 'PUT') {
+      const body = init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {}
+      const accessLevel = typeof body.accessLevel === 'string' ? body.accessLevel : 'view-only'
+      const enabled = typeof body.enabled === 'boolean' ? body.enabled : accessLevel !== 'disabled'
+      return new Response(
+        JSON.stringify({
+          schemaVersion: 'mesh/v1',
+          ok: true,
+          nodeId: 'node_222222222222222222222222',
+          capabilityId: 'desktop-cua',
+          policy: {
+            capabilityId: 'desktop-cua',
+            enabled,
+            accessLevel,
+            ...(Array.isArray(body.allowedSourceZones) ? { allowedSourceZones: body.allowedSourceZones } : {}),
+          },
+          effectiveAccessLevel: enabled ? accessLevel : 'disabled',
+        }),
+        { status: 200 },
+      )
     }
     if (url === '/api/mesh/topology/link' && init?.method === 'PUT') {
       return new Response(JSON.stringify({ ok: true, nodeId: 'node_222222222222222222222222' }), { status: 200 })
@@ -678,6 +765,39 @@ describe('MeshClusterPage, MeshTopologyPage & MeshNodeDetailPage UI, routing & l
       expect(container.querySelector('.cxh-schema-form-footer')).toBeNull()
       // Exposed zero-secret proxied models for Devbox Linux B
       expect(container.querySelector('[data-mesh-proxy-card="devbox-openai"]')?.textContent).toContain('零密钥代理')
+
+      // Device capabilities & remote access section (设备能力与远端授权)
+      const capSection = container.querySelector('[data-mesh-detail-capabilities="true"]')
+      expect(capSection).not.toBeNull()
+      expect(capSection?.textContent).toContain('设备能力与远端授权')
+      const cuaRow = container.querySelector('[data-mesh-capability-row="desktop-cua"]')
+      expect(cuaRow).not.toBeNull()
+      expect(cuaRow?.getAttribute('data-capability-available')).toBe('true')
+      expect(cuaRow?.getAttribute('data-capability-level')).toBe('view-only')
+      expect(container.querySelector('[data-mesh-capability-availability="desktop-cua"]')?.textContent).toContain(
+        '可用',
+      )
+      expect(container.querySelector('[data-mesh-capability-availability="browser-cdp"]')?.textContent).toContain(
+        '不可用',
+      )
+      expect(container.querySelector('[data-mesh-capability-endpoint="cdp:chrome-work"]')?.textContent).toContain(
+        'Chrome (Work)',
+      )
+
+      // Toggle zone restriction switch on desktop-cua -> auto-saves PUT /api/mesh/nodes/.../capabilities/desktop-cua/policy
+      const zoneSwitch = container.querySelector<HTMLElement>(
+        '[data-mesh-capability-row="desktop-cua"] .t-switch',
+      )
+      expect(zoneSwitch).not.toBeNull()
+      await act(async () => {
+        zoneSwitch!.click()
+        await Promise.resolve()
+      })
+      expect(
+        fetchMock.mock.calls.some(
+          ([u, init]) => String(u).includes('/capabilities/desktop-cua/policy') && init?.method === 'PUT',
+        ),
+      ).toBe(true)
 
       // Toggle relayMembership switch in SchemaForm -> triggers immediate PUT /api/mesh/topology/link
       const relaySwitch = container.querySelector<HTMLElement>('[data-schema-field-key="relayMembership"] .t-switch')

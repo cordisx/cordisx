@@ -938,7 +938,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       if (options.meshService && (input.url.pathname === '/api/mesh' || input.url.pathname.startsWith('/api/mesh/'))) {
         return await handleMeshLocalManagerHttpRequest({
           ...input,
-          canManageMesh: policy.can('host.mesh.manage'),
+          canManageMesh: policy.can('host.mesh.manage') || policy.can('host.settings.platform'),
           service: options.meshService,
         })
       }

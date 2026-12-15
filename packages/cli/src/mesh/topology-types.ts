@@ -14,41 +14,119 @@ import type {
 } from './protocol-v1.js'
 import type { MeshDesiredStateZoneStatus } from './desired-state-types.js'
 
-export type MeshDeviceKind = 'desktop' | 'server' | 'mobile' | 'remote-desktop' | 'gateway' | 'other'
-export type BuiltinMeshTransportKind = 'http' | 'lan' | 'ssh' | 'usb' | 'bluetooth' | 'channel'
+export type MeshDeviceClass = 'physical' | 'abstract'
+
+export type BuiltinMeshDeviceKind =
+  | 'desktop'
+  | 'laptop'
+  | 'server'
+  | 'mobile'
+  | 'browser'
+  | 'remote-desktop'
+  | 'desktop-session'
+  | 'container'
+  | 'sandbox'
+  | 'terminal'
+  | 'simulator'
+  | 'gateway'
+  | 'other'
+
+/**
+ * Open, plugin-extensible device kind identifier (physical devices and abstract/logical endpoints).
+ */
+export type MeshDeviceKind = BuiltinMeshDeviceKind | (string & {})
+
+export type BuiltinMeshTransportKind =
+  | 'internet'
+  | 'http'
+  | 'lan'
+  | 'ssh'
+  | 'usb'
+  | 'bluetooth'
+  | 'relay'
+  | 'cdp'
+  | 'cua-driver'
+  | 'adb'
+  | 'local'
+  | 'channel'
+
+/**
+ * Open, plugin-extensible link carrier / transport identifier.
+ */
 export type MeshTransportKind = BuiltinMeshTransportKind | (string & {})
 
-export const MESH_DEVICE_KINDS: readonly MeshDeviceKind[] = Object.freeze(
+export const MESH_BUILTIN_DEVICE_KINDS: readonly BuiltinMeshDeviceKind[] = Object.freeze(
   [
     'desktop',
+    'laptop',
     'server',
     'mobile',
+    'browser',
     'remote-desktop',
+    'desktop-session',
+    'container',
+    'sandbox',
+    'terminal',
+    'simulator',
     'gateway',
     'other',
   ] as const,
 )
 
+export const MESH_DEVICE_KINDS: readonly BuiltinMeshDeviceKind[] = MESH_BUILTIN_DEVICE_KINDS
+
 export const MESH_BUILTIN_TRANSPORT_KINDS: readonly BuiltinMeshTransportKind[] = Object.freeze(
   [
+    'internet',
     'http',
     'lan',
     'ssh',
     'usb',
     'bluetooth',
+    'relay',
+    'cdp',
+    'cua-driver',
+    'adb',
+    'local',
     'channel',
   ] as const,
 )
 
-const DEVICE_KIND_SET = new Set<string>(MESH_DEVICE_KINDS)
-const TRANSPORT_KIND_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/u
+const DEVICE_KIND_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/u
+const TRANSPORT_KIND_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/u
+const PHYSICAL_DEVICE_KINDS = new Set<string>(['desktop', 'laptop', 'server', 'mobile', 'gateway'])
+const ABSTRACT_DEVICE_KINDS = new Set<string>([
+  'browser',
+  'remote-desktop',
+  'desktop-session',
+  'container',
+  'sandbox',
+  'terminal',
+  'simulator',
+])
+
+export function isValidMeshDeviceClass(value: unknown): value is MeshDeviceClass {
+  return value === 'physical' || value === 'abstract'
+}
 
 export function isValidMeshDeviceKind(value: unknown): value is MeshDeviceKind {
-  return typeof value === 'string' && DEVICE_KIND_SET.has(value)
+  return typeof value === 'string' && DEVICE_KIND_RE.test(value)
 }
 
 export function isValidMeshTransportKind(value: unknown): value is MeshTransportKind {
   return typeof value === 'string' && TRANSPORT_KIND_RE.test(value)
+}
+
+export function inferMeshDeviceClass(
+  kind: MeshDeviceKind,
+  explicit?: MeshDeviceClass,
+  options: { readonly hasParentNode?: boolean } = {},
+): MeshDeviceClass {
+  if (explicit && isValidMeshDeviceClass(explicit)) return explicit
+  const normalized = kind.trim().toLowerCase()
+  if (ABSTRACT_DEVICE_KINDS.has(normalized)) return 'abstract'
+  if (PHYSICAL_DEVICE_KINDS.has(normalized)) return 'physical'
+  return options.hasParentNode ? 'abstract' : 'physical'
 }
 
 export function normalizeMeshTransportKind(raw: unknown): MeshTransportKind | undefined {
@@ -137,6 +215,13 @@ export interface MeshTopologyNode {
   readonly displayName: string
   readonly isSelf: boolean
   readonly deviceKind: MeshDeviceKind
+  readonly deviceClass?: MeshDeviceClass
+  readonly parentNodeId?: string
+  readonly hostNodeId?: string
+  readonly carrier?: MeshTransportKind
+  readonly isDeviceEndpoint?: boolean
+  readonly capabilityIds?: readonly string[]
+  readonly metadata?: Readonly<Record<string, unknown>>
   readonly health: MeshNodeHealth
   readonly zoneIds: readonly MeshZoneId[]
   readonly primaryZoneId: MeshZoneId

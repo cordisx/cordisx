@@ -55,9 +55,16 @@ export function meshHealthCopyKey(health: MeshNodeDescriptor['health']): MeshCop
 
 export function meshDeviceKindCopyKey(kind: MeshDeviceKind): MeshCopyKey {
   if (kind === 'desktop') return 'mesh.device.desktop'
+  if (kind === 'laptop') return 'mesh.device.laptop'
   if (kind === 'server') return 'mesh.device.server'
   if (kind === 'mobile') return 'mesh.device.mobile'
+  if (kind === 'browser') return 'mesh.device.browser'
   if (kind === 'remote-desktop') return 'mesh.device.remote-desktop'
+  if (kind === 'desktop-session') return 'mesh.device.desktop-session'
+  if (kind === 'container') return 'mesh.device.container'
+  if (kind === 'sandbox') return 'mesh.device.sandbox'
+  if (kind === 'terminal') return 'mesh.device.terminal'
+  if (kind === 'simulator') return 'mesh.device.simulator'
   if (kind === 'gateway') return 'mesh.device.gateway'
   return 'mesh.device.other'
 }

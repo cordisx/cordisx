@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isAdminPrincipal, isGuestPrincipal, type ManagerPrincipal } from '../cli/manager-auth-principal.js'
 import { decodePrincipalAssertionHeader } from './auth.js'
+import { handleMeshCapabilityLocalManagerRoutes } from './http-routes-capabilities.js'
 import { handleMeshPhase2LocalManagerRoutes } from './http-routes-phase2.js'
 import { handleMeshTopologyLocalManagerRoutes } from './http-routes-topology.js'
 import { normalizeMeshGroups } from './identity-store.js'
@@ -385,6 +386,21 @@ export async function handleMeshLocalManagerApiRoutes(input: {
 
   if (isGuestPrincipal(principal)) {
     writeMeshJson(response, 403, { error: 'FORBIDDEN' })
+    return true
+  }
+
+  if (
+    await handleMeshCapabilityLocalManagerRoutes({
+      method,
+      pathname,
+      ...(searchParams ? { searchParams } : {}),
+      ...(body ? { body } : {}),
+      principal,
+      ...(input.canManageMesh !== undefined ? { canManageMesh: input.canManageMesh } : {}),
+      response,
+      service,
+    })
+  ) {
     return true
   }
 

@@ -9,7 +9,11 @@
 export * from './protocol-v1-zones.js'
 import {
   isLocalOnlyMeshPath,
+  isValidMeshAdvertisedCapabilities,
+  isValidMeshAdvertisedDeviceEndpoints,
   isValidMeshZoneId,
+  type MeshAdvertisedCapabilitySummary,
+  type MeshAdvertisedDeviceEndpoint,
   type MeshDelegatedRouteHop,
   type MeshPeerLinkPolicy,
   type MeshZoneId,
@@ -51,6 +55,8 @@ export interface MeshNodeCapabilities {
   readonly hasDesktopUi: boolean
   readonly installedRuntimes: readonly MeshInstalledRuntime[]
   readonly supportedTransports: readonly MeshTransport[]
+  readonly deviceCapabilities?: readonly MeshAdvertisedCapabilitySummary[]
+  readonly deviceEndpoints?: readonly MeshAdvertisedDeviceEndpoint[]
 }
 
 export interface MeshEndpoint {
@@ -76,7 +82,8 @@ export interface MeshNodeDescriptor {
   readonly lastSeenHlc: string
   readonly zoneId?: MeshZoneId
   readonly zoneIds?: readonly MeshZoneId[]
-  readonly deviceKind?: 'desktop' | 'server' | 'mobile' | 'remote-desktop' | 'gateway' | 'other'
+  readonly deviceKind?: string
+  readonly deviceClass?: 'physical' | 'abstract'
 }
 
 export interface MeshInvitePayload {
@@ -908,6 +915,12 @@ export function isValidMeshNodeDescriptor(value: unknown): value is MeshNodeDesc
     || caps.supportedTransports.length === 0
     || !caps.supportedTransports.every(transport => typeof transport === 'string' && TRANSPORTS.has(transport))
   ) {
+    return false
+  }
+  if (caps.deviceCapabilities !== undefined && !isValidMeshAdvertisedCapabilities(caps.deviceCapabilities)) {
+    return false
+  }
+  if (caps.deviceEndpoints !== undefined && !isValidMeshAdvertisedDeviceEndpoints(caps.deviceEndpoints)) {
     return false
   }
   if (

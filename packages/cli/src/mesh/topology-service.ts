@@ -11,6 +11,7 @@ import {
   type MeshZoneId,
 } from './protocol-v1.js'
 import {
+  inferMeshDeviceClass,
   inferMeshDeviceKind,
   inferMeshTransportKind,
   isValidMeshDeviceKind,
@@ -193,11 +194,15 @@ export class MeshTopologyService {
       : (status.self.zoneIds && status.self.zoneIds.length > 0 ? status.self.zoneIds : [MESH_DEFAULT_ZONE_ID])
 
     const selfSharedModels = [...(sharedByNode.get(status.self.nodeId) ?? [])].sort()
+    const selfDeviceKind = inferMeshDeviceKind(status.self, meta.deviceKinds[status.self.nodeId])
+    const selfCapabilityIds = (status.self.capabilities.deviceCapabilities ?? []).map(cap => cap.id)
     const selfNode: MeshTopologyNode = {
       nodeId: status.self.nodeId,
       displayName: status.self.displayName,
       isSelf: true,
-      deviceKind: inferMeshDeviceKind(status.self, meta.deviceKinds[status.self.nodeId]),
+      deviceKind: selfDeviceKind,
+      deviceClass: inferMeshDeviceClass(selfDeviceKind, status.self.deviceClass),
+      ...(selfCapabilityIds.length > 0 ? { capabilityIds: selfCapabilityIds } : {}),
       health: status.self.health,
       zoneIds: selfZoneIds,
       primaryZoneId: selfZoneIds[0] ?? MESH_DEFAULT_ZONE_ID,
@@ -237,11 +242,15 @@ export class MeshTopologyService {
       const policy: MeshPeerLinkPolicy | undefined = policies[peer.nodeId]
       const peerZone: MeshZoneId = policy?.zoneId ?? peer.zoneId ?? MESH_DEFAULT_ZONE_ID
       const sharedModels = [...(sharedByNode.get(peer.nodeId) ?? [])].sort()
+      const peerDeviceKind = inferMeshDeviceKind(peer, meta.deviceKinds[peer.nodeId])
+      const peerCapabilityIds = (peer.capabilities.deviceCapabilities ?? []).map(cap => cap.id)
       const topoNode: MeshTopologyNode = {
         nodeId: peer.nodeId,
         displayName: peer.displayName,
         isSelf: false,
-        deviceKind: inferMeshDeviceKind(peer, meta.deviceKinds[peer.nodeId]),
+        deviceKind: peerDeviceKind,
+        deviceClass: inferMeshDeviceClass(peerDeviceKind, peer.deviceClass),
+        ...(peerCapabilityIds.length > 0 ? { capabilityIds: peerCapabilityIds } : {}),
         health: peer.health,
         zoneIds: [peerZone],
         primaryZoneId: peerZone,
@@ -339,6 +348,93 @@ export class MeshTopologyService {
           canObserve: canMeshEdgeControl(controlDirection, 'outbound.observe'),
           isolationWall,
         })
+      }
+    }
+
+    // Project attached physical/abstract sub-device endpoints (e.g., CDP browsers, CUA desktop sessions,
+    // ADB phones, containers) as first-class Mesh topology nodes (`host --[carrier]--> endpoint`).
+    const projectHostDeviceEndpoints = (
+      hostNode: MeshTopologyNode,
+      endpoints: readonly NonNullable<typeof status.self.capabilities.deviceEndpoints>[number][],
+    ) => {
+      const hostReach = reachability.find(r => r.toNodeId === hostNode.nodeId)
+      const hostPolicy = policies[hostNode.nodeId]
+      for (const ep of endpoints) {
+        const endpointNodeId = `${hostNode.nodeId}/${ep.id}`
+        const epZones = hostNode.zoneIds
+        const primaryZone = hostNode.primaryZoneId
+        const capIds = [
+          ...new Set([
+            ...(ep.capabilityId ? [ep.capabilityId] : []),
+            ...(ep.capabilityIds ?? []),
+          ]),
+        ]
+        const epNode: MeshTopologyNode = {
+          nodeId: endpointNodeId,
+          displayName: ep.displayName,
+          isSelf: false,
+          deviceKind: ep.kind,
+          deviceClass: inferMeshDeviceClass(ep.kind, ep.deviceClass, { hasParentNode: true }),
+          parentNodeId: hostNode.nodeId,
+          hostNodeId: hostNode.nodeId,
+          carrier: ep.carrier,
+          isDeviceEndpoint: true,
+          ...(capIds.length > 0 ? { capabilityIds: capIds } : {}),
+          ...(ep.metadata ? { metadata: { ...ep.metadata, endpointId: ep.id } } : { metadata: { endpointId: ep.id } }),
+          health: hostNode.health === 'offline' ? 'offline' : (ep.health ?? 'healthy'),
+          zoneIds: epZones,
+          primaryZoneId: primaryZone,
+          platform: hostNode.platform,
+          cordisxVersion: hostNode.cordisxVersion,
+          activeSessionCount: 0,
+          ...(ep.endpointUrl ? { endpointUrl: ep.endpointUrl } : {}),
+          groups: hostNode.groups,
+          sharedModelCount: 0,
+          sharedModelIds: [],
+          lastSeenHlc: hostNode.lastSeenHlc,
+          ...(hostPolicy ? { linkPolicy: hostPolicy } : {}),
+        }
+        nodes.push(epNode)
+        for (const zId of epZones) addZoneNode(zId, endpointNodeId)
+        edges.push({
+          id: `endpoint:${hostNode.nodeId}:${ep.id}:${primaryZone}`,
+          sourceNodeId: hostNode.nodeId,
+          targetNodeId: endpointNodeId,
+          zoneId: primaryZone,
+          transportKind: ep.carrier,
+          controlDirection: hostPolicy?.controlDirection ?? 'mutual',
+          relayMembership: hostPolicy?.relayMembership ?? true,
+          exportScopes: hostPolicy?.exportScopes ?? [primaryZone],
+          maxDelegatedHops: hostPolicy?.maxDelegatedHops ?? MESH_DEFAULT_MAX_DELEGATED_HOPS,
+          kind: hostNode.isSelf ? 'direct' : 'delegated',
+          ...(!hostNode.isSelf ? { viaNodeId: hostNode.nodeId } : {}),
+          isolationWall: hostPolicy ? !hostPolicy.relayMembership : false,
+        })
+        reachability.push({
+          fromNodeId: selfNode.nodeId,
+          toNodeId: endpointNodeId,
+          zoneId: primaryZone,
+          hops: hostNode.isSelf
+            ? [selfNode.nodeId, endpointNodeId]
+            : [...(hostReach?.hops ?? [selfNode.nodeId, hostNode.nodeId]), endpointNodeId],
+          direct: hostNode.isSelf,
+          ...(!hostNode.isSelf ? { viaNodeId: hostNode.nodeId } : {}),
+          canManage: hostNode.isSelf ? true : (hostReach?.canManage ?? false),
+          canObserve: hostNode.isSelf ? true : (hostReach?.canObserve ?? true),
+          isolationWall: hostReach?.isolationWall ?? false,
+        })
+      }
+    }
+
+    if (status.self.capabilities.deviceEndpoints && status.self.capabilities.deviceEndpoints.length > 0) {
+      projectHostDeviceEndpoints(selfNode, status.self.capabilities.deviceEndpoints)
+    }
+    for (const peer of status.peers) {
+      if (peer.capabilities.deviceEndpoints && peer.capabilities.deviceEndpoints.length > 0) {
+        const hostTopo = peerById.get(peer.nodeId)
+        if (hostTopo) {
+          projectHostDeviceEndpoints(hostTopo, peer.capabilities.deviceEndpoints)
+        }
       }
     }
 
