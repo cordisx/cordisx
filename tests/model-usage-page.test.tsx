@@ -20,6 +20,9 @@ const savedGlobals = {
   Element: globalThis.Element,
   Node: globalThis.Node,
   MutationObserver: globalThis.MutationObserver,
+  getComputedStyle: globalThis.getComputedStyle,
+  requestAnimationFrame: globalThis.requestAnimationFrame,
+  cancelAnimationFrame: globalThis.cancelAnimationFrame,
   IS_REACT_ACT_ENVIRONMENT: globalThis.IS_REACT_ACT_ENVIRONMENT,
 }
 
@@ -30,6 +33,22 @@ afterEach(() => {
 function attachDom(lang = 'zh-CN'): JSDOM {
   const dom = new JSDOM(`<!doctype html><html lang="${lang}"><body><div id="root"></div></body></html>`, {
     url: 'http://127.0.0.1:4310/manager/model-usage',
+    pretendToBeVisual: true,
+  })
+  const attachEvent = function(this: EventTarget, name: string, listener: EventListenerOrEventListenerObject) {
+    this.addEventListener(name.replace(/^on/u, ''), listener)
+  }
+  const detachEvent = function(this: EventTarget, name: string, listener: EventListenerOrEventListenerObject) {
+    this.removeEventListener(name.replace(/^on/u, ''), listener)
+  }
+  Object.defineProperties(dom.window.HTMLElement.prototype, {
+    attachEvent: { configurable: true, value: attachEvent },
+    detachEvent: { configurable: true, value: detachEvent },
+    scrollIntoView: { configurable: true, value() {} },
+  })
+  Object.defineProperties(dom.window.Document.prototype, {
+    attachEvent: { configurable: true, value: attachEvent },
+    detachEvent: { configurable: true, value: detachEvent },
   })
   Object.assign(globalThis, {
     window: dom.window,
@@ -38,6 +57,9 @@ function attachDom(lang = 'zh-CN'): JSDOM {
     Element: dom.window.Element,
     Node: dom.window.Node,
     MutationObserver: dom.window.MutationObserver,
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+    requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
+    cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
     IS_REACT_ACT_ENVIRONMENT: true,
   })
   return dom
@@ -389,10 +411,9 @@ describe('ModelUsagePage and Settings route integration', () => {
         resolveInitial(sampleOverview())
       })
 
-      // Browse layout contract & 5 KPI cards populated
+      // Unified Settings column contract & 5 KPI cards populated
       const pageEl = container.querySelector('[data-model-usage-page="true"]')
-      expect(pageEl?.classList.contains('cxr-settings-column--browse')).toBe(true)
-      expect(pageEl?.getAttribute('data-settings-layout')).toBe('browse')
+      expect(pageEl?.classList.contains('cxr-settings-column')).toBe(true)
       expect(container.querySelector('[data-usage-kpi="total"] .cxmu-kpi-value')?.textContent).toBe('12.42M')
       expect(container.querySelector('[data-usage-kpi="input"] .cxmu-kpi-pill')?.textContent).toContain('64.2%')
       expect(container.querySelector('[data-usage-kpi="output"] .cxmu-kpi-value')?.textContent).toBe('2.22M')
@@ -587,13 +608,14 @@ describe('ModelUsagePage and Settings route integration', () => {
       expect(solTitle?.textContent).toBe('gpt-6.1-sol')
       expect(solTitle?.getAttribute('title')).toBe(rawSol)
 
-      // Model dropdown renders clean short names while keeping exact raw value
-      const options = [...container.querySelectorAll<HTMLOptionElement>('[data-usage-model-filter] option')]
-      expect(options.map(o => [o.value, o.textContent])).toEqual([
-        ['', '全部模型'],
-        [rawTerra, 'gpt-6.1-terra'],
-        [rawSol, 'gpt-6.1-sol'],
-      ])
+      // Model dropdown uses shared TDesign Select and displays clean placeholder
+      const modelSelect = container.querySelector('[data-usage-model-filter="true"] .t-select')
+      expect(modelSelect).not.toBeNull()
+      expect(
+        modelSelect?.textContent
+          || container.querySelector<HTMLInputElement>('[data-usage-model-filter="true"] input')?.placeholder,
+      )
+        .toContain('全部模型')
 
       // Clicking row filters by exact raw model ID and shows clean chip label
       await act(async () => {
@@ -757,9 +779,10 @@ describe('ModelUsagePage and Settings route integration', () => {
       expect(container.querySelector('[data-usage-table="model"] thead')?.textContent).toContain('官方预估')
       expect(container.querySelector('[data-usage-table="model"] thead')?.textContent).toContain('平台预估')
 
-      // Merge toggle is ON by default and merges the two gpt-6.1-terra rows into one expandable parent row
+      // Merge toggle uses TDesign Switch, ON by default, and merges the two gpt-6.1-terra rows into one expandable parent row
       const mergeToggle = container.querySelector<HTMLButtonElement>('[data-usage-merge-models="true"]')
-      expect(mergeToggle?.getAttribute('aria-checked')).toBe('true')
+      expect(mergeToggle?.classList.contains('t-switch')).toBe(true)
+      expect(mergeToggle?.classList.contains('t-is-checked')).toBe(true)
 
       const mergedRow = container.querySelector<HTMLTableRowElement>('[data-usage-merged-model-row="gpt-6.1-terra"]')
       expect(mergedRow).not.toBeNull()
@@ -784,7 +807,7 @@ describe('ModelUsagePage and Settings route integration', () => {
       await act(async () => {
         mergeToggle!.click()
       })
-      expect(mergeToggle?.getAttribute('aria-checked')).toBe('false')
+      expect(mergeToggle?.classList.contains('t-is-checked')).toBe(false)
       expect(container.querySelector('[data-usage-merged-model-row="gpt-6.1-terra"]')).toBeNull()
       expect(container.querySelectorAll('[data-usage-model-row]')).toHaveLength(3)
     } finally {

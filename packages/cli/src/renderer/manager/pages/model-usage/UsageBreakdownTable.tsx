@@ -1,4 +1,6 @@
 import { Fragment, useCallback, useMemo, useState } from 'react'
+import { Radio, RadioGroup } from 'tdesign-react/es/radio/index.js'
+import { Switch } from 'tdesign-react/es/switch/index.js'
 import type {
   UsageCostEstimate,
   UsageOverviewModelRow,
@@ -91,38 +93,38 @@ export function UsageBreakdownTable({
   return (
     <section className="cxf-section" aria-label={t('usage.dimension.label')} data-usage-breakdown-section="true">
       <div className="cxmu-section-header">
-        <div className="cxmu-segmented" role="tablist" aria-label={t('usage.dimension.label')}>
+        <RadioGroup
+          className="cxf-segmented"
+          theme="button"
+          variant="primary-filled"
+          aria-label={t('usage.dimension.label')}
+          value={dimension}
+          onChange={value => {
+            if (value === 'model' || value === 'provider' || value === 'project' || value === 'sessions') {
+              onDimensionChange(value)
+            }
+          }}
+        >
           {DIMENSION_TABS.map(tab => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              className="cxmu-segment-btn"
-              aria-selected={dimension === tab.id}
-              data-usage-dimension={tab.id}
-              onClick={() => onDimensionChange(tab.id)}
-            >
+            <Radio.Button key={tab.id} value={tab.id} data-usage-dimension={tab.id}>
               {t(tab.copyKey)}
-            </button>
+            </Radio.Button>
           ))}
-        </div>
+        </RadioGroup>
 
         <div className="cxmu-section-actions">
           {dimension === 'model'
             ? (
-              <button
-                type="button"
-                role="switch"
-                aria-checked={mergeModels}
-                className="cxmu-merge-toggle"
-                data-usage-merge-models="true"
-                onClick={() => setMergeModels(prev => !prev)}
-              >
-                <span className="cxmu-merge-track" aria-hidden="true">
-                  <span className="cxmu-merge-thumb" />
-                </span>
+              <label className="cxmu-merge-control" data-usage-merge-models-control="true">
+                <Switch
+                  size="small"
+                  aria-label={t('usage.table.mergeModels')}
+                  data-usage-merge-models="true"
+                  value={mergeModels}
+                  onChange={value => setMergeModels(Boolean(value))}
+                />
                 <span>{t('usage.table.mergeModels')}</span>
-              </button>
+              </label>
             )
             : null}
           {hintText ? <span className="cxmu-cell-meta">{hintText}</span> : null}

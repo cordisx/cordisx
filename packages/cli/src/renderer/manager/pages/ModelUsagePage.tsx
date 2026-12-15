@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Button } from 'tdesign-react/es/button/index.js'
+import { Radio, RadioGroup } from 'tdesign-react/es/radio/index.js'
+import { Select } from 'tdesign-react/es/select/index.js'
+import { Tag } from 'tdesign-react/es/tag/index.js'
 import type {
   UsageOverviewQuery,
   UsageOverviewRange,
@@ -7,7 +11,7 @@ import type {
 } from '../../../usage-overview-contracts.js'
 import { LoadingState } from '../../host-ui/BrandLoader.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
-import { HostIcon } from '../../host-ui/HostIcon.js'
+import { IconButton } from '../../host-ui/IconButton.js'
 import type { ManagerSnapshot } from '../../manager.js'
 import { managerCopy } from '../../ui-copy.js'
 import type { ManagerRouter } from '../model/routes.js'
@@ -157,6 +161,20 @@ export function ModelUsagePage({
   const showModelSelect = availableModels.length > 1 || model !== undefined
   const hasActiveFilter = providerId !== undefined || model !== undefined
 
+  const providerSelectOptions = useMemo(() => [
+    { label: t('usage.filter.providerAll'), value: '' },
+    ...availableProviders.map(item => ({ label: item.label, value: item.id })),
+  ], [availableProviders, t])
+
+  const modelSelectOptions = useMemo(() => [
+    { label: t('usage.filter.modelAll'), value: '' },
+    ...availableModels.map(item => ({
+      label: modelOptionLabels.get(item) ?? item,
+      value: item,
+      title: item,
+    })),
+  ], [availableModels, modelOptionLabels, t])
+
   const activeProviderLabel = useMemo(() => {
     if (!providerId) return undefined
     return availableProviders.find(item => item.id === providerId)?.label ?? providerId
@@ -191,78 +209,69 @@ export function ModelUsagePage({
   }, [locale, summary])
 
   return (
-    <div
-      className="cxmu-page cxr-settings-column cxr-settings-column--browse"
-      data-model-usage-page="true"
-      data-settings-layout="browse"
-    >
+    <div className="cxmu-page cxr-settings-column" data-model-usage-page="true">
       <div className="cxmu-toolbar">
-        <div className="cxmu-segmented" role="group" aria-label={t('usage.range.label')}>
+        <RadioGroup
+          className="cxf-segmented"
+          theme="button"
+          variant="primary-filled"
+          aria-label={t('usage.range.label')}
+          value={range}
+          onChange={value => {
+            if (value === '24h' || value === '7d' || value === '30d' || value === 'all') {
+              setRange(value)
+            }
+          }}
+        >
           {RANGE_OPTIONS.map(opt => (
-            <button
-              key={opt.id}
-              type="button"
-              className="cxmu-segment-btn"
-              aria-pressed={range === opt.id}
-              data-usage-range={opt.id}
-              onClick={() => setRange(opt.id)}
-            >
+            <Radio.Button key={opt.id} value={opt.id} data-usage-range={opt.id}>
               {t(opt.copyKey)}
-            </button>
+            </Radio.Button>
           ))}
-        </div>
+        </RadioGroup>
 
-        <div className="cxmu-toolbar-controls">
+        <div className="cxmu-toolbar-controls cxf-control-seat">
           {showProviderSelect
             ? (
-              <select
-                className="cxmu-select"
-                aria-label={t('usage.filter.provider')}
-                data-usage-provider-filter="true"
-                value={providerId ?? ''}
-                onChange={event => setProviderId(event.target.value || undefined)}
-              >
-                <option value="">{t('usage.filter.providerAll')}</option>
-                {availableProviders.map(item => (
-                  <option key={item.id} value={item.id}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
+              <div className="cxmu-select-wrap" data-usage-provider-filter="true">
+                <Select
+                  size="small"
+                  className="cxmu-select-field"
+                  aria-label={t('usage.filter.provider')}
+                  placeholder={t('usage.filter.providerAll')}
+                  value={providerId ?? ''}
+                  options={providerSelectOptions}
+                  onChange={value => setProviderId(typeof value === 'string' && value ? value : undefined)}
+                />
+              </div>
             )
             : null}
 
           {showModelSelect
             ? (
-              <select
-                className="cxmu-select"
-                aria-label={t('usage.filter.model')}
-                data-usage-model-filter="true"
-                value={model ?? ''}
-                onChange={event => setModel(event.target.value || undefined)}
-              >
-                <option value="">{t('usage.filter.modelAll')}</option>
-                {availableModels.map(item => (
-                  <option key={item} value={item} title={item}>
-                    {modelOptionLabels.get(item) ?? item}
-                  </option>
-                ))}
-              </select>
+              <div className="cxmu-select-wrap cxmu-select-wrap--model" data-usage-model-filter="true">
+                <Select
+                  size="small"
+                  className="cxmu-select-field"
+                  aria-label={t('usage.filter.model')}
+                  placeholder={t('usage.filter.modelAll')}
+                  value={model ?? ''}
+                  options={modelSelectOptions}
+                  onChange={value => setModel(typeof value === 'string' && value ? value : undefined)}
+                />
+              </div>
             )
             : null}
 
-          <button
-            type="button"
-            className="cxmu-refresh-btn"
-            aria-label={t('usage.action.refresh')}
-            title={t('usage.action.refresh')}
+          <IconButton
+            icon="reload-plugin"
+            label={t('usage.action.refresh')}
+            className="cxmu-refresh-action"
             data-usage-refresh="true"
             data-refreshing={refreshing ? 'true' : undefined}
             disabled={loading || refreshing}
             onClick={() => void fetchOverview(true)}
-          >
-            <HostIcon token="host:refresh" surfaceToken="host:refresh" size={16} />
-          </button>
+          />
         </div>
       </div>
 
@@ -271,43 +280,42 @@ export function ModelUsagePage({
           <div className="cxmu-filter-chips" data-usage-filter-chips="true">
             {providerId
               ? (
-                <button
-                  type="button"
-                  className="cxmu-filter-chip"
+                <Tag
+                  size="small"
+                  theme="primary"
+                  variant="light-outline"
+                  closable
                   data-usage-clear-provider="true"
-                  onClick={() => setProviderId(undefined)}
+                  onClose={() => setProviderId(undefined)}
                 >
-                  <span>
-                    {t('usage.filter.provider')}: {activeProviderLabel}
-                  </span>
-                  <span className="cxmu-filter-chip-close" aria-hidden="true">×</span>
-                </button>
+                  {t('usage.filter.provider')}: {activeProviderLabel}
+                </Tag>
               )
               : null}
             {model
               ? (
-                <button
-                  type="button"
-                  className="cxmu-filter-chip"
-                  data-usage-clear-model="true"
-                  title={model}
-                  onClick={() => setModel(undefined)}
-                >
-                  <span>
+                <span title={model} data-usage-clear-model="true">
+                  <Tag
+                    size="small"
+                    theme="primary"
+                    variant="light-outline"
+                    closable
+                    onClose={() => setModel(undefined)}
+                  >
                     {t('usage.filter.model')}: {activeModelLabel}
-                  </span>
-                  <span className="cxmu-filter-chip-close" aria-hidden="true">×</span>
-                </button>
+                  </Tag>
+                </span>
               )
               : null}
-            <button
-              type="button"
-              className="cxmu-clear-btn"
+            <Button
+              size="small"
+              variant="text"
+              theme="default"
               data-usage-clear-all="true"
               onClick={clearFilters}
             >
               {t('usage.filter.clear')}
-            </button>
+            </Button>
           </div>
         )
         : null}
