@@ -150,6 +150,7 @@ export function createOwnerAdapterPlatformTasks(input: {
           platform,
           current,
           source: 'codex',
+          attachmentScope: { homeDir: input.homeDir, profileId: input.profileId },
           markEffect: () => {
             effectDispatched = true
           },

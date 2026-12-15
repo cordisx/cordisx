@@ -1,5 +1,6 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { MESSAGE_ENVELOPE_PREFIX, MESSAGE_ORIGIN_PREFIX, parseMessageEnvelope } from '../launcher/message-envelope.js'
 import type {
   CordisXSessionTimelineIndex,
   CordisXTimelineTurnIndexEntry,
@@ -80,6 +81,13 @@ function sliceWellFormed(value: string, maxUnits: number): string {
 
 function stripEnvelopeAndWrappers(raw: string): string {
   let text = raw.replace(/\r\n/gu, '\n')
+  // Unwrap canonical @cordisx/message/2 and @cordisx/message/1 envelopes when present.
+  if (text.startsWith(MESSAGE_ENVELOPE_PREFIX) || text.startsWith(MESSAGE_ORIGIN_PREFIX)) {
+    const parsed = parseMessageEnvelope(text)
+    if (parsed.version === 2 || parsed.version === 1) {
+      text = parsed.body
+    }
+  }
   // Unwrap @cordisx/message/2 YAML frontmatter envelope when present.
   if (text.startsWith('---\n')) {
     const closeIdx = text.indexOf('\n---\n', 4)

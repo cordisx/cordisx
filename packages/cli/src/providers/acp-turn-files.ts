@@ -1,4 +1,5 @@
 import { AttachmentStagingError, verifyStagedAttachments } from '../launcher/attachment-staging.js'
+import { appendEnvelopeContext, MESSAGE_ENVELOPE_PREFIX, parseMessageEnvelope } from '../launcher/message-envelope.js'
 import {
   type CordisXFileReference,
   type CordisXStagedAttachment,
@@ -67,14 +68,20 @@ export async function acpStagedInputs(options: {
     return { ok: false, message: 'Invalid workspace file references' }
   }
   const refs = formatTurnAttachmentReferences(verified, options.fileReferences, { includeImages: true })
-  const prompt = [options.message, refs].filter(Boolean).join('\n\n')
+  const isV2Envelope = options.message.startsWith(MESSAGE_ENVELOPE_PREFIX)
+    && parseMessageEnvelope(options.message).version === 2
+  const prompt = refs && isV2Envelope
+    ? appendEnvelopeContext(options.message, refs)
+    : [options.message, refs].filter(Boolean).join('\n\n')
   const summaryLines = [
     ...verified.map(item => `Attachment: ${item.name}`),
     ...(options.fileReferences ?? []).map(ref =>
       ref.kind === 'directory' ? `Folder: ${ref.relativePath}/` : `File: ${ref.relativePath}`
     ),
   ].join('\n')
-  const recordInput = [options.message, summaryLines].filter(Boolean).join('\n\n')
+  const recordInput = summaryLines && isV2Envelope
+    ? appendEnvelopeContext(options.message, summaryLines)
+    : [options.message, summaryLines].filter(Boolean).join('\n\n')
   if (!prompt) return { ok: false, message: 'Turn input must not be empty' }
   return { ok: true, prompt, recordInput }
 }

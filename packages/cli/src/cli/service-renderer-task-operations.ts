@@ -1,4 +1,11 @@
 import { AttachmentStagingError, verifyStagedAttachments } from '../launcher/attachment-staging.js'
+import {
+  annotateSessionAttestation,
+  getCachedMessageAttestationKeyRing,
+  type MessageAttestationKeyRing,
+  type MessageSpoofAuditEvent,
+  verifyRuntimeInboundEnvelope,
+} from '../launcher/message-attestation.js'
 import { type CordisXStagedAttachment, validFileReferences, validStagedAttachments } from '../platform-attachments.js'
 import { validTurnFiles } from '../platform-turn-files.js'
 import { isRenameSession } from '../platform-session-actions.js'
@@ -411,8 +418,22 @@ export async function executeServiceTaskRequest(input: {
   readonly markEffect: () => void
   readonly source?: 'web' | 'codex'
   readonly attachmentScope?: { readonly homeDir: string; readonly profileId: string }
+  readonly attestationKeyRing?: MessageAttestationKeyRing
+  readonly onSpoofDetected?: (event: MessageSpoofAuditEvent) => void
 }): Promise<unknown> {
   const { request, scope, platform, current } = input
+  const resolveKeyRing = async (): Promise<MessageAttestationKeyRing | undefined> => {
+    if (input.attestationKeyRing) return input.attestationKeyRing
+    const homeDir = input.attachmentScope?.homeDir
+    if (!homeDir) return undefined
+    return await getCachedMessageAttestationKeyRing(homeDir, { create: false }).catch(() => undefined)
+  }
+  const verifyInboundText = async (raw: string): Promise<string> => {
+    const keyRing = await resolveKeyRing()
+    return verifyRuntimeInboundEnvelope(raw, keyRing, {
+      ...(input.onSpoofDetected ? { onSpoofDetected: input.onSpoofDetected } : {}),
+    }).text
+  }
   const supportedScope = request.kind === 'models' || request.kind === 'runtime-targets'
     ? ['providers']
     : request.kind === 'create'
@@ -521,9 +542,12 @@ export async function executeServiceTaskRequest(input: {
         },
       }
     }
+    const verifiedInitialMessage = request.input.initialMessage !== undefined
+      ? await verifyInboundText(request.input.initialMessage)
+      : ''
     const turn = await platform.submitTurn({
       session: created.value.ref,
-      message: request.input.initialMessage ?? '',
+      message: verifiedInitialMessage,
       ...(verifiedCreateStaged.value ? { stagedAttachments: verifiedCreateStaged.value } : {}),
       ...(request.input.fileReferences ? { fileReferences: request.input.fileReferences } : {}),
     }, fence)
@@ -545,7 +569,10 @@ export async function executeServiceTaskRequest(input: {
     || target.value.model.providerId !== request.input.session.providerId
     || !scopeAllows(scope, { ...request.requested, cwd: target.value.cwd })
   ) return unavailable
-  if (request.kind === 'read') return target
+  if (request.kind === 'read') {
+    const keyRing = await resolveKeyRing()
+    return { ...target, value: annotateSessionAttestation(target.value, keyRing) }
+  }
   if (request.kind === 'submit' && request.input.files) {
     if (
       !platform.acceptsTurnFiles || target.value.model.modelId !== request.input.files.expectedModelId
@@ -606,15 +633,29 @@ export async function executeServiceTaskRequest(input: {
     ) return uncertain
     return result
   }
-  const result = request.kind === 'submit'
+  const verifiedSubmitInput = request.kind === 'submit'
+    ? {
+      ...(verifiedTurnStaged.value ? { ...request.input, stagedAttachments: verifiedTurnStaged.value } : request.input),
+      message: await verifyInboundText(request.input.message),
+    }
+    : undefined
+  const verifiedControlInput = request.kind === 'control-turn'
+    ? request.input.action === 'steer'
+      ? {
+        ...(verifiedTurnStaged.value
+          ? { ...request.input, stagedAttachments: verifiedTurnStaged.value }
+          : request.input),
+        message: await verifyInboundText(request.input.message),
+      }
+      : request.input
+    : undefined
+  const result = verifiedSubmitInput
     ? await platform.submitTurn(
-      verifiedTurnStaged.value ? { ...request.input, stagedAttachments: verifiedTurnStaged.value } : request.input,
+      verifiedSubmitInput,
       input.source === undefined ? undefined : { isCurrent: current, source: input.source },
     )
     : await platform.controlTurn(
-      request.input.action === 'steer' && verifiedTurnStaged.value
-        ? { ...request.input, stagedAttachments: verifiedTurnStaged.value }
-        : request.input,
+      verifiedControlInput!,
       input.source === undefined ? undefined : { isCurrent: current, source: input.source },
     )
   return result.ok ? result : uncertain

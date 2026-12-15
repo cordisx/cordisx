@@ -306,6 +306,21 @@ export interface CordisXTokenUsage {
   readonly contextWindow?: number
 }
 
+export type CordisXMessageAttestationStatus =
+  | 'verified'
+  | 'legacy-unsigned'
+  | 'tampered'
+  | 'unverified'
+  | 'spoofed'
+
+export interface CordisXMessageAttestationProjection {
+  readonly status: CordisXMessageAttestationStatus
+  readonly verified: boolean
+  readonly keyId?: string
+  readonly issuedAt?: string
+  readonly spoofDetected?: boolean
+}
+
 export interface CordisXTaskContentItem {
   readonly activity?: import('@cordisx/protocol/platform-history-activity/v1').PlatformHistoryActivityV1
   readonly attachmentSummary?: import('@cordisx/protocol/platform-history-activity/v1').PlatformImageAttachmentSummaryV1
@@ -316,6 +331,8 @@ export interface CordisXTaskContentItem {
   }
   /** Optional MCP Apps tool-call metadata when the host knows MCP server/tool details. */
   readonly mcpApp?: import('./platform-mcp-apps.js').CordisXMcpAppToolHint
+  /** Optional server-verified cryptographic sender attestation status for user-message envelopes. */
+  readonly senderAttestation?: CordisXMessageAttestationProjection
   readonly id: string
   readonly kind: 'user-message' | 'assistant-message' | 'reasoning' | 'tool' | 'unknown'
   readonly text?: string
