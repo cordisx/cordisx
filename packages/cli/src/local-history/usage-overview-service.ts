@@ -2,17 +2,19 @@ import { existsSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import type {
-  UsageOverviewCoverage,
-  UsageOverviewDayBucket,
-  UsageOverviewModelRow,
-  UsageOverviewProjectRow,
-  UsageOverviewProviderRow,
-  UsageOverviewQuery,
-  UsageOverviewRange,
-  UsageOverviewResponse,
-  UsageOverviewSessionRow,
-  UsageOverviewSummary,
+import {
+  canonicalUsageModelName,
+  type UsageOverviewCoverage,
+  type UsageOverviewDayBucket,
+  type UsageOverviewModelRow,
+  type UsageOverviewProjectRow,
+  type UsageOverviewProviderRow,
+  type UsageOverviewQuery,
+  type UsageOverviewRange,
+  type UsageOverviewResponse,
+  type UsageOverviewSessionRow,
+  type UsageOverviewSummary,
+  type UsagePlatformPricingRule,
 } from '../usage-overview-contracts.js'
 import { LocalMultiRuntimeHistoryCatalog } from './multi-runtime-catalog.js'
 import type { LocalIndexedSession, LocalTranscriptFormat } from './types.js'
@@ -24,6 +26,14 @@ import {
   type SessionUsageObservation,
   statTranscriptTarget,
 } from './usage-overview-scanner.js'
+import {
+  CostEstimateAccumulator,
+  GLOBAL_PLATFORM_PRICING_REGISTRY,
+  HomeUsagePricingLoader,
+  lookupOfficialModelPricing,
+  type PlatformPricingRegistry,
+  resolvePlatformModelPricing,
+} from './usage-pricing.js'
 
 const HOUR_MS = 3_600_000
 const DAY_MS = 24 * HOUR_MS
@@ -40,6 +50,9 @@ export interface UsageOverviewServiceOptions {
   readonly claudeHome?: string
   readonly antigravityHome?: string
   readonly aidenHome?: string
+  readonly homeDir?: string
+  readonly platformPricingRules?: readonly UsagePlatformPricingRule[]
+  readonly pricingRegistry?: PlatformPricingRegistry
   readonly env?: NodeJS.ProcessEnv
   readonly now?: () => number
   readonly responseTtlMs?: number
@@ -99,8 +112,9 @@ export function aggregateUsageOverview(input: {
   readonly query: UsageOverviewQuery
   readonly coverage: UsageOverviewCoverage
   readonly nowMs: number
+  readonly platformPricingRules?: readonly UsagePlatformPricingRule[]
 }): UsageOverviewResponse {
-  const { observations, query, coverage, nowMs } = input
+  const { observations, query, coverage, nowMs, platformPricingRules = [] } = input
   const cutoffMs = cutoffMsForRange(query.range, nowMs)
   const tzOffsetMinutes = query.tzOffsetMinutes ?? 0
 
@@ -132,6 +146,8 @@ export function aggregateUsageOverview(input: {
   let totalTurns = 0
   let totalToolCalls = 0
   let sessionCount = 0
+  const summaryOfficialCost = new CostEstimateAccumulator()
+  const summaryPlatformCost = new CostEstimateAccumulator()
 
   interface DayAcc {
     inputTokens: number
@@ -139,6 +155,8 @@ export function aggregateUsageOverview(input: {
     outputTokens: number
     turns: number
     sessions: Set<string>
+    officialCost: CostEstimateAccumulator
+    platformCost: CostEstimateAccumulator
   }
   const byDayMap = new Map<string, DayAcc>()
 
@@ -150,6 +168,8 @@ export function aggregateUsageOverview(input: {
     reasoningTokens: number
     turns: number
     sessions: Set<string>
+    officialCost: CostEstimateAccumulator
+    platformCost: CostEstimateAccumulator
   }
   const byModelMap = new Map<string, ModelAcc>()
 
@@ -162,6 +182,8 @@ export function aggregateUsageOverview(input: {
     reasoningTokens: number
     turns: number
     sessions: Set<string>
+    officialCost: CostEstimateAccumulator
+    platformCost: CostEstimateAccumulator
   }
   const byProviderMap = new Map<string, ProviderAcc>()
 
@@ -173,6 +195,8 @@ export function aggregateUsageOverview(input: {
     outputTokens: number
     turns: number
     sessions: Set<string>
+    officialCost: CostEstimateAccumulator
+    platformCost: CostEstimateAccumulator
   }
   const byProjectMap = new Map<string, ProjectAcc>()
 
@@ -208,58 +232,8 @@ export function aggregateUsageOverview(input: {
     let sessTools = 0
     let sessMaxMs = 0
     const sessModelTokens = new Map<string, number>()
-
-    for (const b of matchingBuckets) {
-      const bTotal = b.inputTokens + b.outputTokens
-      sessInput += b.inputTokens
-      sessCached += b.cachedInputTokens
-      sessOutput += b.outputTokens
-      sessReasoning += b.reasoningTokens
-      sessTurns += b.turns
-      sessTools += b.toolCalls
-      if (b.maxTimestampMs > sessMaxMs) sessMaxMs = b.maxTimestampMs
-      sessModelTokens.set(b.model, (sessModelTokens.get(b.model) ?? 0) + bTotal)
-
-      const bucketDate = shiftedDateKey(b.maxTimestampMs, tzOffsetMinutes)
-      let day = byDayMap.get(bucketDate)
-      if (!day) {
-        day = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, turns: 0, sessions: new Set() }
-        byDayMap.set(bucketDate, day)
-      }
-      day.inputTokens += b.inputTokens
-      day.cachedInputTokens += b.cachedInputTokens
-      day.outputTokens += b.outputTokens
-      day.turns += b.turns
-      day.sessions.add(obs.canonicalKey)
-
-      let modelAcc = byModelMap.get(b.model)
-      if (!modelAcc) {
-        modelAcc = {
-          providerIds: new Set(),
-          inputTokens: 0,
-          cachedInputTokens: 0,
-          outputTokens: 0,
-          reasoningTokens: 0,
-          turns: 0,
-          sessions: new Set(),
-        }
-        byModelMap.set(b.model, modelAcc)
-      }
-      modelAcc.providerIds.add(obs.providerId)
-      modelAcc.inputTokens += b.inputTokens
-      modelAcc.cachedInputTokens += b.cachedInputTokens
-      modelAcc.outputTokens += b.outputTokens
-      modelAcc.reasoningTokens += b.reasoningTokens
-      modelAcc.turns += b.turns
-      modelAcc.sessions.add(obs.canonicalKey)
-    }
-
-    totalInput += sessInput
-    totalCached += sessCached
-    totalOutput += sessOutput
-    totalReasoning += sessReasoning
-    totalTurns += sessTurns
-    totalToolCalls += sessTools
+    const sessOfficialCost = new CostEstimateAccumulator()
+    const sessPlatformCost = new CostEstimateAccumulator()
 
     let provAcc = byProviderMap.get(obs.providerId)
     if (!provAcc) {
@@ -272,15 +246,11 @@ export function aggregateUsageOverview(input: {
         reasoningTokens: 0,
         turns: 0,
         sessions: new Set(),
+        officialCost: new CostEstimateAccumulator(),
+        platformCost: new CostEstimateAccumulator(),
       }
       byProviderMap.set(obs.providerId, provAcc)
     }
-    provAcc.inputTokens += sessInput
-    provAcc.cachedInputTokens += sessCached
-    provAcc.outputTokens += sessOutput
-    provAcc.reasoningTokens += sessReasoning
-    provAcc.turns += sessTurns
-    provAcc.sessions.add(obs.canonicalKey)
 
     const projectKey = obs.project
       ? `name:${obs.project.toLowerCase()}`
@@ -297,9 +267,97 @@ export function aggregateUsageOverview(input: {
         outputTokens: 0,
         turns: 0,
         sessions: new Set(),
+        officialCost: new CostEstimateAccumulator(),
+        platformCost: new CostEstimateAccumulator(),
       }
       byProjectMap.set(projectKey, projAcc)
     }
+
+    for (const b of matchingBuckets) {
+      const bTotal = b.inputTokens + b.outputTokens
+      const officialRate = lookupOfficialModelPricing(b.model)
+      const platformRate = resolvePlatformModelPricing(obs.providerId, b.model, platformPricingRules, officialRate)
+
+      sessInput += b.inputTokens
+      sessCached += b.cachedInputTokens
+      sessOutput += b.outputTokens
+      sessReasoning += b.reasoningTokens
+      sessTurns += b.turns
+      sessTools += b.toolCalls
+      if (b.maxTimestampMs > sessMaxMs) sessMaxMs = b.maxTimestampMs
+      sessModelTokens.set(b.model, (sessModelTokens.get(b.model) ?? 0) + bTotal)
+
+      summaryOfficialCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, officialRate)
+      summaryPlatformCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, platformRate)
+      sessOfficialCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, officialRate)
+      sessPlatformCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, platformRate)
+      provAcc.officialCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, officialRate)
+      provAcc.platformCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, platformRate)
+      projAcc.officialCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, officialRate)
+      projAcc.platformCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, platformRate)
+
+      const bucketDate = shiftedDateKey(b.maxTimestampMs, tzOffsetMinutes)
+      let day = byDayMap.get(bucketDate)
+      if (!day) {
+        day = {
+          inputTokens: 0,
+          cachedInputTokens: 0,
+          outputTokens: 0,
+          turns: 0,
+          sessions: new Set(),
+          officialCost: new CostEstimateAccumulator(),
+          platformCost: new CostEstimateAccumulator(),
+        }
+        byDayMap.set(bucketDate, day)
+      }
+      day.inputTokens += b.inputTokens
+      day.cachedInputTokens += b.cachedInputTokens
+      day.outputTokens += b.outputTokens
+      day.turns += b.turns
+      day.sessions.add(obs.canonicalKey)
+      day.officialCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, officialRate)
+      day.platformCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, platformRate)
+
+      let modelAcc = byModelMap.get(b.model)
+      if (!modelAcc) {
+        modelAcc = {
+          providerIds: new Set(),
+          inputTokens: 0,
+          cachedInputTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+          turns: 0,
+          sessions: new Set(),
+          officialCost: new CostEstimateAccumulator(),
+          platformCost: new CostEstimateAccumulator(),
+        }
+        byModelMap.set(b.model, modelAcc)
+      }
+      modelAcc.providerIds.add(obs.providerId)
+      modelAcc.inputTokens += b.inputTokens
+      modelAcc.cachedInputTokens += b.cachedInputTokens
+      modelAcc.outputTokens += b.outputTokens
+      modelAcc.reasoningTokens += b.reasoningTokens
+      modelAcc.turns += b.turns
+      modelAcc.sessions.add(obs.canonicalKey)
+      modelAcc.officialCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, officialRate)
+      modelAcc.platformCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, platformRate)
+    }
+
+    totalInput += sessInput
+    totalCached += sessCached
+    totalOutput += sessOutput
+    totalReasoning += sessReasoning
+    totalTurns += sessTurns
+    totalToolCalls += sessTools
+
+    provAcc.inputTokens += sessInput
+    provAcc.cachedInputTokens += sessCached
+    provAcc.outputTokens += sessOutput
+    provAcc.reasoningTokens += sessReasoning
+    provAcc.turns += sessTurns
+    provAcc.sessions.add(obs.canonicalKey)
+
     projAcc.inputTokens += sessInput
     projAcc.cachedInputTokens += sessCached
     projAcc.outputTokens += sessOutput
@@ -322,6 +380,7 @@ export function aggregateUsageOverview(input: {
       ...(obs.runtime ? { runtime: obs.runtime } : {}),
       title: obs.title,
       model: dominantModel,
+      canonicalModel: canonicalUsageModelName(dominantModel).name,
       project: obs.project,
       cwd: obs.cwd,
       totalTokens: sessInput + sessOutput,
@@ -332,6 +391,8 @@ export function aggregateUsageOverview(input: {
       turns: sessTurns,
       toolCalls: sessTools,
       updatedAt: new Date(sessMaxMs || obs.updatedAtMs).toISOString(),
+      officialCost: sessOfficialCost.finalize(),
+      platformCost: sessPlatformCost.finalize(),
     })
   }
 
@@ -347,6 +408,8 @@ export function aggregateUsageOverview(input: {
     turnCount: totalTurns,
     toolCallCount: totalToolCalls,
     avgTokensPerTurn: totalTurns > 0 ? Math.round(totalTokens / totalTurns) : 0,
+    officialCost: summaryOfficialCost.finalize(),
+    platformCost: summaryPlatformCost.finalize(),
   }
 
   // Build chronological day buckets (filled continuously for bounded windows).
@@ -376,6 +439,8 @@ export function aggregateUsageOverview(input: {
         outputTokens: 0,
         turns: 0,
         sessions: 0,
+        officialCost: null,
+        platformCost: null,
       }
     }
     return {
@@ -386,6 +451,8 @@ export function aggregateUsageOverview(input: {
       outputTokens: acc.outputTokens,
       turns: acc.turns,
       sessions: acc.sessions.size,
+      officialCost: acc.officialCost.finalize(),
+      platformCost: acc.platformCost.finalize(),
     }
   })
 
@@ -394,6 +461,7 @@ export function aggregateUsageOverview(input: {
       const rowTotal = acc.inputTokens + acc.outputTokens
       return {
         model,
+        canonicalModel: canonicalUsageModelName(model).name,
         providerIds: [...acc.providerIds].sort(),
         totalTokens: rowTotal,
         inputTokens: acc.inputTokens,
@@ -404,6 +472,8 @@ export function aggregateUsageOverview(input: {
         turns: acc.turns,
         sessions: acc.sessions.size,
         share: safeRate(rowTotal, totalTokens),
+        officialCost: acc.officialCost.finalize(),
+        platformCost: acc.platformCost.finalize(),
       }
     })
     .sort((a, b) => b.totalTokens - a.totalTokens || b.turns - a.turns || a.model.localeCompare(b.model))
@@ -424,6 +494,8 @@ export function aggregateUsageOverview(input: {
         turns: acc.turns,
         sessions: acc.sessions.size,
         share: safeRate(rowTotal, totalTokens),
+        officialCost: acc.officialCost.finalize(),
+        platformCost: acc.platformCost.finalize(),
       }
     })
     .sort((a, b) => b.totalTokens - a.totalTokens || b.turns - a.turns || a.providerId.localeCompare(b.providerId))
@@ -442,6 +514,8 @@ export function aggregateUsageOverview(input: {
         turns: acc.turns,
         sessions: acc.sessions.size,
         share: safeRate(rowTotal, totalTokens),
+        officialCost: acc.officialCost.finalize(),
+        platformCost: acc.platformCost.finalize(),
       }
     })
     .sort((a, b) => b.totalTokens - a.totalTokens || b.turns - a.turns || a.project.localeCompare(b.project))
@@ -540,6 +614,9 @@ export class UsageOverviewService {
   private readonly ownedHistory?: LocalMultiRuntimeHistoryCatalog | undefined
   private readonly history: LocalMultiRuntimeHistoryCatalog
   private readonly codexHome: string | undefined
+  private readonly homePricingLoader: HomeUsagePricingLoader
+  private readonly staticPlatformRules: readonly UsagePlatformPricingRule[]
+  private readonly pricingRegistry: PlatformPricingRegistry
   private readonly now: () => number
   private readonly responseTtlMs: number
   private readonly maxScanMs: number
@@ -562,6 +639,9 @@ export class UsageOverviewService {
     this.maxFiles = options.maxFiles ?? DEFAULT_MAX_FILES
     const homes = resolveDefaultHomes(options)
     this.codexHome = homes.codexHome
+    this.homePricingLoader = new HomeUsagePricingLoader(options.homeDir)
+    this.staticPlatformRules = options.platformPricingRules ? [...options.platformPricingRules] : []
+    this.pricingRegistry = options.pricingRegistry ?? GLOBAL_PLATFORM_PRICING_REGISTRY
 
     if (options.localHistory) {
       this.history = options.localHistory
@@ -725,10 +805,18 @@ export class UsageOverviewService {
       }
     }
 
+    const loadedFileRules = await this.homePricingLoader.load()
+    const platformPricingRules: readonly UsagePlatformPricingRule[] = [
+      ...this.pricingRegistry.rules(),
+      ...loadedFileRules,
+      ...this.staticPlatformRules,
+    ]
+
     return aggregateUsageOverview({
       observations,
       query,
       nowMs: this.now(),
+      platformPricingRules,
       coverage: {
         observedSources: observations.length,
         scannedFiles,

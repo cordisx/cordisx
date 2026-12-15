@@ -1,9 +1,15 @@
 import { useState } from 'react'
 import type { UsageOverviewDayBucket } from '../../../../usage-overview-contracts.js'
 import { managerCopy } from '../../../ui-copy.js'
-import { formatCompactTokens, formatExactTokens, formatPercent, formatShortDate } from './formatters.js'
+import {
+  formatCompactTokens,
+  formatCostEstimateValue,
+  formatExactTokens,
+  formatPercent,
+  formatShortDate,
+} from './formatters.js'
 
-const CHART_WIDTH = 760
+const CHART_WIDTH = 980
 const CHART_HEIGHT = 188
 const PAD_LEFT = 46
 const PAD_RIGHT = 12
@@ -258,6 +264,33 @@ export function UsageTrendChart({
                           {activeBucket.sessions} / {activeBucket.turns}
                         </span>
                       </div>
+                      {activeBucket.officialCost || activeBucket.platformCost
+                        ? (
+                          <>
+                            <div className="cxmu-chart-tooltip-divider" />
+                            {activeBucket.officialCost
+                              ? (
+                                <div className="cxmu-chart-tooltip-row">
+                                  <span className="cxmu-chart-tooltip-key">{t('usage.table.officialCost')}</span>
+                                  <span className="cxmu-chart-tooltip-val">
+                                    {formatCostEstimateValue(activeBucket.officialCost)}
+                                  </span>
+                                </div>
+                              )
+                              : null}
+                            {activeBucket.platformCost
+                              ? (
+                                <div className="cxmu-chart-tooltip-row">
+                                  <span className="cxmu-chart-tooltip-key">{t('usage.table.platformCost')}</span>
+                                  <span className="cxmu-chart-tooltip-val">
+                                    {formatCostEstimateValue(activeBucket.platformCost)}
+                                  </span>
+                                </div>
+                              )
+                              : null}
+                          </>
+                        )
+                        : null}
                     </div>
                   )
                   : null}

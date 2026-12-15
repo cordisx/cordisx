@@ -50,6 +50,8 @@ import {
   parseHomeConfigAuth,
   parseHomeConfigWebAccess,
 } from './home-config-web-auth.js'
+import { parseHomeConfigUsagePricing } from './home-config-usage-pricing.js'
+import type { UsagePlatformPricingRule } from '../usage-overview-contracts.js'
 import { captureOwnedHomeServiceWriteCheck } from './profile-plugin-config-fence.js'
 import { captureOwnedHomePermissionWriteCheck } from './owned-profile-permission-write.js'
 
@@ -155,6 +157,8 @@ export interface HomeConfig {
   readonly webAccess?: HomeConfigWebAccess
   /** Host Web authentication settings (such as Feishu OAuth). */
   readonly auth?: HomeConfigAuth
+  /** Optional platform-specific usage cost estimation rules. */
+  readonly usagePricing?: readonly UsagePlatformPricingRule[]
   readonly apps: Readonly<Record<string, HomeConfigApp>>
 }
 
@@ -311,6 +315,7 @@ export function parseHomeConfig(value: unknown): HomeConfig {
     'skills',
     'webAccess',
     'auth',
+    'usagePricing',
     'apps',
   ], 'config')
   if (config.version !== 1) throw new Error('config.version must be 1')
@@ -398,6 +403,7 @@ export function parseHomeConfig(value: unknown): HomeConfig {
   const auth = config.auth === undefined
     ? undefined
     : parseHomeConfigAuth(config.auth, 'config.auth')
+  const usagePricing = parseHomeConfigUsagePricing(config.usagePricing, 'config.usagePricing')
   return {
     version: 1,
     defaultApp,
@@ -413,6 +419,7 @@ export function parseHomeConfig(value: unknown): HomeConfig {
     ...(skills === undefined ? {} : { skills }),
     ...(webAccess === undefined ? {} : { webAccess }),
     ...(auth === undefined ? {} : { auth }),
+    ...(usagePricing === undefined ? {} : { usagePricing }),
     apps,
   }
 }

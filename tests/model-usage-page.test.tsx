@@ -84,6 +84,14 @@ function sampleOverview(overrides: Partial<UsageOverviewResponse> = {}): UsageOv
       turnCount: 318,
       toolCallCount: 612,
       avgTokensPerTurn: 39_053,
+      officialCost: {
+        amount: 46.15,
+        currency: 'USD',
+        coverage: 'full',
+        pricedTokens: 12_418_920,
+        unpricedTokens: 0,
+      },
+      platformCost: null,
     },
     byDay: [
       {
@@ -94,6 +102,14 @@ function sampleOverview(overrides: Partial<UsageOverviewResponse> = {}): UsageOv
         outputTokens: 500_000,
         turns: 82,
         sessions: 11,
+        officialCost: {
+          amount: 10.63,
+          currency: 'USD',
+          coverage: 'full',
+          pricedTokens: 3_100_000,
+          unpricedTokens: 0,
+        },
+        platformCost: null,
       },
       {
         date: '2026-12-14',
@@ -103,6 +119,14 @@ function sampleOverview(overrides: Partial<UsageOverviewResponse> = {}): UsageOv
         outputTokens: 900_000,
         turns: 120,
         sessions: 16,
+        officialCost: {
+          amount: 17.85,
+          currency: 'USD',
+          coverage: 'full',
+          pricedTokens: 4_800_000,
+          unpricedTokens: 0,
+        },
+        platformCost: null,
       },
       {
         date: '2026-12-15',
@@ -112,11 +136,20 @@ function sampleOverview(overrides: Partial<UsageOverviewResponse> = {}): UsageOv
         outputTokens: 818_920,
         turns: 116,
         sessions: 15,
+        officialCost: {
+          amount: 17.67,
+          currency: 'USD',
+          coverage: 'full',
+          pricedTokens: 4_518_920,
+          unpricedTokens: 0,
+        },
+        platformCost: null,
       },
     ],
     byModel: [
       {
         model: 'gpt-5.4',
+        canonicalModel: 'gpt-5.4',
         providerIds: ['openai'],
         totalTokens: 7_418_920,
         inputTokens: 6_200_000,
@@ -127,9 +160,25 @@ function sampleOverview(overrides: Partial<UsageOverviewResponse> = {}): UsageOv
         turns: 190,
         sessions: 24,
         share: 7_418_920 / 12_418_920,
+        officialCost: {
+          amount: 24.33,
+          currency: 'USD',
+          coverage: 'full',
+          pricedTokens: 7_418_920,
+          unpricedTokens: 0,
+          rate: {
+            currency: 'USD',
+            inputPerMillion: 2.5,
+            cachedInputPerMillion: 0.25,
+            outputPerMillion: 15,
+            sourceLabel: 'OpenAI GPT-5.4',
+          },
+        },
+        platformCost: null,
       },
       {
         model: 'claude-sonnet-4-6',
+        canonicalModel: 'claude-sonnet-4-6',
         providerIds: ['claude-code-local'],
         totalTokens: 5_000_000,
         inputTokens: 4_000_000,
@@ -140,6 +189,21 @@ function sampleOverview(overrides: Partial<UsageOverviewResponse> = {}): UsageOv
         turns: 128,
         sessions: 18,
         share: 5_000_000 / 12_418_920,
+        officialCost: {
+          amount: 21.82,
+          currency: 'USD',
+          coverage: 'full',
+          pricedTokens: 5_000_000,
+          unpricedTokens: 0,
+          rate: {
+            currency: 'USD',
+            inputPerMillion: 3,
+            cachedInputPerMillion: 0.3,
+            outputPerMillion: 15,
+            sourceLabel: 'Anthropic Claude Sonnet 4.6',
+          },
+        },
+        platformCost: null,
       },
     ],
     byProvider: [
@@ -156,6 +220,14 @@ function sampleOverview(overrides: Partial<UsageOverviewResponse> = {}): UsageOv
         turns: 190,
         sessions: 24,
         share: 7_418_920 / 12_418_920,
+        officialCost: {
+          amount: 24.33,
+          currency: 'USD',
+          coverage: 'full',
+          pricedTokens: 7_418_920,
+          unpricedTokens: 0,
+        },
+        platformCost: null,
       },
       {
         providerId: 'claude-code-local',
@@ -170,6 +242,14 @@ function sampleOverview(overrides: Partial<UsageOverviewResponse> = {}): UsageOv
         turns: 128,
         sessions: 18,
         share: 5_000_000 / 12_418_920,
+        officialCost: {
+          amount: 21.82,
+          currency: 'USD',
+          coverage: 'full',
+          pricedTokens: 5_000_000,
+          unpricedTokens: 0,
+        },
+        platformCost: null,
       },
     ],
     byProject: [
@@ -184,6 +264,14 @@ function sampleOverview(overrides: Partial<UsageOverviewResponse> = {}): UsageOv
         turns: 318,
         sessions: 42,
         share: 1,
+        officialCost: {
+          amount: 46.15,
+          currency: 'USD',
+          coverage: 'full',
+          pricedTokens: 12_418_920,
+          unpricedTokens: 0,
+        },
+        platformCost: null,
       },
     ],
     topSessions: [
@@ -194,6 +282,7 @@ function sampleOverview(overrides: Partial<UsageOverviewResponse> = {}): UsageOv
         runtime: 'codex',
         title: 'Build usage overview page',
         model: 'gpt-5.4',
+        canonicalModel: 'gpt-5.4',
         project: 'cordisx',
         cwd: '/workspace/cordisx',
         totalTokens: 2_450_000,
@@ -204,6 +293,14 @@ function sampleOverview(overrides: Partial<UsageOverviewResponse> = {}): UsageOv
         turns: 34,
         toolCalls: 68,
         updatedAt: '2026-12-15T11:45:00.000Z',
+        officialCost: {
+          amount: 8.38,
+          currency: 'USD',
+          coverage: 'full',
+          pricedTokens: 2_450_000,
+          unpricedTokens: 0,
+        },
+        platformCost: null,
       },
     ],
     availableFilters: {
@@ -292,10 +389,14 @@ describe('ModelUsagePage and Settings route integration', () => {
         resolveInitial(sampleOverview())
       })
 
-      // 4 KPI cards populated
+      // Browse layout contract & 5 KPI cards populated
+      const pageEl = container.querySelector('[data-model-usage-page="true"]')
+      expect(pageEl?.classList.contains('cxr-settings-column--browse')).toBe(true)
+      expect(pageEl?.getAttribute('data-settings-layout')).toBe('browse')
       expect(container.querySelector('[data-usage-kpi="total"] .cxmu-kpi-value')?.textContent).toBe('12.42M')
       expect(container.querySelector('[data-usage-kpi="input"] .cxmu-kpi-pill')?.textContent).toContain('64.2%')
       expect(container.querySelector('[data-usage-kpi="output"] .cxmu-kpi-value')?.textContent).toBe('2.22M')
+      expect(container.querySelector('[data-usage-kpi="cost"] .cxmu-kpi-value')?.textContent).toBe('$46.15')
       expect(container.querySelector('[data-usage-kpi="activity"] .cxmu-kpi-value')?.textContent).toContain('42')
 
       // SVG stacked bar chart rendered with hover tooltip
@@ -380,6 +481,8 @@ describe('ModelUsagePage and Settings route integration', () => {
         turnCount: 0,
         toolCallCount: 0,
         avgTokensPerTurn: 0,
+        officialCost: null,
+        platformCost: null,
       },
       byDay: [],
       byModel: [],
@@ -430,6 +533,7 @@ describe('ModelUsagePage and Settings route integration', () => {
       byModel: [
         {
           model: rawTerra,
+          canonicalModel: 'gpt-6.1-terra',
           providerIds: ['fm-aiden'],
           totalTokens: 600_000,
           inputTokens: 500_000,
@@ -440,9 +544,12 @@ describe('ModelUsagePage and Settings route integration', () => {
           turns: 12,
           sessions: 2,
           share: 0.6,
+          officialCost: null,
+          platformCost: null,
         },
         {
           model: rawSol,
+          canonicalModel: 'gpt-6.1-sol',
           providerIds: ['fm-aiden'],
           totalTokens: 400_000,
           inputTokens: 320_000,
@@ -453,6 +560,8 @@ describe('ModelUsagePage and Settings route integration', () => {
           turns: 8,
           sessions: 2,
           share: 0.4,
+          officialCost: null,
+          platformCost: null,
         },
       ],
       availableFilters: {
@@ -493,6 +602,191 @@ describe('ModelUsagePage and Settings route integration', () => {
       expect(calls.at(-1)).toEqual({ range: '7d', model: rawTerra })
       expect(container.querySelector('[data-usage-clear-model="true"]')?.textContent).toContain('gpt-6.1-terra')
       expect(container.querySelector('[data-usage-clear-model="true"]')?.getAttribute('title')).toBe(rawTerra)
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      dom.window.close()
+    }
+  })
+
+  it('merges same-name models across providers by default with expandable breakdown and renders dual official + platform costs', async () => {
+    const dom = attachDom('zh-CN')
+    const container = dom.window.document.getElementById('root')!
+    const root = createRoot(container)
+    const rawTerraA = 'fm-de2e6585b57af6e4463ecf59/aiden/aiden-local-fakemodel-admin/gpt-6.1-terra'
+    const rawTerraB = 'fm-aiden::fm-1dfff787aee618c2e446c911/aiden/aiden-fengzili-4188/gpt-6.1-terra'
+
+    const mergedOverview = sampleOverview({
+      summary: {
+        totalTokens: 2_000_000,
+        inputTokens: 1_600_000,
+        cachedInputTokens: 800_000,
+        outputTokens: 400_000,
+        reasoningTokens: 50_000,
+        cacheHitRate: 0.5,
+        sessionCount: 6,
+        turnCount: 30,
+        toolCallCount: 40,
+        avgTokensPerTurn: 66_667,
+        officialCost: {
+          amount: 4.25,
+          currency: 'USD',
+          coverage: 'partial',
+          pricedTokens: 500_000,
+          unpricedTokens: 1_500_000,
+        },
+        platformCost: {
+          amount: 18.6,
+          currency: 'CNY',
+          coverage: 'partial',
+          pricedTokens: 1_500_000,
+          unpricedTokens: 500_000,
+        },
+      },
+      byModel: [
+        {
+          model: rawTerraA,
+          canonicalModel: 'gpt-6.1-terra',
+          providerIds: ['fm-aiden'],
+          totalTokens: 1_000_000,
+          inputTokens: 800_000,
+          cachedInputTokens: 400_000,
+          outputTokens: 200_000,
+          reasoningTokens: 30_000,
+          cacheHitRate: 0.5,
+          turns: 16,
+          sessions: 3,
+          share: 0.5,
+          officialCost: null,
+          platformCost: {
+            amount: 12.4,
+            currency: 'CNY',
+            coverage: 'full',
+            pricedTokens: 1_000_000,
+            unpricedTokens: 0,
+            rate: {
+              currency: 'CNY',
+              inputPerMillion: 10,
+              cachedInputPerMillion: 2,
+              outputPerMillion: 30,
+              sourceLabel: 'Aiden Gateway',
+            },
+          },
+        },
+        {
+          model: rawTerraB,
+          canonicalModel: 'gpt-6.1-terra',
+          providerIds: ['aiden-local'],
+          totalTokens: 500_000,
+          inputTokens: 400_000,
+          cachedInputTokens: 200_000,
+          outputTokens: 100_000,
+          reasoningTokens: 20_000,
+          cacheHitRate: 0.5,
+          turns: 8,
+          sessions: 2,
+          share: 0.25,
+          officialCost: null,
+          platformCost: {
+            amount: 6.2,
+            currency: 'CNY',
+            coverage: 'full',
+            pricedTokens: 500_000,
+            unpricedTokens: 0,
+            rate: {
+              currency: 'CNY',
+              inputPerMillion: 10,
+              cachedInputPerMillion: 2,
+              outputPerMillion: 30,
+              sourceLabel: 'Aiden Gateway',
+            },
+          },
+        },
+        {
+          model: 'gpt-5.4',
+          canonicalModel: 'gpt-5.4',
+          providerIds: ['openai'],
+          totalTokens: 500_000,
+          inputTokens: 400_000,
+          cachedInputTokens: 200_000,
+          outputTokens: 100_000,
+          reasoningTokens: 0,
+          cacheHitRate: 0.5,
+          turns: 6,
+          sessions: 1,
+          share: 0.25,
+          officialCost: {
+            amount: 4.25,
+            currency: 'USD',
+            coverage: 'full',
+            pricedTokens: 500_000,
+            unpricedTokens: 0,
+          },
+          platformCost: null,
+        },
+      ],
+      availableFilters: {
+        providers: [
+          { id: 'fm-aiden', label: 'fm-aiden' },
+          { id: 'aiden-local', label: 'Aiden' },
+          { id: 'openai', label: 'Codex (OpenAI)' },
+        ],
+        models: [rawTerraA, rawTerraB, 'gpt-5.4'],
+      },
+    })
+
+    const calls: UsageOverviewQuery[] = []
+    const loadOverview = vi.fn(async (query: UsageOverviewQuery) => {
+      calls.push(query)
+      return mergedOverview
+    })
+
+    try {
+      await act(async () => {
+        root.render(<ModelUsagePage snapshot={makeSnapshot('zh-CN')} loadOverview={loadOverview} />)
+      })
+
+      // Dual cost KPI renders official partial cost + platform pill
+      expect(container.querySelector('[data-usage-kpi="cost"] .cxmu-kpi-value')?.textContent).toBe('~$4.25')
+      expect(container.querySelector('[data-usage-kpi="cost"] .cxmu-kpi-pill--platform')?.textContent).toContain(
+        '~¥18.60',
+      )
+
+      // Platform estimate column appears when platformCost is present
+      expect(container.querySelector('[data-usage-table="model"] thead')?.textContent).toContain('官方预估')
+      expect(container.querySelector('[data-usage-table="model"] thead')?.textContent).toContain('平台预估')
+
+      // Merge toggle is ON by default and merges the two gpt-6.1-terra rows into one expandable parent row
+      const mergeToggle = container.querySelector<HTMLButtonElement>('[data-usage-merge-models="true"]')
+      expect(mergeToggle?.getAttribute('aria-checked')).toBe('true')
+
+      const mergedRow = container.querySelector<HTMLTableRowElement>('[data-usage-merged-model-row="gpt-6.1-terra"]')
+      expect(mergedRow).not.toBeNull()
+      expect(mergedRow?.textContent).toContain('2 个来源')
+      expect(mergedRow?.textContent).toContain('1.5M')
+      expect(mergedRow?.querySelector('[data-usage-cost="official"]')?.textContent).toBe('—')
+      expect(mergedRow?.querySelector('[data-usage-cost="platform"]')?.textContent).toBe('¥18.60')
+      expect(container.querySelectorAll('[data-usage-model-subrow]')).toHaveLength(0)
+
+      // Expanding merged row reveals 2 per-provider sub-rows, and clicking a sub-row filters by exact raw model ID
+      await act(async () => {
+        mergedRow!.click()
+      })
+      expect(container.querySelectorAll('[data-usage-model-subrow]')).toHaveLength(2)
+
+      await act(async () => {
+        container.querySelector<HTMLTableRowElement>(`[data-usage-model-subrow="${rawTerraB}"]`)?.click()
+      })
+      expect(calls.at(-1)).toEqual({ range: '7d', model: rawTerraB })
+
+      // Turning merge OFF renders all 3 individual raw model rows directly
+      await act(async () => {
+        mergeToggle!.click()
+      })
+      expect(mergeToggle?.getAttribute('aria-checked')).toBe('false')
+      expect(container.querySelector('[data-usage-merged-model-row="gpt-6.1-terra"]')).toBeNull()
+      expect(container.querySelectorAll('[data-usage-model-row]')).toHaveLength(3)
     } finally {
       await act(async () => {
         root.unmount()

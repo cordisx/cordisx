@@ -118,6 +118,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
     : new UsageOverviewService({
       ...(options.localHistory ? { localHistory: options.localHistory } : {}),
       ...(options.env ? { env: options.env } : {}),
+      ...(shellHomeDir ? { homeDir: shellHomeDir } : {}),
     })
   const usageOverview = options.usageOverview ?? ownedUsageOverview
   const sessions = new Map<string, BrowserSession>()

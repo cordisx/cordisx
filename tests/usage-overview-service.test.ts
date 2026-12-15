@@ -9,8 +9,13 @@ import {
   type ManagerPrincipal,
 } from '../packages/cli/src/cli/manager-auth-principal.js'
 import { handleManagerWebUsageRoutes } from '../packages/cli/src/cli/manager-web-usage-routes.js'
-import { LocalMultiRuntimeHistoryCatalog } from '../packages/cli/src/local-history/index.js'
+import {
+  LocalMultiRuntimeHistoryCatalog,
+  lookupOfficialModelPricing,
+  PlatformPricingRegistry,
+} from '../packages/cli/src/local-history/index.js'
 import { UsageOverviewService } from '../packages/cli/src/local-history/usage-overview-service.js'
+import { createDefaultHomeConfig, parseHomeConfig } from '../packages/cli/src/config/home-config.js'
 
 const tempDirs: string[] = []
 
@@ -393,6 +398,16 @@ describe('UsageOverviewService multi-dimensional aggregation & deduplication', (
         ['gemini-2.5-pro', 1250],
         ['aiden-pro', 650],
       ])
+      // Official cost estimation: known public models priced truthfully; unknown internal model returns null
+      expect(overview.byModel[0]?.officialCost?.currency).toBe('USD')
+      expect(overview.byModel[0]?.officialCost?.coverage).toBe('full')
+      expect(overview.byModel[1]?.officialCost?.currency).toBe('USD')
+      expect(overview.byModel[2]?.officialCost?.currency).toBe('USD')
+      expect(overview.byModel[3]?.officialCost).toBeNull()
+      expect(overview.summary.officialCost?.currency).toBe('USD')
+      expect(overview.summary.officialCost?.coverage).toBe('partial')
+      expect(overview.summary.officialCost?.unpricedTokens).toBe(650)
+      expect(overview.summary.platformCost).toBeNull()
       expect(overview.byProvider.map(p => [p.providerId, p.totalTokens])).toEqual([
         ['openai', 1800],
         ['claude-code-local', 1400],
@@ -572,6 +587,204 @@ describe('UsageOverviewService multi-dimensional aggregation & deduplication', (
       expect(okRes.status()).toBe(200)
       expect((okRes.body() as { range: string; summary: { totalTokens: number } }).range).toBe('30d')
       expect((okRes.body() as { range: string; summary: { totalTokens: number } }).summary.totalTokens).toBe(0)
+    } finally {
+      service.close()
+    }
+  })
+
+  it('computes exact official public API costs and applies extensible platform pricing rules (explicit rates, multipliers, config & file overrides, registry)', async () => {
+    // Official catalog matches canonical & dated slugs truthfully, and returns null for unknown internal models
+    expect(lookupOfficialModelPricing('gpt-5.4')?.inputPerMillion).toBe(2.5)
+    expect(lookupOfficialModelPricing('claude-sonnet-4-6')?.outputPerMillion).toBe(15)
+    expect(lookupOfficialModelPricing('gemini-2.5-pro')?.cachedInputPerMillion).toBe(0.125)
+    expect(lookupOfficialModelPricing('fm-de2e6585b57af6e4463ecf59/aiden/aiden-local-fakemodel-admin/gpt-6.1-terra'))
+      .toBeUndefined()
+
+    // HomeConfig parses usagePricing strictly
+    const parsedConfig = parseHomeConfig({
+      ...createDefaultHomeConfig(),
+      usagePricing: [
+        {
+          id: 'fm-terra',
+          label: 'Internal Gateway Terra',
+          providerId: 'fm-aiden',
+          modelPattern: 'gpt-6.1-*',
+          currency: 'CNY',
+          inputPerMillion: 10,
+          cachedInputPerMillion: 2,
+          outputPerMillion: 30,
+        },
+      ],
+    })
+    expect(parsedConfig.usagePricing).toHaveLength(1)
+
+    const root = await makeTempDir('cordisx-usage-pricing-')
+    const codexHome = path.join(root, '.codex')
+    const homeDir = path.join(root, '.cordisx')
+    const nowMs = Date.parse('2026-12-15T12:00:00.000Z')
+    await mkdir(path.join(codexHome, 'sessions', '2026', '12', '15'), { recursive: true })
+    await mkdir(homeDir, { recursive: true })
+
+    // Session 1: OpenAI gpt-5.4 — 2M input (1M cached + 1M uncached), 1M output
+    // Official USD: 1 * $2.50 + 1 * $0.25 + 1 * $15.00 = $17.75
+    const s1 = '33333333-4444-5555-6666-777777777777'
+    await writeFile(
+      path.join(codexHome, 'sessions', '2026', '12', '15', `rollout-2026-12-15-${s1}.jsonl`),
+      jsonLines([
+        {
+          timestamp: '2026-12-15T09:00:00.000Z',
+          type: 'session_meta',
+          payload: { id: s1, cwd: '/workspace/cordisx', model_provider: 'openai', source: 'cli' },
+        },
+        {
+          timestamp: '2026-12-15T09:00:01.000Z',
+          type: 'turn_context',
+          payload: { model: 'gpt-5.4', cwd: '/workspace/cordisx' },
+        },
+        {
+          timestamp: '2026-12-15T09:00:10.000Z',
+          ordinal: 1,
+          type: 'event_msg',
+          payload: {
+            type: 'token_count',
+            info: {
+              total_token_usage: {
+                input_tokens: 2_000_000,
+                cached_input_tokens: 1_000_000,
+                cache_write_input_tokens: 0,
+                output_tokens: 1_000_000,
+                reasoning_output_tokens: 0,
+                total_tokens: 3_000_000,
+              },
+              last_token_usage: {
+                input_tokens: 2_000_000,
+                cached_input_tokens: 1_000_000,
+                cache_write_input_tokens: 0,
+                output_tokens: 1_000_000,
+                reasoning_output_tokens: 0,
+                total_tokens: 3_000_000,
+              },
+            },
+          },
+        },
+      ]),
+    )
+
+    // Session 2: Internal FakeModel gpt-6.1-terra — 1.5M input (0.5M cached + 1M uncached), 0.5M output
+    // Official USD: null (unpriced); Platform CNY via usage-pricing.json: 1 * ¥10 + 0.5 * ¥2 + 0.5 * ¥30 = ¥26.00
+    const s2 = '44444444-5555-6666-7777-888888888888'
+    const rawTerra = 'fm-de2e6585b57af6e4463ecf59/aiden/aiden-local-fakemodel-admin/gpt-6.1-terra'
+    await writeFile(
+      path.join(codexHome, 'sessions', '2026', '12', '15', `rollout-2026-12-15-${s2}.jsonl`),
+      jsonLines([
+        {
+          timestamp: '2026-12-15T10:00:00.000Z',
+          type: 'session_meta',
+          payload: { id: s2, cwd: '/workspace/cordisx', model_provider: 'fm-aiden', source: 'cli' },
+        },
+        {
+          timestamp: '2026-12-15T10:00:01.000Z',
+          type: 'turn_context',
+          payload: { model: rawTerra, cwd: '/workspace/cordisx' },
+        },
+        {
+          timestamp: '2026-12-15T10:00:10.000Z',
+          ordinal: 1,
+          type: 'event_msg',
+          payload: {
+            type: 'token_count',
+            info: {
+              total_token_usage: {
+                input_tokens: 1_500_000,
+                cached_input_tokens: 500_000,
+                cache_write_input_tokens: 0,
+                output_tokens: 500_000,
+                reasoning_output_tokens: 0,
+                total_tokens: 2_000_000,
+              },
+              last_token_usage: {
+                input_tokens: 1_500_000,
+                cached_input_tokens: 500_000,
+                cache_write_input_tokens: 0,
+                output_tokens: 500_000,
+                reasoning_output_tokens: 0,
+                total_tokens: 2_000_000,
+              },
+            },
+          },
+        },
+      ]),
+    )
+
+    // Write custom platform pricing in $CORDISX_HOME/usage-pricing.json
+    await writeFile(
+      path.join(homeDir, 'usage-pricing.json'),
+      JSON.stringify({
+        rules: [
+          {
+            id: 'fm-terra-cny',
+            label: 'Aiden Gateway',
+            providerId: 'fm-aiden',
+            modelPattern: 'gpt-6.1-*',
+            currency: 'CNY',
+            inputPerMillion: 10,
+            cachedInputPerMillion: 2,
+            outputPerMillion: 30,
+          },
+        ],
+      }),
+    )
+
+    // Also test programmatic multiplier override via PlatformPricingRegistry (50% discount on openai gpt-5.*)
+    const registry = new PlatformPricingRegistry()
+    registry.register('discount-provider', [
+      {
+        id: 'openai-half',
+        label: 'Enterprise 50% Discount',
+        providerId: 'openai',
+        modelPattern: 'gpt-5.*',
+        multiplier: 0.5,
+      },
+    ])
+
+    const service = new UsageOverviewService({
+      codexHome,
+      homeDir,
+      pricingRegistry: registry,
+      now: () => nowMs,
+      responseTtlMs: 0,
+    })
+
+    try {
+      const overview = await service.getOverview({ range: '7d' })
+      const gptRow = overview.byModel.find(m => m.model === 'gpt-5.4')
+      const terraRow = overview.byModel.find(m => m.model === rawTerra)
+
+      expect(gptRow?.canonicalModel).toBe('gpt-5.4')
+      expect(gptRow?.officialCost?.amount).toBeCloseTo(17.75, 6)
+      expect(gptRow?.officialCost?.currency).toBe('USD')
+      expect(gptRow?.officialCost?.coverage).toBe('full')
+      expect(gptRow?.platformCost?.amount).toBeCloseTo(8.875, 6)
+      expect(gptRow?.platformCost?.currency).toBe('USD')
+      expect(gptRow?.platformCost?.rate?.multiplier).toBe(0.5)
+
+      expect(terraRow?.canonicalModel).toBe('gpt-6.1-terra')
+      expect(terraRow?.officialCost).toBeNull()
+      expect(terraRow?.platformCost?.amount).toBeCloseTo(26, 6)
+      expect(terraRow?.platformCost?.currency).toBe('CNY')
+      expect(terraRow?.platformCost?.coverage).toBe('full')
+
+      // Summary official cost includes gpt-5.4 ($17.75) and marks partial because gpt-6.1-terra is unpriced
+      expect(overview.summary.officialCost?.amount).toBeCloseTo(17.75, 6)
+      expect(overview.summary.officialCost?.coverage).toBe('partial')
+      // Summary platform cost mixes USD ($8.875) + CNY (¥26) -> returns null instead of silently summing mismatched currencies!
+      expect(overview.summary.platformCost).toBeNull()
+
+      // Filtering to fm-aiden alone gives clean single-currency CNY summary platformCost
+      const fmOnly = await service.getOverview({ range: '7d', providerId: 'fm-aiden' })
+      expect(fmOnly.summary.officialCost).toBeNull()
+      expect(fmOnly.summary.platformCost?.currency).toBe('CNY')
+      expect(fmOnly.summary.platformCost?.amount).toBeCloseTo(26, 6)
     } finally {
       service.close()
     }

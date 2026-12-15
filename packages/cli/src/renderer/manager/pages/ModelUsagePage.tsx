@@ -14,6 +14,8 @@ import type { ManagerRouter } from '../model/routes.js'
 import {
   buildModelOptionLabels,
   formatCompactTokens,
+  formatCostEstimateValue,
+  formatCostTooltip,
   formatDisplayModelName,
   formatExactTokens,
   formatPercent,
@@ -170,8 +172,30 @@ export function ModelUsagePage({
     && summary.sessionCount === 0 && summary.totalTokens === 0
   const outputShare = summary && summary.totalTokens > 0 ? summary.outputTokens / summary.totalTokens : 0
 
+  const showPlatformCost = useMemo(() => {
+    if (!data) return false
+    if (data.summary.platformCost !== null) return true
+    return data.byModel.some(row => row.platformCost !== null)
+      || data.byProvider.some(row => row.platformCost !== null)
+      || data.byProject.some(row => row.platformCost !== null)
+      || data.topSessions.some(row => row.platformCost !== null)
+  }, [data])
+
+  const costCardTooltip = useMemo(() => {
+    if (!summary) return undefined
+    const parts = [formatCostTooltip(summary.officialCost, locale, 'official')]
+    if (summary.platformCost) {
+      parts.push(formatCostTooltip(summary.platformCost, locale, 'platform'))
+    }
+    return parts.join('\n\n')
+  }, [locale, summary])
+
   return (
-    <div className="cxmu-page cxr-settings-column" data-model-usage-page="true">
+    <div
+      className="cxmu-page cxr-settings-column cxr-settings-column--browse"
+      data-model-usage-page="true"
+      data-settings-layout="browse"
+    >
       <div className="cxmu-toolbar">
         <div className="cxmu-segmented" role="group" aria-label={t('usage.range.label')}>
           {RANGE_OPTIONS.map(opt => (
@@ -368,6 +392,43 @@ export function ModelUsagePage({
                 </span>
               </div>
 
+              <div className="cxmu-kpi-card" data-usage-kpi="cost" title={costCardTooltip}>
+                <span className="cxmu-kpi-label">{t('usage.kpi.estimatedCost')}</span>
+                <span className="cxmu-kpi-value" data-usage-kpi-cost-value="true">
+                  {summary.officialCost
+                    ? formatCostEstimateValue(summary.officialCost)
+                    : summary.platformCost
+                    ? formatCostEstimateValue(summary.platformCost)
+                    : '—'}
+                </span>
+                <span className="cxmu-kpi-sub">
+                  {summary.officialCost && summary.platformCost
+                    ? (
+                      <span className="cxmu-kpi-pill cxmu-kpi-pill--platform">
+                        {t('usage.kpi.platformShort')} {formatCostEstimateValue(summary.platformCost)}
+                      </span>
+                    )
+                    : summary.officialCost
+                    ? (
+                      <span>
+                        {summary.officialCost.coverage === 'partial'
+                          ? t('usage.kpi.partialPricing')
+                          : t('usage.kpi.officialRateNote')}
+                      </span>
+                    )
+                    : summary.platformCost
+                    ? (
+                      <>
+                        <span className="cxmu-kpi-pill cxmu-kpi-pill--platform">
+                          {t('usage.kpi.platformShort')}
+                        </span>
+                        <span>{t('usage.kpi.officialShort')} —</span>
+                      </>
+                    )
+                    : <span>{t('usage.kpi.noPricing')}</span>}
+                </span>
+              </div>
+
               <div className="cxmu-kpi-card" data-usage-kpi="activity">
                 <span className="cxmu-kpi-label">{t('usage.kpi.activity')}</span>
                 <span className="cxmu-kpi-value">
@@ -398,6 +459,7 @@ export function ModelUsagePage({
               byProvider={data.byProvider}
               byProject={data.byProject}
               topSessions={data.topSessions}
+              showPlatformCost={showPlatformCost}
               activeModel={model}
               activeProviderId={providerId}
               onToggleModel={clicked => setModel(prev => (prev === clicked ? undefined : clicked))}

@@ -1,4 +1,6 @@
+import { Fragment, useCallback, useMemo, useState } from 'react'
 import type {
+  UsageCostEstimate,
   UsageOverviewModelRow,
   UsageOverviewProjectRow,
   UsageOverviewProviderRow,
@@ -7,10 +9,13 @@ import type {
 import { managerCopy } from '../../../ui-copy.js'
 import {
   formatCompactTokens,
+  formatCostEstimateValue,
+  formatCostTooltip,
   formatDisplayModelName,
   formatExactTokens,
   formatPercent,
   formatRelativeActivity,
+  groupModelsByCanonicalName,
 } from './formatters.js'
 
 export type UsageDimensionTab = 'model' | 'provider' | 'project' | 'sessions'
@@ -32,6 +37,7 @@ export function UsageBreakdownTable({
   byProvider,
   byProject,
   topSessions,
+  showPlatformCost,
   activeModel,
   activeProviderId,
   onToggleModel,
@@ -46,6 +52,7 @@ export function UsageBreakdownTable({
   readonly byProvider: readonly UsageOverviewProviderRow[]
   readonly byProject: readonly UsageOverviewProjectRow[]
   readonly topSessions: readonly UsageOverviewSessionRow[]
+  readonly showPlatformCost: boolean
   readonly activeModel: string | undefined
   readonly activeProviderId: string | undefined
   readonly onToggleModel: (model: string) => void
@@ -54,7 +61,32 @@ export function UsageBreakdownTable({
   readonly canOpenSession: boolean
   readonly locale: string
 }) {
-  const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key)
+  const t = useCallback((key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key), [locale])
+  const [mergeModels, setMergeModels] = useState(true)
+  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set())
+
+  const mergedModels = useMemo(() => groupModelsByCanonicalName(byModel), [byModel])
+  const hasMergeableModels = useMemo(
+    () => mergedModels.some(group => group.children.length > 1),
+    [mergedModels],
+  )
+
+  const toggleGroup = useCallback((groupKey: string) => {
+    setExpandedGroups(prev => {
+      const next = new Set(prev)
+      if (next.has(groupKey)) next.delete(groupKey)
+      else next.add(groupKey)
+      return next
+    })
+  }, [])
+
+  const hintText = dimension === 'model'
+    ? (mergeModels && hasMergeableModels ? t('usage.table.mergeHint') : t('usage.table.filterHint'))
+    : dimension === 'provider'
+    ? t('usage.table.filterHint')
+    : dimension === 'sessions' && canOpenSession
+    ? t('usage.table.openSessionHint')
+    : undefined
 
   return (
     <section className="cxf-section" aria-label={t('usage.dimension.label')} data-usage-breakdown-section="true">
@@ -74,11 +106,27 @@ export function UsageBreakdownTable({
             </button>
           ))}
         </div>
-        {(dimension === 'model' || dimension === 'provider')
-          ? <span className="cxmu-cell-meta">{t('usage.table.filterHint')}</span>
-          : dimension === 'sessions' && canOpenSession
-          ? <span className="cxmu-cell-meta">{t('usage.table.openSessionHint')}</span>
-          : null}
+
+        <div className="cxmu-section-actions">
+          {dimension === 'model'
+            ? (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={mergeModels}
+                className="cxmu-merge-toggle"
+                data-usage-merge-models="true"
+                onClick={() => setMergeModels(prev => !prev)}
+              >
+                <span className="cxmu-merge-track" aria-hidden="true">
+                  <span className="cxmu-merge-thumb" />
+                </span>
+                <span>{t('usage.table.mergeModels')}</span>
+              </button>
+            )
+            : null}
+          {hintText ? <span className="cxmu-cell-meta">{hintText}</span> : null}
+        </div>
       </div>
 
       <div className="cxf-form-grid">
@@ -92,6 +140,10 @@ export function UsageBreakdownTable({
                     <th className="cxmu-col-num">{t('usage.table.input')}</th>
                     <th className="cxmu-col-num">{t('usage.table.output')}</th>
                     <th className="cxmu-col-num">{t('usage.table.total')}</th>
+                    <th className="cxmu-col-num">{t('usage.table.officialCost')}</th>
+                    {showPlatformCost
+                      ? <th className="cxmu-col-num">{t('usage.table.platformCost')}</th>
+                      : null}
                     <th className="cxmu-col-num">{t('usage.table.turns')}</th>
                     <th className="cxmu-col-num">{t('usage.table.updated')}</th>
                   </tr>
@@ -141,6 +193,10 @@ export function UsageBreakdownTable({
                         >
                           {formatCompactTokens(row.totalTokens)}
                         </td>
+                        <CostCell estimate={row.officialCost} locale={locale} kind="official" />
+                        {showPlatformCost
+                          ? <CostCell estimate={row.platformCost} locale={locale} kind="platform" />
+                          : null}
                         <td className="cxmu-col-num cxmu-col-muted">{row.turns}</td>
                         <td className="cxmu-col-num cxmu-col-muted" title={row.updatedAt}>
                           {formatRelativeActivity(row.updatedAt, locale)}
@@ -161,63 +217,182 @@ export function UsageBreakdownTable({
                     <th className="cxmu-col-num">{t('usage.table.cacheRate')}</th>
                     <th className="cxmu-col-num">{t('usage.table.output')}</th>
                     <th className="cxmu-col-num">{t('usage.table.total')}</th>
+                    <th className="cxmu-col-num">{t('usage.table.officialCost')}</th>
+                    {showPlatformCost
+                      ? <th className="cxmu-col-num">{t('usage.table.platformCost')}</th>
+                      : null}
                     <th className="cxmu-col-num">{t('usage.table.turns')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {dimension === 'model'
-                    ? byModel.map(row => {
-                      const selected = activeModel === row.model
-                      const display = formatDisplayModelName(row.model)
-                      const subtitleParts = [
-                        ...row.providerIds,
-                        ...(display.qualifier && !row.providerIds.includes(display.qualifier)
-                          ? [display.qualifier]
-                          : []),
-                      ]
-                      return (
-                        <tr
+                    ? (mergeModels
+                      ? mergedModels.map(group => {
+                        if (group.children.length === 1) {
+                          const row = group.children[0]!
+                          return (
+                            <FlatModelRow
+                              key={row.model}
+                              row={row}
+                              selected={activeModel === row.model}
+                              showPlatformCost={showPlatformCost}
+                              locale={locale}
+                              onToggleModel={onToggleModel}
+                            />
+                          )
+                        }
+                        const expanded = expandedGroups.has(group.key)
+                        const hasSelectedChild = group.children.some(child => child.model === activeModel)
+                        return (
+                          <Fragment key={group.key}>
+                            <tr
+                              className="cxmu-row-interactive cxmu-row-merged"
+                              data-usage-merged-model-row={group.canonicalModel}
+                              data-expanded={expanded ? 'true' : undefined}
+                              data-selected={hasSelectedChild ? 'true' : undefined}
+                              aria-expanded={expanded}
+                              tabIndex={0}
+                              onClick={() => toggleGroup(group.key)}
+                              onKeyDown={event => {
+                                if (event.key === 'Enter' || event.key === ' ') {
+                                  event.preventDefault()
+                                  toggleGroup(group.key)
+                                }
+                              }}
+                            >
+                              <td>
+                                <div className="cxmu-cell-primary">
+                                  <div className="cxmu-cell-title-row">
+                                    <span
+                                      className="cxmu-expand-chevron"
+                                      data-expanded={expanded ? 'true' : undefined}
+                                      aria-label={expanded ? t('usage.table.collapseRow') : t('usage.table.expandRow')}
+                                    >
+                                      <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+                                        <path
+                                          d="M4.25 2.75L7.75 6L4.25 9.25"
+                                          fill="none"
+                                          stroke="currentColor"
+                                          strokeWidth="1.5"
+                                          strokeLinecap="round"
+                                          strokeLinejoin="round"
+                                        />
+                                      </svg>
+                                    </span>
+                                    <span className="cxmu-cell-title" title={group.canonicalModel}>
+                                      {group.canonicalModel}
+                                    </span>
+                                    <span className="cxmu-source-badge">
+                                      {group.children.length} {t('usage.table.sourcesUnit')}
+                                    </span>
+                                  </div>
+                                  <div className="cxmu-provider-badges">
+                                    {group.providerIds.map(pid => (
+                                      <span key={pid} className="cxmu-provider-badge" title={pid}>
+                                        {pid}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              </td>
+                              <td>
+                                <ShareBar share={group.share} />
+                              </td>
+                              <td className="cxmu-col-num" title={formatExactTokens(group.inputTokens, locale)}>
+                                {formatCompactTokens(group.inputTokens)}
+                              </td>
+                              <td className="cxmu-col-num cxmu-col-muted">{formatPercent(group.cacheHitRate)}</td>
+                              <td className="cxmu-col-num" title={formatExactTokens(group.outputTokens, locale)}>
+                                {formatCompactTokens(group.outputTokens)}
+                              </td>
+                              <td
+                                className="cxmu-col-num cxmu-col-total"
+                                title={formatExactTokens(group.totalTokens, locale)}
+                              >
+                                {formatCompactTokens(group.totalTokens)}
+                              </td>
+                              <CostCell estimate={group.officialCost} locale={locale} kind="official" />
+                              {showPlatformCost
+                                ? <CostCell estimate={group.platformCost} locale={locale} kind="platform" />
+                                : null}
+                              <td className="cxmu-col-num cxmu-col-muted">{group.turns}</td>
+                            </tr>
+                            {expanded
+                              ? group.children.map(child => {
+                                const childSelected = activeModel === child.model
+                                const display = formatDisplayModelName(child.model)
+                                const subTitle = display.qualifier
+                                  || child.providerIds.join(' · ')
+                                  || child.model
+                                const subMeta = child.providerIds
+                                  .filter(pid => pid !== subTitle)
+                                  .join(' · ')
+                                return (
+                                  <tr
+                                    key={child.model}
+                                    className="cxmu-row-interactive cxmu-subrow"
+                                    data-usage-model-row={child.model}
+                                    data-usage-model-subrow={child.model}
+                                    data-selected={childSelected ? 'true' : undefined}
+                                    tabIndex={0}
+                                    onClick={() => onToggleModel(child.model)}
+                                    onKeyDown={event => {
+                                      if (event.key === 'Enter' || event.key === ' ') {
+                                        event.preventDefault()
+                                        onToggleModel(child.model)
+                                      }
+                                    }}
+                                  >
+                                    <td>
+                                      <div className="cxmu-cell-primary cxmu-cell-primary--sub">
+                                        <span className="cxmu-cell-sub-title" title={child.model}>
+                                          {subTitle}
+                                        </span>
+                                        {subMeta
+                                          ? <span className="cxmu-cell-meta" title={child.model}>{subMeta}</span>
+                                          : null}
+                                      </div>
+                                    </td>
+                                    <td>
+                                      <ShareBar share={child.share} />
+                                    </td>
+                                    <td className="cxmu-col-num" title={formatExactTokens(child.inputTokens, locale)}>
+                                      {formatCompactTokens(child.inputTokens)}
+                                    </td>
+                                    <td className="cxmu-col-num cxmu-col-muted">
+                                      {formatPercent(child.cacheHitRate)}
+                                    </td>
+                                    <td className="cxmu-col-num" title={formatExactTokens(child.outputTokens, locale)}>
+                                      {formatCompactTokens(child.outputTokens)}
+                                    </td>
+                                    <td
+                                      className="cxmu-col-num cxmu-col-total"
+                                      title={formatExactTokens(child.totalTokens, locale)}
+                                    >
+                                      {formatCompactTokens(child.totalTokens)}
+                                    </td>
+                                    <CostCell estimate={child.officialCost} locale={locale} kind="official" />
+                                    {showPlatformCost
+                                      ? <CostCell estimate={child.platformCost} locale={locale} kind="platform" />
+                                      : null}
+                                    <td className="cxmu-col-num cxmu-col-muted">{child.turns}</td>
+                                  </tr>
+                                )
+                              })
+                              : null}
+                          </Fragment>
+                        )
+                      })
+                      : byModel.map(row => (
+                        <FlatModelRow
                           key={row.model}
-                          className="cxmu-row-interactive"
-                          data-usage-model-row={row.model}
-                          data-selected={selected ? 'true' : undefined}
-                          tabIndex={0}
-                          onClick={() => onToggleModel(row.model)}
-                          onKeyDown={event => {
-                            if (event.key === 'Enter' || event.key === ' ') {
-                              event.preventDefault()
-                              onToggleModel(row.model)
-                            }
-                          }}
-                        >
-                          <td>
-                            <div className="cxmu-cell-primary">
-                              <span className="cxmu-cell-title" title={row.model}>{display.name}</span>
-                              <span className="cxmu-cell-meta" title={row.model}>
-                                {subtitleParts.join(' · ')}
-                              </span>
-                            </div>
-                          </td>
-                          <td>
-                            <ShareBar share={row.share} />
-                          </td>
-                          <td className="cxmu-col-num" title={formatExactTokens(row.inputTokens, locale)}>
-                            {formatCompactTokens(row.inputTokens)}
-                          </td>
-                          <td className="cxmu-col-num cxmu-col-muted">{formatPercent(row.cacheHitRate)}</td>
-                          <td className="cxmu-col-num" title={formatExactTokens(row.outputTokens, locale)}>
-                            {formatCompactTokens(row.outputTokens)}
-                          </td>
-                          <td
-                            className="cxmu-col-num cxmu-col-total"
-                            title={formatExactTokens(row.totalTokens, locale)}
-                          >
-                            {formatCompactTokens(row.totalTokens)}
-                          </td>
-                          <td className="cxmu-col-num cxmu-col-muted">{row.turns}</td>
-                        </tr>
-                      )
-                    })
+                          row={row}
+                          selected={activeModel === row.model}
+                          showPlatformCost={showPlatformCost}
+                          locale={locale}
+                          onToggleModel={onToggleModel}
+                        />
+                      )))
                     : dimension === 'provider'
                     ? byProvider.map(row => {
                       const selected = activeProviderId === row.providerId
@@ -260,6 +435,10 @@ export function UsageBreakdownTable({
                           >
                             {formatCompactTokens(row.totalTokens)}
                           </td>
+                          <CostCell estimate={row.officialCost} locale={locale} kind="official" />
+                          {showPlatformCost
+                            ? <CostCell estimate={row.platformCost} locale={locale} kind="platform" />
+                            : null}
                           <td className="cxmu-col-num cxmu-col-muted">{row.turns}</td>
                         </tr>
                       )
@@ -291,6 +470,10 @@ export function UsageBreakdownTable({
                           >
                             {formatCompactTokens(row.totalTokens)}
                           </td>
+                          <CostCell estimate={row.officialCost} locale={locale} kind="official" />
+                          {showPlatformCost
+                            ? <CostCell estimate={row.platformCost} locale={locale} kind="platform" />
+                            : null}
                           <td className="cxmu-col-num cxmu-col-muted">{row.turns}</td>
                         </tr>
                       )
@@ -301,6 +484,91 @@ export function UsageBreakdownTable({
         </div>
       </div>
     </section>
+  )
+}
+
+function FlatModelRow({
+  row,
+  selected,
+  showPlatformCost,
+  locale,
+  onToggleModel,
+}: {
+  readonly row: UsageOverviewModelRow
+  readonly selected: boolean
+  readonly showPlatformCost: boolean
+  readonly locale: string
+  readonly onToggleModel: (model: string) => void
+}) {
+  const display = formatDisplayModelName(row.model)
+  const subtitleParts = [
+    ...row.providerIds,
+    ...(display.qualifier && !row.providerIds.includes(display.qualifier)
+      ? [display.qualifier]
+      : []),
+  ]
+  return (
+    <tr
+      className="cxmu-row-interactive"
+      data-usage-model-row={row.model}
+      data-selected={selected ? 'true' : undefined}
+      tabIndex={0}
+      onClick={() => onToggleModel(row.model)}
+      onKeyDown={event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          onToggleModel(row.model)
+        }
+      }}
+    >
+      <td>
+        <div className="cxmu-cell-primary">
+          <span className="cxmu-cell-title" title={row.model}>{display.name}</span>
+          <span className="cxmu-cell-meta" title={row.model}>
+            {subtitleParts.join(' · ')}
+          </span>
+        </div>
+      </td>
+      <td>
+        <ShareBar share={row.share} />
+      </td>
+      <td className="cxmu-col-num" title={formatExactTokens(row.inputTokens, locale)}>
+        {formatCompactTokens(row.inputTokens)}
+      </td>
+      <td className="cxmu-col-num cxmu-col-muted">{formatPercent(row.cacheHitRate)}</td>
+      <td className="cxmu-col-num" title={formatExactTokens(row.outputTokens, locale)}>
+        {formatCompactTokens(row.outputTokens)}
+      </td>
+      <td className="cxmu-col-num cxmu-col-total" title={formatExactTokens(row.totalTokens, locale)}>
+        {formatCompactTokens(row.totalTokens)}
+      </td>
+      <CostCell estimate={row.officialCost} locale={locale} kind="official" />
+      {showPlatformCost ? <CostCell estimate={row.platformCost} locale={locale} kind="platform" /> : null}
+      <td className="cxmu-col-num cxmu-col-muted">{row.turns}</td>
+    </tr>
+  )
+}
+
+function CostCell({
+  estimate,
+  locale,
+  kind,
+}: {
+  readonly estimate: UsageCostEstimate | null
+  readonly locale: string
+  readonly kind: 'official' | 'platform'
+}) {
+  const className = estimate
+    ? (kind === 'platform' ? 'cxmu-col-num cxmu-col-cost cxmu-col-cost--platform' : 'cxmu-col-num cxmu-col-cost')
+    : 'cxmu-col-num cxmu-col-muted'
+  return (
+    <td
+      className={className}
+      title={formatCostTooltip(estimate, locale, kind)}
+      data-usage-cost={kind}
+    >
+      {formatCostEstimateValue(estimate)}
+    </td>
   )
 }
 

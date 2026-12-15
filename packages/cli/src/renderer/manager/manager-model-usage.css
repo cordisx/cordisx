@@ -2,6 +2,7 @@
   --cxmu-series-input: #2563eb;
   --cxmu-series-cached: #0d9488;
   --cxmu-series-output: #d97706;
+  --cxmu-series-platform: #7c3aed;
   --cxmu-share-track: color-mix(
     in srgb,
     var(--cx-text, #edf0f4) 9%,
@@ -11,17 +12,23 @@
   display: flex;
   width: 100%;
   min-width: 0;
-  max-width: var(--cx-settings-max-width, 860px);
+  max-width: calc(
+    var(--cx-settings-max-width-browse, 1120px) +
+      2 * var(--cx-settings-column-padding-inline, 0px)
+  );
   flex-direction: column;
   gap: 18px;
   margin-inline: auto;
-  padding: 4px 0 24px;
+  padding: 4px var(--cx-settings-column-padding-inline, 0px) 24px;
+  container-name: cxr-settings-column;
+  container-type: inline-size;
 }
 
 .cxr-root[data-cordisx-app-theme="dark"] .cxmu-page {
   --cxmu-series-input: #60a5fa;
   --cxmu-series-cached: #2dd4bf;
   --cxmu-series-output: #fbbf24;
+  --cxmu-series-platform: #a78bfa;
 }
 
 .cxmu-toolbar {
@@ -79,7 +86,11 @@
   box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
 }
 
-.cxmu-segment-btn:focus-visible {
+.cxmu-segment-btn:focus-visible,
+.cxmu-refresh-btn:focus-visible,
+.cxmu-filter-chip:focus-visible,
+.cxmu-clear-btn:focus-visible,
+.cxmu-merge-toggle:focus-visible {
   outline: 2px solid var(--cx-focus, #8aa8ff);
   outline-offset: 1px;
 }
@@ -161,11 +172,6 @@
   color: var(--cx-text, #edf0f4);
 }
 
-.cxmu-refresh-btn:focus-visible {
-  outline: 2px solid var(--cx-focus, #8aa8ff);
-  outline-offset: 1px;
-}
-
 .cxmu-refresh-btn:disabled {
   cursor: wait;
   opacity: 0.65;
@@ -221,12 +227,6 @@
   );
 }
 
-.cxmu-filter-chip:focus-visible,
-.cxmu-clear-btn:focus-visible {
-  outline: 2px solid var(--cx-focus, #8aa8ff);
-  outline-offset: 1px;
-}
-
 .cxmu-filter-chip-close {
   color: var(--cx-muted, #9ca5b5);
   font-size: 14px;
@@ -252,7 +252,7 @@
 .cxmu-kpi-grid {
   display: grid;
   min-width: 0;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -322,6 +322,11 @@
   line-height: 1.5;
 }
 
+.cxmu-kpi-pill--platform {
+  background: color-mix(in srgb, var(--cxmu-series-platform) 14%, transparent);
+  color: var(--cxmu-series-platform);
+}
+
 .cxmu-section-header {
   display: flex;
   min-width: 0;
@@ -330,6 +335,62 @@
   justify-content: space-between;
   gap: 8px 12px;
   padding: 0 4px;
+}
+
+.cxmu-section-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+}
+
+.cxmu-merge-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  border-radius: 7px;
+  padding: 3px 6px;
+  background: transparent;
+  color: var(--cx-text, #edf0f4);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.cxmu-merge-toggle:hover {
+  background: var(--cx-hover, rgb(255 255 255 / 6%));
+}
+
+.cxmu-merge-track {
+  position: relative;
+  display: inline-flex;
+  width: 28px;
+  height: 16px;
+  align-items: center;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cx-text, #edf0f4) 18%, transparent);
+  transition: background-color 140ms ease;
+}
+
+.cxmu-merge-toggle[aria-checked="true"] .cxmu-merge-track {
+  background: var(--cxmu-series-input);
+}
+
+.cxmu-merge-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 28%);
+  transform: translateX(2px);
+  transition: transform 140ms ease;
+}
+
+.cxmu-merge-toggle[aria-checked="true"] .cxmu-merge-thumb {
+  transform: translateX(14px);
 }
 
 .cxmu-section-title {
@@ -543,9 +604,81 @@
 .cxmu-cell-primary {
   display: flex;
   min-width: 0;
-  max-width: 260px;
+  max-width: 310px;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
+}
+
+.cxmu-cell-primary--sub {
+  padding-left: 20px;
+}
+
+.cxmu-cell-title-row {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.cxmu-expand-chevron {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--cx-muted, #9ca5b5);
+  transition: transform 140ms ease;
+}
+
+.cxmu-expand-chevron[data-expanded="true"] {
+  transform: rotate(90deg);
+}
+
+.cxmu-source-badge {
+  flex: none;
+  border-radius: 999px;
+  padding: 1px 6px;
+  background: color-mix(in srgb, var(--cx-text, #edf0f4) 8%, transparent);
+  color: var(--cx-muted, #9ca5b5);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.cxmu-provider-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-left: 20px;
+}
+
+.cxmu-provider-badge {
+  max-width: 140px;
+  overflow: hidden;
+  border: 1px solid var(--cx-border, #353a42);
+  border-radius: 5px;
+  padding: 0 5px;
+  background: color-mix(in srgb, var(--cx-text, #edf0f4) 4%, transparent);
+  color: var(--cx-muted, #9ca5b5);
+  font-size: 10.5px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cxmu-subrow {
+  background: color-mix(in srgb, var(--cx-text, #edf0f4) 2.5%, transparent);
+}
+
+.cxmu-cell-sub-title {
+  overflow: hidden;
+  color: var(--cx-text, #edf0f4);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .cxmu-cell-title {
@@ -600,6 +733,14 @@
   font-weight: 650;
 }
 
+.cxmu-table td.cxmu-col-cost {
+  font-weight: 500;
+}
+
+.cxmu-table td.cxmu-col-cost--platform {
+  color: var(--cxmu-series-platform);
+}
+
 .cxmu-col-muted {
   color: var(--cx-muted, #9ca5b5);
 }
@@ -612,17 +753,23 @@
   line-height: 1.5;
 }
 
-@media (max-width: 760px) {
+@container cxr-settings-column (max-width: 899px) {
+  .cxmu-kpi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container cxr-settings-column (max-width: 639px) {
   .cxmu-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .cxmu-cell-primary {
-    max-width: 170px;
+    max-width: 190px;
   }
 }
 
-@media (max-width: 480px) {
+@container cxr-settings-column (max-width: 420px) {
   .cxmu-kpi-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -636,7 +783,10 @@
   .cxmu-segment-btn,
   .cxmu-select,
   .cxmu-refresh-btn,
-  .cxmu-row-interactive {
+  .cxmu-row-interactive,
+  .cxmu-merge-track,
+  .cxmu-merge-thumb,
+  .cxmu-expand-chevron {
     transition: none;
   }
 }
