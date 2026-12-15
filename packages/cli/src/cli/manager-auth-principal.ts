@@ -1,4 +1,6 @@
+import { stampWebTaskBindingText } from '../launcher/message-attestation.js'
 import { platformObservation } from '../platform-observation.js'
+import type { ManagerAccountRecord } from './manager-account-store.js'
 import type { ManagerWebStreamAuthorizeRequest } from './manager-web-stream.js'
 
 /** Exact shared contract exposed read-only on `window.__cordisxSessionPrincipalV1`. */
@@ -294,4 +296,78 @@ export function isGuestStreamSubscriptionAllowed(
   if (request.kind !== 'session') return false
   return request.target.providerId === principal.scope.providerId
     && request.target.sessionId === principal.scope.remoteSessionId
+}
+
+/** Stamp authenticated Web account metadata and HMAC attestation onto `platform-tasks` create/submit/steer payloads. */
+export async function stampManagerTaskBindingPayload(input: {
+  readonly homeDir: string | undefined
+  readonly principalAccountId: string
+  readonly account?: ManagerAccountRecord | undefined
+  readonly authProvider?: string | undefined
+  readonly rawPayload: string
+}): Promise<string> {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(input.rawPayload)
+  } catch {
+    return input.rawPayload
+  }
+  const envelope = asObject(parsed)
+  if (!envelope) return input.rawPayload
+  const taskInput = asObject(envelope.input)
+  if (!taskInput) return input.rawPayload
+  const account = input.account
+  const authProvider = input.authProvider ?? account?.identities[0]?.providerId
+  const stampAccount = account
+    ? {
+      id: account.accountId,
+      displayName: account.displayName,
+      role: account.role,
+      ...(account.avatarUrl ? { avatarUrl: account.avatarUrl } : {}),
+      ...(authProvider ? { authProvider } : {}),
+      linkedIdentities: account.identities.map(identity => ({
+        provider: identity.providerId,
+        subject: identity.subject,
+        ...(identity.displayName ? { displayName: identity.displayName } : {}),
+      })),
+    }
+    : undefined
+  const stampText = (text: string) =>
+    stampWebTaskBindingText({
+      text,
+      homeDir: input.homeDir,
+      principalAccountId: input.principalAccountId,
+      ...(stampAccount ? { account: stampAccount } : {}),
+    })
+  let modified = false
+  if (envelope.operation === 'create') {
+    const hasAttachments = taskInput.stagedAttachments !== undefined || taskInput.fileReferences !== undefined
+    if (typeof taskInput.initialMessage === 'string' && (taskInput.initialMessage.length > 0 || hasAttachments)) {
+      const next = await stampText(taskInput.initialMessage)
+      if (next !== taskInput.initialMessage) {
+        taskInput.initialMessage = next
+        modified = true
+      }
+    } else if (account && taskInput.initialMessage === undefined && hasAttachments) {
+      taskInput.initialMessage = await stampText('')
+      modified = true
+    }
+  } else if (envelope.operation === 'submit') {
+    if (typeof taskInput.message === 'string') {
+      const next = await stampText(taskInput.message)
+      if (next !== taskInput.message) {
+        taskInput.message = next
+        modified = true
+      }
+    }
+  } else if (envelope.operation === 'control-turn' && taskInput.action === 'steer') {
+    if (typeof taskInput.message === 'string') {
+      const next = await stampText(taskInput.message)
+      if (next !== taskInput.message) {
+        taskInput.message = next
+        modified = true
+      }
+    }
+  }
+  return modified ? JSON.stringify(envelope) : input.rawPayload
 }

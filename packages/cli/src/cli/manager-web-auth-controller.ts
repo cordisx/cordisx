@@ -1,8 +1,6 @@
 import { randomBytes } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { type HomeConfigWebAccess } from '../config/home-config-web-auth.js'
-import { stampWebTaskBindingText } from '../launcher/message-attestation.js'
 import { type ManagerAccountRecord, ManagerAccountStore } from './manager-account-store.js'
 import {
   AUTH_GRANT_LIFETIME_MS,
@@ -20,6 +18,7 @@ import {
   isLoopbackAddress,
   isPrincipalExpired,
   type ManagerPrincipal,
+  stampManagerTaskBindingPayload,
   toSessionPrincipalV1,
 } from './manager-auth-principal.js'
 import { loadHomeConfig } from '../config/home-config.js'
@@ -27,29 +26,33 @@ import { resolveConfiguredAuthInstances } from './manager-auth-instances.js'
 import { createControllerAuthProviderRegistry } from './manager-auth-plugin-loader.js'
 import type { AuthProviderRegistry } from './manager-auth-providers.js'
 import { ManagerShareStore, type ShareRecordPublic } from './manager-share-store.js'
-import { embedModulePreloadLinksInHtml } from './manager-web-static-cache.js'
 import {
   AUTH_KEYRING_COOKIE_NAME,
   AUTH_SESSION_COOKIE_NAME,
-  type BrowserSignedInAccountSummary,
-  buildAuthSessionCookie,
-  buildRendererSessionCookie,
-  handleAuthenticatedAuthRoutes,
-  handlePublicAuthRoutes,
+  buildOwnerAuthSetCookies,
+  createCookieNamesResolver,
+  extractSessionTokenFromRequest,
+  inspectOwnedLegacyCookiesFromHeader,
   isSecureRequest,
   parseCookies,
+  readValidatedCookieToken,
   RENDERER_SESSION_COOKIE_NAME,
+  resolveExchangedCookieSession,
+} from './manager-web-cookies.js'
+import {
+  type BrowserSignedInAccountSummary,
+  handleAuthenticatedAuthRoutes,
+  handlePublicAuthRoutes,
   sanitizeAuthNextPath,
-  SHARE_SESSION_COOKIE_NAME,
 } from './manager-web-auth-routes.js'
 import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-http.js'
 import { handleMeshLocalManagerApiRoutes } from '../mesh/http-routes.js'
 import type { MeshNodeService } from '../mesh/node-service.js'
 import {
-  embedSessionPrincipalInHtml,
   handleAuthenticatedShareRoutes,
   handlePublicShareRoutes,
   type ReadSharedSessionFn,
+  serveGuestShareHtmlDocument,
 } from './manager-web-share-routes.js'
 import type {
   ManagerSessionTerminationReason,
@@ -62,6 +65,7 @@ export interface ManagerWebAuthControllerOptions {
   readonly profileId: string
   readonly webAccess?: HomeConfigWebAccess
   readonly getPublicOrigin: () => string | undefined
+  readonly getLocalOrigin?: () => string | undefined
   readonly authProviderRegistry?: AuthProviderRegistry
   readonly authProviderPluginDirs?: readonly string[]
   readonly discoverAuthPlugins?: boolean
@@ -283,8 +287,12 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     readonly keyringIdHash: string | undefined
     readonly tokenHashes: string[]
   } => {
+    const names = getCookieNames()
     const cookies = parseCookies(request.headers.cookie)
-    const rawKeyringId = cookies.get(AUTH_KEYRING_COOKIE_NAME) ?? ''
+    const rawKeyringId = readValidatedCookieToken(cookies, names.authKeyring, AUTH_KEYRING_COOKIE_NAME, candidate => {
+      const entry = browserKeyrings.get(hashAuthToken(candidate))
+      return entry !== undefined && entry.expiresAt > Date.now()
+    })
     const candidateKeyringHash = rawKeyringId ? hashAuthToken(rawKeyringId) : ''
     const existingEntry = candidateKeyringHash ? browserKeyrings.get(candidateKeyringHash) : undefined
     const keyringId = existingEntry && existingEntry.expiresAt > Date.now() ? rawKeyringId : undefined
@@ -307,7 +315,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
         }
       }
     }
-    const activeToken = cookies.get(AUTH_SESSION_COOKIE_NAME) ?? ''
+    const activeToken = readValidatedCookieToken(cookies, names.authSession, AUTH_SESSION_COOKIE_NAME, isKnownAuthToken)
     if (activeToken) {
       const activeGrant = getValidAuthGrant(activeToken)
       if (activeGrant && !isGuestPrincipal(activeGrant.principal) && !seen.has(activeGrant.tokenHash)) {
@@ -467,7 +475,13 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     readonly remainingCount: number
   }> => {
     const state = getBrowserKeyringState(request)
-    const activeCookieToken = parseCookies(request.headers.cookie).get(AUTH_SESSION_COOKIE_NAME) ?? ''
+    const names = getCookieNames()
+    const activeCookieToken = readValidatedCookieToken(
+      parseCookies(request.headers.cookie),
+      names.authSession,
+      AUTH_SESSION_COOKIE_NAME,
+      isKnownAuthToken,
+    )
     const activeCookieHash = activeCookieToken ? hashAuthToken(activeCookieToken) : ''
 
     if (opts.all) {
@@ -556,6 +570,27 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
   }
 
   const resolvePublicOrigin = (): string | undefined => options.webAccess?.publicOrigin ?? options.getPublicOrigin()
+  const getCookieNames = createCookieNamesResolver({
+    cookieSuffix: options.cookieSuffix,
+    homeDir: options.homeDir,
+    profileId: options.profileId,
+    getOrigin: () => resolvePublicOrigin() ?? options.getLocalOrigin?.(),
+  })
+  const isKnownAuthToken = (token: string): boolean =>
+    token !== '' && (getValidAuthGrant(token) !== undefined || options.getSessionByToken(token) !== undefined)
+  const isKnownRendererToken = (token: string): boolean =>
+    token !== ''
+    && (options.hasActiveRendererSession
+      ? options.hasActiveRendererSession(token)
+      : options.getSessionByToken(token) !== undefined)
+  const inspectOwnedLegacyCookies = (request: IncomingMessage) =>
+    inspectOwnedLegacyCookiesFromHeader({
+      cookieHeader: request.headers.cookie,
+      names: getCookieNames(),
+      isOwnedAuthToken: t => isKnownAuthToken(t) || getEvictedGrantReason(t) !== undefined,
+      isOwnedKeyringId: id => browserKeyrings.has(hashAuthToken(id)),
+      isOwnedRendererToken: isKnownRendererToken,
+    })
 
   const serveGuestShareDocument = async (input: {
     readonly request: IncomingMessage
@@ -563,33 +598,19 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     readonly share: ShareRecordPublic
     readonly principal: ManagerPrincipal
   }): Promise<void> => {
-    let contents: Buffer | undefined
-    for (const candidate of options.htmlUrls) {
-      try {
-        contents = await readFile(candidate)
-        break
-      } catch {
-        // Try fallback asset URL
-      }
-    }
-    if (!contents) {
-      managerWebJson(input.response, 503, { error: 'MANAGER_ASSETS_UNAVAILABLE' })
-      return
-    }
-    const embedded = embedModulePreloadLinksInHtml(
-      embedSessionPrincipalInHtml(contents, input.principal),
-      options.getModulePreloadUrls?.(),
-    )
-    input.response.setHeader('x-cordisx-manager-document', '1')
-    input.response.setHeader('cache-control', 'no-store')
-    input.response.setHeader('referrer-policy', 'no-referrer')
-    input.response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-    input.response.end(input.request.method === 'HEAD' ? undefined : embedded)
+    await serveGuestShareHtmlDocument({
+      request: input.request,
+      response: input.response,
+      htmlUrls: options.htmlUrls,
+      principal: input.principal,
+      modulePreloadUrls: options.getModulePreloadUrls?.(),
+    })
   }
 
   const hasInteractiveSessionFor = (isPublicListener: boolean) => async (request: IncomingMessage) => {
+    const names = getCookieNames()
     const cookies = parseCookies(request.headers.cookie)
-    const authToken = cookies.get(AUTH_SESSION_COOKIE_NAME) ?? ''
+    const authToken = readValidatedCookieToken(cookies, names.authSession, AUTH_SESSION_COOKIE_NAME, isKnownAuthToken)
     if (authToken) {
       const grant = getValidAuthGrant(authToken)
       const principal = grant?.principal ?? options.getSessionByToken(authToken)?.principal
@@ -609,6 +630,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     shareStore,
     getPublicOrigin: resolvePublicOrigin,
     requestOrigin,
+    cookieNames: getCookieNames(),
     hasInteractiveSession: hasInteractiveSessionFor(isPublicListener),
     ...(options.readSharedSession ? { readSharedSession: options.readSharedSession } : {}),
     mintGuestSession: async (share: ShareRecordPublic) => {
@@ -639,42 +661,48 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
     serveGuestShareDocument,
   })
 
-  const authOptions = (requestOrigin: string, isPublicListener = false) => ({
-    homeDir: options.homeDir,
-    profileId: options.profileId,
-    accountStore,
-    authProviderRegistry: effectiveRegistry,
-    ensureAuthProvidersLoaded,
-    getPublicOrigin: resolvePublicOrigin,
-    requestOrigin,
-    ...(options.authProviderFetch ? { authProviderFetch: options.authProviderFetch } : {}),
-    ...(options.authProviderApiBaseUrl ? { authProviderApiBaseUrl: options.authProviderApiBaseUrl } : {}),
-    ...(options.cookieSuffix ? { cookieSuffix: options.cookieSuffix } : {}),
-    ...(options.env ? { env: options.env } : {}),
-    mintAccountSession: async (
-      principal: ManagerPrincipal,
-      meta?: { readonly providerId?: string; readonly subject?: string },
-    ) => {
-      const minted = await options.mintSessionWithPrincipal(principal)
-      registerAuthGrant(minted.token, principal, meta)
-      await persistAuthSessions()
-      return minted
-    },
-    hasInteractiveSession: hasInteractiveSessionFor(isPublicListener),
-    evictAccountSessions: async (accountId: string) => {
-      const match = (principal: ManagerPrincipal) => !isGuestPrincipal(principal) && principal.accountId === accountId
-      purgeAuthGrantsWhere(match, 'ACCOUNT_DISABLED')
-      await options.retireSessionsWhere(match, 'ACCOUNT_DISABLED')
-    },
-    addGrantToBrowserKeyring,
-    listBrowserAccounts,
-    switchBrowserAccount,
-    revokeBrowserGrants,
-  })
+  const authOptions = (requestOrigin: string, isPublicListener = false) => {
+    const cookieNames = getCookieNames()
+    return {
+      homeDir: options.homeDir,
+      profileId: options.profileId,
+      cookieNames,
+      inspectOwnedLegacyCookies,
+      accountStore,
+      authProviderRegistry: effectiveRegistry,
+      ensureAuthProvidersLoaded,
+      getPublicOrigin: resolvePublicOrigin,
+      requestOrigin,
+      ...(options.authProviderFetch ? { authProviderFetch: options.authProviderFetch } : {}),
+      ...(options.authProviderApiBaseUrl ? { authProviderApiBaseUrl: options.authProviderApiBaseUrl } : {}),
+      ...(cookieNames.suffix ? { cookieSuffix: cookieNames.suffix } : {}),
+      ...(options.env ? { env: options.env } : {}),
+      mintAccountSession: async (
+        principal: ManagerPrincipal,
+        meta?: { readonly providerId?: string; readonly subject?: string },
+      ) => {
+        const minted = await options.mintSessionWithPrincipal(principal)
+        registerAuthGrant(minted.token, principal, meta)
+        await persistAuthSessions()
+        return minted
+      },
+      hasInteractiveSession: hasInteractiveSessionFor(isPublicListener),
+      evictAccountSessions: async (accountId: string) => {
+        const match = (principal: ManagerPrincipal) => !isGuestPrincipal(principal) && principal.accountId === accountId
+        purgeAuthGrantsWhere(match, 'ACCOUNT_DISABLED')
+        await options.retireSessionsWhere(match, 'ACCOUNT_DISABLED')
+      },
+      addGrantToBrowserKeyring,
+      listBrowserAccounts,
+      switchBrowserAccount,
+      revokeBrowserGrants,
+    }
+  }
 
   return {
     shareStore,
     accountStore,
+    getCookieNames,
     resolvePublicOrigin,
     getValidAuthGrant,
     purgeAuthGrantsWhere,
@@ -684,29 +712,26 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       browserKeyrings.clear()
     },
     hasValidAuthCookie(request: IncomingMessage): boolean {
+      const names = getCookieNames()
       const cookies = parseCookies(request.headers.cookie)
-      const authToken = cookies.get(AUTH_SESSION_COOKIE_NAME) ?? ''
-      if (
-        authToken && (getValidAuthGrant(authToken) !== undefined || options.getSessionByToken(authToken) !== undefined)
-      ) {
-        return true
-      }
-      const rendererToken = cookies.get(RENDERER_SESSION_COOKIE_NAME) ?? ''
-      return rendererToken !== '' && (options.hasActiveRendererSession?.(rendererToken) ?? false)
+      if (readValidatedCookieToken(cookies, names.authSession, AUTH_SESSION_COOKIE_NAME, isKnownAuthToken)) return true
+      return readValidatedCookieToken(
+        cookies,
+        names.rendererSession,
+        RENDERER_SESSION_COOKIE_NAME,
+        t => options.hasActiveRendererSession?.(t) ?? false,
+      ) !== ''
     },
     extractSessionToken(request: IncomingMessage, pathname?: string): string {
-      const bearer = request.headers.authorization?.startsWith('Bearer ')
-        ? request.headers.authorization.slice(7)
-        : ''
-      if (bearer) return bearer
-      const cookies = parseCookies(request.headers.cookie)
-      if (pathname?.startsWith('/api/renderer/')) {
-        const rendererToken = cookies.get(RENDERER_SESSION_COOKIE_NAME) ?? ''
-        if (rendererToken && (options.hasActiveRendererSession?.(rendererToken) ?? true)) {
-          return rendererToken
-        }
-      }
-      return cookies.get(AUTH_SESSION_COOKIE_NAME) ?? cookies.get(SHARE_SESSION_COOKIE_NAME) ?? ''
+      return extractSessionTokenFromRequest({
+        request,
+        pathname,
+        names: getCookieNames(),
+        hasActiveRendererSession: options.hasActiveRendererSession,
+        isKnownRendererToken,
+        isKnownAuthToken,
+        isEvictedToken: t => getEvictedGrantReason(t) !== undefined,
+      })
     },
     async exchangeCookieSession(
       request: IncomingMessage,
@@ -716,36 +741,39 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       | { readonly error: ManagerSessionTerminationReason; readonly status: number }
       | undefined
     > {
-      const cookies = parseCookies(request.headers.cookie)
-      const cookieToken = opts?.preferShare
-        ? (cookies.get(SHARE_SESSION_COOKIE_NAME) ?? cookies.get(AUTH_SESSION_COOKIE_NAME) ?? '')
-        : (cookies.get(AUTH_SESSION_COOKIE_NAME) ?? cookies.get(SHARE_SESSION_COOKIE_NAME) ?? '')
-      if (!cookieToken) return undefined
-      if (options.claimInitialCookieSession?.(cookieToken) === true) {
-        return { token: cookieToken }
-      }
-      const grant = getValidAuthGrant(cookieToken)
-      if (!grant) {
-        const evicted = getEvictedGrantReason(cookieToken)
-        if (evicted) {
-          return {
-            error: evicted,
-            status: evicted === 'SHARE_REVOKED' || evicted === 'SHARE_EXPIRED' ? 410 : 401,
+      return await resolveExchangedCookieSession({
+        cookieHeader: request.headers.cookie,
+        names: getCookieNames(),
+        preferShare: opts?.preferShare === true,
+        tryToken: async token => {
+          if (options.claimInitialCookieSession?.(token) === true) return { token }
+          const grant = getValidAuthGrant(token)
+          if (grant) {
+            const minted = await options.mintSessionWithPrincipal(grant.principal)
+            options.bindSessionAuthGrant?.(minted.token, token)
+            grant.deadline = Math.max(grant.deadline, Date.now() + computeGrantLifetimeMs(grant.principal))
+            return minted
           }
-        }
-        return undefined
-      }
-      const minted = await options.mintSessionWithPrincipal(grant.principal)
-      options.bindSessionAuthGrant?.(minted.token, cookieToken)
-      grant.deadline = Math.max(grant.deadline, Date.now() + computeGrantLifetimeMs(grant.principal))
-      return minted
+          const evicted = getEvictedGrantReason(token)
+          if (evicted) {
+            return { error: evicted, status: evicted === 'SHARE_REVOKED' || evicted === 'SHARE_EXPIRED' ? 410 : 401 }
+          }
+          return undefined
+        },
+      })
     },
     allowDirectSession(request: IncomingMessage, isPublicListener: boolean, configuredPublicOrigin?: string): boolean {
       if (isPublicListener || configuredPublicOrigin !== undefined) return false
       return isLoopbackAddress(request.socket.remoteAddress)
     },
     redirectUnauthenticatedPublicDocument(request: IncomingMessage, response: ServerResponse): boolean {
-      const cookieToken = parseCookies(request.headers.cookie).get(AUTH_SESSION_COOKIE_NAME) ?? ''
+      const names = getCookieNames()
+      const cookieToken = readValidatedCookieToken(
+        parseCookies(request.headers.cookie),
+        names.authSession,
+        AUTH_SESSION_COOKIE_NAME,
+        isKnownAuthToken,
+      )
       const grant = getValidAuthGrant(cookieToken)
       if (grant && !isGuestPrincipal(grant.principal)) return false
       const existing = cookieToken ? options.getSessionByToken(cookieToken) : undefined
@@ -767,18 +795,18 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       principal: ManagerPrincipal,
       effectiveOrigin: string,
     ): void {
-      const secure = isSecureRequest(request, effectiveOrigin)
-      const addedCookies: string[] = [buildRendererSessionCookie(token, secure, 8 * 60 * 60)]
-      if (!isGuestPrincipal(principal)) {
-        const existingAuthCookie = parseCookies(request.headers.cookie).get(AUTH_SESSION_COOKIE_NAME) ?? ''
-        const hasValidAuth = existingAuthCookie !== ''
-          && (getValidAuthGrant(existingAuthCookie) !== undefined
-            || options.getSessionByToken(existingAuthCookie) !== undefined)
-        if (!hasValidAuth) {
+      const addedCookies = buildOwnerAuthSetCookies({
+        request,
+        names: getCookieNames(),
+        token,
+        isGuest: isGuestPrincipal(principal),
+        secure: isSecureRequest(request, effectiveOrigin),
+        maxAgeSeconds: 8 * 60 * 60,
+        isKnownAuthToken,
+        onMintAuthGrant: () => {
           registerAuthGrant(token, principal)
-          addedCookies.push(buildAuthSessionCookie(token, secure, 8 * 60 * 60))
-        }
-      }
+        },
+      })
       const existingCookies = response.getHeader('set-cookie')
       const nextCookies = Array.isArray(existingCookies)
         ? [...existingCookies.map(String), ...addedCookies]
@@ -914,77 +942,18 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       rawPayload: string,
     ): Promise<string> {
       if (isGuestPrincipal(principal)) return rawPayload
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(rawPayload)
-      } catch {
-        return rawPayload
-      }
-      const envelope = managerWebObject(parsed)
-      if (!envelope) return rawPayload
-      const taskInput = managerWebObject(envelope.input)
-      if (!taskInput) return rawPayload
       const isLoopbackOwner = principal.accountId === 'local-owner' || !accountStore
       const account = !isLoopbackOwner ? await accountStore.getAccount(principal.accountId) : undefined
       if (!isLoopbackOwner && (!account || account.status !== 'active')) return rawPayload
       const authGrantToken = options.getSessionAuthGrant?.(sessionToken) ?? sessionToken
       const grant = account ? getValidAuthGrant(authGrantToken) : undefined
-      const authProvider = grant?.providerId ?? account?.identities[0]?.providerId
-      const stampAccount = account
-        ? {
-          id: account.accountId,
-          displayName: account.displayName,
-          role: account.role,
-          ...(account.avatarUrl ? { avatarUrl: account.avatarUrl } : {}),
-          ...(authProvider ? { authProvider } : {}),
-          linkedIdentities: account.identities.map(identity => ({
-            provider: identity.providerId,
-            subject: identity.subject,
-            ...(identity.displayName ? { displayName: identity.displayName } : {}),
-          })),
-        }
-        : undefined
-      const stampText = (text: string) =>
-        stampWebTaskBindingText({
-          text,
-          homeDir: options.homeDir,
-          principalAccountId: principal.accountId,
-          ...(stampAccount ? { account: stampAccount } : {}),
-        })
-      let modified = false
-      if (envelope.operation === 'create') {
-        const hasAttachments = taskInput.stagedAttachments !== undefined || taskInput.fileReferences !== undefined
-        if (
-          typeof taskInput.initialMessage === 'string'
-          && (taskInput.initialMessage.length > 0 || hasAttachments)
-        ) {
-          const next = await stampText(taskInput.initialMessage)
-          if (next !== taskInput.initialMessage) {
-            taskInput.initialMessage = next
-            modified = true
-          }
-        } else if (account && taskInput.initialMessage === undefined && hasAttachments) {
-          taskInput.initialMessage = await stampText('')
-          modified = true
-        }
-      } else if (envelope.operation === 'submit') {
-        if (typeof taskInput.message === 'string') {
-          const next = await stampText(taskInput.message)
-          if (next !== taskInput.message) {
-            taskInput.message = next
-            modified = true
-          }
-        }
-      } else if (envelope.operation === 'control-turn' && taskInput.action === 'steer') {
-        if (typeof taskInput.message === 'string') {
-          const next = await stampText(taskInput.message)
-          if (next !== taskInput.message) {
-            taskInput.message = next
-            modified = true
-          }
-        }
-      }
-      return modified ? JSON.stringify(envelope) : rawPayload
+      return await stampManagerTaskBindingPayload({
+        homeDir: options.homeDir,
+        principalAccountId: principal.accountId,
+        ...(account ? { account } : {}),
+        ...(grant?.providerId ? { authProvider: grant.providerId } : {}),
+        rawPayload,
+      })
     },
     filterBindingResult(principal: ManagerPrincipal, filterTaskList: boolean | undefined, value: unknown) {
       return filterTaskList ? filterGuestTaskListResponse(principal, value) : value

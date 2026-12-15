@@ -41,9 +41,10 @@ function createFakeOwner(homeDir: string): ManagerOwner {
 }
 
 function extractCookieValue(setCookieHeaders: readonly string[], name: string): string | undefined {
+  const scopedPrefix = new RegExp(`^${name}(?:_[a-z0-9_-]{1,24})?=`)
   for (const header of setCookieHeaders) {
     const first = header.split(';')[0]?.trim() ?? ''
-    if (first.startsWith(`${name}=`)) return first.slice(name.length + 1)
+    if (scopedPrefix.test(first)) return first.slice(first.indexOf('=') + 1)
   }
   return undefined
 }

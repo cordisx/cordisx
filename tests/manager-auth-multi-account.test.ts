@@ -13,9 +13,18 @@ const RENDERER_ID = 'a'.repeat(64)
 const RENDERER_GRANT = 'b'.repeat(64)
 
 function extractCookieValue(setCookieHeaders: readonly string[], name: string): string | undefined {
+  const scopedPrefix = new RegExp(`^${name}(?:_[a-f0-9]{8})?=`)
   for (const header of setCookieHeaders) {
     const first = header.split(';')[0]?.trim() ?? ''
-    if (first.startsWith(`${name}=`)) return first.slice(name.length + 1)
+    if (scopedPrefix.test(first)) return first.slice(first.indexOf('=') + 1)
+  }
+  return undefined
+}
+
+function getScopedCookieFromJar(jar: Map<string, string>, baseName: string): string | undefined {
+  const pattern = new RegExp(`^${baseName}(?:_[a-f0-9]{8})?$`)
+  for (const [k, v] of jar.entries()) {
+    if (pattern.test(k)) return v
   }
   return undefined
 }
@@ -173,8 +182,8 @@ describe('Multi-Account Keyring, /api/auth/me, Switch, Logout, and Guest 403', (
       })
       expect(cb1.status).toBe(303)
       mergeCookies(jar, cb1.headers.getSetCookie())
-      expect(jar.get('cordisx_auth_session')).toBeTruthy()
-      expect(jar.get('cordisx_auth_keyring')).toBeTruthy()
+      expect(getScopedCookieFromJar(jar, 'cordisx_auth_session')).toBeTruthy()
+      expect(getScopedCookieFromJar(jar, 'cordisx_auth_keyring')).toBeTruthy()
 
       // Verify /api/auth/me returns Alice with avatarUrl & providerIcon
       const me1Res = await fetch(`${baseUrl}/api/auth/me`, { headers: { cookie: cookieHeader(jar) } })
@@ -491,8 +500,8 @@ describe('Multi-Account Keyring, /api/auth/me, Switch, Logout, and Guest 403', (
       const st = await stat(storePath)
       expect(st.mode & 0o777).toBe(0o600)
       const rawFile = await readFile(storePath, 'utf8')
-      expect(rawFile).not.toContain(jar.get('cordisx_auth_session')!)
-      expect(rawFile).not.toContain(jar.get('cordisx_auth_keyring')!)
+      expect(rawFile).not.toContain(getScopedCookieFromJar(jar, 'cordisx_auth_session')!)
+      expect(rawFile).not.toContain(getScopedCookieFromJar(jar, 'cordisx_auth_keyring')!)
     } finally {
       await web1.close()
     }

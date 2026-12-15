@@ -20,9 +20,10 @@ const RENDERER_GRANT = 'b'.repeat(64)
 const INSTANCE_TOKEN = 'c'.repeat(64)
 
 function extractCookieValue(setCookieHeaders: readonly string[], name: string): string | undefined {
+  const scopedPrefix = new RegExp(`^${name}(?:_[a-f0-9]{8})?=`)
   for (const header of setCookieHeaders) {
     const first = header.split(';')[0]?.trim() ?? ''
-    if (first.startsWith(`${name}=`)) return first.slice(name.length + 1)
+    if (scopedPrefix.test(first)) return first.slice(first.indexOf('=') + 1)
   }
   return undefined
 }
@@ -322,10 +323,14 @@ describe('Plain-HTTP LAN Authenticated Member & Admin Connection', () => {
         })
         const buildCookieHeader = (targetPath: string) => {
           const pairs: string[] = []
-          const authVal = cookieJar.get('cordisx_auth_session')
-          if (authVal) pairs.push(`cordisx_auth_session=${authVal}`)
-          const rendVal = cookieJar.get('cordisx_renderer_session')
-          if (rendVal && targetPath.startsWith('/api/renderer/')) pairs.push(`cordisx_renderer_session=${rendVal}`)
+          for (const [k, v] of cookieJar.entries()) {
+            if (!v) continue
+            if (k.startsWith('cordisx_renderer_session')) {
+              if (targetPath.startsWith('/api/renderer/')) pairs.push(`${k}=${v}`)
+            } else {
+              pairs.push(`${k}=${v}`)
+            }
+          }
           return pairs.join('; ')
         }
         const recordSetCookies = (setCookies: readonly string[]) => {

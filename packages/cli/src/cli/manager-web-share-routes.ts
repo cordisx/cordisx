@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { CordisXPlatformResult, CordisXSessionProjection } from '../platform-contracts.js'
 import {
@@ -16,12 +17,16 @@ import {
 import {
   AUTH_SESSION_COOKIE_NAME,
   buildShareSessionCookie,
+  createManagerWebCookieNames,
   isSecureRequest,
+  type ManagerWebCookieNames,
   parseCookies,
+  readValidatedCookieToken,
   SHARE_SESSION_COOKIE_NAME,
-} from './manager-web-auth-routes.js'
+} from './manager-web-cookies.js'
 import { managerWebBody, managerWebJson, managerWebObject } from './manager-web-http.js'
 import { renderShareErrorPageHtml, sendHtmlPage } from './manager-web-login-page.js'
+import { embedModulePreloadLinksInHtml } from './manager-web-static-cache.js'
 
 const PROVIDER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
 const SESSION_ID_PATTERN = /^[^\u0000-\u001f\u007f]{1,256}$/u
@@ -39,6 +44,7 @@ export interface ManagerWebShareRouteContext {
   readonly shareStore: ManagerShareStore | undefined
   readonly getPublicOrigin: () => string | undefined
   readonly requestOrigin: string
+  readonly cookieNames?: ManagerWebCookieNames
   readonly mintGuestSession: (share: ShareRecordPublic) => Promise<{ readonly token: string }>
   readonly getSessionPrincipalByToken: (token: string) => ManagerPrincipal | undefined
   readonly hasInteractiveSession?: (request: IncomingMessage) => Promise<boolean> | boolean
@@ -86,6 +92,37 @@ function buildShareTranscriptJson(share: ShareRecordPublic, projection: CordisXS
     ...(projection.totalTurnCount !== undefined ? { totalTurnCount: projection.totalTurnCount } : {}),
     ...(projection.hasOlderTurns !== undefined ? { hasOlderTurns: projection.hasOlderTurns } : {}),
   }
+}
+
+export async function serveGuestShareHtmlDocument(input: {
+  readonly request: IncomingMessage
+  readonly response: ServerResponse
+  readonly htmlUrls: readonly URL[]
+  readonly principal: ManagerPrincipal
+  readonly modulePreloadUrls?: readonly string[] | undefined
+}): Promise<void> {
+  let contents: Buffer | undefined
+  for (const candidate of input.htmlUrls) {
+    try {
+      contents = await readFile(candidate)
+      break
+    } catch {
+      // Try fallback asset URL
+    }
+  }
+  if (!contents) {
+    managerWebJson(input.response, 503, { error: 'MANAGER_ASSETS_UNAVAILABLE' })
+    return
+  }
+  const embedded = embedModulePreloadLinksInHtml(
+    embedSessionPrincipalInHtml(contents, input.principal),
+    input.modulePreloadUrls,
+  )
+  input.response.setHeader('x-cordisx-manager-document', '1')
+  input.response.setHeader('cache-control', 'no-store')
+  input.response.setHeader('referrer-policy', 'no-referrer')
+  input.response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+  input.response.end(input.request.method === 'HEAD' ? undefined : embedded)
 }
 
 export function embedSessionPrincipalInHtml(html: Buffer, principal: ManagerPrincipal): Buffer {
@@ -173,6 +210,7 @@ export async function handlePublicShareRoutes(input: {
       sendShareJson(response, 200, buildShareTranscriptJson(redeemed.share, read.value))
       return true
     }
+    const cookieNames = ctx.cookieNames ?? createManagerWebCookieNames('')
     const minted = await ctx.mintGuestSession(redeemed.share)
     const secure = isSecureRequest(request, ctx.getPublicOrigin())
     const maxAge = redeemed.share.expiresAt
@@ -180,7 +218,7 @@ export async function handlePublicShareRoutes(input: {
       : 8 * 60 * 60
     response.writeHead(303, {
       location: `${SHARE_VIEW_PREFIX}${encodeURIComponent(redeemed.share.shareId)}`,
-      'set-cookie': buildShareSessionCookie(minted.token, secure, maxAge),
+      'set-cookie': buildShareSessionCookie(minted.token, secure, maxAge, cookieNames.shareSession),
       'cache-control': 'no-store',
       'referrer-policy': 'no-referrer',
     })
@@ -202,8 +240,20 @@ export async function handlePublicShareRoutes(input: {
       )
       return true
     }
+    const cookieNames = ctx.cookieNames ?? createManagerWebCookieNames('')
     const cookies = parseCookies(request.headers.cookie)
-    const sessionToken = cookies.get(SHARE_SESSION_COOKIE_NAME) ?? cookies.get(AUTH_SESSION_COOKIE_NAME) ?? ''
+    const isKnownPrincipal = (token: string) => ctx.getSessionPrincipalByToken(token) !== undefined
+    const sessionToken = readValidatedCookieToken(
+      cookies,
+      cookieNames.shareSession,
+      SHARE_SESSION_COOKIE_NAME,
+      isKnownPrincipal,
+    ) || readValidatedCookieToken(
+      cookies,
+      cookieNames.authSession,
+      AUTH_SESSION_COOKIE_NAME,
+      isKnownPrincipal,
+    )
     let principal = sessionToken ? ctx.getSessionPrincipalByToken(sessionToken) : undefined
     if (!principal || !isGuestPrincipal(principal) || principal.shareId !== shareId) {
       const interactive = await ctx.hasInteractiveSession?.(request)
@@ -238,7 +288,7 @@ export async function handlePublicShareRoutes(input: {
       const maxAge = activeShare.expiresAt
         ? Math.max(1, Math.floor((Date.parse(activeShare.expiresAt) - Date.now()) / 1000))
         : 8 * 60 * 60
-      response.setHeader('set-cookie', buildShareSessionCookie(minted.token, secure, maxAge))
+      response.setHeader('set-cookie', buildShareSessionCookie(minted.token, secure, maxAge, cookieNames.shareSession))
       principal = ctx.getSessionPrincipalByToken(minted.token)
       if (!principal || !isGuestPrincipal(principal)) {
         sendHtmlPage(
