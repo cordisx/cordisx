@@ -1,17 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
-import type {
-  MeshDesiredStateDiffEntry,
-  MeshDesiredStatePlan,
-  MeshDesiredStateZoneStatus,
-} from '../../../mesh/desired-state-types.js'
+import type { MeshDesiredStatePlan, MeshDesiredStateZoneStatus } from '../../../mesh/desired-state-types.js'
 import type { MeshSharedModelServiceDescriptor } from '../../../mesh/model-proxy.js'
-import type {
-  MeshControlDirection,
-  MeshNodeDescriptor,
-  MeshStatusResponse,
-  MeshZoneId,
-} from '../../../mesh/protocol-v1.js'
+import type { MeshControlDirection, MeshStatusResponse, MeshZoneId } from '../../../mesh/protocol-v1.js'
 import {
   MESH_BUILTIN_TRANSPORT_KINDS,
   MESH_DEVICE_KINDS,
@@ -36,6 +27,16 @@ import { type ManagerTab, ManagerTabs } from '../components/ManagerTabs.js'
 import { buildFallbackTopologyGraph, DeviceGlyphSvg } from '../components/MeshTopologyGraph.js'
 import { transportKindLabel } from '../components/MeshTopologyInspector.js'
 import { meshCopy, type MeshCopyKey } from '../mesh-copy.js'
+import {
+  formatDiffValue,
+  formatRelativeTime,
+  meshDeviceKindCopyKey as deviceKindCopyKey,
+  meshDiffActionTone as diffActionTone,
+  meshHealthCopyKey as healthCopyKey,
+  meshHealthDotColor as healthDotColor,
+  meshHealthTone as healthTone,
+  parseHlcTimestampMs,
+} from '../model/mesh-display.js'
 
 type NodeDetailTab = 'overview' | 'sync'
 
@@ -58,89 +59,25 @@ interface MeshPlanApiResponse {
   readonly message?: string
 }
 
-function parseHlcTimestampMs(hlc: string | undefined): number | undefined {
-  if (!hlc) return undefined
-  const prefix = hlc.split(':', 1)[0]
-  if (!prefix || !/^\d{13}$/u.test(prefix)) return undefined
-  const ms = Number.parseInt(prefix, 10)
-  return Number.isFinite(ms) ? ms : undefined
-}
-
-function formatRelativeTime(ms: number | undefined, zh: boolean): string {
-  if (!ms || !Number.isFinite(ms)) return zh ? '未知' : 'Unknown'
-  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1_000))
-  if (diffSec < 15) return zh ? '刚刚' : 'Just now'
-  if (diffSec < 60) return zh ? `${diffSec} 秒前` : `${diffSec}s ago`
-  const diffMin = Math.floor(diffSec / 60)
-  if (diffMin < 60) return zh ? `${diffMin} 分钟前` : `${diffMin}m ago`
-  const diffHr = Math.floor(diffMin / 60)
-  if (diffHr < 24) return zh ? `${diffHr} 小时前` : `${diffHr}h ago`
-  const diffDay = Math.floor(diffHr / 24)
-  return zh ? `${diffDay} 天前` : `${diffDay}d ago`
-}
-
-function formatDiffValue(value: unknown): string {
-  if (value === undefined) return '∅'
-  if (typeof value === 'string') return value.length > 48 ? `"${value.slice(0, 45)}…"` : `"${value}"`
-  const serialized = JSON.stringify(value)
-  return serialized.length > 64 ? `${serialized.slice(0, 61)}…` : serialized
-}
-
-function healthTone(health: MeshNodeDescriptor['health']): 'success' | 'warning' | 'danger' | 'primary' {
-  if (health === 'healthy') return 'success'
-  if (health === 'offline') return 'danger'
-  if (health === 'reconciling') return 'primary'
-  return 'warning'
-}
-
-function healthDotColor(health: MeshNodeDescriptor['health']): string {
-  if (health === 'healthy') return 'var(--cx-success, #2ba471)'
-  if (health === 'offline') return 'var(--cx-danger, #e34d59)'
-  if (health === 'reconciling') return 'var(--cx-primary, #4c8dff)'
-  return 'var(--cx-warning, #ed7b2f)'
-}
-
-function healthCopyKey(health: MeshNodeDescriptor['health']): MeshCopyKey {
-  if (health === 'healthy') return 'mesh.peers.online'
-  if (health === 'offline') return 'mesh.peers.offline'
-  if (health === 'degraded') return 'mesh.peers.degraded'
-  if (health === 'draining') return 'mesh.peers.draining'
-  return 'mesh.peers.reconciling'
-}
-
-function deviceKindCopyKey(kind: MeshDeviceKind): MeshCopyKey {
-  if (kind === 'desktop') return 'mesh.device.desktop'
-  if (kind === 'server') return 'mesh.device.server'
-  if (kind === 'mobile') return 'mesh.device.mobile'
-  if (kind === 'remote-desktop') return 'mesh.device.remote-desktop'
-  if (kind === 'gateway') return 'mesh.device.gateway'
-  return 'mesh.device.other'
-}
-
-function diffActionTone(action: MeshDesiredStateDiffEntry['action']): 'success' | 'warning' | 'danger' | 'primary' {
-  if (action === 'add') return 'success'
-  if (action === 'remove') return 'danger'
-  if (action === 'update') return 'primary'
-  return 'warning'
-}
-
 export interface MeshNodeDetailPageProps {
   readonly nodeId: string
   readonly initialDisplayName?: string
   readonly initialTab?: NodeDetailTab
+  readonly from?: 'mesh' | 'mesh-topology'
   readonly locale: string
   readonly onBack: () => void
   readonly notifications?: NotificationCenter | undefined
 }
 
 /**
- * Secondary Node Detail page (`← 节点集群 / <节点名>`).
+ * Secondary Node Detail page (`← 节点与设备 / <节点名>` or `← 拓扑概览 / <节点名>`).
  * Uses real-time auto-save `SchemaForm` for device metadata, link carrier, isolation policy,
  * and exported scopes, plus Desired-State Sync, shared proxied models, and peer revocation.
  */
 export function MeshNodeDetailPage({
   nodeId,
   initialTab = 'overview',
+  from = 'mesh',
   locale,
   onBack,
   notifications,
@@ -587,7 +524,8 @@ export function MeshNodeDetailPage({
   return (
     <section
       ref={pageRef}
-      className="cxr-page cxr-settings-column--form cxh-tdesign-root cxm-detail-page"
+      className="cxr-page cxr-settings-column cxr-settings-column--form cxh-tdesign-root cxm-detail-page"
+      data-settings-layout="form"
       aria-label={node?.displayName}
       data-mesh-node-detail-page="true"
       data-mesh-detail-node-id={node?.nodeId}
@@ -602,7 +540,11 @@ export function MeshNodeDetailPage({
             state="empty"
             title={t('mesh.detail.notFoundTitle')}
             description={t('mesh.detail.notFoundDesc')}
-            action={{ label: t('mesh.detail.backToCluster'), onClick: onBack, variant: 'primary' }}
+            action={{
+              label: from === 'mesh-topology' ? t('mesh.detail.backToTopology') : t('mesh.detail.backToCluster'),
+              onClick: onBack,
+              variant: 'primary',
+            }}
           />
         )
         : (

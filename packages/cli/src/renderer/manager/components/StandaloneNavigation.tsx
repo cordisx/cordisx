@@ -83,6 +83,7 @@ function rememberableSettingsRoute(snapshot: ManagerSnapshot, route: ManagerRout
     || route.kind === 'share-links'
     || route.kind === 'appearance'
     || route.kind === 'mesh'
+    || route.kind === 'mesh-topology'
   ) {
     return route
   }
@@ -92,7 +93,7 @@ function rememberableSettingsRoute(snapshot: ManagerSnapshot, route: ManagerRout
   if (route.kind === 'auth-provider' || route.kind === 'auth-global-policy') return { kind: 'auth-providers' }
   if (route.kind === 'marketplace-source-edit') return { kind: 'marketplace-sources' }
   if (route.kind === 'model-usage-pricing') return { kind: 'model-usage' }
-  if (route.kind === 'mesh-node') return { kind: 'mesh' }
+  if (route.kind === 'mesh-node') return route.from === 'mesh-topology' ? { kind: 'mesh-topology' } : { kind: 'mesh' }
   const page = primaryFor(route)
   return page === 'about' ? { kind: 'primary', page: 'model-services' } : { kind: 'primary', page }
 }

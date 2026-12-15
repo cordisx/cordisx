@@ -155,6 +155,7 @@ it('consolidates bottom rail utilities into one Settings entry while preserving 
       'roles',
       'auth-providers',
       'mesh',
+      'mesh-topology',
       'plugins',
       'marketplace',
       'web-access',
@@ -555,7 +556,8 @@ it('matches main header icon with left settings sidebar icon across all settings
     { route: { kind: 'accounts' }, navTab: 'accounts', expectedIcon: 'host:people' },
     { route: { kind: 'primary', page: 'extension-points' }, navTab: 'extension-points', expectedIcon: 'outlets' },
     { route: { kind: 'primary', page: 'routes' }, navTab: 'routes', expectedIcon: 'routes' },
-    { route: { kind: 'mesh' }, navTab: 'mesh', expectedIcon: 'host:nodes' },
+    { route: { kind: 'mesh' }, navTab: 'mesh', expectedIcon: 'host:cluster' },
+    { route: { kind: 'mesh-topology' }, navTab: 'mesh-topology', expectedIcon: 'host:nodes' },
   ]
   const snapshot = {
     localization: { locale: 'zh-CN', direction: 'ltr', version: 1 },

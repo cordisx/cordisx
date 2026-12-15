@@ -104,6 +104,9 @@ function title(route: ManagerRoute, snapshot: ManagerSnapshot, unresolvedTitle?:
   if (route.kind === 'mesh') {
     return managerCopy(locale, 'manager.nav.mesh')
   }
+  if (route.kind === 'mesh-topology') {
+    return managerCopy(locale, 'manager.nav.mesh-topology')
+  }
   if (route.kind === 'mesh-node') {
     return route.displayName?.trim() || route.nodeId
   }
@@ -297,6 +300,7 @@ function ManagerBreadcrumbs({ route, navigate, heading, model, snapshot }: {
     || route.kind === 'appearance'
     || route.kind === 'model-usage'
     || route.kind === 'mesh'
+    || route.kind === 'mesh-topology'
   ) {
     return <h2>{heading}</h2>
   }
@@ -315,13 +319,17 @@ function ManagerBreadcrumbs({ route, navigate, heading, model, snapshot }: {
     )
   }
   if (route.kind === 'mesh-node') {
+    const fromTopology = route.from === 'mesh-topology'
     return (
       <HostBreadcrumbs
         segments={[
           {
-            key: 'mesh',
-            label: managerCopy(snapshot.localization.locale, 'manager.nav.mesh'),
-            onActivate: () => navigate({ kind: 'mesh' }),
+            key: fromTopology ? 'mesh-topology' : 'mesh',
+            label: managerCopy(
+              snapshot.localization.locale,
+              fromTopology ? 'manager.nav.mesh-topology' : 'manager.nav.mesh',
+            ),
+            onActivate: () => navigate({ kind: fromTopology ? 'mesh-topology' : 'mesh' }),
           },
           { key: route.nodeId, label: heading },
         ]}
@@ -488,8 +496,14 @@ export function ManagerHeader({
     ? <HostIcon token="content.palette" surfaceToken="host:palette" />
     : router.route.kind === 'model-usage'
     ? <HostIcon token="host:analytics" surfaceToken="host:analytics" />
-    : router.route.kind === 'mesh' || router.route.kind === 'mesh-node'
+    : router.route.kind === 'mesh'
+    ? <HostIcon token="host:cluster" surfaceToken="host:cluster" />
+    : router.route.kind === 'mesh-topology'
     ? <HostIcon token="host:nodes" surfaceToken="host:nodes" />
+    : router.route.kind === 'mesh-node'
+    ? router.route.from === 'mesh-topology'
+      ? <HostIcon token="host:nodes" surfaceToken="host:nodes" />
+      : <HostIcon token="host:cluster" surfaceToken="host:cluster" />
     : router.route.kind === 'primary'
     ? router.route.page === 'about'
       ? <BrandMark />

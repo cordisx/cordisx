@@ -112,6 +112,7 @@ function Content(
     MarketplaceSourceEditPage,
     MarketplaceSourcesPage,
     MeshClusterPage,
+    MeshTopologyPage,
     MeshNodeDetailPage,
     ModelConnectionCreatePage,
     ModelDefaultsPage,
@@ -193,6 +194,15 @@ function Content(
   }
   const locale = snapshot.localization.locale
   const notifProps = notificationCenter === undefined ? {} : { notifications: notificationCenter }
+  const openMeshNode =
+    (from: 'mesh' | 'mesh-topology') => (nodeId: string, displayName?: string, tab?: 'overview' | 'sync') =>
+      route.navigate({
+        kind: 'mesh-node',
+        nodeId,
+        from,
+        ...(displayName ? { displayName } : {}),
+        ...(tab ? { tab } : {}),
+      })
   const suspenseKey = current.kind === 'primary' ? `primary:${current.page}` : current.kind
   return (
     <ManagerPageSuspense key={suspenseKey} locale={locale}>
@@ -289,27 +299,18 @@ function Content(
         : current.kind === 'model-usage-pricing'
         ? <ModelUsagePricingPage snapshot={snapshot} />
         : current.kind === 'mesh'
-        ? (
-          <MeshClusterPage
-            locale={locale}
-            onOpenNode={(nodeId, displayName, tab) =>
-              route.navigate({
-                kind: 'mesh-node',
-                nodeId,
-                ...(displayName ? { displayName } : {}),
-                ...(tab ? { tab } : {}),
-              })}
-            {...notifProps}
-          />
-        )
+        ? <MeshClusterPage locale={locale} onOpenNode={openMeshNode('mesh')} {...notifProps} />
+        : current.kind === 'mesh-topology'
+        ? <MeshTopologyPage locale={locale} onOpenNode={openMeshNode('mesh-topology')} {...notifProps} />
         : current.kind === 'mesh-node'
         ? (
           <MeshNodeDetailPage
             nodeId={current.nodeId}
             {...(current.displayName ? { initialDisplayName: current.displayName } : {})}
             {...(current.tab ? { initialTab: current.tab } : {})}
+            {...(current.from ? { from: current.from } : {})}
             locale={locale}
-            onBack={() => route.navigate({ kind: 'mesh' })}
+            onBack={() => route.navigate({ kind: current.from === 'mesh-topology' ? 'mesh-topology' : 'mesh' })}
             {...notifProps}
           />
         )

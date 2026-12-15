@@ -7,7 +7,8 @@ import type { ProductCopyMessages } from '../ui-copy/types.js'
  */
 export const MESH_CLUSTER_COPY = Object.freeze(
   {
-    'mesh.collection-label': { en: 'Node cluster', 'zh-CN': '节点集群' },
+    'mesh.collection-label': { en: 'Nodes & devices', 'zh-CN': '节点与设备' },
+    'mesh.topology.collectionLabel': { en: 'Topology overview', 'zh-CN': '拓扑概览' },
     'mesh.search-label': {
       en: 'Search nodes, zones, carriers, or shared model services',
       'zh-CN': '搜索节点、隔离区、连接载体或共享模型服务',
@@ -15,6 +16,10 @@ export const MESH_CLUSTER_COPY = Object.freeze(
     'mesh.search-placeholder': {
       en: 'Search nodes, zones, carriers, or shared models…',
       'zh-CN': '搜索节点名称、隔离区、连接载体或共享模型…',
+    },
+    'mesh.topology.searchPlaceholder': {
+      en: 'Search or highlight nodes, zones, carriers, or shared models…',
+      'zh-CN': '搜索或高亮节点、隔离区、连接载体或共享模型…',
     },
     'mesh.filter.allZones': { en: 'All zones', 'zh-CN': '全部隔离区' },
     'mesh.action.refresh': { en: 'Refresh', 'zh-CN': '刷新' },
@@ -230,7 +235,8 @@ export const MESH_CLUSTER_COPY = Object.freeze(
       en: 'This node may have been disconnected or removed from the cluster.',
       'zh-CN': '该节点可能已断开连接或从隔离区中移除。',
     },
-    'mesh.detail.backToCluster': { en: 'Back to Node cluster', 'zh-CN': '返回节点集群' },
+    'mesh.detail.backToCluster': { en: 'Back to Nodes & devices', 'zh-CN': '返回节点与设备' },
+    'mesh.detail.backToTopology': { en: 'Back to Topology overview', 'zh-CN': '返回拓扑概览' },
     'mesh.detail.openNode': { en: 'Open node details', 'zh-CN': '查看节点详情' },
   } as const satisfies Record<string, ProductCopyMessages>,
 )
