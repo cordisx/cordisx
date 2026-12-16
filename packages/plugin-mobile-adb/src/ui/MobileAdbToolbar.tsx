@@ -4,10 +4,10 @@ import type { AdbDeviceDescriptor, AdbMeshNodeSummary, MobileAdbPaneMode } from 
 import {
   ActionEffectsIcon,
   CommentIcon,
-  ExternalLinkIcon,
+  FilmIcon,
   LockIcon,
+  MoreVerticalIcon,
   ServerIcon,
-  SettingsIcon,
   SmartphoneIcon,
   UsbIcon,
   WifiIcon,
@@ -36,11 +36,13 @@ export interface MobileAdbToolbarProps {
   readonly onOpenNodesSettings?: (() => void) | undefined
 }
 
+const PANE_OBSERVABILITY_SETTINGS_PATH = '/manager/pane-observability'
+
 /**
  * Minimalist single-row monochrome toolbar for `MobileAdbPane` built 100% with `cordisx/ui`:
- * - Far left: Phone/Node icon button (with status dot + quick node/device info popover)
+ * - Far left: Node & Device connection manager button (`[📱●]` -> Mesh node + carrier + Wireless ADB)
  * - Center: Flexible Android Device `Select` (`cordisx/ui`)
- * - Far right: Single Annotate mode toggle `IconButton` + Settings `Popover`
+ * - Far right: Single Annotate mode toggle `IconButton` + Settings & Preferences `Popover` (`[⚙]`)
  */
 export function MobileAdbToolbar({
   zh,
@@ -86,57 +88,6 @@ export function MobileAdbToolbar({
 
   const isAnnotating = mode === 'review'
 
-  const renderNodeAndConnectionSection = () => (
-    <div className="cxm-menu-section">
-      <div className="cxm-menu-header">
-        <span className="cxm-menu-title">
-          <ServerIcon size={13} />
-          <span>{zh ? 'Mesh 节点' : 'Mesh node'}</span>
-        </span>
-        {selectedNode
-          ? (
-            <StatusBadge
-              tone={canInteract ? 'success' : canObserve ? 'neutral' : 'warning'}
-              data-adb-access-badge={selectedNode.accessLevel}
-              title={selectedNode.unavailableReason ?? accessLevelLabel(selectedNode.accessLevel, zh)}
-            >
-              {!canInteract ? <LockIcon size={11} /> : null}
-              <span>{accessLevelLabel(selectedNode.accessLevel, zh)}</span>
-            </StatusBadge>
-          )
-          : null}
-      </div>
-      <Select
-        className="cxm-menu-select"
-        density="compact"
-        prefixIcon={<ServerIcon size={13} />}
-        aria-label={zh ? '选择 Mesh 节点' : 'Select Mesh node'}
-        placeholder={zh ? '无可用节点' : 'No nodes'}
-        data-select-id="adb-node"
-        value={selectedNode?.nodeId ?? ''}
-        options={nodeOptions}
-        disabled={nodeOptions.length === 0}
-        onChange={onNodeChange}
-      />
-      {selectedDevice
-        ? (
-          <div className="cxm-menu-meta-row">
-            <span className="cxm-menu-meta-lead">
-              {selectedDevice.carrier === 'adb' ? <WifiIcon size={13} /> : <UsbIcon size={13} />}
-              <span>{zh ? '连接方式' : 'Connection'}</span>
-            </span>
-            <StatusBadge tone="neutral" data-adb-carrier-badge={selectedDevice.carrier}>
-              <span>
-                {selectedDevice.carrier === 'adb' ? (zh ? '无线 ADB' : 'Wireless') : 'USB'}
-                {resolutionText ? ` · ${resolutionText}` : ''}
-              </span>
-            </StatusBadge>
-          </div>
-        )
-        : null}
-    </div>
-  )
-
   return (
     <div
       className="cxm-toolbar"
@@ -153,12 +104,12 @@ export function MobileAdbToolbar({
           }}
           placement="bottom"
           align="start"
-          aria-label={zh ? '安卓设备与节点菜单' : 'Android device and node menu'}
+          aria-label={zh ? '安卓设备与节点连接管理' : 'Android device and node connection manager'}
           className="cxm-popover-panel"
           trigger={
             <IconButton
               icon={<SmartphoneIcon size={16} />}
-              label={zh ? '安卓设备' : 'Android device'}
+              label={zh ? '连接管理（电脑 / 设备）' : 'Connection manager (node / device)'}
               description={deviceSummary}
               statusDot={selectedDevice && canObserve ? 'connected' : 'idle'}
               aria-haspopup="dialog"
@@ -169,7 +120,71 @@ export function MobileAdbToolbar({
           }
           content={
             <div className="cxm-menu" data-adb-device-popover="true">
-              {renderNodeAndConnectionSection()}
+              <div className="cxm-menu-section">
+                <div className="cxm-menu-header">
+                  <span className="cxm-menu-title">
+                    <SmartphoneIcon size={14} />
+                    <span>{zh ? '节点与设备连接' : 'Node & Device'}</span>
+                  </span>
+                  {selectedNode
+                    ? (
+                      <StatusBadge
+                        tone={canInteract ? 'success' : canObserve ? 'neutral' : 'warning'}
+                        data-adb-access-badge={selectedNode.accessLevel}
+                        title={selectedNode.unavailableReason ?? accessLevelLabel(selectedNode.accessLevel, zh)}
+                      >
+                        {!canInteract ? <LockIcon size={11} /> : null}
+                        <span>{accessLevelLabel(selectedNode.accessLevel, zh)}</span>
+                      </StatusBadge>
+                    )
+                    : null}
+                </div>
+                <Select
+                  className="cxm-menu-select"
+                  density="compact"
+                  prefixIcon={<ServerIcon size={14} />}
+                  aria-label={zh ? '选择电脑或 Mesh 节点' : 'Select computer or Mesh node'}
+                  placeholder={zh ? '无可用节点' : 'No nodes'}
+                  data-select-id="adb-node"
+                  value={selectedNode?.nodeId ?? ''}
+                  options={nodeOptions}
+                  disabled={nodeOptions.length === 0}
+                  onChange={onNodeChange}
+                />
+                {selectedDevice
+                  ? (
+                    <div className="cxm-menu-meta-row">
+                      <span className="cxm-menu-meta-lead">
+                        {selectedDevice.carrier === 'adb' ? <WifiIcon size={14} /> : <UsbIcon size={14} />}
+                        <span>{zh ? '连接方式' : 'Connection'}</span>
+                      </span>
+                      <StatusBadge tone="neutral" data-adb-carrier-badge={selectedDevice.carrier}>
+                        <span>
+                          {selectedDevice.carrier === 'adb' ? (zh ? '无线 ADB' : 'Wireless') : 'USB'}
+                          {resolutionText ? ` · ${resolutionText}` : ''}
+                        </span>
+                      </StatusBadge>
+                    </div>
+                  )
+                  : null}
+                {canFullControl && onToggleWireless
+                  ? (
+                    <Button
+                      size="small"
+                      variant="secondary"
+                      className="cxm-menu-full-btn"
+                      data-action="menu-toggle-wireless-connect"
+                      onClick={() => {
+                        onToggleWireless()
+                        setDeviceMenuOpen(false)
+                      }}
+                    >
+                      <WifiIcon size={14} />
+                      <span>{zh ? '无线 ADB 连接 (host:port)' : 'Wireless ADB connect'}</span>
+                    </Button>
+                  )
+                  : null}
+              </div>
             </div>
           }
         />
@@ -224,92 +239,92 @@ export function MobileAdbToolbar({
           }}
           placement="bottom"
           align="end"
-          aria-label={zh ? '安卓手机面板设置' : 'Android ADB pane settings'}
+          aria-label={zh ? '安卓手机菜单' : 'Android ADB menu'}
           className="cxm-popover-panel"
           trigger={
             <IconButton
-              icon={<SettingsIcon size={16} />}
-              label={zh ? '设置' : 'Settings'}
-              aria-haspopup="dialog"
+              icon={<MoreVerticalIcon size={16} />}
+              label={zh ? '更多选项' : 'More options'}
+              aria-haspopup="menu"
               aria-expanded={settingsOpen}
               data-action="adb-settings-menu"
               onClick={() => setSettingsOpen(open => !open)}
             />
           }
           content={
-            <div className="cxm-menu" data-adb-settings-popover="true">
-              {renderNodeAndConnectionSection()}
+            <div className="cxm-browser-menu" role="menu" data-adb-settings-popover="true">
               {onToggleEffects
                 ? (
-                  <>
-                    <div className="cxm-menu-divider" />
-                    <div className="cxm-menu-row">
-                      <div className="cxm-menu-row-lead">
-                        <span className="cxm-menu-row-icon">
-                          <ActionEffectsIcon size={14} />
-                        </span>
-                        <div className="cxm-menu-row-copy">
-                          <span className="cxm-menu-row-label">{zh ? '显示操作效果' : 'Action overlay'}</span>
-                          <span className="cxm-menu-row-desc">
-                            {zh ? '显示触控涟漪与滑动轨迹' : 'Show tap ripples & swipe trails'}
-                          </span>
-                        </div>
-                      </div>
-                      <Switch
-                        size="small"
-                        checked={showEffects}
-                        aria-label={zh ? '显示操作效果' : 'Action overlay'}
-                        data-action="toggle-action-overlay"
-                        onChange={() => onToggleEffects()}
-                      />
-                    </div>
-                  </>
+                  <div className="cxm-browser-menu-toggle">
+                    <span className="cxm-browser-menu-toggle-lead">
+                      <ActionEffectsIcon size={16} />
+                      <span>{zh ? '显示操作效果' : 'Action overlay'}</span>
+                    </span>
+                    <Switch
+                      size="small"
+                      checked={showEffects}
+                      aria-label={zh ? '显示操作效果' : 'Action overlay'}
+                      data-action="toggle-action-overlay"
+                      onChange={() => onToggleEffects()}
+                    />
+                  </div>
                 )
                 : null}
               {canFullControl && onToggleWireless
                 ? (
-                  <>
-                    <div className="cxm-menu-divider" />
-                    <Button
-                      size="small"
-                      variant="secondary"
-                      className="cxm-menu-full-btn"
-                      data-action="menu-toggle-wireless-connect"
-                      onClick={() => {
-                        onToggleWireless()
-                        setSettingsOpen(false)
-                      }}
-                    >
-                      <WifiIcon size={13} />
-                      <span>{zh ? '无线 ADB 连接 (host:port)' : 'Wireless ADB connect'}</span>
-                    </Button>
-                  </>
+                  <Button
+                    size="small"
+                    variant="ghost"
+                    className="cxm-browser-menu-item"
+                    role="menuitem"
+                    data-action="settings-toggle-wireless-connect"
+                    onClick={() => {
+                      setSettingsOpen(false)
+                      onToggleWireless()
+                    }}
+                  >
+                    <WifiIcon size={16} />
+                    <span>{zh ? '无线 ADB 连接' : 'Wireless ADB connect'}</span>
+                  </Button>
                 )
                 : null}
-              {onOpenNodesSettings || settingsHref
-                ? (
-                  <>
-                    <div className="cxm-menu-divider" />
-                    <Button
-                      size="small"
-                      variant="secondary"
-                      className="cxm-menu-full-btn"
-                      data-action="open-nodes-settings"
-                      onClick={() => {
-                        setSettingsOpen(false)
-                        if (onOpenNodesSettings) {
-                          onOpenNodesSettings()
-                        } else if (settingsHref) {
-                          window.location.assign(settingsHref)
-                        }
-                      }}
-                    >
-                      <ExternalLinkIcon size={13} />
-                      <span>{zh ? '节点与设备权限设置' : 'Nodes & Devices settings'}</span>
-                    </Button>
-                  </>
-                )
-                : null}
+
+              <div className="cxm-browser-menu-divider" />
+
+              <Button
+                size="small"
+                variant="ghost"
+                className="cxm-browser-menu-item"
+                role="menuitem"
+                data-action="open-nodes-settings"
+                onClick={() => {
+                  setSettingsOpen(false)
+                  if (onOpenNodesSettings) {
+                    onOpenNodesSettings()
+                  } else if (typeof window !== 'undefined') {
+                    window.location.assign(settingsHref ?? '/manager/mesh/nodes')
+                  }
+                }}
+              >
+                <ServerIcon size={16} />
+                <span>{zh ? '节点与设备管理' : 'Nodes & Devices'}</span>
+              </Button>
+              <Button
+                size="small"
+                variant="ghost"
+                className="cxm-browser-menu-item"
+                role="menuitem"
+                data-action="open-observability-settings"
+                onClick={() => {
+                  setSettingsOpen(false)
+                  if (typeof window !== 'undefined') {
+                    window.location.assign(PANE_OBSERVABILITY_SETTINGS_PATH)
+                  }
+                }}
+              >
+                <FilmIcon size={16} />
+                <span>{zh ? '记录与录屏设置' : 'Activity & Recording'}</span>
+              </Button>
             </div>
           }
         />

@@ -173,3 +173,48 @@ export function SettingsIcon(props: IconProps) {
     </BaseIcon>
   )
 }
+
+export function MonitorIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="2" y="2.8" width="12" height="8.2" rx="1.4" />
+      <path d="M5.5 13.5h5M8 11v2.5" />
+    </BaseIcon>
+  )
+}
+
+export function FilmIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="2.2" y="3" width="11.6" height="10" rx="1.4" />
+      <path d="M5 3v10M11 3v10M2.2 6.3H5M2.2 9.7H5M11 6.3h2.8M11 9.7h2.8" />
+    </BaseIcon>
+  )
+}
+
+export function MoreVerticalIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <circle cx="8" cy="3.5" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="12.5" r="1.1" fill="currentColor" stroke="none" />
+    </BaseIcon>
+  )
+}
+
+export function CopyIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="5.5" y="5.5" width="8" height="8" rx="1.4" />
+      <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7" />
+    </BaseIcon>
+  )
+}
+
+export function ExternalLinkIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M12 9.2v3.3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3.3" />
+    </BaseIcon>
+  )
+}

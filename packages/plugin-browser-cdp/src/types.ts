@@ -106,6 +106,14 @@ export interface DiscoveredChromeEndpoint {
   readonly discoveredAt: string
 }
 
+/** Mesh node summary displayed in the browser pane connection manager. */
+export interface BrowserMeshNodeSummary {
+  readonly nodeId: string
+  readonly displayName: string
+  readonly isSelf: boolean
+  readonly health?: 'healthy' | 'degraded' | 'draining' | 'reconciling' | 'offline' | undefined
+}
+
 /** Public frontend projection of a discovered endpoint (never exposes raw wsUrl or port to frontend). */
 export interface PublicDiscoveredChromeEndpoint {
   readonly id: string

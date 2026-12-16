@@ -4,11 +4,11 @@ import type { CuaMeshNodeSummary, CuaWindowInfo, DesktopCuaPaneMode } from '../t
 import {
   ActionEffectsIcon,
   CommentIcon,
-  ExternalLinkIcon,
+  FilmIcon,
   LockIcon,
   MonitorIcon,
+  MoreVerticalIcon,
   ServerIcon,
-  SettingsIcon,
   WindowIcon,
 } from './desktop-cua-icons.js'
 import { accessLevelLabel, formatWindowLabel } from './desktop-cua-pane-utils.js'
@@ -32,11 +32,13 @@ export interface DesktopCuaToolbarProps {
   readonly onOpenNodesSettings?: (() => void) | undefined
 }
 
+const PANE_OBSERVABILITY_SETTINGS_PATH = '/manager/pane-observability'
+
 /**
  * Minimalist single-row monochrome toolbar for `DesktopCuaPane` built 100% with `cordisx/ui`:
- * - Far left: Desktop node icon button (with status dot + quick node popover)
+ * - Far left: Computer / Node connection manager button (`[🖥️●]` -> Mesh node + access level)
  * - Center: Flexible Window `Select` (`cordisx/ui`)
- * - Far right: Single Annotate mode toggle `IconButton` + Settings `Popover`
+ * - Far right: Single Annotate mode toggle `IconButton` + Settings & Preferences `Popover` (`[⚙]`)
  */
 export function DesktopCuaToolbar({
   zh,
@@ -75,41 +77,6 @@ export function DesktopCuaToolbar({
 
   const isAnnotating = mode === 'review'
 
-  const renderNodeSection = () => (
-    <div className="cxc-menu-section">
-      <div className="cxc-menu-header">
-        <span className="cxc-menu-title">
-          <ServerIcon size={13} />
-          <span>{zh ? 'Mesh 节点' : 'Mesh node'}</span>
-        </span>
-        {selectedNode
-          ? (
-            <StatusBadge
-              tone={canInteract ? 'success' : canObserve ? 'neutral' : 'warning'}
-              data-cua-access-badge={selectedNode.accessLevel}
-              title={selectedNode.unavailableReason ?? accessLevelLabel(selectedNode.accessLevel, zh)}
-            >
-              {!canInteract ? <LockIcon size={11} /> : null}
-              <span>{accessLevelLabel(selectedNode.accessLevel, zh)}</span>
-            </StatusBadge>
-          )
-          : null}
-      </div>
-      <Select
-        className="cxc-menu-select"
-        density="compact"
-        prefixIcon={<ServerIcon size={13} />}
-        aria-label={zh ? '选择 Mesh 节点' : 'Select Mesh node'}
-        placeholder={zh ? '无可用节点' : 'No nodes'}
-        data-select-id="cua-node"
-        value={selectedNode?.nodeId ?? ''}
-        options={nodeOptions}
-        disabled={nodeOptions.length === 0}
-        onChange={onNodeChange}
-      />
-    </div>
-  )
-
   return (
     <div
       className="cxc-toolbar"
@@ -126,12 +93,12 @@ export function DesktopCuaToolbar({
           }}
           placement="bottom"
           align="start"
-          aria-label={zh ? '桌面节点菜单' : 'Desktop node menu'}
+          aria-label={zh ? '电脑与节点连接管理' : 'Computer and node connection manager'}
           className="cxc-popover-panel"
           trigger={
             <IconButton
               icon={<MonitorIcon size={16} />}
-              label={zh ? '桌面节点' : 'Desktop node'}
+              label={zh ? '连接管理（电脑 / 节点）' : 'Connection manager (computer / node)'}
               description={nodeDescription}
               statusDot={canObserve ? 'connected' : 'idle'}
               aria-haspopup="dialog"
@@ -142,7 +109,38 @@ export function DesktopCuaToolbar({
           }
           content={
             <div className="cxc-menu" data-cua-node-popover="true">
-              {renderNodeSection()}
+              <div className="cxc-menu-section">
+                <div className="cxc-menu-header">
+                  <span className="cxc-menu-title">
+                    <MonitorIcon size={14} />
+                    <span>{zh ? '电脑与节点连接' : 'Computer / Node'}</span>
+                  </span>
+                  {selectedNode
+                    ? (
+                      <StatusBadge
+                        tone={canInteract ? 'success' : canObserve ? 'neutral' : 'warning'}
+                        data-cua-access-badge={selectedNode.accessLevel}
+                        title={selectedNode.unavailableReason ?? accessLevelLabel(selectedNode.accessLevel, zh)}
+                      >
+                        {!canInteract ? <LockIcon size={11} /> : null}
+                        <span>{accessLevelLabel(selectedNode.accessLevel, zh)}</span>
+                      </StatusBadge>
+                    )
+                    : null}
+                </div>
+                <Select
+                  className="cxc-menu-select"
+                  density="compact"
+                  prefixIcon={<ServerIcon size={14} />}
+                  aria-label={zh ? '选择电脑或 Mesh 节点' : 'Select computer or Mesh node'}
+                  placeholder={zh ? '无可用节点' : 'No nodes'}
+                  data-select-id="cua-node"
+                  value={selectedNode?.nodeId ?? ''}
+                  options={nodeOptions}
+                  disabled={nodeOptions.length === 0}
+                  onChange={onNodeChange}
+                />
+              </div>
             </div>
           }
         />
@@ -197,34 +195,25 @@ export function DesktopCuaToolbar({
           }}
           placement="bottom"
           align="end"
-          aria-label={zh ? '桌面应用面板设置' : 'Desktop apps pane settings'}
+          aria-label={zh ? '桌面应用菜单' : 'Desktop apps menu'}
           className="cxc-popover-panel"
           trigger={
             <IconButton
-              icon={<SettingsIcon size={16} />}
-              label={zh ? '设置' : 'Settings'}
-              aria-haspopup="dialog"
+              icon={<MoreVerticalIcon size={16} />}
+              label={zh ? '更多选项' : 'More options'}
+              aria-haspopup="menu"
               aria-expanded={settingsOpen}
               data-action="cua-settings-menu"
               onClick={() => setSettingsOpen(open => !open)}
             />
           }
           content={
-            <div className="cxc-menu" data-cua-settings-popover="true">
-              {renderNodeSection()}
-              <div className="cxc-menu-divider" />
-              <div className="cxc-menu-row">
-                <div className="cxc-menu-row-lead">
-                  <span className="cxc-menu-row-icon">
-                    <ActionEffectsIcon size={14} />
-                  </span>
-                  <div className="cxc-menu-row-copy">
-                    <span className="cxc-menu-row-label">{zh ? '显示操作效果' : 'Action overlay'}</span>
-                    <span className="cxc-menu-row-desc">
-                      {zh ? '显示实时指针、点击涟漪与滚动轨迹' : 'Show live cursor, ripples & trails'}
-                    </span>
-                  </div>
-                </div>
+            <div className="cxc-browser-menu" role="menu" data-cua-settings-popover="true">
+              <div className="cxc-browser-menu-toggle">
+                <span className="cxc-browser-menu-toggle-lead">
+                  <ActionEffectsIcon size={16} />
+                  <span>{zh ? '显示操作效果' : 'Action overlay'}</span>
+                </span>
                 <Switch
                   size="small"
                   checked={showEffects}
@@ -233,30 +222,43 @@ export function DesktopCuaToolbar({
                   onChange={() => onToggleEffects()}
                 />
               </div>
-              {onOpenNodesSettings || settingsHref
-                ? (
-                  <>
-                    <div className="cxc-menu-divider" />
-                    <Button
-                      size="small"
-                      variant="secondary"
-                      className="cxc-menu-full-btn"
-                      data-action="open-nodes-settings"
-                      onClick={() => {
-                        setSettingsOpen(false)
-                        if (onOpenNodesSettings) {
-                          onOpenNodesSettings()
-                        } else if (settingsHref) {
-                          window.location.assign(settingsHref)
-                        }
-                      }}
-                    >
-                      <ExternalLinkIcon size={13} />
-                      <span>{zh ? '节点与设备权限设置' : 'Nodes & Devices settings'}</span>
-                    </Button>
-                  </>
-                )
-                : null}
+
+              <div className="cxc-browser-menu-divider" />
+
+              <Button
+                size="small"
+                variant="ghost"
+                className="cxc-browser-menu-item"
+                role="menuitem"
+                data-action="open-nodes-settings"
+                onClick={() => {
+                  setSettingsOpen(false)
+                  if (onOpenNodesSettings) {
+                    onOpenNodesSettings()
+                  } else if (typeof window !== 'undefined') {
+                    window.location.assign(settingsHref ?? '/manager/mesh/nodes')
+                  }
+                }}
+              >
+                <ServerIcon size={16} />
+                <span>{zh ? '节点与设备管理' : 'Nodes & Devices'}</span>
+              </Button>
+              <Button
+                size="small"
+                variant="ghost"
+                className="cxc-browser-menu-item"
+                role="menuitem"
+                data-action="open-observability-settings"
+                onClick={() => {
+                  setSettingsOpen(false)
+                  if (typeof window !== 'undefined') {
+                    window.location.assign(PANE_OBSERVABILITY_SETTINGS_PATH)
+                  }
+                }}
+              >
+                <FilmIcon size={16} />
+                <span>{zh ? '记录与录屏设置' : 'Activity & Recording'}</span>
+              </Button>
             </div>
           }
         />

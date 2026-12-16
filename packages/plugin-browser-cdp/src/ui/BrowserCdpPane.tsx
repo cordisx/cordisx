@@ -1,13 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, IconButton, Input } from 'cordisx/ui'
-import {
-  type OverlayViewportRect,
-  PaneActionOverlay,
-  type PaneVisualEffectEvent,
-  usePaneVisualEffects,
-} from 'cordisx/pane-effects/ui'
+import { PaneActionOverlay, type PaneVisualEffectEvent, usePaneVisualEffects } from 'cordisx/pane-effects/ui'
 import type {
   BrowserInspectResult,
+  BrowserMeshNodeSummary,
   CdpTargetInfo,
   ConversationPaneRenderContext,
   PublicBrowserProfile,
@@ -18,6 +14,12 @@ import type {
 } from '../types.js'
 import { type BrowserCdpApiClient, createBrowserCdpApiClient } from './browser-cdp-api.js'
 import { CloseIcon, GlobeIcon, PlayIcon, PlusIcon, RadarIcon, SendIcon } from './browser-cdp-icons.js'
+import {
+  clampAnchor,
+  computeAspectFitViewportRect,
+  cropRegionFromCanvas,
+  filterProfilesForNode,
+} from './browser-cdp-pane-utils.js'
 import { BrowserCdpToolbar } from './BrowserCdpToolbar.js'
 import { BrowserCommentPopover } from './BrowserCommentPopover.js'
 
@@ -27,7 +29,10 @@ export interface BrowserCdpPaneProps {
   readonly context: ConversationPaneRenderContext
   readonly apiClient?: BrowserCdpApiClient | undefined
   readonly initialSession?: PublicBrowserSessionSummary | undefined
+  readonly initialNodes?: readonly BrowserMeshNodeSummary[] | undefined
+  readonly initialProfiles?: readonly PublicBrowserProfile[] | undefined
   readonly initialTargets?: readonly CdpTargetInfo[] | undefined
+  readonly onNavigateToSettings?: ((path: string) => void) | undefined
   readonly initialFrameDataUrl?: string | undefined
   readonly initialHoverInspect?: BrowserInspectResult | undefined
   readonly initialCommentDraft?: {
@@ -54,74 +59,6 @@ interface DragSelectionState {
   readonly currentY: number
 }
 
-function computeAspectFitViewportRect(
-  stageWidth: number,
-  stageHeight: number,
-  contentWidth: number,
-  contentHeight: number,
-): OverlayViewportRect {
-  if (stageWidth <= 0 || stageHeight <= 0 || contentWidth <= 0 || contentHeight <= 0) {
-    return { offsetX: 0, offsetY: 0, renderWidth: Math.max(0, stageWidth), renderHeight: Math.max(0, stageHeight) }
-  }
-  const scale = Math.min(stageWidth / contentWidth, stageHeight / contentHeight)
-  const renderWidth = contentWidth * scale
-  const renderHeight = contentHeight * scale
-  return {
-    offsetX: (stageWidth - renderWidth) / 2,
-    offsetY: (stageHeight - renderHeight) / 2,
-    renderWidth,
-    renderHeight,
-  }
-}
-
-function clampAnchor(box: ViewportBox, stageWidth: number, stageHeight: number): { left: number; top: number } {
-  const popoverWidth = 316
-  const popoverHeight = 190
-  const preferredLeft = box.x + box.width + 10
-  const left = preferredLeft + popoverWidth <= stageWidth - 10
-    ? preferredLeft
-    : Math.max(10, Math.min(stageWidth - popoverWidth - 10, box.x))
-  const top = Math.max(10, Math.min(Math.max(10, stageHeight - popoverHeight - 10), box.y))
-  return { left: Math.round(left), top: Math.round(top) }
-}
-
-/**
- * Crop a padded region directly from the live painted screencast canvas.
- * Avoids calling CDP `Page.captureScreenshot({ clip })`, which can warp
- * active `Page.startScreencast` frames in headless Chrome.
- */
-function cropRegionFromCanvas(
-  canvas: HTMLCanvasElement | null,
-  box: ViewportBox,
-  viewportSize?: { readonly width: number; readonly height: number },
-): string | undefined {
-  if (!canvas || canvas.width <= 0 || canvas.height <= 0) return undefined
-  if (box.width <= 0 || box.height <= 0) return undefined
-  const scaleX = viewportSize && viewportSize.width > 0 ? canvas.width / viewportSize.width : 1
-  const scaleY = viewportSize && viewportSize.height > 0 ? canvas.height / viewportSize.height : 1
-  const pad = 8
-  const sx = Math.max(0, Math.floor((box.x - pad) * scaleX))
-  const sy = Math.max(0, Math.floor((box.y - pad) * scaleY))
-  const sw = Math.max(1, Math.min(canvas.width - sx, Math.ceil((box.width + pad * 2) * scaleX)))
-  const sh = Math.max(1, Math.min(canvas.height - sy, Math.ceil((box.height + pad * 2) * scaleY)))
-  if (sw <= 0 || sh <= 0) return undefined
-  try {
-    const offscreen = document.createElement('canvas')
-    offscreen.width = sw
-    offscreen.height = sh
-    const ctx2d = offscreen.getContext('2d')
-    if (!ctx2d) return undefined
-    ctx2d.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh)
-    const dataUrl = offscreen.toDataURL('image/png')
-    if (dataUrl && dataUrl.startsWith('data:image/')) {
-      return dataUrl
-    }
-  } catch {
-    // Tainted or unsupported canvas export -> fall back to server capture.
-  }
-  return undefined
-}
-
 /**
  * Right-pane Browser Review & Light Control UI implementing `cordisx.conversation-pane/v1`.
  * Streams live CDP screencast frames onto a Canvas (zero `iframe`), defaults to
@@ -132,7 +69,10 @@ export function BrowserCdpPane({
   context,
   apiClient: injectedApiClient,
   initialSession,
+  initialNodes,
+  initialProfiles,
   initialTargets,
+  onNavigateToSettings,
   initialFrameDataUrl,
   initialHoverInspect,
   initialCommentDraft,
@@ -151,10 +91,28 @@ export function BrowserCdpPane({
     ? 'review'
     : 'interact'
   const [mode, setMode] = useState<BrowserPaneInteractionMode>(initialMode)
-  const [profiles, setProfiles] = useState<readonly PublicBrowserProfile[]>([])
+  const [nodes, setNodes] = useState<readonly BrowserMeshNodeSummary[]>(() =>
+    initialNodes && initialNodes.length > 0
+      ? initialNodes
+      : [{ nodeId: 'self', displayName: zh ? '本机' : 'Local', isSelf: true }]
+  )
+  const [localNodeId, setLocalNodeId] = useState<string | undefined>(undefined)
+  const [selectedNodeId, setSelectedNodeId] = useState<string>(
+    initialSession?.targetNodeId
+      ?? context.pane.targetNodeId
+      ?? initialNodes?.[0]?.nodeId
+      ?? 'self',
+  )
+  const [profiles, setProfiles] = useState<readonly PublicBrowserProfile[]>(initialProfiles ?? [])
   const [discovered, setDiscovered] = useState<readonly PublicDiscoveredChromeEndpoint[]>([])
   const [selectedSource, setSelectedSource] = useState<string>(
-    typeof context.pane.params.profileId === 'string' ? `profile:${context.pane.params.profileId}` : '',
+    typeof context.pane.params.profileId === 'string'
+      ? `profile:${context.pane.params.profileId}`
+      : initialSession?.profileId
+      ? `profile:${initialSession.profileId}`
+      : initialProfiles?.[0]
+      ? `profile:${initialProfiles[0].id}`
+      : '',
   )
   const [session, setSession] = useState<PublicBrowserSessionSummary | undefined>(initialSession)
   const [targets, setTargets] = useState<readonly CdpTargetInfo[]>(initialTargets ?? [])
@@ -235,24 +193,97 @@ export function BrowserCdpPane({
     return () => observer.disconnect()
   }, [])
 
-  // Load configured profiles on mount
+  // Load configured profiles and available Mesh computer nodes on mount
   useEffect(() => {
     let active = true
+    const controller = new AbortController()
     void api
       .listProfiles()
       .then(res => {
         if (!active) return
         setProfiles(res.profiles)
-        if (!selectedSource && res.profiles.length > 0) {
+        if (res.localNodeId) setLocalNodeId(res.localNodeId)
+        setSelectedSource(current => {
+          if (current || res.profiles.length === 0) return current
           const firstEnabled = res.profiles.find(p => p.enabled) ?? res.profiles[0]!
-          setSelectedSource(`profile:${firstEnabled.id}`)
-        }
+          return `profile:${firstEnabled.id}`
+        })
       })
       .catch(() => {})
+
+    if (!initialNodes && api.listMeshNodes) {
+      void api
+        .listMeshNodes(controller.signal)
+        .then(foundNodes => {
+          if (!active || foundNodes.length === 0) return
+          setNodes(foundNodes)
+          setSelectedNodeId(current => {
+            if (foundNodes.some(node => node.nodeId === current)) return current
+            const selfNode = foundNodes.find(node => node.isSelf) ?? foundNodes[0]!
+            return selfNode.nodeId
+          })
+        })
+        .catch(() => {})
+    }
     return () => {
       active = false
+      controller.abort()
     }
-  }, [api])
+  }, [api, initialNodes])
+
+  const selectedNode = useMemo(
+    () => nodes.find(node => node.nodeId === selectedNodeId) ?? nodes[0],
+    [nodes, selectedNodeId],
+  )
+
+  const nodeFilteredProfiles = useMemo(() => {
+    const matched = filterProfilesForNode(profiles, selectedNode, localNodeId)
+    return matched.length > 0 ? matched : profiles
+  }, [localNodeId, profiles, selectedNode])
+
+  const handleSelectNode = useCallback(
+    (nextNodeId: string) => {
+      setSelectedNodeId(nextNodeId)
+      const nextNode = nodes.find(node => node.nodeId === nextNodeId)
+      const matching = filterProfilesForNode(profiles, nextNode, localNodeId)
+      if (matching.length > 0 && !matching.some(profile => `profile:${profile.id}` === selectedSource)) {
+        const firstEnabled = matching.find(profile => profile.enabled) ?? matching[0]!
+        setSelectedSource(`profile:${firstEnabled.id}`)
+      }
+    },
+    [localNodeId, nodes, profiles, selectedSource],
+  )
+
+  const handleNavigateToSettings = useCallback(
+    (path: string) => {
+      if (onNavigateToSettings) {
+        onNavigateToSettings(path)
+      } else if (typeof window !== 'undefined') {
+        window.location.assign(path)
+      }
+    },
+    [onNavigateToSettings],
+  )
+
+  const handleCopyUrl = useCallback(
+    async (url: string) => {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(url)
+          showToast(zh ? '已复制当前链接' : 'URL copied')
+        }
+      } catch {
+        showToast(zh ? '复制链接失败' : 'Failed to copy URL')
+      }
+    },
+    [showToast, zh],
+  )
+
+  const handleOpenExternalUrl = useCallback((url: string) => {
+    if (typeof window !== 'undefined') {
+      window.open(url, '_blank', 'noopener,noreferrer')
+    }
+  }, [])
 
   useEffect(() => {
     hasPaintedFrameRef.current = false
@@ -768,7 +799,9 @@ export function BrowserCdpPane({
       {/* Single-row monochrome address bar toolbar */}
       <BrowserCdpToolbar
         zh={zh}
-        profiles={profiles}
+        nodes={nodes}
+        selectedNodeId={selectedNode?.nodeId ?? selectedNodeId}
+        profiles={nodeFilteredProfiles}
         discovered={discovered}
         selectedSource={selectedSource}
         session={session}
@@ -777,11 +810,15 @@ export function BrowserCdpPane({
         discovering={discovering}
         mode={mode}
         showEffects={showEffects}
+        onSelectNode={handleSelectNode}
         onSelectSource={setSelectedSource}
         onDiscoverLocal={() => void handleDiscoverLocal()}
         onConnect={() => void handleConnect()}
         onDisconnect={() => void handleDisconnect()}
         onNavigate={(action, url) => void handleNavigate(action, url)}
+        onNewTab={() => void handleCreateTab()}
+        onCopyUrl={url => void handleCopyUrl(url)}
+        onOpenExternalUrl={handleOpenExternalUrl}
         onUrlInputChange={setUrlInput}
         onModeChange={next => {
           if (next === 'review') {
@@ -793,6 +830,7 @@ export function BrowserCdpPane({
           }
         }}
         onToggleEffects={() => setShowEffects(prev => !prev)}
+        onNavigateToSettings={handleNavigateToSettings}
       />
 
       {/* Screencast Canvas Viewport + DOM Highlight + Local Comment Popover */}

@@ -83,6 +83,10 @@ function createMockApiClient(overrides: Partial<BrowserCdpApiClient> = {}): Brow
 
   return {
     listProfiles: vi.fn(async () => profilesResponse),
+    listMeshNodes: vi.fn(async () => [
+      { nodeId: 'node-mac-1', displayName: 'MacBook Pro', isSelf: true, health: 'healthy' as const },
+      { nodeId: 'node-n37', displayName: 'n37-051-228', isSelf: false, health: 'healthy' as const },
+    ]),
     saveProfile: vi.fn(async input => ({
       profile: {
         ...sampleProfiles[1]!,
@@ -262,7 +266,23 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     expect(annotateToggle.getAttribute('aria-pressed')).toBe('false')
     expect(domEnv.container.querySelector('[data-light-interact-bar="true"]')).not.toBeNull()
 
-    // Open Settings popover -> contains profile Select, Auto-discover, Disconnect & Action Overlay Switch
+    // Open far-left Connection popover -> contains Computer/Node Select, Account/Profile Select, identity badges & actions
+    const connectionBtn = domEnv.container.querySelector('[data-action="browser-instance-menu"]') as HTMLButtonElement
+    await act(async () => {
+      connectionBtn.click()
+    })
+    const connectionPopover = document.body.querySelector('[data-browser-connection-popover="true"]')
+    expect(connectionPopover).not.toBeNull()
+    expect(connectionPopover?.querySelector('select')).toBeNull()
+    expect(connectionPopover?.querySelector('[data-select-id="browser-node"]')).not.toBeNull()
+    expect(connectionPopover?.querySelector('[data-select-id="browser-profile"]')).not.toBeNull()
+    expect(connectionPopover?.querySelector('[data-action="discover-local"]')).not.toBeNull()
+    expect(connectionPopover?.querySelector('[data-action="disconnect-session"]')).not.toBeNull()
+    await act(async () => {
+      connectionBtn.click()
+    })
+
+    // Open far-right Chrome-style vertical menu -> browser actions + inline Switch + More Settings links (no duplicate connection picker)
     const settingsBtn = domEnv.container.querySelector('[data-action="browser-settings-menu"]') as HTMLButtonElement
     await act(async () => {
       settingsBtn.click()
@@ -270,6 +290,13 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     const settingsPopover = document.body.querySelector('[data-browser-settings-popover="true"]')
     expect(settingsPopover).not.toBeNull()
     expect(settingsPopover?.querySelector('select')).toBeNull()
+    expect(settingsPopover?.querySelector('[data-select-id="browser-profile"]')).toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="menu-new-tab"]')).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="menu-copy-url"]')).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="menu-open-external"]')).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="open-browser-profiles-settings"]')).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="open-nodes-settings"]')).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="open-observability-settings"]')).not.toBeNull()
     const effectsSwitch = settingsPopover?.querySelector('[data-action="toggle-action-overlay"]') as HTMLButtonElement
     expect(effectsSwitch.getAttribute('role')).toBe('switch')
     expect(effectsSwitch.getAttribute('aria-checked')).toBe('true')

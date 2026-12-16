@@ -1,6 +1,7 @@
 import type {
   BrowserInspectResult,
   BrowserLightInteractAction,
+  BrowserMeshNodeSummary,
   BrowserProfile,
   BrowserScreenshotResult,
   CdpTargetInfo,
@@ -24,6 +25,7 @@ export interface BrowserProfilesResponse {
 
 export interface BrowserCdpApiClient {
   listProfiles(): Promise<BrowserProfilesResponse>
+  listMeshNodes?(signal?: AbortSignal): Promise<readonly BrowserMeshNodeSummary[]>
   saveProfile(input: {
     readonly id: string
     readonly layer: 'user' | 'platform'
@@ -88,16 +90,94 @@ async function requestJson<T>(
   return payload as T
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function asNonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined
+}
+
+function parseMeshNodeRecord(raw: unknown, defaultSelf: boolean): BrowserMeshNodeSummary | undefined {
+  if (!isRecord(raw)) return undefined
+  const nodeId = asNonEmptyString(raw.nodeId ?? raw.id)
+  if (!nodeId) return undefined
+  const displayName = asNonEmptyString(raw.displayName ?? raw.name) ?? nodeId
+  const healthRaw = asNonEmptyString(raw.health)
+  const health = healthRaw === 'healthy'
+      || healthRaw === 'degraded'
+      || healthRaw === 'draining'
+      || healthRaw === 'reconciling'
+      || healthRaw === 'offline'
+    ? healthRaw
+    : undefined
+  return {
+    nodeId,
+    displayName,
+    isSelf: typeof raw.isSelf === 'boolean' ? raw.isSelf : defaultSelf,
+    ...(health ? { health } : {}),
+  }
+}
+
+function extractMeshNodesFromPayload(payload: unknown): readonly BrowserMeshNodeSummary[] {
+  if (!isRecord(payload)) return []
+  const byId = new Map<string, BrowserMeshNodeSummary>()
+  const selfNode = parseMeshNodeRecord(payload.self, true)
+  if (selfNode) byId.set(selfNode.nodeId, selfNode)
+  const peers = Array.isArray(payload.peers) ? payload.peers : []
+  for (const peer of peers) {
+    const parsed = parseMeshNodeRecord(peer, false)
+    if (parsed && !byId.has(parsed.nodeId)) byId.set(parsed.nodeId, parsed)
+  }
+  const nodes = Array.isArray(payload.nodes) ? payload.nodes : []
+  for (const node of nodes) {
+    const isSelf = isRecord(node) && typeof node.isSelf === 'boolean'
+      ? node.isSelf
+      : Boolean(selfNode && isRecord(node) && node.nodeId === selfNode.nodeId)
+    const parsed = parseMeshNodeRecord(node, isSelf)
+    if (parsed && !byId.has(parsed.nodeId)) byId.set(parsed.nodeId, parsed)
+  }
+  return [...byId.values()]
+}
+
 export function createBrowserCdpApiClient(options: {
   readonly baseUrl?: string | undefined
   readonly fetchFn?: typeof fetch | undefined
 } = {}): BrowserCdpApiClient {
   const base = (options.baseUrl ?? '/api/browser-cdp').replace(/\/+$/u, '')
+  const apiOriginPrefix = base.endsWith('/api/browser-cdp') ? base.slice(0, -'/api/browser-cdp'.length) : ''
   const fetchFn = options.fetchFn ?? fetch
 
   return {
     async listProfiles() {
       return await requestJson<BrowserProfilesResponse>(fetchFn, `${base}/profiles`)
+    },
+    async listMeshNodes(signal) {
+      const readEndpoint = async (path: string): Promise<{ ok: boolean; status: number; data: unknown }> => {
+        const res = await fetchFn(`${apiOriginPrefix}${path}`, {
+          credentials: 'same-origin',
+          ...(signal ? { signal } : {}),
+        })
+        const data = await res.json().catch(() => ({}))
+        return { ok: res.ok, status: res.status, data }
+      }
+      try {
+        const nodesRes = await readEndpoint('/api/mesh/nodes')
+        if (nodesRes.ok) {
+          const parsed = extractMeshNodesFromPayload(nodesRes.data)
+          if (parsed.length > 0) return parsed
+        }
+        if (nodesRes.status === 404 || nodesRes.status === 405) {
+          const statusRes = await readEndpoint('/api/mesh/status')
+          if (statusRes.ok) {
+            const parsed = extractMeshNodesFromPayload(statusRes.data)
+            if (parsed.length > 0) return parsed
+          }
+        }
+      } catch {
+        // Mesh API unavailable -> fall back to local computer entry cleanly.
+      }
+      return [{ nodeId: 'self', displayName: '本机', isSelf: true }]
     },
     async saveProfile(input) {
       return await requestJson<{ profile: PublicBrowserProfile }>(

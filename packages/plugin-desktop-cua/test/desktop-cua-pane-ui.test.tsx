@@ -422,15 +422,30 @@ describe('DesktopCuaPane UI, conversation-pane/v1 registration & fail-closed gat
       }),
     )
 
-    // Open Settings popover -> verify Node Select, access badge, and Action Overlay Switch
+    // Open far-left Connection popover -> verify Node Select and access badge
+    const nodeBtn = domEnv.container.querySelector('[data-action="cua-node-menu"]') as HTMLButtonElement
+    await act(async () => {
+      nodeBtn.click()
+    })
+    const nodePopover = document.body.querySelector('[data-cua-node-popover="true"]')
+    expect(nodePopover).not.toBeNull()
+    expect(nodePopover?.querySelector('[data-cua-access-badge="interact"]')).not.toBeNull()
+    expect(nodePopover?.querySelector('[data-select-id="cua-node"]')).not.toBeNull()
+    await act(async () => {
+      nodeBtn.click()
+    })
+
+    // Open far-right Settings popover -> verify Action Overlay Switch & management links (no duplicate Node picker)
     const settingsBtn = domEnv.container.querySelector('[data-action="cua-settings-menu"]') as HTMLButtonElement
     await act(async () => {
       settingsBtn.click()
     })
     const settingsPopover = document.body.querySelector('[data-cua-settings-popover="true"]')
     expect(settingsPopover).not.toBeNull()
-    expect(settingsPopover?.querySelector('[data-cua-access-badge="interact"]')).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-select-id="cua-node"]')).toBeNull()
     expect(settingsPopover?.querySelector('[data-action="toggle-action-overlay"]')?.getAttribute('role')).toBe('switch')
+    expect(settingsPopover?.querySelector('[data-action="open-nodes-settings"]')).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="open-observability-settings"]')).not.toBeNull()
     await act(async () => {
       settingsBtn.click()
     })

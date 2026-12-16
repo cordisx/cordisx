@@ -451,15 +451,31 @@ describe('MobileAdbPane UI, conversation-pane/v1 registration & review/interact 
       }),
     )
 
-    // 6. Settings popover contains Node Select, carrier badge, Action Overlay Switch & Wireless ADB action
+    // 6. Far-left Connection popover contains Node Select, access/carrier badges & Wireless ADB action
+    const deviceBtn = domEnv.container.querySelector('[data-action="adb-device-menu"]') as HTMLButtonElement
+    await act(async () => {
+      deviceBtn.click()
+    })
+    const devicePopover = document.body.querySelector('[data-adb-device-popover="true"]')
+    expect(devicePopover).not.toBeNull()
+    expect(devicePopover?.querySelector('[data-adb-access-badge="full-control"]')).not.toBeNull()
+    expect(devicePopover?.querySelector('[data-select-id="adb-node"]')).not.toBeNull()
+    expect(devicePopover?.querySelector('[data-action="menu-toggle-wireless-connect"]')).not.toBeNull()
+    await act(async () => {
+      deviceBtn.click()
+    })
+
+    // 7. Far-right Settings popover contains Action Overlay Switch & management links (no duplicate Node picker)
     const settingsBtn = domEnv.container.querySelector('[data-action="adb-settings-menu"]') as HTMLButtonElement
     await act(async () => {
       settingsBtn.click()
     })
     const settingsPopover = document.body.querySelector('[data-adb-settings-popover="true"]')
     expect(settingsPopover).not.toBeNull()
-    expect(settingsPopover?.querySelector('[data-adb-access-badge="full-control"]')).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-select-id="adb-node"]')).toBeNull()
     expect(settingsPopover?.querySelector('[data-action="toggle-action-overlay"]')?.getAttribute('role')).toBe('switch')
+    expect(settingsPopover?.querySelector('[data-action="open-nodes-settings"]')).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="open-observability-settings"]')).not.toBeNull()
     await act(async () => {
       settingsBtn.click()
     })
