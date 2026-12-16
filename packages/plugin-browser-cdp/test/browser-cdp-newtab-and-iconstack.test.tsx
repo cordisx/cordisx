@@ -313,17 +313,35 @@ describe('BrowserCdpPane composite iconStack, fit-pane ResizeObserver & 2-path N
       await Promise.resolve()
     })
 
-    // 1. Address bar is enabled on New Tab (Path 1), NO manual "自动发现" button exists, and open windows list renders grouped by device (Path 2)
+    // 1. Address bar is enabled on New Tab (Path 1), NO manual "自动发现" button, NO redundant "已打开的窗口" heading,
+    //    centered sticky search input, collapsible + draggable device groups, and visual cards with avatar ONLY on right
     const urlInput = container.querySelector('.cxb-url-input input') as HTMLInputElement
     expect(urlInput.disabled).toBe(false)
     expect(container.textContent).not.toContain('自动发现本机 Chrome')
+    expect(container.textContent).not.toContain('已打开的窗口')
     expect(container.querySelector('[data-browser-new-tab="true"]')).not.toBeNull()
+    expect(container.querySelector('.cxb-newtab-search-input input')).not.toBeNull()
+    expect(container.querySelector('.cxb-newtab-row-badge')).toBeNull()
     const ghRow = container.querySelector('[data-open-window-item="session:bs-live:t-gh"]') as HTMLButtonElement
     expect(ghRow).not.toBeNull()
+    expect(ghRow.querySelector('.cxb-newtab-thumb')).not.toBeNull()
+    expect(ghRow.querySelector('[data-account-avatar="true"]')).not.toBeNull()
+
+    // Collapse + expand device group persists cleanly
+    const macGroupToggle = container.querySelector('[data-group-key="node-mac-1"]') as HTMLButtonElement
+    await act(async () => {
+      macGroupToggle.click()
+    })
+    expect(container.querySelector('[data-open-window-item="session:bs-live:t-gh"]')).toBeNull()
+    await act(async () => {
+      macGroupToggle.click()
+    })
+    const reopenedGhRow = container.querySelector('[data-open-window-item="session:bs-live:t-gh"]') as HTMLButtonElement
+    expect(reopenedGhRow).not.toBeNull()
 
     // 2. Clicking an open window attaches directly to existing session/target WITHOUT calling startSession
     await act(async () => {
-      ghRow.click()
+      reopenedGhRow.click()
     })
     expect(api.startSession).not.toHaveBeenCalled()
     expect(api.activateTarget).toHaveBeenCalledWith('bs-live', 't-gh')
@@ -368,5 +386,133 @@ describe('BrowserCdpPane composite iconStack, fit-pane ResizeObserver & 2-path N
       'close',
     )
     expect(closeTarget).not.toHaveBeenCalled()
+  })
+
+  it('supports Chrome-style Zoom (−/100%/+), Fullscreen + Esc exit, and CordisX-internal History submenu & searchable view', async () => {
+    const { clearBrowserHistory, loadBrowserHistory, recordBrowserHistory } = await import(
+      '../src/ui/browser-history-store.js'
+    )
+    clearBrowserHistory()
+    recordBrowserHistory({
+      url: 'https://github.com/cordisx/cordisx',
+      title: 'GitHub - cordisx/cordisx',
+      deviceLabel: 'MacBook Pro',
+      accountLabel: '工作账号',
+    })
+    expect(loadBrowserHistory()).toHaveLength(1)
+
+    const api = createMockApi()
+    const updatePane = vi.fn()
+    await act(async () => {
+      root.render(
+        React.createElement(BrowserCdpPane, {
+          context: {
+            pane: { paneId: 'pane-zoom', type: 'browser-cdp', title: 'CordisX', params: {}, scope: 'conversation' },
+            activeConversationId: 'conv-1',
+            locale: 'zh-CN',
+            updatePane,
+            closePane: vi.fn(),
+            submitReviewComment: vi.fn(async () => {}),
+          },
+          apiClient: api,
+          disableWebSocket: true,
+          initialSession: {
+            sessionId: 'bs-zoom-1',
+            profileId: 'managed-qa',
+            profileName: '工作 Chrome',
+            mode: 'managed-launch',
+            status: 'connected',
+            activeTargetId: 't-1',
+            activeUrl: 'https://cordisx.dev/docs',
+            activeTitle: 'CordisX Docs',
+            targetNodeId: 'node-mac-1',
+            createdAt: new Date().toISOString(),
+          },
+        }),
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    // Visiting activeUrl automatically records into CordisX-internal history store (newest first)
+    expect(loadBrowserHistory()[0]?.url).toBe('https://cordisx.dev/docs')
+
+    // Open far-right [⋮] menu -> test Zoom (+ -> 110%, reset -> 100%) + Fullscreen + History submenu
+    const menuBtn = container.querySelector('[data-action="browser-settings-menu"]') as HTMLButtonElement
+    await act(async () => {
+      menuBtn.click()
+    })
+
+    const zoomInBtn = document.body.querySelector('[data-action="zoom-in"]') as HTMLButtonElement
+    const zoomResetBtn = document.body.querySelector('[data-action="zoom-reset"]') as HTMLButtonElement
+    expect(zoomResetBtn.textContent).toBe('100%')
+    await act(async () => {
+      zoomInBtn.click()
+    })
+    expect(zoomResetBtn.textContent).toBe('110%')
+    expect(api.setViewport).toHaveBeenCalledWith('bs-zoom-1', expect.objectContaining({ pageScaleFactor: 1.1 }))
+    expect(updatePane).toHaveBeenCalledWith(
+      expect.objectContaining({ params: expect.objectContaining({ zoomPercent: 110 }) }),
+    )
+
+    await act(async () => {
+      zoomResetBtn.click()
+    })
+    expect(zoomResetBtn.textContent).toBe('100%')
+
+    // History cascading submenu shows sticky "全部历史记录" + recent CordisX history items
+    const historyTrigger = document.body.querySelector('[data-action="menu-history-trigger"]') as HTMLButtonElement
+    await act(async () => {
+      historyTrigger.click()
+    })
+    const historySubmenu = document.body.querySelector('[data-browser-history-submenu="true"]')
+    expect(historySubmenu).not.toBeNull()
+    expect(historySubmenu?.textContent).toContain('全部历史记录')
+    expect(historySubmenu?.textContent).toContain('CordisX Docs')
+    expect(historySubmenu?.textContent).toContain('GitHub - cordisx/cordisx')
+
+    // Fullscreen toggle + Escape exits fullscreen
+    const fsBtn = document.body.querySelector('[data-action="toggle-fullscreen"]') as HTMLButtonElement
+    await act(async () => {
+      fsBtn.click()
+    })
+    const paneEl = container.querySelector('[data-browser-cdp-pane="true"]') as HTMLElement
+    expect(paneEl.getAttribute('data-fullscreen')).toBe('true')
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    })
+    expect(paneEl.getAttribute('data-fullscreen')).toBe('false')
+
+    // Render searchable view: 'history' and clear history
+    await act(async () => {
+      root.render(
+        React.createElement(BrowserCdpPane, {
+          key: 'history-view',
+          context: {
+            pane: {
+              paneId: 'pane-hist',
+              type: 'browser-cdp',
+              title: '历史记录',
+              params: { view: 'history' },
+              scope: 'conversation',
+            },
+            activeConversationId: 'conv-1',
+            locale: 'zh-CN',
+            updatePane: vi.fn(),
+            closePane: vi.fn(),
+            submitReviewComment: vi.fn(async () => {}),
+          },
+          apiClient: api,
+          disableWebSocket: true,
+        }),
+      )
+    })
+    expect(container.querySelector('[data-browser-history-view="true"]')).not.toBeNull()
+    const clearBtn = container.querySelector('[data-action="clear-browser-history"]') as HTMLButtonElement
+    await act(async () => {
+      clearBtn.click()
+    })
+    expect(loadBrowserHistory()).toHaveLength(0)
   })
 })

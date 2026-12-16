@@ -63,6 +63,7 @@ export interface BrowserCdpApiClient {
       readonly width?: number | undefined
       readonly height?: number | undefined
       readonly deviceScaleFactor?: number | undefined
+      readonly pageScaleFactor?: number | undefined
       readonly targetId?: string | undefined
     },
   ): Promise<void>
@@ -70,6 +71,10 @@ export interface BrowserCdpApiClient {
     sessionId: string,
     targetId?: string,
   ): Promise<{ readonly faviconDataUrl?: string | undefined; readonly sourceUrl?: string | undefined }>
+  getThumbnail?(
+    sessionId: string,
+    targetId?: string,
+  ): Promise<{ readonly thumbnailDataUrl?: string | undefined }>
   inspectPoint(sessionId: string, x: number, y: number, targetId?: string): Promise<BrowserInspectResult>
   captureScreenshot(
     sessionId: string,
@@ -300,6 +305,13 @@ export function createBrowserCdpApiClient(options: {
       return await requestJson<{ faviconDataUrl?: string; sourceUrl?: string }>(
         fetchFn,
         `${base}/sessions/${encodeURIComponent(sessionId)}/favicon${qs}`,
+      )
+    },
+    async getThumbnail(sessionId, targetId) {
+      const qs = targetId ? `?targetId=${encodeURIComponent(targetId)}` : ''
+      return await requestJson<{ thumbnailDataUrl?: string }>(
+        fetchFn,
+        `${base}/sessions/${encodeURIComponent(sessionId)}/thumbnail${qs}`,
       )
     },
     async inspectPoint(sessionId, x, y, targetId) {

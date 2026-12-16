@@ -307,7 +307,9 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
       connectionBtn.click()
     })
 
-    // Open far-right Chrome-style vertical menu -> browser actions + Fit Pane Switch + Action Overlay Switch + More Settings links
+    // Open far-right Chrome-style vertical menu -> ultra-clean menu (#1650):
+    // Copy URL, Open External, History ▸, Zoom (−) 100% (+) | ⛶, Fit Pane Switch, single Settings item
+    // NO "新建标签页", NO "显示操作效果" toggle, NO 3 redundant "更多设置" links!
     const settingsBtn = domEnv.container.querySelector('[data-action="browser-settings-menu"]') as HTMLButtonElement
     await act(async () => {
       settingsBtn.click()
@@ -315,9 +317,15 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     const settingsPopover = document.body.querySelector('[data-browser-settings-popover="true"]')
     expect(settingsPopover).not.toBeNull()
     expect(settingsPopover?.querySelector('select')).toBeNull()
-    expect(settingsPopover?.querySelector('[data-action="menu-new-tab"]')).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="menu-new-tab"]')).toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="toggle-action-overlay"]')).toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="open-nodes-settings"]')).toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="open-observability-settings"]')).toBeNull()
     expect(settingsPopover?.querySelector('[data-action="menu-copy-url"]')).not.toBeNull()
     expect(settingsPopover?.querySelector('[data-action="menu-open-external"]')).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="menu-history-trigger"]')).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-browser-zoom-row="true"]')).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="open-browser-settings"]')).not.toBeNull()
     const viewportSwitch = settingsPopover?.querySelector('[data-action="toggle-viewport-mode"]') as HTMLButtonElement
     expect(viewportSwitch.getAttribute('role')).toBe('switch')
     expect(viewportSwitch.getAttribute('aria-checked')).toBe('true')
@@ -330,16 +338,6 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
       viewportSwitch.click()
     })
     expect(viewportSwitch.getAttribute('aria-checked')).toBe('true')
-    expect(settingsPopover?.querySelector('[data-action="open-browser-profiles-settings"]')).not.toBeNull()
-    expect(settingsPopover?.querySelector('[data-action="open-nodes-settings"]')).not.toBeNull()
-    expect(settingsPopover?.querySelector('[data-action="open-observability-settings"]')).not.toBeNull()
-    const effectsSwitch = settingsPopover?.querySelector('[data-action="toggle-action-overlay"]') as HTMLButtonElement
-    expect(effectsSwitch.getAttribute('role')).toBe('switch')
-    expect(effectsSwitch.getAttribute('aria-checked')).toBe('true')
-    await act(async () => {
-      effectsSwitch.click()
-    })
-    expect(effectsSwitch.getAttribute('aria-checked')).toBe('false')
     await act(async () => {
       settingsBtn.click()
     })
@@ -480,27 +478,27 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     const lastPatch = updatePane.mock.calls.at(-1)?.[0] as { params?: Record<string, unknown> }
     expect(lastPatch?.params?.createNewTarget).toBeUndefined()
 
-    // 2. Clicking [⋮] -> ＋ 新建标签页 dispatches a top-level Right Dock open command
+    // 2. Clicking [⋮] -> 历史记录 ▸ -> 全部历史记录 dispatches a top-level Right Dock open command for view: 'history'
     const menuBtn = domEnv.container.querySelector('[data-action="browser-settings-menu"]') as HTMLButtonElement
     await act(async () => {
       menuBtn.click()
     })
-    const newTabItem = document.body.querySelector('[data-action="menu-new-tab"]') as HTMLButtonElement
-    expect(newTabItem).not.toBeNull()
+    expect(document.body.querySelector('[data-action="menu-new-tab"]')).toBeNull()
+    const historyTrigger = document.body.querySelector('[data-action="menu-history-trigger"]') as HTMLButtonElement
+    expect(historyTrigger).not.toBeNull()
     await act(async () => {
-      newTabItem.click()
+      historyTrigger.click()
+    })
+    const allHistoryBtn = document.body.querySelector('[data-action="open-all-history"]') as HTMLButtonElement
+    expect(allHistoryBtn).not.toBeNull()
+    await act(async () => {
+      allHistoryBtn.click()
     })
     expect(dispatched).toHaveLength(1)
     expect(dispatched[0]).toMatchObject({
       action: 'open',
       type: 'browser-cdp',
-      title: '新标签页',
-      targetNodeId: 'node-mac-1',
-      params: {
-        profileId: 'local-chrome-discover',
-        sessionId: 'bs-shared-1',
-        createNewTarget: true,
-      },
+      params: { view: 'history' },
     })
 
     // 3. On a blank/unopened tab, far-left [🌐●] opens cascading Account & Device submenus with sticky "管理设备与账号"

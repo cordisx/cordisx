@@ -144,6 +144,8 @@ export interface PublicOpenBrowserWindow {
   readonly isLocalNode: boolean
   readonly browserName: string
   readonly accountLabel?: string | undefined
+  readonly accountAvatarUrl?: string | undefined
+  readonly incognito?: boolean | undefined
   readonly sessionId?: string | undefined
   readonly discoveredEndpointId?: string | undefined
   readonly profileId?: string | undefined
@@ -151,6 +153,18 @@ export interface PublicOpenBrowserWindow {
   readonly title: string
   readonly url: string
   readonly faviconDataUrl?: string | undefined
+  readonly thumbnailDataUrl?: string | undefined
+}
+
+/** CordisX-internal browsing history entry persisted across reloads. */
+export interface BrowserHistoryEntry {
+  readonly id: string
+  readonly url: string
+  readonly title: string
+  readonly faviconDataUrl?: string | undefined
+  readonly deviceLabel?: string | undefined
+  readonly accountLabel?: string | undefined
+  readonly visitedAt: string
 }
 
 /** A single browser tab/page target returned by CDP. */

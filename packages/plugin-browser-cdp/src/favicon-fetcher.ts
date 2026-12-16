@@ -167,3 +167,42 @@ export async function extractPageFavicon(
     return {}
   }
 }
+
+export type ThumbnailCache = Map<string, { readonly dataUrl: string; readonly expiresAt: number }>
+
+const THUMBNAIL_TTL_MS = 30 * 1000
+const THUMBNAIL_CACHE_MAX = 64
+
+/**
+ * Capture a lightweight JPEG thumbnail (`quality: 45`, no clip so active screencasts stay intact)
+ * with a bounded 30s TTL cache for New Tab window preview cards.
+ */
+export async function captureCachedTargetThumbnail(
+  client: CdpClient,
+  targetId: string,
+  cache: ThumbnailCache,
+): Promise<{ readonly thumbnailDataUrl?: string | undefined }> {
+  const now = Date.now()
+  const cached = cache.get(targetId)
+  if (cached && cached.expiresAt > now) {
+    return { thumbnailDataUrl: cached.dataUrl }
+  }
+  try {
+    const cdpSessionId = await client.attachToTarget(targetId)
+    const shot = await client.send<{ data?: string }>(
+      'Page.captureScreenshot',
+      { format: 'jpeg', quality: 45 },
+      cdpSessionId,
+    )
+    if (!shot.data) return {}
+    const dataUrl = `data:image/jpeg;base64,${shot.data}`
+    if (cache.size >= THUMBNAIL_CACHE_MAX) {
+      const oldest = cache.keys().next().value
+      if (oldest) cache.delete(oldest)
+    }
+    cache.set(targetId, { dataUrl, expiresAt: now + THUMBNAIL_TTL_MS })
+    return { thumbnailDataUrl: dataUrl }
+  } catch {
+    return {}
+  }
+}

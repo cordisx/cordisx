@@ -322,6 +322,12 @@ export class CdpClient extends EventEmitter {
     await this.send('Emulation.clearDeviceMetricsOverride', {}, cdpSessionId)
   }
 
+  async setPageScaleFactor(targetId: string, pageScaleFactor: number): Promise<void> {
+    const cdpSessionId = await this.attachToTarget(targetId)
+    const clamped = Number.isFinite(pageScaleFactor) ? Math.max(0.5, Math.min(2, pageScaleFactor)) : 1
+    await this.send('Emulation.setPageScaleFactor', { pageScaleFactor: clamped }, cdpSessionId)
+  }
+
   /**
    * Start live `Page.startScreencast` with explicit `Page.screencastFrameAck` backpressure.
    * Each frame is acknowledged ONLY after `onFrame` completes so slow clients never cause frame pileup.

@@ -344,6 +344,7 @@ export async function handleBrowserCdpHttpRequest(context: BrowserCdpHttpRouteCo
         width: typeof body.width === 'number' ? body.width : undefined,
         height: typeof body.height === 'number' ? body.height : undefined,
         deviceScaleFactor: typeof body.deviceScaleFactor === 'number' ? body.deviceScaleFactor : undefined,
+        pageScaleFactor: typeof body.pageScaleFactor === 'number' ? body.pageScaleFactor : undefined,
         targetId: typeof body.targetId === 'string' ? body.targetId : undefined,
       })
       sendJson(response, 200, { ok: true, mode: result.mode })
@@ -355,6 +356,15 @@ export async function handleBrowserCdpHttpRequest(context: BrowserCdpHttpRouteCo
       if (!requireCapability(response, policy, 'view')) return true
       const targetId = url.searchParams.get('targetId')?.trim() || undefined
       const result = await service.getFavicon(decodeURIComponent(faviconMatch[1]!), { targetId })
+      sendJson(response, 200, result)
+      return true
+    }
+
+    const thumbnailMatch = /^\/sessions\/([^/]+)\/thumbnail$/u.exec(subPath)
+    if (thumbnailMatch && method === 'GET') {
+      if (!requireCapability(response, policy, 'view')) return true
+      const targetId = url.searchParams.get('targetId')?.trim() || undefined
+      const result = await service.getThumbnail(decodeURIComponent(thumbnailMatch[1]!), { targetId })
       sendJson(response, 200, result)
       return true
     }

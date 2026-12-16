@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button, IconButton, Input, Popover, Switch } from 'cordisx/ui'
 import type {
+  BrowserHistoryEntry,
   BrowserMeshNodeSummary,
   BrowserViewportMode,
   PublicBrowserProfile,
@@ -8,7 +9,6 @@ import type {
   PublicDiscoveredChromeEndpoint,
 } from '../types.js'
 import {
-  ActionEffectsIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
   CheckIcon,
@@ -16,9 +16,12 @@ import {
   CommentIcon,
   CopyIcon,
   ExternalLinkIcon,
-  FilmIcon,
   GlobeIcon,
+  HistoryIcon,
   LockIcon,
+  MaximizeIcon,
+  MinimizeIcon,
+  MinusIcon,
   MonitorIcon,
   MoreVerticalIcon,
   PlusIcon,
@@ -26,7 +29,9 @@ import {
   ResizeViewportIcon,
   SettingsIcon,
   UserIcon,
+  ZoomIcon,
 } from './browser-cdp-icons.js'
+import { BROWSER_ZOOM_STEPS, formatHistoryRelativeTime, stepBrowserZoom } from './browser-history-store.js'
 
 export interface BrowserCdpToolbarProps {
   readonly zh: boolean
@@ -40,24 +45,26 @@ export interface BrowserCdpToolbarProps {
   readonly connecting?: boolean | undefined
   readonly mode: 'review' | 'interact'
   readonly viewportMode: BrowserViewportMode
-  readonly showEffects: boolean
+  readonly zoomPercent: number
+  readonly isFullscreen: boolean
+  readonly historyEntries: readonly BrowserHistoryEntry[]
   readonly onSelectNode: (nodeId: string) => void
   readonly onSelectSource: (source: string) => void
   readonly onNavigate: (action: 'goto' | 'back' | 'forward' | 'reload', url?: string) => void
-  readonly onNewTab: () => void
   readonly onCopyUrl: (url: string) => void
   readonly onOpenExternalUrl: (url: string) => void
+  readonly onOpenHistoryUrl: (url: string) => void
+  readonly onOpenAllHistory: () => void
+  readonly onZoomChange: (nextZoom: number) => void
+  readonly onToggleFullscreen: () => void
   readonly onUrlInputChange: (value: string) => void
   readonly onModeChange: (mode: 'review' | 'interact') => void
   readonly onToggleViewportMode: () => void
-  readonly onToggleEffects: () => void
   readonly onOpenManageTab: () => void
   readonly onNavigateToSettings: (path: string) => void
 }
 
 const BROWSER_PROFILES_SETTINGS_PATH = '/manager/app/browser-profiles-nav/browser-profiles'
-const MESH_NODES_SETTINGS_PATH = '/manager/mesh/nodes'
-const PANE_OBSERVABILITY_SETTINGS_PATH = '/manager/pane-observability'
 
 function formatAccountRowLabel(profile: PublicBrowserProfile): string {
   const identity = profile.accountLabel?.trim()
@@ -97,23 +104,28 @@ export function BrowserCdpToolbar({
   connecting = false,
   mode,
   viewportMode,
-  showEffects,
+  zoomPercent,
+  isFullscreen,
+  historyEntries,
   onSelectNode,
   onSelectSource,
   onNavigate,
-  onNewTab,
   onCopyUrl,
   onOpenExternalUrl,
+  onOpenHistoryUrl,
+  onOpenAllHistory,
+  onZoomChange,
+  onToggleFullscreen,
   onUrlInputChange,
   onModeChange,
   onToggleViewportMode,
-  onToggleEffects,
   onOpenManageTab,
   onNavigateToSettings,
 }: BrowserCdpToolbarProps) {
   const [connectionOpen, setConnectionOpen] = useState(false)
   const [activeSubmenu, setActiveSubmenu] = useState<'account' | 'device' | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [historySubmenuOpen, setHistorySubmenuOpen] = useState(false)
 
   const selectedNode = nodes.find(node => node.nodeId === selectedNodeId) ?? nodes[0]
   const isLocalNodeSelected = !selectedNode || selectedNode.isSelf
@@ -419,6 +431,7 @@ export function BrowserCdpToolbar({
           open={settingsOpen}
           onOpenChange={open => {
             setSettingsOpen(open)
+            if (!open) setHistorySubmenuOpen(false)
             if (open) closeConnectionMenu()
           }}
           placement="bottom"
@@ -432,141 +445,241 @@ export function BrowserCdpToolbar({
               aria-haspopup="menu"
               aria-expanded={settingsOpen}
               data-action="browser-settings-menu"
-              onClick={() => setSettingsOpen(open => !open)}
+              onClick={() => {
+                setSettingsOpen(open => {
+                  const next = !open
+                  if (!next) setHistorySubmenuOpen(false)
+                  return next
+                })
+              }}
             />
           }
           content={
-            <div className="cxb-browser-menu" role="menu" data-browser-settings-popover="true">
-              {session
+            <div className="cxb-identity-menu-wrap" data-browser-settings-popover="true">
+              <div className="cxb-browser-menu" role="menu">
+                <Button
+                  size="small"
+                  variant="ghost"
+                  className="cxb-browser-menu-item"
+                  role="menuitem"
+                  disabled={!activeUrl}
+                  data-action="menu-copy-url"
+                  onMouseEnter={() => setHistorySubmenuOpen(false)}
+                  onClick={() => {
+                    if (!activeUrl) return
+                    setSettingsOpen(false)
+                    setHistorySubmenuOpen(false)
+                    onCopyUrl(activeUrl)
+                  }}
+                >
+                  <CopyIcon size={16} />
+                  <span>{zh ? '复制当前链接' : 'Copy current URL'}</span>
+                </Button>
+
+                <Button
+                  size="small"
+                  variant="ghost"
+                  className="cxb-browser-menu-item"
+                  role="menuitem"
+                  disabled={!externalUrl}
+                  data-action="menu-open-external"
+                  onMouseEnter={() => setHistorySubmenuOpen(false)}
+                  onClick={() => {
+                    if (!externalUrl) return
+                    setSettingsOpen(false)
+                    setHistorySubmenuOpen(false)
+                    onOpenExternalUrl(externalUrl)
+                  }}
+                >
+                  <ExternalLinkIcon size={16} />
+                  <span>{zh ? '在外部浏览器打开' : 'Open in browser'}</span>
+                </Button>
+
+                <div className="cxb-browser-menu-divider" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="cxb-identity-menu-row"
+                  data-action="menu-history-trigger"
+                  data-active={historySubmenuOpen ? 'true' : 'false'}
+                  aria-haspopup="menu"
+                  aria-expanded={historySubmenuOpen}
+                  onMouseEnter={() => setHistorySubmenuOpen(true)}
+                  onClick={() => setHistorySubmenuOpen(open => !open)}
+                >
+                  <HistoryIcon size={16} />
+                  <span className="cxb-browser-menu-label">{zh ? '历史记录' : 'History'}</span>
+                  <ChevronRightIcon size={14} className="cxb-menu-trailing-icon" />
+                </button>
+
+                <div className="cxb-browser-menu-divider" />
+
+                {/* 1:1 Chrome Zoom & Fullscreen Row */}
+                <div
+                  className="cxb-zoom-row"
+                  data-browser-zoom-row="true"
+                  onMouseEnter={() => setHistorySubmenuOpen(false)}
+                >
+                  <span className="cxb-browser-menu-toggle-lead">
+                    <ZoomIcon size={16} />
+                    <span>{zh ? '缩放' : 'Zoom'}</span>
+                  </span>
+                  <div className="cxb-zoom-controls">
+                    <button
+                      type="button"
+                      className="cxb-zoom-btn"
+                      disabled={zoomPercent <= BROWSER_ZOOM_STEPS[0]}
+                      title={zh ? '缩小' : 'Zoom out'}
+                      aria-label={zh ? '缩小' : 'Zoom out'}
+                      data-action="zoom-out"
+                      onClick={() => onZoomChange(stepBrowserZoom(zoomPercent, 'out'))}
+                    >
+                      <MinusIcon size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="cxb-zoom-value"
+                      title={zh ? '重置缩放 (100%)' : 'Reset zoom (100%)'}
+                      aria-label={zh ? `当前缩放 ${zoomPercent}%，点击重置` : `Zoom ${zoomPercent}%, click to reset`}
+                      data-action="zoom-reset"
+                      onClick={() => onZoomChange(100)}
+                    >
+                      {zoomPercent}%
+                    </button>
+                    <button
+                      type="button"
+                      className="cxb-zoom-btn"
+                      disabled={zoomPercent >= BROWSER_ZOOM_STEPS[BROWSER_ZOOM_STEPS.length - 1]!}
+                      title={zh ? '放大' : 'Zoom in'}
+                      aria-label={zh ? '放大' : 'Zoom in'}
+                      data-action="zoom-in"
+                      onClick={() => onZoomChange(stepBrowserZoom(zoomPercent, 'in'))}
+                    >
+                      <PlusIcon size={13} />
+                    </button>
+                    <span className="cxb-zoom-divider" aria-hidden="true" />
+                    <button
+                      type="button"
+                      className="cxb-zoom-btn"
+                      data-active={isFullscreen ? 'true' : 'false'}
+                      title={isFullscreen
+                        ? (zh ? '退出全屏 (Esc)' : 'Exit full screen (Esc)')
+                        : (zh ? '全屏' : 'Full screen')}
+                      aria-label={isFullscreen ? (zh ? '退出全屏' : 'Exit full screen') : (zh ? '全屏' : 'Full screen')}
+                      aria-pressed={isFullscreen}
+                      data-action="toggle-fullscreen"
+                      onClick={() => {
+                        setSettingsOpen(false)
+                        setHistorySubmenuOpen(false)
+                        onToggleFullscreen()
+                      }}
+                    >
+                      {isFullscreen ? <MinimizeIcon size={14} /> : <MaximizeIcon size={14} />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="cxb-browser-menu-divider" />
+
+                <div
+                  className="cxb-browser-menu-toggle"
+                  onMouseEnter={() => setHistorySubmenuOpen(false)}
+                >
+                  <span className="cxb-browser-menu-toggle-lead">
+                    <ResizeViewportIcon size={16} />
+                    <span>{zh ? '自适应窗口大小' : 'Fit pane size'}</span>
+                  </span>
+                  <Switch
+                    size="small"
+                    checked={viewportMode === 'fit-pane'}
+                    aria-label={zh ? '自适应窗口大小' : 'Fit pane size'}
+                    data-action="toggle-viewport-mode"
+                    onChange={() => onToggleViewportMode()}
+                  />
+                </div>
+
+                <div className="cxb-browser-menu-divider" />
+
+                <Button
+                  size="small"
+                  variant="ghost"
+                  className="cxb-browser-menu-item"
+                  role="menuitem"
+                  data-action="open-browser-settings"
+                  onMouseEnter={() => setHistorySubmenuOpen(false)}
+                  onClick={() => {
+                    setSettingsOpen(false)
+                    setHistorySubmenuOpen(false)
+                    onNavigateToSettings(BROWSER_PROFILES_SETTINGS_PATH)
+                  }}
+                >
+                  <SettingsIcon size={16} />
+                  <span>{zh ? '设置' : 'Settings'}</span>
+                </Button>
+              </div>
+
+              {/* Cascading Left Submenu: CordisX-internal Browsing History */}
+              {historySubmenuOpen
                 ? (
-                  <>
-                    <Button
-                      size="small"
-                      variant="ghost"
-                      className="cxb-browser-menu-item"
-                      role="menuitem"
-                      data-action="menu-new-tab"
-                      onClick={() => {
-                        setSettingsOpen(false)
-                        onNewTab()
-                      }}
-                    >
-                      <PlusIcon size={16} />
-                      <span>{zh ? '新建标签页' : 'New tab'}</span>
-                    </Button>
-                    <Button
-                      size="small"
-                      variant="ghost"
-                      className="cxb-browser-menu-item"
-                      role="menuitem"
-                      disabled={!activeUrl}
-                      data-action="menu-copy-url"
-                      onClick={() => {
-                        if (!activeUrl) return
-                        setSettingsOpen(false)
-                        onCopyUrl(activeUrl)
-                      }}
-                    >
-                      <CopyIcon size={16} />
-                      <span>{zh ? '复制当前链接' : 'Copy current URL'}</span>
-                    </Button>
-                    <Button
-                      size="small"
-                      variant="ghost"
-                      className="cxb-browser-menu-item"
-                      role="menuitem"
-                      disabled={!externalUrl}
-                      data-action="menu-open-external"
-                      onClick={() => {
-                        if (!externalUrl) return
-                        setSettingsOpen(false)
-                        onOpenExternalUrl(externalUrl)
-                      }}
-                    >
-                      <ExternalLinkIcon size={16} />
-                      <span>{zh ? '在外部浏览器打开' : 'Open in browser'}</span>
-                    </Button>
-                    <div className="cxb-browser-menu-divider" />
-                  </>
+                  <div
+                    className="cxb-submenu-panel cxb-submenu-panel--left"
+                    role="menu"
+                    data-browser-history-submenu="true"
+                  >
+                    <div className="cxb-submenu-sticky-head">
+                      <Button
+                        size="small"
+                        variant="ghost"
+                        className="cxb-browser-menu-item"
+                        role="menuitem"
+                        data-action="open-all-history"
+                        onClick={() => {
+                          setSettingsOpen(false)
+                          setHistorySubmenuOpen(false)
+                          onOpenAllHistory()
+                        }}
+                      >
+                        <HistoryIcon size={16} />
+                        <span>{zh ? '全部历史记录' : 'All history'}</span>
+                      </Button>
+                      <div className="cxb-browser-menu-divider" />
+                    </div>
+                    <div className="cxb-submenu-scroll">
+                      {historyEntries.length === 0
+                        ? (
+                          <div className="cxb-history-submenu-empty">
+                            {zh ? '暂无浏览记录' : 'No recent history'}
+                          </div>
+                        )
+                        : historyEntries.slice(0, 10).map(entry => {
+                          const relTime = formatHistoryRelativeTime(entry.visitedAt, zh)
+                          return (
+                            <button
+                              key={entry.id}
+                              type="button"
+                              role="menuitem"
+                              className="cxb-identity-menu-row cxb-history-submenu-item"
+                              title={`${entry.title}\n${entry.url}`}
+                              data-history-submenu-item={entry.id}
+                              onClick={() => {
+                                setSettingsOpen(false)
+                                setHistorySubmenuOpen(false)
+                                onOpenHistoryUrl(entry.url)
+                              }}
+                            >
+                              {entry.faviconDataUrl
+                                ? <img src={entry.faviconDataUrl} alt="" className="cxb-menu-avatar" />
+                                : <GlobeIcon size={15} className="cxb-menu-trailing-icon" />}
+                              <span className="cxb-browser-menu-label">{entry.title}</span>
+                              {relTime ? <span className="cxb-history-submenu-time">{relTime}</span> : null}
+                            </button>
+                          )
+                        })}
+                    </div>
+                  </div>
                 )
                 : null}
-
-              <div className="cxb-browser-menu-toggle">
-                <span className="cxb-browser-menu-toggle-lead">
-                  <ResizeViewportIcon size={16} />
-                  <span>{zh ? '自适应窗口大小' : 'Fit pane size'}</span>
-                </span>
-                <Switch
-                  size="small"
-                  checked={viewportMode === 'fit-pane'}
-                  aria-label={zh ? '自适应窗口大小' : 'Fit pane size'}
-                  data-action="toggle-viewport-mode"
-                  onChange={() => onToggleViewportMode()}
-                />
-              </div>
-
-              <div className="cxb-browser-menu-toggle">
-                <span className="cxb-browser-menu-toggle-lead">
-                  <ActionEffectsIcon size={16} />
-                  <span>{zh ? '显示操作效果' : 'Action overlay'}</span>
-                </span>
-                <Switch
-                  size="small"
-                  checked={showEffects}
-                  aria-label={zh ? '显示操作效果' : 'Action overlay'}
-                  data-action="toggle-action-overlay"
-                  onChange={() => onToggleEffects()}
-                />
-              </div>
-
-              <div className="cxb-browser-menu-divider" />
-
-              <div className="cxb-browser-menu-section-label">
-                <SettingsIcon size={12} />
-                <span>{zh ? '更多设置' : 'More settings'}</span>
-              </div>
-              <Button
-                size="small"
-                variant="ghost"
-                className="cxb-browser-menu-item"
-                role="menuitem"
-                data-action="open-browser-profiles-settings"
-                onClick={() => {
-                  setSettingsOpen(false)
-                  onNavigateToSettings(BROWSER_PROFILES_SETTINGS_PATH)
-                }}
-              >
-                <GlobeIcon size={16} />
-                <span>{zh ? '管理浏览器配置' : 'Manage browser profiles'}</span>
-              </Button>
-              <Button
-                size="small"
-                variant="ghost"
-                className="cxb-browser-menu-item"
-                role="menuitem"
-                data-action="open-nodes-settings"
-                onClick={() => {
-                  setSettingsOpen(false)
-                  onNavigateToSettings(MESH_NODES_SETTINGS_PATH)
-                }}
-              >
-                <MonitorIcon size={16} />
-                <span>{zh ? '节点与设备管理' : 'Nodes & Devices'}</span>
-              </Button>
-              <Button
-                size="small"
-                variant="ghost"
-                className="cxb-browser-menu-item"
-                role="menuitem"
-                data-action="open-observability-settings"
-                onClick={() => {
-                  setSettingsOpen(false)
-                  onNavigateToSettings(PANE_OBSERVABILITY_SETTINGS_PATH)
-                }}
-              >
-                <FilmIcon size={16} />
-                <span>{zh ? '记录与录屏设置' : 'Activity & Recording'}</span>
-              </Button>
             </div>
           }
         />

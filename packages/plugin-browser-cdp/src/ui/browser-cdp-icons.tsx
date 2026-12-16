@@ -242,3 +242,81 @@ export function CheckIcon(props: IconProps) {
     </BaseIcon>
   )
 }
+
+export function HistoryIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M2.5 8a5.5 5.5 0 1 0 1.4-3.7L2.5 5.7" />
+      <path d="M2.5 2.8v2.9h2.9" />
+      <path d="M8 5.2V8l2 1.3" />
+    </BaseIcon>
+  )
+}
+
+export function ZoomIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <circle cx="7.2" cy="7.2" r="4.5" />
+      <path d="M10.6 10.6 13.8 13.8" />
+    </BaseIcon>
+  )
+}
+
+export function MinusIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M3.5 8h9" />
+    </BaseIcon>
+  )
+}
+
+export function MaximizeIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M2.8 5.8V3.5a.7.7 0 0 1 .7-.7h2.3" />
+      <path d="M10.2 2.8h2.3a.7.7 0 0 1 .7.7v2.3" />
+      <path d="M13.2 10.2v2.3a.7.7 0 0 1-.7.7h-2.3" />
+      <path d="M5.8 13.2H3.5a.7.7 0 0 1-.7-.7v-2.3" />
+    </BaseIcon>
+  )
+}
+
+export function MinimizeIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M5.8 2.8v2.3a.7.7 0 0 1-.7.7H2.8" />
+      <path d="M13.2 5.8h-2.3a.7.7 0 0 1-.7-.7V2.8" />
+      <path d="M10.2 13.2v-2.3a.7.7 0 0 1 .7-.7h2.3" />
+      <path d="M2.8 10.2h2.3a.7.7 0 0 1 .7.7v2.3" />
+    </BaseIcon>
+  )
+}
+
+export function XIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M4 4l8 8M12 4l-8 8" />
+    </BaseIcon>
+  )
+}
+
+export function ChevronDownIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M3.5 6 8 10.5 12.5 6" />
+    </BaseIcon>
+  )
+}
+
+export function GripVerticalIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <circle cx="6" cy="4.2" r="1" fill="currentColor" stroke="none" />
+      <circle cx="10" cy="4.2" r="1" fill="currentColor" stroke="none" />
+      <circle cx="6" cy="8" r="1" fill="currentColor" stroke="none" />
+      <circle cx="10" cy="8" r="1" fill="currentColor" stroke="none" />
+      <circle cx="6" cy="11.8" r="1" fill="currentColor" stroke="none" />
+      <circle cx="10" cy="11.8" r="1" fill="currentColor" stroke="none" />
+    </BaseIcon>
+  )
+}

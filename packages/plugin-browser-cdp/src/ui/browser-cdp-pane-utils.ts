@@ -362,6 +362,20 @@ export function dispatchOpenBrowserManageTabCommand(zh: boolean): boolean {
   return true
 }
 
+export function dispatchOpenBrowserHistoryTabCommand(zh: boolean): boolean {
+  const bus = globalThis.__CORDISX_PANE_COMMAND_BUS_V1__
+  if (!bus || typeof bus.dispatch !== 'function') return false
+  const commandId = `browser-history-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  bus.dispatch({
+    commandId,
+    action: 'open',
+    type: 'browser-cdp',
+    title: zh ? '历史记录' : 'History',
+    params: { view: 'history' },
+  })
+  return true
+}
+
 export function mapStagePointerToViewport(
   stage: HTMLDivElement | null,
   clientX: number,
@@ -518,9 +532,15 @@ export function sendViewportUpdateToApi(
   stageEl: HTMLDivElement | null,
   fallbackSize: { readonly width: number; readonly height: number },
   sizeOverride?: { readonly width: number; readonly height: number },
+  pageScaleFactor?: number,
 ): void {
+  const scalePayload = typeof pageScaleFactor === 'number' && Number.isFinite(pageScaleFactor)
+    ? { pageScaleFactor }
+    : {}
   if (mode === 'native') {
-    void api.setViewport(session.sessionId, { mode: 'native', targetId: session.activeTargetId }).catch(() => {})
+    void api
+      .setViewport(session.sessionId, { mode: 'native', targetId: session.activeTargetId, ...scalePayload })
+      .catch(() => {})
     return
   }
   const rect = stageEl?.getBoundingClientRect()
@@ -535,6 +555,7 @@ export function sendViewportUpdateToApi(
       width,
       height,
       deviceScaleFactor: dpr,
+      ...scalePayload,
       targetId: session.activeTargetId,
     })
     .catch(() => {})

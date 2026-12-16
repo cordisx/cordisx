@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PaneActionOverlay, type PaneVisualEffectEvent, usePaneVisualEffects } from 'cordisx/pane-effects/ui'
 import type {
+  BrowserHistoryEntry,
   BrowserInspectResult,
   BrowserMeshNodeSummary,
   BrowserViewportMode,
@@ -10,10 +11,10 @@ import type {
   PublicBrowserSessionSummary,
   PublicDiscoveredChromeEndpoint,
   PublicOpenBrowserWindow,
-  ScreencastFramePayload,
   ViewportBox,
 } from '../types.js'
 import { type BrowserCdpApiClient, createBrowserCdpApiClient } from './browser-cdp-api.js'
+import { BrowserCdpHistoryView } from './BrowserCdpHistoryView.js'
 import { BrowserCdpInteractBar, BrowserCdpNewTabView } from './BrowserCdpInteractBar.js'
 import {
   attachOpenBrowserWindow,
@@ -26,8 +27,8 @@ import {
   computeDragCommentTarget,
   computeDragSelectionStyle,
   cropRegionFromCanvas,
+  dispatchOpenBrowserHistoryTabCommand,
   dispatchOpenBrowserManageTabCommand,
-  dispatchOpenBrowserTabCommand,
   filterProfilesForNode,
   mapStagePointerToViewport,
   normalizeNavigableUrl,
@@ -36,7 +37,9 @@ import {
 } from './browser-cdp-pane-utils.js'
 import { BrowserCdpToolbar } from './BrowserCdpToolbar.js'
 import { BrowserCommentPopover } from './BrowserCommentPopover.js'
+import { clampBrowserZoom } from './browser-history-store.js'
 import { BrowserProfilesPage } from './BrowserProfilesPage.js'
+import { useBrowserPaneHistoryAndFullscreen, useBrowserScreencastCanvas } from './use-browser-pane-controls.js'
 
 export type BrowserPaneInteractionMode = 'review' | 'interact'
 
@@ -47,6 +50,7 @@ export interface BrowserCdpPaneProps {
   readonly initialNodes?: readonly BrowserMeshNodeSummary[] | undefined
   readonly initialProfiles?: readonly PublicBrowserProfile[] | undefined
   readonly initialOpenWindows?: readonly PublicOpenBrowserWindow[] | undefined
+  readonly initialHistory?: readonly BrowserHistoryEntry[] | undefined
   readonly initialTargets?: readonly CdpTargetInfo[] | undefined
   readonly onNavigateToSettings?: ((path: string) => void) | undefined
   readonly initialFrameDataUrl?: string | undefined
@@ -88,6 +92,7 @@ export function BrowserCdpPane({
   initialNodes,
   initialProfiles,
   initialOpenWindows,
+  initialHistory,
   initialTargets,
   onNavigateToSettings,
   initialFrameDataUrl,
@@ -136,20 +141,17 @@ export function BrowserCdpPane({
   const [targets, setTargets] = useState<readonly CdpTargetInfo[]>(initialTargets ?? [])
   const [urlInput, setUrlInput] = useState(initialSession?.activeUrl ?? '')
   const [connecting, setConnecting] = useState(false)
-  const [frameSrc, setFrameSrc] = useState<string | undefined>(initialFrameDataUrl)
-  const [frameDimensions, setFrameDimensions] = useState<{ width: number; height: number }>({
-    width: 1280,
-    height: 800,
-  })
   const [stageSize, setStageSize] = useState<{ readonly width: number; readonly height: number }>({
     width: 720,
     height: 480,
   })
-  const [showEffects, setShowEffects] = useState(true)
   const [viewportMode, setViewportMode] = useState<BrowserViewportMode>(() =>
     resolveInitialViewportMode(context.pane.params, initialSession, initialProfiles)
   )
+  const [zoomPercent, setZoomPercent] = useState<number>(() => clampBrowserZoom(context.pane.params.zoomPercent))
   const [faviconDataUrl, setFaviconDataUrl] = useState<string | undefined>(undefined)
+  const showEffects = context.pane.params.showActionOverlay !== false
+  const paneRootRef = useRef<HTMLDivElement>(null)
   const [hoverInspect, setHoverInspect] = useState<BrowserInspectResult | undefined>(initialHoverInspect)
   const [dragSelection, setDragSelection] = useState<DragSelectionState | undefined>(undefined)
   const [pendingComment, setPendingComment] = useState<PendingCommentTarget | undefined>(() =>
@@ -171,6 +173,18 @@ export function BrowserCdpPane({
   const lastSyncedPaneKeyRef = useRef<string | undefined>(undefined)
   const wsRef = useRef<WebSocket | null>(null)
   const hoverTimerRef = useRef<number | undefined>(undefined)
+
+  const { frameDimensions } = useBrowserScreencastCanvas({
+    api,
+    disableWebSocket,
+    session,
+    viewportMode,
+    initialFrameDataUrl,
+    stageRef,
+    canvasRef,
+    hasPaintedFrameRef,
+    wsRef,
+  })
 
   const showToast = useCallback((message: string) => {
     setToast(message)
@@ -314,44 +328,44 @@ export function BrowserCdpPane({
     }
   }, [])
 
-  useEffect(() => {
-    hasPaintedFrameRef.current = false
-  }, [session?.sessionId, session?.activeTargetId])
-
-  // Render live frame into canvas when frameSrc updates
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas || !frameSrc) return
-    const ctx2d = canvas.getContext('2d')
-    if (!ctx2d) return
-    const img = new Image()
-    img.onload = () => {
-      const nextWidth = img.naturalWidth || frameDimensions.width
-      const nextHeight = img.naturalHeight || frameDimensions.height
-      canvas.width = nextWidth
-      canvas.height = nextHeight
-      ctx2d.drawImage(img, 0, 0, canvas.width, canvas.height)
-      hasPaintedFrameRef.current = true
-      if (nextWidth !== frameDimensions.width || nextHeight !== frameDimensions.height) {
-        setFrameDimensions({ width: nextWidth, height: nextHeight })
-      }
-    }
-    img.src = frameSrc
-  }, [frameSrc, frameDimensions.height, frameDimensions.width])
-
   const activeProfile = useMemo(() => {
     const profileId = session?.profileId
       ?? (selectedSource.startsWith('profile:') ? selectedSource.slice('profile:'.length) : undefined)
     return profileId ? profiles.find(profile => profile.id === profileId) : undefined
   }, [profiles, selectedSource, session?.profileId])
 
+  const {
+    isFullscreen,
+    historyEntries,
+    handleToggleFullscreen,
+    handleRemoveHistoryEntry,
+    handleClearHistory,
+  } = useBrowserPaneHistoryAndFullscreen({
+    paneRootRef,
+    initialHistory,
+    session,
+    faviconDataUrl,
+    selectedNode,
+    activeProfile,
+  })
+
   const sendViewportToSession = useCallback(
     (
       targetSession: PublicBrowserSessionSummary,
       nextMode: BrowserViewportMode,
       sizeOverride?: { readonly width: number; readonly height: number },
-    ) => sendViewportUpdateToApi(api, targetSession, nextMode, stageRef.current, stageSize, sizeOverride),
-    [api, stageSize],
+      zoomOverride?: number,
+    ) =>
+      sendViewportUpdateToApi(
+        api,
+        targetSession,
+        nextMode,
+        stageRef.current,
+        stageSize,
+        sizeOverride,
+        (zoomOverride ?? zoomPercent) / 100,
+      ),
+    [api, stageSize, zoomPercent],
   )
 
   // Fetch safe data-URI favicon for active page to populate composite stacked tab icon
@@ -395,43 +409,6 @@ export function BrowserCdpPane({
       observer.disconnect()
     }
   }, [sendViewportToSession, session, viewportMode])
-
-  // Connect authenticated WebSocket screencast stream for active session
-  useEffect(() => {
-    if (disableWebSocket || !session || typeof WebSocket === 'undefined') return
-    const rect = stageRef.current?.getBoundingClientRect()
-    const dpr = typeof window !== 'undefined' ? Math.max(1, Math.min(2, window.devicePixelRatio || 1)) : 1
-    const wsUrl = api.buildStreamWsUrl(session.sessionId, {
-      targetId: session.activeTargetId,
-      mode: viewportMode,
-      width: rect && rect.width > 120 ? Math.round(rect.width) : 1280,
-      height: rect && rect.height > 120 ? Math.round(rect.height) : 800,
-      dpr,
-    })
-    const socket = new WebSocket(wsUrl)
-    wsRef.current = socket
-    socket.onmessage = event => {
-      try {
-        const parsed = JSON.parse(String(event.data)) as {
-          type?: string
-          frame?: ScreencastFramePayload
-        }
-        if (parsed.type === 'frame' && parsed.frame) {
-          setFrameDimensions({
-            width: parsed.frame.deviceWidth || 1280,
-            height: parsed.frame.deviceHeight || 800,
-          })
-          setFrameSrc(`data:image/${parsed.frame.format};base64,${parsed.frame.data}`)
-        }
-      } catch { /* ignore malformed frame */ }
-    }
-    return () => {
-      wsRef.current = null
-      try {
-        socket.close()
-      } catch { /* ignore */ }
-    }
-  }, [api, disableWebSocket, session?.sessionId, session?.activeTargetId])
 
   const mapPointerToViewport = useCallback(
     (clientX: number, clientY: number) =>
@@ -614,28 +591,20 @@ export function BrowserCdpPane({
     [api, nodeFilteredProfiles, selectedSource, session, showToast, syncBoundPane, targets, urlInput],
   )
 
-  const handleCreateTab = useCallback(async () => {
-    if (!session) return
-    if (dispatchOpenBrowserTabCommand(session, context.pane.targetNodeId, zh)) return
-    try {
-      const nextTargets = await api.createTarget(session.sessionId, 'about:blank')
-      setTargets(nextTargets)
-      const active = nextTargets.find(t => t.active) ?? nextTargets[nextTargets.length - 1]
-      if (active) {
-        const nextSession: PublicBrowserSessionSummary = {
-          ...session,
-          activeTargetId: active.targetId,
-          activeUrl: active.url,
-          activeTitle: active.title,
-        }
-        setSession(nextSession)
-        setUrlInput(active.url)
-        syncBoundPane(nextSession, active)
-      }
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to open tab')
-    }
-  }, [api, context.pane.targetNodeId, session, showToast, syncBoundPane, zh])
+  const handleZoomChange = useCallback(
+    (rawZoom: number) => {
+      const nextZoom = clampBrowserZoom(rawZoom)
+      setZoomPercent(nextZoom)
+      context.updatePane({ params: { ...context.pane.params, zoomPercent: nextZoom } })
+      if (session) sendViewportToSession(session, viewportMode, undefined, nextZoom)
+    },
+    [context, sendViewportToSession, session, viewportMode],
+  )
+
+  const handleOpenAllHistory = useCallback(() => {
+    if (dispatchOpenBrowserHistoryTabCommand(zh)) return
+    context.updatePane({ title: zh ? '历史记录' : 'History', params: { ...context.pane.params, view: 'history' } })
+  }, [context, zh])
 
   const handleStagePointerMove = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
@@ -850,12 +819,35 @@ export function BrowserCdpPane({
     )
   }
 
+  if (context.pane.params.view === 'history') {
+    return (
+      <div className="cxb-root cxb-pane cxb-manage-pane" data-theme={theme} data-browser-history-pane="true">
+        <BrowserCdpHistoryView
+          zh={zh}
+          entries={historyEntries}
+          onOpenUrl={url => {
+            const nextParams = { ...context.pane.params }
+            delete nextParams.view
+            context.updatePane({ params: nextParams })
+            setUrlInput(url)
+            void handleNavigate('goto', url)
+          }}
+          onRemoveEntry={handleRemoveHistoryEntry}
+          onClearAll={handleClearHistory}
+        />
+      </div>
+    )
+  }
+
   return (
     <div
-      className="cxb-root cxb-pane"
+      ref={paneRootRef}
+      className={isFullscreen ? 'cxb-root cxb-pane cxb-root--fullscreen' : 'cxb-root cxb-pane'}
       data-theme={theme}
       data-browser-cdp-pane="true"
       data-browser-mode={mode}
+      data-zoom-percent={zoomPercent}
+      data-fullscreen={isFullscreen ? 'true' : 'false'}
     >
       {/* Single-row monochrome address bar toolbar (top-level Right Dock tab bar owns browser tabs) */}
       <BrowserCdpToolbar
@@ -870,13 +862,21 @@ export function BrowserCdpPane({
         connecting={connecting}
         mode={mode}
         viewportMode={viewportMode}
-        showEffects={showEffects}
+        zoomPercent={zoomPercent}
+        isFullscreen={isFullscreen}
+        historyEntries={historyEntries}
         onSelectNode={handleSelectNode}
         onSelectSource={setSelectedSource}
         onNavigate={(action, url) => void handleNavigate(action, url)}
-        onNewTab={() => void handleCreateTab()}
         onCopyUrl={url => void handleCopyUrl(url)}
         onOpenExternalUrl={handleOpenExternalUrl}
+        onOpenHistoryUrl={url => {
+          setUrlInput(url)
+          void handleNavigate('goto', url)
+        }}
+        onOpenAllHistory={handleOpenAllHistory}
+        onZoomChange={handleZoomChange}
+        onToggleFullscreen={handleToggleFullscreen}
         onUrlInputChange={setUrlInput}
         onModeChange={next => {
           if (next === 'review') {
@@ -897,7 +897,6 @@ export function BrowserCdpPane({
             context.updatePane({ params: { ...context.pane.params, viewportMode: nextMode } })
           }
         }}
-        onToggleEffects={() => setShowEffects(prev => !prev)}
         onOpenManageTab={handleOpenManageTab}
         onNavigateToSettings={handleNavigateToSettings}
       />
@@ -965,6 +964,9 @@ export function BrowserCdpPane({
               openWindows={openWindows}
               connecting={connecting}
               onAttachWindow={win => void handleAttachOpenWindow(win)}
+              onLoadThumbnail={api.getThumbnail
+                ? (sessionId, targetId) => api.getThumbnail!(sessionId, targetId)
+                : undefined}
             />
           )}
       </div>

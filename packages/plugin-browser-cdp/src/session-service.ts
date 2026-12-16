@@ -22,7 +22,13 @@ import type {
 } from './types.js'
 import { CdpClient, type CdpClientOptions, type ScreencastHandle, type ScreencastOptions } from './cdp-client.js'
 import { type DiscoverChromeOptions, discoverRunningChromeEndpoints, toPublicDiscoveredEndpoint } from './discovery.js'
-import { extractPageFavicon, type FaviconCache, type FaviconFetchResult } from './favicon-fetcher.js'
+import {
+  captureCachedTargetThumbnail,
+  extractPageFavicon,
+  type FaviconCache,
+  type FaviconFetchResult,
+  type ThumbnailCache,
+} from './favicon-fetcher.js'
 import { BrowserCdpMeshBridge } from './mesh-bridge.js'
 import { enumerateOpenBrowserWindows } from './open-windows.js'
 import { ManagedBrowserProcessManager } from './process-manager.js'
@@ -141,6 +147,7 @@ export class BrowserCdpSessionService {
   private readonly sessions = new Map<string, ActiveBrowserSession>()
   private readonly discoveredCache = new Map<string, DiscoveredChromeEndpoint>()
   private readonly faviconCache: FaviconCache = new Map()
+  private readonly thumbnailCache: ThumbnailCache = new Map()
 
   constructor(options: BrowserCdpSessionServiceOptions = {}) {
     this.profileStore = options.profileStore ?? new BrowserProfileStore()
@@ -523,6 +530,7 @@ export class BrowserCdpSessionService {
       readonly width?: number | undefined
       readonly height?: number | undefined
       readonly deviceScaleFactor?: number | undefined
+      readonly pageScaleFactor?: number | undefined
       readonly targetId?: string | undefined
     },
   ): Promise<{ readonly mode: BrowserViewportMode }> {
@@ -534,6 +542,9 @@ export class BrowserCdpSessionService {
 
     if (mode === 'native') {
       await session.client.clearViewport(targetId)
+      if (typeof viewport.pageScaleFactor === 'number' && Number.isFinite(viewport.pageScaleFactor)) {
+        await session.client.setPageScaleFactor(targetId, viewport.pageScaleFactor).catch(() => {})
+      }
       await Promise.all(
         [...session.viewportRebinders].map(fn => fn({ mode: 'native', targetId }).catch(() => {})),
       )
@@ -547,6 +558,9 @@ export class BrowserCdpSessionService {
     session.viewportWidth = width
     session.viewportHeight = height
     await session.client.setViewport(targetId, { width, height, deviceScaleFactor })
+    if (typeof viewport.pageScaleFactor === 'number' && Number.isFinite(viewport.pageScaleFactor)) {
+      await session.client.setPageScaleFactor(targetId, viewport.pageScaleFactor).catch(() => {})
+    }
     await Promise.all(
       [...session.viewportRebinders].map(fn =>
         fn({ mode: 'fit-pane', width, height, deviceScaleFactor, targetId }).catch(() => {})
@@ -566,6 +580,16 @@ export class BrowserCdpSessionService {
       fetchImpl: this.fetchFn as typeof fetch,
       cache: this.faviconCache,
     })
+  }
+
+  async getThumbnail(
+    sessionId: string,
+    options: { readonly targetId?: string | undefined } = {},
+  ): Promise<{ readonly thumbnailDataUrl?: string | undefined }> {
+    const session = this.requireSession(sessionId)
+    const targetId = options.targetId ?? session.activeTargetId
+    if (!targetId) return {}
+    return await captureCachedTargetThumbnail(session.client, targetId, this.thumbnailCache)
   }
 
   async listOpenWindows(options: {
