@@ -133,7 +133,7 @@
   min-height: var(--cx-pane-bar-height, 44px);
   flex: 0 0 var(--cx-pane-bar-height, 44px);
   box-sizing: border-box;
-  padding: 0 8px;
+  padding: 0 16px;
   background: var(--cxb-bg);
   border-top: none;
   border-bottom: 1px solid var(--cxb-border);
@@ -230,7 +230,7 @@
   max-height: 268px;
   display: flex;
   flex-direction: column;
-  padding: 6px;
+  padding: 4px;
   border: 1px solid
     var(
       --cx-border,
@@ -291,7 +291,7 @@
   width: 224px;
   box-sizing: border-box;
   max-width: calc(100vw - 24px);
-  padding: 6px;
+  padding: 4px;
   display: flex;
   flex-direction: column;
   gap: 2px;

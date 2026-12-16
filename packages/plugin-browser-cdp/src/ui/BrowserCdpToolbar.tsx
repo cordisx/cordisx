@@ -214,6 +214,7 @@ export function BrowserCdpToolbar({
           align="start"
           aria-label={zh ? '账号与设备' : 'Account & device'}
           className="cxb-popover-panel"
+          style={{ padding: 0, overflow: 'visible' }}
           trigger={
             <IconButton
               icon={<GlobeIcon size={16} />}
@@ -438,6 +439,7 @@ export function BrowserCdpToolbar({
           align="end"
           aria-label={zh ? '浏览器菜单' : 'Browser menu'}
           className="cxb-popover-panel"
+          style={{ padding: 0, overflow: 'visible' }}
           trigger={
             <IconButton
               icon={<MoreVerticalIcon size={16} />}

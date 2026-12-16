@@ -95,6 +95,7 @@ export function DesktopCuaToolbar({
           align="start"
           aria-label={zh ? '电脑与节点连接管理' : 'Computer and node connection manager'}
           className="cxc-popover-panel"
+          style={{ padding: 0 }}
           trigger={
             <IconButton
               icon={<MonitorIcon size={16} />}
@@ -197,6 +198,7 @@ export function DesktopCuaToolbar({
           align="end"
           aria-label={zh ? '桌面应用菜单' : 'Desktop apps menu'}
           className="cxc-popover-panel"
+          style={{ padding: 0 }}
           trigger={
             <IconButton
               icon={<MoreVerticalIcon size={16} />}
