@@ -345,15 +345,63 @@ export interface PanZoomCanvasProps extends
   readonly onScaleChange?: (scale: number) => void
 }
 
+export type SearchFieldVariant = 'ghost' | 'filled' | 'bar' | 'outlined'
+export type SearchFieldSize = 'default' | 'compact'
+
 export interface SearchFieldProps
-  extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'type' | 'value'>
+  extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'size' | 'type' | 'value'>
 {
   readonly value: string
   readonly onChange: (value: string) => void
+  /** Visual surface style: `'ghost'` (toolbars), `'filled'` (sidebars/cards), `'outlined'` (bordered), or `'bar'` (flush header search bar). */
+  readonly variant?: SearchFieldVariant
+  /** Control density: `'default'` (36px) or `'compact'` (32px). */
+  readonly size?: SearchFieldSize
   /** Opt into a Host-owned clear action that calls onChange('') and focuses the input. */
   readonly clearable?: boolean
   /** Accessible name for the clear action; defaults to "Clear search". */
   readonly clearLabel?: string
+  readonly inputRef?: React.Ref<HTMLInputElement>
+}
+
+export interface SidebarSearchBarProps {
+  readonly open: boolean
+  readonly onOpenChange?: (open: boolean) => void
+  readonly value: string
+  readonly onChange: (value: string) => void
+  readonly placeholder?: string
+  readonly 'aria-label'?: string
+  readonly clearLabel?: string
+  readonly className?: string
+  readonly autoFocus?: boolean
+  readonly disabled?: boolean
+  readonly restoreFocusRef?: React.RefObject<HTMLElement | null>
+  readonly onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>
+  readonly id?: string
+}
+
+export interface NavTreeProps extends React.HTMLAttributes<HTMLDivElement> {
+  readonly children?: React.ReactNode
+}
+
+export interface NavTreeGroupProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 'id'> {
+  readonly id: string
+  readonly label: React.ReactNode
+  readonly icon?: React.ReactNode
+  readonly expanded: boolean
+  readonly onExpandedChange: (expanded: boolean) => void
+  readonly active?: boolean
+  readonly actions?: React.ReactNode
+  readonly toggleLabel?: string
+  readonly children?: React.ReactNode
+}
+
+export interface NavTreeItemProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'onSelect'> {
+  readonly label: React.ReactNode
+  readonly icon?: React.ReactNode
+  readonly active?: boolean
+  readonly trailing?: React.ReactNode
+  readonly onSelect?: () => void
 }
 
 export interface FilterToolbarProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 'children'> {
@@ -586,6 +634,10 @@ export const SearchableMenu = HostComponent<SearchableMenuProps>('SearchableMenu
 export const PanZoomCanvas = HostComponent<PanZoomCanvasProps>('PanZoomCanvas')
 export const FilterToolbar = HostComponent<FilterToolbarProps>('FilterToolbar')
 export const SearchField = HostComponent<SearchFieldProps>('SearchField')
+export const SidebarSearchBar = HostComponent<SidebarSearchBarProps>('SidebarSearchBar')
+export const NavTree = HostComponent<NavTreeProps>('NavTree')
+export const NavTreeGroup = HostComponent<NavTreeGroupProps>('NavTreeGroup')
+export const NavTreeItem = HostComponent<NavTreeItemProps>('NavTreeItem')
 export const IdentityVisual = HostComponent<IdentityVisualProps>('IdentityVisual')
 export const Select = HostComponent<SelectProps>('Select')
 export const SelectionRail = HostComponent<SelectionRailProps>('SelectionRail')

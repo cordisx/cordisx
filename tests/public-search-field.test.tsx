@@ -109,5 +109,129 @@ describe('public SearchField clear action', () => {
     expect(css).toContain('.cxh-search-clear:focus-visible')
     expect(css).toContain('.cxh-search-clear:hover:not(:disabled)')
     expect(css).toContain('.cxh-search-field:focus-within')
+    expect(css).not.toContain('#2f7cff')
+    expect(css.toLowerCase()).not.toContain('#0052d9')
+    expect(css).toContain('.cxh-sidebar-search-bar[data-open="true"]')
+    expect(css).toContain('.cxh-nav-tree-group-toggle')
+  })
+
+  it('supports variant (ghost/filled/outlined/bar) and size (default/compact) without leaking DOM attrs', async () => {
+    const { input, row, SearchField } = await render({ variant: 'filled', size: 'compact', clearable: true })
+    expect(row.getAttribute('data-variant')).toBe('filled')
+    expect(row.getAttribute('data-size')).toBe('compact')
+    expect(input.hasAttribute('variant')).toBe(false)
+    expect(input.hasAttribute('size')).toBe(false)
+
+    await act(async () =>
+      root.render(<SearchField aria-label="Search rooms" value="x" onChange={() => {}} variant="outlined" />)
+    )
+    expect(row.getAttribute('data-variant')).toBe('outlined')
+    expect(row.getAttribute('data-size')).toBe('default')
+
+    await act(async () =>
+      root.render(<SearchField aria-label="Search rooms" value="x" onChange={() => {}} variant="bar" />)
+    )
+    expect(row.getAttribute('data-variant')).toBe('bar')
+  })
+
+  it('exposes universal SidebarSearchBar and NavTree primitives on cordisx/ui runtime', async () => {
+    await render()
+    const { SidebarSearchBar, NavTree, NavTreeGroup, NavTreeItem } = runtime.ui
+    const onOpenChange = vi.fn()
+    const onChange = vi.fn()
+    const onToggle = vi.fn()
+    const onSelect = vi.fn()
+    const triggerRef = React.createRef<HTMLButtonElement>()
+
+    await act(async () => {
+      root.render(
+        <div>
+          <button ref={triggerRef} type="button">Toggle</button>
+          <SidebarSearchBar
+            open={false}
+            onOpenChange={onOpenChange}
+            value="abc"
+            onChange={onChange}
+            placeholder="Filter…"
+            restoreFocusRef={triggerRef}
+          />
+          <NavTree>
+            <NavTreeGroup id="grp" label="Models" expanded={false} onExpandedChange={onToggle}>
+              <NavTreeItem label="Model services" onSelect={onSelect} />
+            </NavTreeGroup>
+          </NavTree>
+        </div>,
+      )
+    })
+
+    await vi.waitFor(() => {
+      expect(dom.window.document.querySelector('.cxh-sidebar-search-bar')).not.toBeNull()
+      expect(dom.window.document.querySelector('[data-nav-tree-toggle="grp"]')).not.toBeNull()
+    })
+    const bar = dom.window.document.querySelector<HTMLElement>('.cxh-sidebar-search-bar')!
+    const input = bar.querySelector<HTMLInputElement>('input')!
+    expect(bar.getAttribute('data-open')).toBe('false')
+    expect(bar.getAttribute('aria-hidden')).toBe('true')
+    expect(input.tabIndex).toBe(-1)
+
+    const groupToggle = dom.window.document.querySelector<HTMLButtonElement>('[data-nav-tree-toggle="grp"]')!
+    const treeItem = dom.window.document.querySelector<HTMLButtonElement>('.cxh-nav-tree-item')!
+    expect(groupToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(treeItem.tabIndex).toBe(-1)
+    expect(treeItem.getAttribute('data-tree-collapsed')).toBe('true')
+    await act(async () => {
+      groupToggle.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    })
+    expect(onToggle).toHaveBeenCalledWith(true)
+
+    // Open bar -> first Escape clears text, second Escape closes bar and restores focus to trigger
+    await act(async () => {
+      root.render(
+        <div>
+          <button ref={triggerRef} type="button">Toggle</button>
+          <SidebarSearchBar
+            open={true}
+            onOpenChange={onOpenChange}
+            value="abc"
+            onChange={onChange}
+            placeholder="Filter…"
+            restoreFocusRef={triggerRef}
+          />
+        </div>,
+      )
+    })
+    const openInput = dom.window.document.querySelector<HTMLInputElement>('.cxh-sidebar-search-bar input')!
+    openInput.focus()
+    await act(async () => {
+      openInput.dispatchEvent(
+        new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      )
+    })
+    expect(onChange).toHaveBeenCalledWith('')
+    expect(onOpenChange).not.toHaveBeenCalled()
+
+    await act(async () => {
+      root.render(
+        <div>
+          <button ref={triggerRef} type="button">Toggle</button>
+          <SidebarSearchBar
+            open={true}
+            onOpenChange={onOpenChange}
+            value=""
+            onChange={onChange}
+            placeholder="Filter…"
+            restoreFocusRef={triggerRef}
+          />
+        </div>,
+      )
+    })
+    const emptyInput = dom.window.document.querySelector<HTMLInputElement>('.cxh-sidebar-search-bar input')!
+    emptyInput.focus()
+    await act(async () => {
+      emptyInput.dispatchEvent(
+        new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      )
+    })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 })

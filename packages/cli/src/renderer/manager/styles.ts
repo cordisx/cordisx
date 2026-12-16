@@ -25,6 +25,8 @@ import managerStandaloneCss from './manager-standalone.css?inline'
 import managerSettingsSearchCss from './manager-settings-search.css?inline'
 import managerAccountMenuCss from './manager-account-menu.css?inline'
 import searchCss from '../host-ui/search.css?inline'
+import sidebarSearchBarCss from '../host-ui/sidebar-search-bar.css?inline'
+import navTreeCss from '../host-ui/nav-tree.css?inline'
 import actionGroupCss from '../host-ui/action-group.css?inline'
 import rowActionsCss from '../host-ui/row-actions.css?inline'
 import accountIdentityCss from '../host-ui/account-identity.css?inline'
@@ -60,6 +62,8 @@ export const REACT_MANAGER_CORE_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_ST
     scopedTDesignReactCss,
     HOST_ICON_16PX_CSS,
     searchCss,
+    sidebarSearchBarCss,
+    navTreeCss,
     actionGroupCss,
     rowActionsCss,
     brandLoaderCss,

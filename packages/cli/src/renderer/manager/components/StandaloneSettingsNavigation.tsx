@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { CordisXManagerSettingsGroupId } from '../../../contracts.js'
 import type { EvaluatedPermissionPolicy } from '../../../rbac-policy.js'
 import { HostBrandIcon } from '../../host-ui/HostBrandIcon.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
-import { SearchField } from '../../host-ui/SearchField.js'
+import { NavTree, NavTreeGroup, NavTreeItem } from '../../host-ui/NavTree.js'
+import { SidebarSearchBar } from '../../host-ui/SidebarSearchBar.js'
 import type { ManagerIconToken } from '../../icons.js'
 import type { ManagerSettingsNavigationItemSnapshot } from '../../manager.js'
 import { managerCopy } from '../../ui-copy.js'
@@ -11,6 +12,70 @@ import { filterNavigationItemsByPolicy, useManagerPermissions } from '../model/r
 import { type ManagerPrimaryPage, type ManagerRoute, primaryFor } from '../model/routes.js'
 import { ManagerColumnHeader } from './ManagerHeader.js'
 import type { StandaloneMarketplaceFilters } from './StandaloneUtilityNavigation.js'
+
+export const SETTINGS_COLLAPSED_GROUPS_STORAGE_KEY = 'cordisx:settings:collapsed-groups:v1'
+
+const VALID_SETTINGS_GROUP_IDS = new Set<string>([
+  'interface',
+  'models',
+  'sessions',
+  'accounts',
+  'connections',
+  'plugins',
+  'general',
+  'plugin-settings',
+])
+
+const GROUP_ICONS: Readonly<Record<CordisXManagerSettingsGroupId, readonly [token: string, surfaceToken?: string]>> =
+  Object.freeze({
+    interface: ['host:monitor', 'host:monitor'],
+    models: ['agent.reasoning'],
+    sessions: ['host:chat', 'host:chat'],
+    accounts: ['host:user', 'host:user'],
+    connections: ['content.contributions'],
+    plugins: ['content.panel'],
+    general: ['host:bolt', 'host:bolt'],
+    'plugin-settings': ['content.folder'],
+  })
+
+function resolveStorage(view?: Window | null): Storage | undefined {
+  try {
+    return view?.localStorage ?? (typeof window !== 'undefined' ? window.localStorage : undefined)
+  } catch {
+    return undefined
+  }
+}
+
+function readCollapsedSettingsGroups(storage: Storage | undefined): ReadonlySet<CordisXManagerSettingsGroupId> {
+  if (!storage) return new Set()
+  try {
+    const raw = storage.getItem(SETTINGS_COLLAPSED_GROUPS_STORAGE_KEY)
+    if (!raw) return new Set()
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return new Set()
+    const next = new Set<CordisXManagerSettingsGroupId>()
+    for (const entry of parsed) {
+      if (typeof entry === 'string' && VALID_SETTINGS_GROUP_IDS.has(entry)) {
+        next.add(entry as CordisXManagerSettingsGroupId)
+      }
+    }
+    return next
+  } catch {
+    return new Set()
+  }
+}
+
+function writeCollapsedSettingsGroups(
+  storage: Storage | undefined,
+  collapsed: ReadonlySet<CordisXManagerSettingsGroupId>,
+): void {
+  if (!storage) return
+  try {
+    storage.setItem(SETTINGS_COLLAPSED_GROUPS_STORAGE_KEY, JSON.stringify([...collapsed]))
+  } catch {
+    // Ignore restricted/private storage failures.
+  }
+}
 
 const GROUP_SEARCH_ALIASES: Readonly<Record<CordisXManagerSettingsGroupId, string>> = Object.freeze({
   interface: 'interface appearance 界面',
@@ -124,6 +189,7 @@ const LABELS = {
   zh: [
     '设置',
     '搜索设置…',
+    '搜索设置',
     '未找到匹配的设置项',
     '清空搜索',
     '界面',
@@ -151,6 +217,7 @@ const LABELS = {
   en: [
     'Settings',
     'Search settings…',
+    'Search settings',
     'No matching settings',
     'Clear search',
     'Interface',
@@ -177,7 +244,7 @@ const LABELS = {
   ],
 } as const
 
-/** Unified Settings navigation: Interface, Models, Sessions, Accounts, Connections, Plugins, General, and fallback Plugin Settings. */
+/** Unified Settings navigation with toggleable header search bar and collapsible directory tree. */
 export function StandaloneSettingsNavigation({
   locale,
   route,
@@ -200,7 +267,14 @@ export function StandaloneSettingsNavigation({
   readonly headingClassName?: 'cxr-heading' | 'cxr-column-heading'
 }) {
   const navigation = useRef<HTMLElement>(null)
+  const searchToggleRef = useRef<HTMLButtonElement>(null)
+  const searchBarId = useId()
+  const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const [searchCollapsedGroups, setSearchCollapsedGroups] = useState<ReadonlySet<CordisXManagerSettingsGroupId>>(
+    () => new Set(),
+  )
+
   const hookPolicy = useManagerPermissions(navigation.current?.ownerDocument.defaultView)
   const policy = explicitPolicy ?? hookPolicy
   const visibleSettingsItems = filterNavigationItemsByPolicy(settingsItems, policy)
@@ -219,6 +293,7 @@ export function StandaloneSettingsNavigation({
   const [
     title,
     searchPlaceholder,
+    searchToggleLabel,
     searchEmpty,
     searchReset,
     interfaceGroup,
@@ -359,7 +434,66 @@ export function StandaloneSettingsNavigation({
     ['plugin-settings', pluginSettingsGroup, []],
   ]
 
+  const isPluginEntryActive = (entry: ManagerSettingsNavigationItemSnapshot) =>
+    (kind === 'manager-content' && route.id === entry.id)
+    || (kind === 'permission'
+      && entry.owner === route.pluginId
+      && entry.permissionReview?.fingerprint === route.fingerprint)
+
+  let activeGroupId: CordisXManagerSettingsGroupId | undefined
+  for (const [id, , builtinItems] of groups) {
+    if (
+      builtinItems.some(([, , , active, visible]) => visible && active)
+      || (pluginItemsByGroup[id] ?? []).some(isPluginEntryActive)
+    ) {
+      activeGroupId = id
+      break
+    }
+  }
+
+  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<CordisXManagerSettingsGroupId>>(() => {
+    const initial = new Set(readCollapsedSettingsGroups(resolveStorage()))
+    if (activeGroupId !== undefined) initial.delete(activeGroupId)
+    return initial
+  })
+
+  useEffect(() => {
+    if (activeGroupId === undefined) return
+    setCollapsedGroups(current => {
+      if (!current.has(activeGroupId)) return current
+      const next = new Set(current)
+      next.delete(activeGroupId)
+      writeCollapsedSettingsGroups(resolveStorage(navigation.current?.ownerDocument.defaultView), next)
+      return next
+    })
+  }, [activeGroupId])
+
+  useEffect(() => {
+    setSearchCollapsedGroups(current => (current.size === 0 ? current : new Set()))
+  }, [query])
+
   const tokens = tokenizeSettingsSearchQuery(query)
+  const isSearching = tokens.length > 0
+
+  const setGroupExpanded = (id: CordisXManagerSettingsGroupId, nextExpanded: boolean) => {
+    if (isSearching) {
+      setSearchCollapsedGroups(current => {
+        const next = new Set(current)
+        if (nextExpanded) next.delete(id)
+        else next.add(id)
+        return next
+      })
+      return
+    }
+    setCollapsedGroups(current => {
+      const next = new Set(current)
+      if (nextExpanded) next.delete(id)
+      else next.add(id)
+      writeCollapsedSettingsGroups(resolveStorage(navigation.current?.ownerDocument.defaultView), next)
+      return next
+    })
+  }
+
   const visibleGroups = groups.flatMap(([id, label, builtinItems]) => {
     const groupAliases = GROUP_SEARCH_ALIASES[id]
     const matchedBuiltins = builtinItems.filter(([tab, itemLabel, , , visible]) =>
@@ -400,9 +534,10 @@ export function StandaloneSettingsNavigation({
     }
   }
 
-  const navButtons = () => [
-    ...(navigation.current?.querySelectorAll<HTMLButtonElement>('.cxr-nav-destination:not(:disabled)') ?? []),
-  ]
+  const navButtons = () =>
+    [...(navigation.current?.querySelectorAll<HTMLButtonElement>('.cxr-nav-destination:not(:disabled)') ?? [])].filter(
+      button => button.getAttribute('data-tree-collapsed') !== 'true',
+    )
 
   return (
     <nav
@@ -429,59 +564,72 @@ export function StandaloneSettingsNavigation({
         leading={<HostIcon token="settings" />}
         heading={<h1 className="cxr-nav-title">{title}</h1>}
         headingClassName={headingClassName}
-        actions={onCollapse === undefined
-          ? undefined
-          : (
+        actions={
+          <>
             <button
+              ref={searchToggleRef}
               type="button"
-              className="cxr-ui-icon-action cxr-column-collapse"
-              aria-label={collapseLabel ?? navCopy('collapse')}
-              title={collapseLabel ?? navCopy('collapse')}
-              aria-expanded="true"
-              onClick={onCollapse}
+              className="cxr-ui-icon-action cxr-settings-search-toggle"
+              data-settings-search-toggle="true"
+              aria-label={searchToggleLabel}
+              title={searchToggleLabel}
+              aria-expanded={searchOpen}
+              aria-pressed={searchOpen || isSearching}
+              aria-controls={searchBarId}
+              data-filter-active={!searchOpen && isSearching ? 'true' : undefined}
+              onClick={() => setSearchOpen(open => !open)}
             >
-              <HostIcon token="host:sidebar-collapse" surfaceToken="host:sidebar-collapse" size={16} />
+              <HostIcon token="search" size={16} />
             </button>
-          )}
+            {onCollapse === undefined
+              ? null
+              : (
+                <button
+                  type="button"
+                  className="cxr-ui-icon-action cxr-column-collapse"
+                  aria-label={collapseLabel ?? navCopy('collapse')}
+                  title={collapseLabel ?? navCopy('collapse')}
+                  aria-expanded="true"
+                  onClick={onCollapse}
+                >
+                  <HostIcon token="host:sidebar-collapse" surfaceToken="host:sidebar-collapse" size={16} />
+                </button>
+              )}
+          </>
+        }
       />
-      <div className="cxr-standalone-settings-search" role="search">
-        <SearchField
-          value={query}
-          onChange={setQuery}
-          placeholder={searchPlaceholder}
-          aria-label={searchPlaceholder.replace(/…$/u, '')}
-          clearLabel={navCopy('search-clear')}
-          autoComplete="off"
-          spellCheck={false}
-          onKeyDown={event => {
-            if (event.key === 'Escape' && query !== '') {
+      <SidebarSearchBar
+        id={searchBarId}
+        className="cxr-standalone-settings-search"
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        value={query}
+        onChange={setQuery}
+        placeholder={searchPlaceholder}
+        aria-label={searchToggleLabel}
+        clearLabel={navCopy('search-clear')}
+        restoreFocusRef={searchToggleRef}
+        onKeyDown={event => {
+          if (
+            event.key === 'Enter'
+            && !event.nativeEvent.isComposing
+            && isSearching
+            && firstSelectableRoute !== undefined
+          ) {
+            event.preventDefault()
+            onSelect(firstSelectableRoute)
+            return
+          }
+          if (event.key === 'ArrowDown') {
+            const first = navButtons()[0]
+            if (first !== undefined) {
               event.preventDefault()
               event.stopPropagation()
-              event.nativeEvent.stopPropagation()
-              setQuery('')
-              return
+              first.focus()
             }
-            if (
-              event.key === 'Enter'
-              && !event.nativeEvent.isComposing
-              && tokens.length > 0
-              && firstSelectableRoute !== undefined
-            ) {
-              event.preventDefault()
-              onSelect(firstSelectableRoute)
-              return
-            }
-            if (event.key === 'ArrowDown') {
-              const first = navButtons()[0]
-              if (first !== undefined) {
-                event.preventDefault()
-                event.stopPropagation()
-                first.focus()
-              }
-            }
-          }}
-        />
-      </div>
+          }
+        }}
+      />
       <div className="cxr-standalone-settings-scroll">
         {visibleGroups.length === 0
           ? (
@@ -492,68 +640,87 @@ export function StandaloneSettingsNavigation({
                 className="cxr-standalone-settings-empty-clear"
                 onClick={() => {
                   setQuery('')
-                  navigation.current?.querySelector<HTMLInputElement>('.cxr-standalone-settings-search input')?.focus()
+                  if (searchOpen) {
+                    navigation.current?.querySelector<HTMLInputElement>('.cxr-standalone-settings-search input')
+                      ?.focus()
+                  } else {
+                    searchToggleRef.current?.focus()
+                  }
                 }}
               >
                 {searchReset}
               </button>
             </div>
           )
-          : visibleGroups.map(({ id, label, matchedBuiltins, matchedPlugins }) => (
-            <div
-              key={id}
-              className="cxr-nav-group"
-              role="group"
-              aria-label={label}
-              data-settings-group={id}
-              {...(id === 'plugin-settings' ? { 'data-plugin-settings-group': 'true' } : {})}
-            >
-              <div className="cxr-nav-group-label">{label}</div>
-              {matchedBuiltins.map(([tab, itemLabel, icon, active, , explicitSurface]) => {
-                const surfaceToken = explicitSurface ?? (icon.startsWith('host:') ? icon : undefined)
+          : (
+            <NavTree>
+              {visibleGroups.map(({ id, label, matchedBuiltins, matchedPlugins }) => {
+                const expanded = isSearching ? !searchCollapsedGroups.has(id) : !collapsedGroups.has(id)
+                const [groupIconToken, groupIconSurface] = GROUP_ICONS[id]
+                const hasActive = id === activeGroupId
                 return (
-                  <button
-                    key={tab}
-                    type="button"
-                    className="cxr-nav-destination"
-                    data-tab={tab}
-                    {...(active ? { 'aria-current': 'page' as const } : {})}
-                    onClick={() => onSelect(routeForBuiltinTab(tab))}
+                  <NavTreeGroup
+                    key={id}
+                    id={id}
+                    label={label}
+                    icon={
+                      <HostIcon
+                        token={groupIconToken}
+                        {...(groupIconSurface ? { surfaceToken: groupIconSurface } : {})}
+                        size={16}
+                      />
+                    }
+                    expanded={expanded}
+                    onExpandedChange={next => setGroupExpanded(id, next)}
+                    active={hasActive}
+                    className="cxr-nav-group"
+                    data-settings-group={id}
+                    {...(id === 'plugin-settings' ? { 'data-plugin-settings-group': 'true' } : {})}
                   >
-                    <HostIcon
-                      token={icon}
-                      {...(surfaceToken ? { surfaceToken } : {})}
-                      state={active ? 'active' : 'default'}
-                    />
-                    <span>{itemLabel}</span>
-                  </button>
+                    {matchedBuiltins.map(([tab, itemLabel, icon, active, , explicitSurface]) => {
+                      const surfaceToken = explicitSurface ?? (icon.startsWith('host:') ? icon : undefined)
+                      return (
+                        <NavTreeItem
+                          key={tab}
+                          className="cxr-nav-destination"
+                          label={itemLabel}
+                          active={active}
+                          data-tab={tab}
+                          icon={
+                            <HostIcon
+                              token={icon}
+                              {...(surfaceToken ? { surfaceToken } : {})}
+                              state={active ? 'active' : 'default'}
+                              size={16}
+                            />
+                          }
+                          onSelect={() => onSelect(routeForBuiltinTab(tab))}
+                        />
+                      )
+                    })}
+                    {matchedPlugins.map(entry => {
+                      const active = isPluginEntryActive(entry)
+                      return (
+                        <NavTreeItem
+                          key={entry.id}
+                          className="cxr-nav-destination"
+                          label={entry.title}
+                          active={active}
+                          disabled={entry.disabled}
+                          title={entry.disabledReason ?? entry.title}
+                          aria-description={entry.disabledReason}
+                          data-settings-navigation-item={entry.id}
+                          data-settings-plugin-item={entry.id}
+                          icon={<HostBrandIcon icon={entry.icon} state={active ? 'active' : 'default'} />}
+                          onSelect={() => onSelect(routeForPluginEntry(entry))}
+                        />
+                      )
+                    })}
+                  </NavTreeGroup>
                 )
               })}
-              {matchedPlugins.map(entry => {
-                const active = (kind === 'manager-content' && route.id === entry.id)
-                  || (kind === 'permission'
-                    && entry.owner === route.pluginId
-                    && entry.permissionReview?.fingerprint === route.fingerprint)
-                return (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    className="cxr-nav-destination"
-                    disabled={entry.disabled}
-                    title={entry.disabledReason ?? entry.title}
-                    aria-description={entry.disabledReason}
-                    data-settings-navigation-item={entry.id}
-                    data-settings-plugin-item={entry.id}
-                    {...(active ? { 'aria-current': 'page' as const } : {})}
-                    onClick={() => onSelect(routeForPluginEntry(entry))}
-                  >
-                    <HostBrandIcon icon={entry.icon} state={active ? 'active' : 'default'} />
-                    <span>{entry.title}</span>
-                  </button>
-                )
-              })}
-            </div>
-          ))}
+            </NavTree>
+          )}
       </div>
     </nav>
   )
