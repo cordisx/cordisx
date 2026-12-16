@@ -26,6 +26,13 @@ export function createMobileAdbPaneProvider(options: {
     keepAlive: true,
     supportsRemoteNode: true,
     supportsReviewComments: true,
+    canDetachHide: pane => {
+      if (typeof pane.params?.view === 'string' && pane.params.view.trim().length > 0) return false
+      if (typeof pane.params?.supportsDetachHide === 'boolean') return pane.params.supportsDetachHide
+      const serial = typeof pane.params?.serial === 'string' ? pane.params.serial.trim() : ''
+      const deviceId = typeof pane.params?.deviceId === 'string' ? pane.params.deviceId.trim() : ''
+      return serial.length > 0 || deviceId.length > 0
+    },
     defaultScope: 'conversation',
     defaultParams: {},
     render: context => createElement(MobileAdbPane, { context, client: options.client }),

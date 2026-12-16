@@ -282,6 +282,8 @@
 .cxb-manage-pane {
   overflow-y: auto;
   padding: 12px;
+  background: var(--cxb-bg);
+  color: var(--cxb-text);
 }
 
 .cxb-settings-toggle-card {

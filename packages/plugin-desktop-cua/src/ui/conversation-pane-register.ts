@@ -26,6 +26,11 @@ export function createDesktopCuaPaneProvider(options: {
     keepAlive: true,
     supportsRemoteNode: true,
     supportsReviewComments: true,
+    canDetachHide: pane => {
+      if (typeof pane.params?.view === 'string' && pane.params.view.trim().length > 0) return false
+      if (typeof pane.params?.supportsDetachHide === 'boolean') return pane.params.supportsDetachHide
+      return typeof pane.params?.windowId === 'number' && Number.isFinite(pane.params.windowId)
+    },
     defaultScope: 'conversation',
     defaultParams: {},
     render: context => createElement(DesktopCuaPane, { context, client: options.client }),

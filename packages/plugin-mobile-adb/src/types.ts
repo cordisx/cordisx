@@ -243,9 +243,12 @@ export interface ConversationPaneProvider {
   readonly keepAlive?: boolean | undefined
   readonly supportsRemoteNode?: boolean | undefined
   readonly supportsReviewComments?: boolean | undefined
+  readonly supportsDetachHide?: boolean | undefined
+  readonly canDetachHide?: ((pane: ConversationPaneInstance) => boolean) | undefined
   readonly defaultScope?: 'conversation' | 'global' | undefined
   readonly defaultParams?: Readonly<Record<string, unknown>> | undefined
   readonly render: (ctx: ConversationPaneRenderContext) => ReactNode
+  readonly onClosePane?: ((pane: ConversationPaneInstance, mode: 'hide' | 'close') => void | Promise<void>) | undefined
 }
 
 export interface ConversationPaneRegistryV1 {

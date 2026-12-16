@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { createBrowserCdpPaneProvider } from '../packages/plugin-browser-cdp/src/ui/conversation-pane-register.js'
+import { createDesktopCuaPaneProvider } from '../packages/plugin-desktop-cua/src/ui/conversation-pane-register.js'
+import { createMobileAdbPaneProvider } from '../packages/plugin-mobile-adb/src/ui/conversation-pane-register.js'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..')
 
@@ -22,6 +25,18 @@ const REAL_HOST_DARK_TOKENS: Record<string, string> = {
   '--cx-primary': '#f3f4f6',
   '--cx-primary-text': '#111318',
   '--cx-shadow': 'rgba(0, 0, 0, 0.55)',
+}
+
+const REAL_HOST_LIGHT_TOKENS: Record<string, string> = {
+  '--cx-surface': '#ffffff',
+  '--cx-surface-raised': '#f7f8fa',
+  '--cx-hover': 'rgba(24, 33, 47, 0.06)',
+  '--cx-border': 'rgba(24, 33, 47, 0.14)',
+  '--cx-text': '#18212f',
+  '--cx-muted': '#526071',
+  '--cx-primary': '#1f2329',
+  '--cx-primary-text': '#ffffff',
+  '--cx-shadow': 'rgba(15, 23, 42, 0.18)',
 }
 
 /** Non-existent Host token names that previously caused white `#ffffff` toolbars in Dark Mode (#1674). */
@@ -97,8 +112,8 @@ function relativeLuminance(hexColor: string): number {
   return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!
 }
 
-describe('Pane plugins dark-mode inheritance from real CordisX Host tokens (#1674)', () => {
-  it('uses zero non-existent Host tokens and does not clobber Host TDesign surface/text tokens', () => {
+describe('Pane plugins dark-mode inheritance & per-pane canDetachHide (#1674 + #1680)', () => {
+  it('uses zero non-existent Host tokens, does not clobber Host TDesign tokens, and never nests un-attributed cxh-tdesign-root', () => {
     for (const relPath of PANE_CSS_FILES) {
       const css = readFileSync(path.join(REPO_ROOT, relPath), 'utf8')
       for (const badToken of FORBIDDEN_NONEXISTENT_HOST_TOKENS) {
@@ -107,41 +122,85 @@ describe('Pane plugins dark-mode inheritance from real CordisX Host tokens (#167
       expect(css, `${relPath} must not clobber Host --td-bg-color-container`).not.toContain('--td-bg-color-container')
       expect(css, `${relPath} must not clobber Host --td-text-color-primary`).not.toContain('--td-text-color-primary')
     }
+    for (
+      const relTsx of [
+        'packages/plugin-browser-cdp/src/ui/BrowserProfilesPage.tsx',
+        'packages/plugin-browser-cdp/src/ui/BrowserProfileDetailPage.tsx',
+      ]
+    ) {
+      const src = readFileSync(path.join(REPO_ROOT, relTsx), 'utf8')
+      expect(src, `${relTsx} must not nest cxh-tdesign-root`).not.toContain('cxh-tdesign-root')
+    }
   })
 
-  it('resolves dark backgrounds (luminance < 0.25) across Browser, Desktop, and Mobile panes using ONLY real Host dark tokens without [data-theme="dark"]', () => {
+  it('resolves dark backgrounds (luminance < 0.25) AND crisp light contrast across Browser, Manage/Settings, History, Desktop, and Mobile panes', () => {
     const browserCss = readFileSync(path.join(REPO_ROOT, PANE_CSS_FILES[0]), 'utf8')
     const browserSettingsCss = readFileSync(path.join(REPO_ROOT, PANE_CSS_FILES[1]), 'utf8')
     const desktopCss = readFileSync(path.join(REPO_ROOT, PANE_CSS_FILES[2]), 'utf8')
     const mobileCss = readFileSync(path.join(REPO_ROOT, PANE_CSS_FILES[3]), 'utf8')
 
-    const browserVars = { ...REAL_HOST_DARK_TOKENS, ...parseDeclarations(extractRuleBlock(browserCss, '.cxb-root')) }
-    const desktopVars = { ...REAL_HOST_DARK_TOKENS, ...parseDeclarations(extractRuleBlock(desktopCss, '.cxc-root')) }
-    const mobileVars = { ...REAL_HOST_DARK_TOKENS, ...parseDeclarations(extractRuleBlock(mobileCss, '.cxm-root')) }
+    const browserDarkVars = {
+      ...REAL_HOST_DARK_TOKENS,
+      ...parseDeclarations(extractRuleBlock(browserCss, '.cxb-root')),
+    }
+    const browserLightVars = {
+      ...REAL_HOST_LIGHT_TOKENS,
+      ...parseDeclarations(extractRuleBlock(browserCss, '.cxb-root')),
+    }
+    const desktopDarkVars = {
+      ...REAL_HOST_DARK_TOKENS,
+      ...parseDeclarations(extractRuleBlock(desktopCss, '.cxc-root')),
+    }
+    const mobileDarkVars = { ...REAL_HOST_DARK_TOKENS, ...parseDeclarations(extractRuleBlock(mobileCss, '.cxm-root')) }
 
-    const targets: Array<
-      { readonly label: string; readonly css: string; readonly selector: string; readonly vars: Record<string, string> }
-    > = [
-      { label: 'Browser .cxb-pane', css: browserCss, selector: '.cxb-pane', vars: browserVars },
-      { label: 'Browser .cxb-toolbar', css: browserCss, selector: '.cxb-toolbar', vars: browserVars },
-      { label: 'Browser .cxb-browser-menu', css: browserCss, selector: '.cxb-browser-menu', vars: browserVars },
-      { label: 'Browser .cxb-submenu-panel', css: browserCss, selector: '.cxb-submenu-panel', vars: browserVars },
+    const darkTargets: Array<{
+      readonly label: string
+      readonly css: string
+      readonly selector: string
+      readonly vars: Record<string, string>
+    }> = [
+      { label: 'Browser .cxb-pane', css: browserCss, selector: '.cxb-pane', vars: browserDarkVars },
+      { label: 'Browser .cxb-toolbar', css: browserCss, selector: '.cxb-toolbar', vars: browserDarkVars },
+      { label: 'Browser .cxb-manage-pane', css: browserCss, selector: '.cxb-manage-pane', vars: browserDarkVars },
+      {
+        label: 'Browser .cxb-settings-toggle-card',
+        css: browserCss,
+        selector: '.cxb-settings-toggle-card',
+        vars: browserDarkVars,
+      },
+      { label: 'Browser .cxb-browser-menu', css: browserCss, selector: '.cxb-browser-menu', vars: browserDarkVars },
+      { label: 'Browser .cxb-submenu-panel', css: browserCss, selector: '.cxb-submenu-panel', vars: browserDarkVars },
+      {
+        label: 'Browser .cxb-settings-page',
+        css: browserSettingsCss,
+        selector: '.cxb-settings-page',
+        vars: browserDarkVars,
+      },
+      { label: 'Browser .cxb-list', css: browserSettingsCss, selector: '.cxb-list', vars: browserDarkVars },
+      { label: 'Browser .cxb-row-icon', css: browserSettingsCss, selector: '.cxb-row-icon', vars: browserDarkVars },
+      { label: 'Browser .cxb-badge', css: browserSettingsCss, selector: '.cxb-badge', vars: browserDarkVars },
+      { label: 'Browser .cxb-form-card', css: browserSettingsCss, selector: '.cxb-form-card', vars: browserDarkVars },
       {
         label: 'Browser .cxb-newtab-search-bar',
         css: browserSettingsCss,
         selector: '.cxb-newtab-search-bar',
-        vars: browserVars,
+        vars: browserDarkVars,
       },
-      { label: 'Browser .cxb-newtab-card', css: browserSettingsCss, selector: '.cxb-newtab-card', vars: browserVars },
-      { label: 'Desktop .cxc-pane', css: desktopCss, selector: '.cxc-pane', vars: desktopVars },
-      { label: 'Desktop .cxc-toolbar', css: desktopCss, selector: '.cxc-toolbar', vars: desktopVars },
-      { label: 'Desktop .cxc-browser-menu', css: desktopCss, selector: '.cxc-browser-menu', vars: desktopVars },
-      { label: 'Mobile .cxm-pane', css: mobileCss, selector: '.cxm-pane', vars: mobileVars },
-      { label: 'Mobile .cxm-toolbar', css: mobileCss, selector: '.cxm-toolbar', vars: mobileVars },
-      { label: 'Mobile .cxm-browser-menu', css: mobileCss, selector: '.cxm-browser-menu', vars: mobileVars },
+      {
+        label: 'Browser .cxb-newtab-card',
+        css: browserSettingsCss,
+        selector: '.cxb-newtab-card',
+        vars: browserDarkVars,
+      },
+      { label: 'Desktop .cxc-pane', css: desktopCss, selector: '.cxc-pane', vars: desktopDarkVars },
+      { label: 'Desktop .cxc-toolbar', css: desktopCss, selector: '.cxc-toolbar', vars: desktopDarkVars },
+      { label: 'Desktop .cxc-browser-menu', css: desktopCss, selector: '.cxc-browser-menu', vars: desktopDarkVars },
+      { label: 'Mobile .cxm-pane', css: mobileCss, selector: '.cxm-pane', vars: mobileDarkVars },
+      { label: 'Mobile .cxm-toolbar', css: mobileCss, selector: '.cxm-toolbar', vars: mobileDarkVars },
+      { label: 'Mobile .cxm-browser-menu', css: mobileCss, selector: '.cxm-browser-menu', vars: mobileDarkVars },
     ]
 
-    for (const target of targets) {
+    for (const target of darkTargets) {
       const decls = parseDeclarations(extractRuleBlock(target.css, target.selector))
       const rawBg = decls.background ?? decls['background-color']
       expect(rawBg, `${target.label} must declare background`).toBeTruthy()
@@ -150,6 +209,10 @@ describe('Pane plugins dark-mode inheritance from real CordisX Host tokens (#167
       expect(lum, `${target.label} resolved "${resolved}" (luminance=${lum.toFixed(3)}) must be dark (< 0.25)`)
         .toBeLessThan(0.25)
     }
+
+    const settingsPageDecls = parseDeclarations(extractRuleBlock(browserSettingsCss, '.cxb-settings-page'))
+    expect(relativeLuminance(resolveCssValue(settingsPageDecls.background!, browserLightVars))).toBeGreaterThan(0.75)
+    expect(relativeLuminance(resolveCssValue(settingsPageDecls.color!, browserLightVars))).toBeLessThan(0.15)
   })
 
   it('includes all CordisX Host dark-mode attribute selectors in fallback rules across all 3 plugins', () => {
@@ -169,5 +232,104 @@ describe('Pane plugins dark-mode inheritance from real CordisX Host tokens (#167
         expect(css, `${relPath} should support dark fallback selector ${attr}`).toContain(attr)
       }
     }
+  })
+
+  it('exposes per-pane dynamic canDetachHide across Browser, Desktop CUA, and Mobile ADB (ONLY live streams/windows/devices)', () => {
+    const browserProvider = createBrowserCdpPaneProvider()
+    const desktopProvider = createDesktopCuaPaneProvider()
+    const mobileProvider = createMobileAdbPaneProvider()
+
+    expect(
+      browserProvider.canDetachHide?.({
+        paneId: 'b1',
+        type: 'browser-cdp',
+        title: '管理',
+        params: { view: 'manage' },
+        scope: 'conversation',
+      }),
+    ).toBe(false)
+    expect(
+      browserProvider.canDetachHide?.({
+        paneId: 'b2',
+        type: 'browser-cdp',
+        title: '历史',
+        params: { view: 'history' },
+        scope: 'conversation',
+      }),
+    ).toBe(false)
+    expect(
+      browserProvider.canDetachHide?.({
+        paneId: 'b3',
+        type: 'browser-cdp',
+        title: '新标签页',
+        params: {},
+        scope: 'conversation',
+      }),
+    ).toBe(false)
+    expect(
+      browserProvider.canDetachHide?.({
+        paneId: 'b4',
+        type: 'browser-cdp',
+        title: 'GitHub',
+        params: { sessionId: 's1', targetId: 't1' },
+        scope: 'conversation',
+      }),
+    ).toBe(true)
+
+    expect(
+      desktopProvider.canDetachHide?.({
+        paneId: 'd1',
+        type: 'desktop-cua',
+        title: '桌面应用',
+        params: {},
+        scope: 'conversation',
+      }),
+    ).toBe(false)
+    expect(
+      desktopProvider.canDetachHide?.({
+        paneId: 'd2',
+        type: 'desktop-cua',
+        title: '设置',
+        params: { view: 'settings', windowId: 12 },
+        scope: 'conversation',
+      }),
+    ).toBe(false)
+    expect(
+      desktopProvider.canDetachHide?.({
+        paneId: 'd3',
+        type: 'desktop-cua',
+        title: 'Feishu',
+        params: { windowId: 10725 },
+        scope: 'conversation',
+      }),
+    ).toBe(true)
+
+    expect(
+      mobileProvider.canDetachHide?.({
+        paneId: 'm1',
+        type: 'mobile-adb',
+        title: '安卓手机',
+        params: {},
+        scope: 'conversation',
+      }),
+    ).toBe(false)
+    expect(
+      mobileProvider.canDetachHide?.({
+        paneId: 'm2',
+        type: 'mobile-adb',
+        title: '设置',
+        params: { view: 'settings', serial: 'R5CT' },
+        scope: 'conversation',
+      }),
+    ).toBe(false)
+    expect(
+      mobileProvider.canDetachHide?.({
+        paneId: 'm3',
+        type: 'mobile-adb',
+        title: 'Pixel 9',
+        params: { serial: 'R5CT123' },
+        scope: 'conversation',
+      }),
+    ).toBe(true)
   })
 })

@@ -423,7 +423,7 @@ export function BrowserProfileDetailPage({
 
   return (
     <section
-      className="cxb-root cxb-settings-page cxh-tdesign-root"
+      className="cxb-root cxb-settings-page"
       data-theme={theme}
       data-browser-profile-detail="true"
       aria-label={zh ? `浏览器配置详情：${draft.name}` : `Browser profile detail: ${draft.name}`}

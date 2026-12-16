@@ -37,7 +37,12 @@ export function createBrowserCdpPaneProvider(options: {
     keepAlive: true,
     supportsRemoteNode: true,
     supportsReviewComments: true,
-    supportsDetachHide: true,
+    canDetachHide: pane => {
+      const view = readNonEmptyParam(pane, 'view')
+      if (view === 'manage' || view === 'history') return false
+      if (typeof pane.params?.supportsDetachHide === 'boolean') return pane.params.supportsDetachHide
+      return Boolean(readNonEmptyParam(pane, 'sessionId') && readNonEmptyParam(pane, 'targetId'))
+    },
     defaultScope: 'conversation',
     defaultParams: {},
     render: context => createElement(BrowserCdpPane, { context, apiClient: options.apiClient }),

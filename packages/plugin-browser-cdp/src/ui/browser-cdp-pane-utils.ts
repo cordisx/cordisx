@@ -257,6 +257,7 @@ export function buildBoundPaneUpdate(
     sessionId: boundSession.sessionId,
     profileId: boundSession.profileId,
     viewportMode: resolvedViewportMode,
+    supportsDetachHide: Boolean(boundSession.sessionId && resolvedTargetId),
     ...(resolvedTargetId ? { targetId: resolvedTargetId } : {}),
     ...(resolvedUrl ? { url: resolvedUrl } : {}),
   }
@@ -357,7 +358,7 @@ export function dispatchOpenBrowserManageTabCommand(zh: boolean): boolean {
     action: 'open',
     type: 'browser-cdp',
     title: zh ? '设备与账号管理' : 'Devices & Accounts',
-    params: { view: 'manage' },
+    params: { view: 'manage', supportsDetachHide: false },
   })
   return true
 }
@@ -371,7 +372,7 @@ export function dispatchOpenBrowserHistoryTabCommand(zh: boolean): boolean {
     action: 'open',
     type: 'browser-cdp',
     title: zh ? '历史记录' : 'History',
-    params: { view: 'history' },
+    params: { view: 'history', supportsDetachHide: false },
   })
   return true
 }

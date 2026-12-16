@@ -213,7 +213,7 @@ export function BrowserProfilesPage({
 
   return (
     <section
-      className="cxb-root cxb-settings-page cxh-tdesign-root"
+      className="cxb-root cxb-settings-page"
       data-theme={theme}
       data-browser-profiles-page="true"
       aria-label={zh ? '浏览器配置' : 'Browser Profiles'}

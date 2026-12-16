@@ -225,6 +225,7 @@ export function DesktopCuaPane({
               windowTitle: win.title,
             }
             : {}),
+          supportsDetachHide: Boolean(win),
           mode: nextMode,
         },
       })

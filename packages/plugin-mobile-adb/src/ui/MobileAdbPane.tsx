@@ -243,6 +243,7 @@ export function MobileAdbPane({
           ...ctx.pane.params,
           ...(nextNodeId ? { targetNodeId: nextNodeId } : {}),
           ...(dev ? { serial: dev.serial } : {}),
+          supportsDetachHide: Boolean(dev),
           mode: nextMode,
         },
       })

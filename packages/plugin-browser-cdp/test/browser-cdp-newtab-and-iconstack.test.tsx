@@ -353,22 +353,50 @@ describe('BrowserCdpPane composite iconStack, fit-pane ResizeObserver & 2-path N
     )
   })
 
-  it('declares supportsDetachHide and only closes the real Chrome CDP target on mode="close", never on mode="hide"', async () => {
+  it('evaluates per-pane canDetachHide dynamically (ONLY live connected browser tabs, NEVER manage/history/new-tab) and closes real CDP target only on mode="close"', async () => {
     const { createBrowserCdpPaneProvider } = await import('../src/ui/conversation-pane-register.js')
     const closeTarget = vi.fn(async () => [])
     const api = createMockApi({ closeTarget })
     const provider = createBrowserCdpPaneProvider({ apiClient: api })
 
-    expect(provider.supportsDetachHide).toBe(true)
+    expect(provider.supportsDetachHide).toBeUndefined()
+    expect(typeof provider.canDetachHide).toBe('function')
     expect(typeof provider.onClosePane).toBe('function')
 
     const livePane = {
       paneId: 'pane-live',
       type: 'browser-cdp',
       title: 'GitHub',
-      params: { sessionId: 'bs-live', targetId: 't-gh' },
+      params: { sessionId: 'bs-live', targetId: 't-gh', supportsDetachHide: true },
       scope: 'conversation' as const,
     }
+    const managePane = {
+      paneId: 'pane-manage',
+      type: 'browser-cdp',
+      title: '设备与账号管理',
+      params: { view: 'manage', supportsDetachHide: false },
+      scope: 'conversation' as const,
+    }
+    const historyPane = {
+      paneId: 'pane-history',
+      type: 'browser-cdp',
+      title: '历史记录',
+      params: { view: 'history', supportsDetachHide: false },
+      scope: 'conversation' as const,
+    }
+    const blankPane = {
+      paneId: 'pane-blank',
+      type: 'browser-cdp',
+      title: '新标签页',
+      params: {},
+      scope: 'conversation' as const,
+    }
+
+    // Only actively connected browser pages are hideable; manage, history, and unconnected New Tab are NEVER hideable
+    expect(provider.canDetachHide?.(livePane)).toBe(true)
+    expect(provider.canDetachHide?.(managePane)).toBe(false)
+    expect(provider.canDetachHide?.(historyPane)).toBe(false)
+    expect(provider.canDetachHide?.(blankPane)).toBe(false)
 
     // Hide: leaves the real Chrome tab/window untouched
     await provider.onClosePane?.(livePane, 'hide')
@@ -381,10 +409,7 @@ describe('BrowserCdpPane composite iconStack, fit-pane ResizeObserver & 2-path N
 
     // New/blank tab without sessionId/targetId is a safe no-op
     closeTarget.mockClear()
-    await provider.onClosePane?.(
-      { paneId: 'pane-blank', type: 'browser-cdp', title: '新标签页', params: {}, scope: 'conversation' },
-      'close',
-    )
+    await provider.onClosePane?.(blankPane, 'close')
     expect(closeTarget).not.toHaveBeenCalled()
   })
 

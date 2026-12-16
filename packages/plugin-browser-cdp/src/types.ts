@@ -330,6 +330,7 @@ export interface ConversationPaneProvider {
   readonly supportsRemoteNode?: boolean | undefined
   readonly supportsReviewComments?: boolean | undefined
   readonly supportsDetachHide?: boolean | undefined
+  readonly canDetachHide?: ((pane: ConversationPaneInstance) => boolean) | undefined
   readonly defaultScope?: 'conversation' | 'global' | undefined
   readonly defaultParams?: Readonly<Record<string, unknown>> | undefined
   readonly render: (ctx: ConversationPaneRenderContext) => ReactNode

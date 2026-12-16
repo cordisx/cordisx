@@ -8,6 +8,8 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
+  background: var(--cxb-bg);
+  color: var(--cxb-text);
 }
 
 .cxb-settings-toolbar {
@@ -102,7 +104,7 @@
   height: 34px;
   border-radius: var(--cxb-radius);
   border: 1px solid var(--cxb-border);
-  background: var(--cxb-surface);
+  background: var(--cxb-bg);
   color: var(--cxb-text);
   flex-shrink: 0;
 }
@@ -142,7 +144,7 @@
   padding: 0 7px;
   border: 1px solid var(--cxb-border);
   border-radius: 6px;
-  background: var(--cxb-surface);
+  background: var(--cxb-bg);
   color: var(--cxb-text-muted);
   font-size: 11px;
   font-weight: 500;
