@@ -6,6 +6,7 @@ import {
   LOCAL_OWNER_PRINCIPAL,
   type ManagerPrincipal,
 } from '../packages/cli/src/cli/manager-auth-principal.js'
+import { createMobileAdbCapabilityAdapter } from '../packages/cli/src/mesh/adb-capability-adapter.js'
 import { createDesktopCuaCapabilityAdapter } from '../packages/cli/src/mesh/cua-capability-adapter.js'
 import {
   clearCuaSnapshotGeometryCache,
@@ -494,6 +495,64 @@ describe('PaneEffectsHub, SSE routes, secret redaction & capability emission hoo
       x: 180,
       y: 420,
     })
+
+    const remoteSwipe = emitRemoteMeshCapabilityVisualEffect({
+      nodeId: 'remote-android',
+      capabilityId: 'mobile-adb',
+      action: 'swipe',
+      params: { serial: 'R5CT123', x1: 120, y1: 800, x2: 120, y2: 240 },
+    })
+    expect(remoteSwipe).toMatchObject({
+      nodeId: 'remote-android',
+      paneType: 'mobile-adb',
+      targetKey: 'R5CT123',
+      action: 'swipe',
+      x: 120,
+      y: 800,
+      endX: 120,
+      endY: 240,
+    })
+
+    // Local MobileAdbCapabilityAdapter automatic emission (tap, swipe, masked input-text, keyevent)
+    const adbEmitted: PaneVisualEffectEvent[] = []
+    const unsubAdb = hub.subscribe(e => adbEmitted.push(e), { paneType: 'mobile-adb', nodeId: 'node-pixel-host' })
+    const adbAdapter = createMobileAdbCapabilityAdapter({
+      disableEndpointProjection: true,
+      runner: async () => ({
+        exitCode: 0,
+        stdout: 'Android Debug Bridge version 1.0.41',
+        stdoutBuffer: Buffer.from(''),
+        stderr: '',
+        timedOut: false,
+        truncated: false,
+      }),
+    })
+    const adbBase = {
+      capabilityId: 'mobile-adb',
+      callerNodeId: 'node-local',
+      targetNodeId: 'node-pixel-host',
+      isRemoteCaller: false,
+      accessLevel: 'interact' as const,
+    }
+    await adbAdapter.invoke({ ...adbBase, action: 'tap', params: { serial: 'R5CT999', x: 320, y: 640 } })
+    await adbAdapter.invoke({
+      ...adbBase,
+      action: 'swipe',
+      params: { serial: 'R5CT999', x1: 200, y1: 900, x2: 200, y2: 300 },
+    })
+    await adbAdapter.invoke({
+      ...adbBase,
+      action: 'input-text',
+      params: { serial: 'R5CT999', text: 'PinCode1234' },
+    })
+    await adbAdapter.invoke({ ...adbBase, action: 'keyevent', params: { serial: 'R5CT999', key: 'BACK' } })
+    unsubAdb()
+
+    expect(adbEmitted.map(e => e.action)).toEqual(['click', 'swipe', 'type', 'key'])
+    expect(adbEmitted[1]).toMatchObject({ targetKey: 'R5CT999', x: 200, y: 900, endX: 200, endY: 300 })
+    expect(adbEmitted[2]?.label).toBe('输入 11 字')
+    expect(JSON.stringify(adbEmitted[2])).not.toContain('PinCode1234')
+    expect(adbEmitted[3]?.label).toBe('BACK')
 
     await service.close()
   })

@@ -37,6 +37,7 @@ import {
   registerMeshDeviceEndpoint,
   unregisterMeshDeviceEndpoint,
 } from './capabilities.js'
+import { emitRemoteMeshCapabilityVisualEffect } from '../pane-effects/cua-emitter.js'
 import { isValidMeshNodeId } from './protocol-v1.js'
 
 export {
@@ -577,6 +578,7 @@ export class MobileAdbCapabilityAdapter implements MeshCapabilityHandler {
           const res = await this.runAdb(['-s', serial, 'shell', 'input', 'tap', String(x), String(y)], runOpts)
           const fail = this.mapRunFailure(res, canonical, Math.max(0, this.now() - startedAt))
           if (fail) return fail
+          this.emitAdbEffect(context.targetNodeId, serial, canonical, { serial, x, y }, params._actor)
           return { ok: true, data: { serial, x, y, ok: true }, durationMs: Math.max(0, this.now() - startedAt) }
         }
 
@@ -591,6 +593,7 @@ export class MobileAdbCapabilityAdapter implements MeshCapabilityHandler {
           )
           const fail = this.mapRunFailure(res, canonical, Math.max(0, this.now() - startedAt))
           if (fail) return fail
+          this.emitAdbEffect(context.targetNodeId, serial, canonical, { serial, x, y }, params._actor)
           return {
             ok: true,
             data: { serial, x, y, durationMs, ok: true },
@@ -622,6 +625,7 @@ export class MobileAdbCapabilityAdapter implements MeshCapabilityHandler {
           )
           const fail = this.mapRunFailure(res, canonical, Math.max(0, this.now() - startedAt))
           if (fail) return fail
+          this.emitAdbEffect(context.targetNodeId, serial, canonical, { serial, x1, y1, x2, y2 }, params._actor)
           return {
             ok: true,
             data: { serial, x1, y1, x2, y2, durationMs, ok: true },
@@ -650,6 +654,7 @@ export class MobileAdbCapabilityAdapter implements MeshCapabilityHandler {
           const res = await this.runAdb(argv, runOpts)
           const fail = this.mapRunFailure(res, canonical, Math.max(0, this.now() - startedAt))
           if (fail) return fail
+          this.emitAdbEffect(context.targetNodeId, serial, canonical, { serial, text }, params._actor)
           return {
             ok: true,
             data: { serial, length: text.length, encoding: ascii ? 'ascii' : 'adb-input-b64', ok: true },
@@ -664,6 +669,7 @@ export class MobileAdbCapabilityAdapter implements MeshCapabilityHandler {
           const res = await this.runAdb(['-s', serial, 'shell', 'input', 'keyevent', keycode], runOpts)
           const fail = this.mapRunFailure(res, canonical, Math.max(0, this.now() - startedAt))
           if (fail) return fail
+          this.emitAdbEffect(context.targetNodeId, serial, canonical, { serial, key }, params._actor)
           return { ok: true, data: { serial, key, keycode, ok: true }, durationMs: Math.max(0, this.now() - startedAt) }
         }
 
@@ -746,6 +752,28 @@ export class MobileAdbCapabilityAdapter implements MeshCapabilityHandler {
         durationMs: Math.max(0, this.now() - startedAt),
       }
     }
+  }
+  private emitAdbEffect(
+    nodeId: string,
+    serial: string,
+    action: string,
+    params: Readonly<Record<string, unknown>>,
+    actorHint: unknown,
+  ): void {
+    const resMatch = /^(\d+)x(\d+)$/u.exec(this.cachedDeviceMeta.get(serial)?.resolution ?? '')
+    const viewportWidth = resMatch ? Number.parseInt(resMatch[1]!, 10) : undefined
+    const viewportHeight = resMatch ? Number.parseInt(resMatch[2]!, 10) : undefined
+    emitRemoteMeshCapabilityVisualEffect({
+      nodeId,
+      capabilityId: MOBILE_ADB_CAPABILITY_ID,
+      action,
+      params: {
+        ...params,
+        ...(viewportWidth ? { viewportWidth } : {}),
+        ...(viewportHeight ? { viewportHeight } : {}),
+      },
+      actor: actorHint === 'user' ? 'user' : 'ai',
+    })
   }
 }
 

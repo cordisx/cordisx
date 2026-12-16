@@ -381,13 +381,20 @@ export function emitRemoteMeshCapabilityVisualEffect(input: {
       : typeof params.deviceId === 'string'
       ? params.deviceId
       : undefined
-    const x = sanitizeFiniteCoordinate(params.x ?? params.startX)
-    const y = sanitizeFiniteCoordinate(params.y ?? params.startY)
-    const endX = sanitizeFiniteCoordinate(params.endX ?? params.end_x)
-    const endY = sanitizeFiniteCoordinate(params.endY ?? params.end_y)
+    const x = sanitizeFiniteCoordinate(params.x ?? params.x1 ?? params.startX)
+    const y = sanitizeFiniteCoordinate(params.y ?? params.y1 ?? params.startY)
+    const endX = sanitizeFiniteCoordinate(params.endX ?? params.end_x ?? params.x2)
+    const endY = sanitizeFiniteCoordinate(params.endY ?? params.end_y ?? params.y2)
+    const viewportWidth = sanitizePositiveDimension(params.viewportWidth ?? params.viewport_width)
+    const viewportHeight = sanitizePositiveDimension(params.viewportHeight ?? params.viewport_height)
     const textLength = mappedAction === 'type' && typeof params.text === 'string' ? params.text.length : undefined
-    const label = mappedAction === 'key' && typeof params.key === 'string'
-      ? formatKeyComboLabel([params.key])
+    const rawKey = typeof params.key === 'string'
+      ? params.key
+      : typeof params.keyevent === 'string'
+      ? params.keyevent
+      : undefined
+    const label = mappedAction === 'key' && rawKey
+      ? formatKeyComboLabel([rawKey])
       : textLength !== undefined
       ? formatMaskedTypeLabel(textLength)
       : undefined
@@ -401,6 +408,8 @@ export function emitRemoteMeshCapabilityVisualEffect(input: {
       ...(y !== undefined ? { y } : {}),
       ...(endX !== undefined ? { endX } : {}),
       ...(endY !== undefined ? { endY } : {}),
+      ...(viewportWidth !== undefined ? { viewportWidth } : {}),
+      ...(viewportHeight !== undefined ? { viewportHeight } : {}),
       ...(label !== undefined ? { label } : {}),
       ...(textLength !== undefined ? { textLength } : {}),
     })
