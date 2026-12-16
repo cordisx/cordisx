@@ -8,8 +8,47 @@ import type { CordisXConfigFormIcon } from './contracts.js'
 
 export interface ButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'color'> {
   readonly variant?: 'primary' | 'secondary' | 'danger' | 'ghost'
+  readonly size?: 'small' | 'medium'
   /** Compact Host toolbar action. Supply an icon, accessible name and tooltip. */
   readonly presentation?: 'icon'
+}
+
+export interface ActionGroupProps {
+  readonly children?: React.ReactNode
+  readonly className?: string
+  readonly role?: 'toolbar'
+  readonly label?: string
+}
+
+export interface IconButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'children'> {
+  readonly icon: React.ReactNode
+  readonly label: string
+  readonly description?: string
+  readonly active?: boolean
+  readonly tone?: 'default' | 'danger'
+  readonly size?: 'small' | 'medium'
+  readonly statusDot?: 'connected' | 'idle' | 'warning'
+  readonly ref?: React.Ref<HTMLButtonElement>
+}
+
+export interface InputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'size' | 'prefix' | 'onChange'> {
+  readonly size?: 'small' | 'medium'
+  readonly prefix?: React.ReactNode
+  readonly suffix?: React.ReactNode
+  readonly onChange?: (value: string, event: React.ChangeEvent<HTMLInputElement>) => void
+  readonly ref?: React.Ref<HTMLInputElement>
+}
+
+export interface TextareaProps extends Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, 'onChange'> {
+  readonly size?: 'small' | 'medium'
+  readonly onChange?: (value: string, event: React.ChangeEvent<HTMLTextAreaElement>) => void
+  readonly ref?: React.Ref<HTMLTextAreaElement>
+}
+
+export interface SwitchProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'onChange'> {
+  readonly checked: boolean
+  readonly onChange: (checked: boolean) => void
+  readonly size?: 'small' | 'medium'
 }
 /** Host-rendered normalized identity artwork and platform badge, using the public v2 display contract. */
 export interface IdentityVisualProps extends Omit<ManagerCollectionIdentityVisualV2, 'kind'> {
@@ -253,12 +292,16 @@ export interface SelectOption {
 export interface SelectProps {
   readonly className?: string
   readonly 'aria-label'?: string
+  readonly title?: string
+  readonly placeholder?: string
   readonly value: string
   readonly options: readonly SelectOption[]
   readonly prefixIcon?: React.ReactNode
   readonly density?: 'default' | 'compact'
+  readonly portal?: boolean
   readonly disabled?: boolean
   readonly onChange: (value: string) => void
+  readonly 'data-select-id'?: string
 }
 
 export interface PanZoomCanvasHandle {
@@ -505,12 +548,27 @@ export interface AgentAvatarProps extends Omit<React.HTMLAttributes<HTMLSpanElem
 }
 
 function HostComponent<Props>(name: string): React.ComponentType<Props> {
-  return function UnavailableHostComponent(): never {
+  return function UnavailableHostComponent(props: Props): React.ReactElement {
+    const runtime = (globalThis as unknown as {
+      readonly __cordisxSharedReactRuntime?: {
+        readonly React?: { readonly createElement: (type: unknown, props?: unknown) => React.ReactElement }
+        readonly ui?: Readonly<Record<string, unknown>>
+      }
+    }).__cordisxSharedReactRuntime
+    const Impl = runtime?.ui?.[name]
+    if (typeof Impl === 'function' && typeof runtime?.React?.createElement === 'function') {
+      return runtime.React.createElement(Impl, props)
+    }
     throw new Error(`${name} is available only inside the CordisX renderer Host`)
   }
 }
 
+export const ActionGroup = HostComponent<ActionGroupProps>('ActionGroup')
 export const Button = HostComponent<ButtonProps>('Button')
+export const IconButton = HostComponent<IconButtonProps>('IconButton')
+export const Input = HostComponent<InputProps>('Input')
+export const Switch = HostComponent<SwitchProps>('Switch')
+export const Textarea = HostComponent<TextareaProps>('Textarea')
 export const Card = HostComponent<CardProps>('Card')
 export const EmptyState = HostComponent<EmptyStateProps>('EmptyState')
 export const LoadingState = HostComponent<LoadingStateProps>('LoadingState')

@@ -129,120 +129,160 @@
 
 /* Right-pane Android ADB container */
 .cxm-pane {
+  container-type: inline-size;
   position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 440px;
+  margin: 0;
+  border: none;
+  border-radius: 0;
   background: var(--cxm-bg);
-  border-left: 1px solid var(--cxm-border);
   overflow: hidden;
 }
 
 .cxm-toolbar {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
-  padding: 8px 10px;
+  height: 42px;
+  min-height: 42px;
+  padding: 0 8px;
   background: var(--cxm-surface);
   border-bottom: 1px solid var(--cxm-border);
-}
-
-.cxm-picker-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  color: var(--cxm-text-muted);
-}
-
-.cxm-picker-wrap--device {
-  flex: 1 1 160px;
-  min-width: 136px;
-}
-
-.cxm-select {
-  height: 28px;
-  padding: 0 8px;
-  border: 1px solid var(--cxm-border);
-  border-radius: var(--cxm-radius);
-  background: var(--cxm-surface-elevated);
-  color: var(--cxm-text);
-  font-size: 12px;
-  outline: none;
-  max-width: 100%;
-}
-
-.cxm-select:focus {
-  border-color: var(--cxm-border-strong);
-}
-
-.cxm-select--node {
-  min-width: 120px;
-  max-width: 184px;
-}
-
-.cxm-select--device {
-  width: 100%;
-  min-width: 130px;
-}
-
-.cxm-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 7px;
-  border: 1px solid var(--cxm-border);
-  border-radius: 6px;
-  background: var(--cxm-surface-elevated);
-  color: var(--cxm-text-muted);
-  font-size: 11px;
-  font-weight: 500;
-  white-space: nowrap;
   flex-shrink: 0;
+  overflow: hidden;
 }
 
-.cxm-badge--active {
-  color: var(--cxm-text);
-  border-color: var(--cxm-border-strong);
-}
-
-.cxm-mode-switch-wrap {
-  margin-left: auto;
+.cxm-toolbar-cluster {
   display: inline-flex;
   align-items: center;
+  gap: 2px;
+  flex: none;
 }
 
-.cxm-icon-btn {
+.cxm-device-picker {
+  flex: 1 1 90px;
+  min-width: 90px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+}
+
+.cxm-device-select {
+  width: 100%;
+}
+
+/* Monochrome Host popover menu inside mobile pane */
+.cxm-popover-panel {
+  padding: 0;
+}
+
+.cxm-menu {
+  width: 268px;
+  max-width: calc(100vw - 24px);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.cxm-menu-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cxm-menu-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cxm-menu-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cx-text, #141416);
+}
+
+.cxm-menu-select {
+  width: 100%;
+}
+
+.cxm-menu-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cxm-menu-meta-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--cx-muted, #65656d);
+}
+
+.cxm-menu-divider {
+  height: 1px;
+  background: var(--cx-border, rgba(17, 17, 19, 0.1));
+}
+
+.cxm-menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.cxm-menu-row-lead {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.cxm-menu-row-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 1px solid var(--cxm-border);
-  border-radius: var(--cxm-radius);
-  background: var(--cxm-surface-elevated);
-  color: var(--cxm-text);
-  cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  flex: none;
+  color: var(--cx-muted, #65656d);
 }
 
-.cxm-icon-btn:hover:not(:disabled) {
-  background: var(--cxm-surface-hover);
-  border-color: var(--cxm-border-strong);
+.cxm-menu-row-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
-.cxm-icon-btn:disabled {
-  opacity: 0.42;
-  cursor: not-allowed;
+.cxm-menu-row-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--cx-text, #141416);
 }
 
-.cxm-icon-btn--ghost {
-  border-color: transparent;
-  background: transparent;
+.cxm-menu-row-desc {
+  font-size: 11px;
+  color: var(--cx-muted, #65656d);
+  line-height: 1.35;
+}
+
+.cxm-menu-full-btn {
+  width: 100%;
 }
 
 .cxm-btn {
@@ -504,17 +544,6 @@
 
 .cxm-popover-textarea {
   width: 100%;
-  min-height: 76px;
-  padding: 8px 10px;
-  border: 1px solid var(--cxm-border-strong);
-  border-radius: var(--cxm-radius);
-  background: var(--cxm-bg);
-  color: var(--cxm-text);
-  font-size: 13px;
-  line-height: 1.45;
-  resize: vertical;
-  outline: none;
-  box-sizing: border-box;
 }
 
 .cxm-popover-actions {
@@ -537,19 +566,7 @@
 
 .cxm-text-input {
   flex: 1 1 auto;
-  min-width: 120px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--cxm-border);
-  border-radius: var(--cxm-radius);
-  background: var(--cxm-surface-elevated);
-  color: var(--cxm-text);
-  font-size: 12px;
-  outline: none;
-}
-
-.cxm-text-input:focus {
-  border-color: var(--cxm-border-strong);
+  min-width: 100px;
 }
 
 /* Compact bottom Android navigation bar */

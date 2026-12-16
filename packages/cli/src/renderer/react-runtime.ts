@@ -18,6 +18,9 @@ import type {
 } from '../contracts.js'
 import { type PageRouteSnapshot, registerReactPageRouteUpdates } from './react-page-route-updates.js'
 import { HostThemeProjection } from './host-theme.js'
+import { ActionGroup } from './host-ui/ActionGroup.js'
+import { IconButton, Input, Switch, Textarea } from './host-ui/PublicFormControls.js'
+import publicFormControlsCss from './host-ui/public-form-controls.css?inline'
 import { HorizontalSplitPane } from './host-ui/HorizontalSplitPane.js'
 import { WorkspaceColumns } from './host-ui/WorkspaceColumns.js'
 import { HoverCard } from './host-ui/HoverCard.js'
@@ -64,6 +67,7 @@ type StackDirection = 'row' | 'column'
 
 interface ButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'color'> {
   readonly variant?: ButtonVariant
+  readonly size?: 'small' | 'medium'
   readonly presentation?: 'icon'
 }
 
@@ -129,12 +133,16 @@ interface SelectOption {
 interface SelectProps {
   readonly className?: string
   readonly 'aria-label'?: string
+  readonly title?: string
+  readonly placeholder?: string
   readonly value: string
   readonly options: readonly SelectOption[]
   readonly prefixIcon?: React.ReactNode
   readonly density?: 'default' | 'compact'
+  readonly portal?: boolean
   readonly disabled?: boolean
   readonly onChange: (value: string) => void
+  readonly 'data-select-id'?: string
 }
 
 interface AttachmentPlaceholderProps {
@@ -250,6 +258,7 @@ ${PUBLIC_REASONING_SLIDER_STYLES}
 ${SESSION_EXECUTION_POLICY_CONTROL_STYLES}
 ${HOST_DIALOG_STYLES}
 ${searchableMenuCss}
+${publicFormControlsCss}
 `
 
 function joinClassName(...values: (string | undefined)[]): string {
@@ -385,13 +394,14 @@ function gapValue(gap: StackProps['gap']): string {
 }
 
 function Button(
-  { variant = 'secondary', presentation, className, type = 'button', ...props }: ButtonProps,
+  { variant = 'secondary', size, presentation, className, type = 'button', ...props }: ButtonProps,
 ): React.ReactElement {
   return React.createElement('button', {
     ...props,
     type,
     className: joinClassName(presentation === 'icon' ? 'cxr-ui-icon-action' : 'cxr-ui-button', className),
     'data-variant': variant,
+    'data-size': size,
   })
 }
 
@@ -519,15 +529,22 @@ function Select({
   onChange,
   className,
   'aria-label': ariaLabel,
+  title,
+  placeholder,
   value,
   prefixIcon,
   density = 'default',
+  portal = false,
   disabled = false,
+  'data-select-id': dataSelectId,
 }: SelectProps): React.ReactElement {
   const [open, setOpen] = React.useState(false)
+  const rootRef = React.useRef<HTMLDivElement>(null)
   const trigger = React.useRef<HTMLButtonElement>(null)
   const optionElements = React.useRef(new Map<string, HTMLButtonElement>())
-  const selected = options.find(option => option.value === value) ?? options[0]
+  const selected = options.find(option => option.value === value)
+    ?? (placeholder === undefined ? options[0] : undefined)
+  const displayLabel = selected?.label ?? placeholder ?? ''
   const focusOption = (index: number): void => {
     const option = options.at(index)
     if (option === undefined) return
@@ -538,9 +555,22 @@ function Select({
     queueMicrotask(() => trigger.current?.focus({ preventScroll: true }))
   }
   const openAt = (index: number): void => {
+    if (disabled || options.length === 0) return
     setOpen(true)
     focusOption(index)
   }
+  React.useEffect(() => {
+    if (!open || portal) return
+    const doc = rootRef.current?.ownerDocument
+    if (doc == null) return
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (target instanceof Node && rootRef.current?.contains(target)) return
+      setOpen(false)
+    }
+    doc.addEventListener('pointerdown', handlePointerDown, true)
+    return () => doc.removeEventListener('pointerdown', handlePointerDown, true)
+  }, [open, portal])
   const optionKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number): void => {
     if (event.key === 'Escape') {
       event.preventDefault()
@@ -562,72 +592,107 @@ function Select({
     event.stopPropagation()
     focusOption(next)
   }
-  return React.createElement(
-    'div',
+  const triggerButton = React.createElement(
+    'button',
     {
-      className: joinClassName('cxr-ui-select', density === 'compact' ? 'cxr-ui-filter-control' : undefined, className),
-      'data-density': density,
-      'data-open': open,
+      ref: trigger,
+      type: 'button',
+      className: 'cxr-ui-select-trigger',
+      'aria-label': ariaLabel,
+      title: title ?? displayLabel,
+      'aria-haspopup': 'listbox',
+      'aria-expanded': open,
+      'data-select-id': dataSelectId,
+      disabled,
+      onClick: () => {
+        if (!disabled && options.length > 0) setOpen(current => !current)
+      },
+      onKeyDown: (event: React.KeyboardEvent<HTMLButtonElement>) => {
+        if (event.key === 'Escape' && open) {
+          event.preventDefault()
+          event.stopPropagation()
+          close()
+          return
+        }
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+        event.preventDefault()
+        event.stopPropagation()
+        openAt(event.key === 'ArrowDown' ? 0 : options.length - 1)
+      },
     },
+    prefixIcon ?? selected?.prefixIcon,
+    React.createElement('span', { className: 'cxr-ui-select-label' }, displayLabel),
+    React.createElement(HostIcon, {
+      token: 'control.chevron-down',
+      className: 'cxr-ui-select-caret',
+      size: 16,
+    }),
+  )
+  const optionButtons = options.map((option, index) =>
     React.createElement(
       'button',
       {
-        ref: trigger,
+        ref: (element: HTMLButtonElement | null) => {
+          if (element === null) optionElements.current.delete(option.value)
+          else optionElements.current.set(option.value, element)
+        },
+        key: option.value,
         type: 'button',
-        className: 'cxr-ui-select-trigger',
-        'aria-label': ariaLabel,
-        'aria-haspopup': 'listbox',
-        'aria-expanded': open,
-        disabled,
-        onClick: () => setOpen(current => !current),
-        onKeyDown: (event: React.KeyboardEvent<HTMLButtonElement>) => {
-          if (event.key === 'Escape' && open) {
-            event.preventDefault()
-            event.stopPropagation()
-            close()
-            return
-          }
-          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-          event.preventDefault()
-          event.stopPropagation()
-          openAt(event.key === 'ArrowDown' ? 0 : options.length - 1)
+        className: 'cxr-ui-select-option',
+        role: 'option',
+        'aria-selected': option.value === value,
+        'data-option-value': option.value,
+        onKeyDown: (event: React.KeyboardEvent<HTMLButtonElement>) => optionKeyDown(event, index),
+        onClick: () => {
+          onChange(option.value)
+          close()
         },
       },
-      prefixIcon ?? selected?.prefixIcon,
-      React.createElement('span', { className: 'cxr-ui-select-label' }, selected?.label ?? ''),
-      React.createElement(HostIcon, {
-        token: 'control.chevron-down',
-        className: 'cxr-ui-select-caret',
-        size: 16,
+      option.prefixIcon,
+      React.createElement('span', undefined, option.label),
+    )
+  )
+  if (portal) {
+    return React.createElement(
+      'div',
+      {
+        ref: rootRef,
+        className: joinClassName(
+          'cxr-ui-select',
+          density === 'compact' ? 'cxr-ui-filter-control' : undefined,
+          className,
+        ),
+        'data-density': density,
+        'data-open': open,
+        'data-select-id': dataSelectId,
+      },
+      React.createElement(Popover, {
+        open,
+        onOpenChange: setOpen,
+        placement: 'bottom',
+        align: 'start',
+        role: 'listbox',
+        ...(ariaLabel === undefined ? {} : { 'aria-label': ariaLabel }),
+        trigger: triggerButton,
+        content: React.createElement('div', { className: 'cxr-ui-select-popover-list' }, optionButtons),
       }),
-    ),
+    )
+  }
+  return React.createElement(
+    'div',
+    {
+      ref: rootRef,
+      className: joinClassName('cxr-ui-select', density === 'compact' ? 'cxr-ui-filter-control' : undefined, className),
+      'data-density': density,
+      'data-open': open,
+      'data-select-id': dataSelectId,
+    },
+    triggerButton,
     open
       ? React.createElement(
         'div',
         { className: 'cxr-ui-select-list', role: 'listbox', 'aria-label': ariaLabel },
-        options.map((option, index) =>
-          React.createElement(
-            'button',
-            {
-              ref: (element: HTMLButtonElement | null) => {
-                if (element === null) optionElements.current.delete(option.value)
-                else optionElements.current.set(option.value, element)
-              },
-              key: option.value,
-              type: 'button',
-              className: 'cxr-ui-select-option',
-              role: 'option',
-              'aria-selected': option.value === value,
-              onKeyDown: (event: React.KeyboardEvent<HTMLButtonElement>) => optionKeyDown(event, index),
-              onClick: () => {
-                onChange(option.value)
-                close()
-              },
-            },
-            option.prefixIcon,
-            React.createElement('span', undefined, option.label),
-          )
-        ),
+        optionButtons,
       )
       : null,
   )
@@ -676,9 +741,14 @@ export interface SharedReactRuntime {
     DialogProvider: typeof DialogProvider
     defineDialog: typeof defineDialog
     useDialog: typeof useDialog
+    ActionGroup: typeof ActionGroup
     AttachmentPlaceholder: typeof AttachmentPlaceholder
     AgentAvatar: typeof AgentAvatar
     Button: typeof Button
+    IconButton: typeof IconButton
+    Input: typeof Input
+    Switch: typeof Switch
+    Textarea: typeof Textarea
     Card: typeof Card
     Disclosure: (props: DisclosureProps) => React.ReactElement
     EmptyState: typeof EmptyState
@@ -802,9 +872,14 @@ export function installSharedReactRuntime(
       DialogProvider,
       defineDialog,
       useDialog,
+      ActionGroup,
       AttachmentPlaceholder,
       AgentAvatar,
       Button,
+      IconButton,
+      Input,
+      Switch,
+      Textarea,
       Card,
       Disclosure,
       EmptyState,

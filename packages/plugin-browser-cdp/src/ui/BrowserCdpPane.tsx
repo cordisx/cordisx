@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Button, IconButton, Input } from 'cordisx/ui'
 import {
   type OverlayViewportRect,
   PaneActionOverlay,
@@ -108,7 +109,11 @@ export function BrowserCdpPane({
   const locale = context.locale ?? 'zh-CN'
   const zh = locale.toLowerCase().startsWith('zh')
 
-  const [mode, setMode] = useState<BrowserPaneInteractionMode>('review')
+  const initialMode: BrowserPaneInteractionMode = context.pane.params.mode === 'review'
+      || Boolean(initialCommentDraft || initialHoverInspect)
+    ? 'review'
+    : 'interact'
+  const [mode, setMode] = useState<BrowserPaneInteractionMode>(initialMode)
   const [profiles, setProfiles] = useState<readonly PublicBrowserProfile[]>([])
   const [discovered, setDiscovered] = useState<readonly PublicDiscoveredChromeEndpoint[]>([])
   const [selectedSource, setSelectedSource] = useState<string>(
@@ -737,16 +742,12 @@ export function BrowserCdpPane({
                 </div>
               )
             })}
-            <button
-              type="button"
-              className="cxb-icon-btn cxb-icon-btn--ghost"
-              title={zh ? '新建标签页' : 'New tab'}
-              aria-label={zh ? '新建标签页' : 'New tab'}
+            <IconButton
+              icon={<PlusIcon size={13} />}
+              label={zh ? '新建标签页' : 'New tab'}
               data-action="new-tab"
               onClick={() => void handleCreateTab()}
-            >
-              <PlusIcon size={13} />
-            </button>
+            />
           </div>
         )
         : null}
@@ -819,26 +820,26 @@ export function BrowserCdpPane({
                   : 'Streams local or Mesh remote browsers over CDP without iframes. Inspect DOM elements, drag regions, and send structured review comments to your conversation.'}
               </p>
               <div className="cxb-empty-actions">
-                <button
-                  type="button"
-                  className="cxb-btn cxb-btn--primary"
+                <Button
+                  size="small"
+                  variant="primary"
                   disabled={discovering}
                   onClick={() => void handleDiscoverLocal()}
                 >
                   <RadarIcon size={14} />
                   <span>{zh ? '自动发现本机 Chrome' : 'Auto-discover local Chrome'}</span>
-                </button>
+                </Button>
                 {selectedSource
                   ? (
-                    <button
-                      type="button"
-                      className="cxb-btn"
+                    <Button
+                      size="small"
+                      variant="secondary"
                       disabled={connecting}
                       onClick={() => void handleConnect()}
                     >
                       <PlayIcon size={14} />
                       <span>{zh ? '启动选中配置' : 'Launch selected profile'}</span>
-                    </button>
+                    </Button>
                   )
                   : null}
               </div>
@@ -850,7 +851,8 @@ export function BrowserCdpPane({
       {session && mode === 'interact'
         ? (
           <div className="cxb-interact-bar" data-light-interact-bar="true">
-            <input
+            <Input
+              size="small"
               type="text"
               className="cxb-url-input"
               value={quickText}
@@ -858,7 +860,7 @@ export function BrowserCdpPane({
                 ? '轻输入文本（通过 Input.insertText 发送到当前焦点）…'
                 : 'Insert simple text via Input.insertText…'}
               aria-label={zh ? '轻输入文本' : 'Quick text input'}
-              onChange={event => setQuickText(event.target.value)}
+              onChange={setQuickText}
               onKeyDown={event => {
                 if (event.key === 'Enter') {
                   event.preventDefault()
@@ -866,18 +868,18 @@ export function BrowserCdpPane({
                 }
               }}
             />
-            <button
-              type="button"
-              className="cxb-btn"
+            <Button
+              size="small"
+              variant="secondary"
               disabled={!quickText}
               onClick={() => void handleSendQuickText()}
             >
               <SendIcon size={13} />
               <span>{zh ? '输入' : 'Insert'}</span>
-            </button>
-            <button
-              type="button"
-              className="cxb-btn"
+            </Button>
+            <Button
+              size="small"
+              variant="secondary"
               onClick={() => {
                 pushLocalEffect({ actor: 'user', action: 'key', label: 'Enter' })
                 void api
@@ -886,10 +888,10 @@ export function BrowserCdpPane({
               }}
             >
               Enter
-            </button>
-            <button
-              type="button"
-              className="cxb-btn"
+            </Button>
+            <Button
+              size="small"
+              variant="secondary"
               onClick={() => {
                 pushLocalEffect({ actor: 'user', action: 'key', label: 'Esc' })
                 void api
@@ -898,7 +900,7 @@ export function BrowserCdpPane({
               }}
             >
               Esc
-            </button>
+            </Button>
           </div>
         )
         : null}

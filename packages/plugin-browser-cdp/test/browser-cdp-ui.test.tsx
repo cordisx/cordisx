@@ -3,6 +3,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { installSharedReactRuntime, type SharedReactRuntime } from '../../cli/src/renderer/react-runtime.js'
 import type {
   BrowserInspectResult,
   ConversationPaneProvider,
@@ -155,9 +156,11 @@ function createMockApiClient(overrides: Partial<BrowserCdpApiClient> = {}): Brow
 describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & BrowserProfilesPage UI', () => {
   let domEnv: ReturnType<typeof setupDom>
   let root: Root
+  let sharedRuntime: SharedReactRuntime
 
   beforeEach(() => {
     domEnv = setupDom()
+    sharedRuntime = installSharedReactRuntime(document)
     root = createRoot(domEnv.container)
     delete globalThis.__CORDISX_CONVERSATION_PANE_REGISTRY_V1__
     delete globalThis.__CORDISX_CONVERSATION_PANE_QUEUE_V1__
@@ -167,6 +170,7 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     await act(async () => {
       root.unmount()
     })
+    sharedRuntime.dispose()
     domEnv.cleanup()
   })
 
@@ -241,9 +245,43 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
       )
     })
 
-    // Zero iframe used
+    // Zero iframe and zero raw native <select> controls (100% cordisx/ui)
     expect(domEnv.container.querySelector('iframe')).toBeNull()
+    expect(domEnv.container.querySelector('select')).toBeNull()
     expect(domEnv.container.querySelector('canvas')).not.toBeNull()
+    expect(domEnv.container.querySelector('[data-single-row-toolbar="true"]')).not.toBeNull()
+
+    // Default mode is operate ('interact') with Annotate toggle OFF -> shows quick text bar
+    const annotateToggle = domEnv.container.querySelector('[data-action="toggle-annotate-mode"]') as HTMLButtonElement
+    expect(annotateToggle).not.toBeNull()
+    expect(annotateToggle.getAttribute('aria-pressed')).toBe('false')
+    expect(domEnv.container.querySelector('[data-light-interact-bar="true"]')).not.toBeNull()
+
+    // Open Settings popover -> contains profile Select, Auto-discover, Disconnect & Action Overlay Switch
+    const settingsBtn = domEnv.container.querySelector('[data-action="browser-settings-menu"]') as HTMLButtonElement
+    await act(async () => {
+      settingsBtn.click()
+    })
+    const settingsPopover = document.body.querySelector('[data-browser-settings-popover="true"]')
+    expect(settingsPopover).not.toBeNull()
+    expect(settingsPopover?.querySelector('select')).toBeNull()
+    const effectsSwitch = settingsPopover?.querySelector('[data-action="toggle-action-overlay"]') as HTMLButtonElement
+    expect(effectsSwitch.getAttribute('role')).toBe('switch')
+    expect(effectsSwitch.getAttribute('aria-checked')).toBe('true')
+    await act(async () => {
+      effectsSwitch.click()
+    })
+    expect(effectsSwitch.getAttribute('aria-checked')).toBe('false')
+    await act(async () => {
+      settingsBtn.click()
+    })
+
+    // Toggle Annotate mode ON -> enters Review & Comment mode
+    await act(async () => {
+      annotateToggle.click()
+    })
+    expect(annotateToggle.getAttribute('aria-pressed')).toBe('true')
+    expect(domEnv.container.querySelector('[data-light-interact-bar="true"]')).toBeNull()
 
     // Click viewport in Review mode -> opens local native comment popover with inspected selector
     const stage = domEnv.container.querySelector('[data-browser-viewport="true"]') as HTMLElement
@@ -282,11 +320,11 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
       mode: 'draft',
     })
 
-    // Switch to 轻操作 mode -> shows quick text bar and dispatches Input.insertText
-    const interactRadio = domEnv.container.querySelector('[data-mode-option="interact"]') as HTMLElement
+    // Toggle Annotate mode OFF -> returns to Operate mode and shows quick text bar
     await act(async () => {
-      interactRadio.click()
+      annotateToggle.click()
     })
+    expect(annotateToggle.getAttribute('aria-pressed')).toBe('false')
     const quickBar = domEnv.container.querySelector('[data-light-interact-bar="true"]')
     expect(quickBar).not.toBeNull()
   })

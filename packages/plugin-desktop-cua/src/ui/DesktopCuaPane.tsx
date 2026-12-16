@@ -108,7 +108,10 @@ export function DesktopCuaPane({
   const persistedAppName = readPersistedParamString(context.pane.params, 'appName')
   const persistedWindowTitle = readPersistedParamString(context.pane.params, 'windowTitle')
   const persistedWindowId = readPersistedParamNumber(context.pane.params, 'windowId')
-  const persistedMode: DesktopCuaPaneMode = context.pane.params.mode === 'interact' ? 'interact' : 'review'
+  const persistedMode: DesktopCuaPaneMode = context.pane.params.mode === 'review'
+      || Boolean(initialCommentDraft || initialHoverAxNode)
+    ? 'review'
+    : 'interact'
 
   const [nodes, setNodes] = useState<readonly CuaMeshNodeSummary[]>(initialNodes ?? [])
   const [nodesLoaded, setNodesLoaded] = useState(Boolean(initialNodes))
@@ -174,12 +177,12 @@ export function DesktopCuaPane({
     initialEffects: initialVisualEffects,
   })
 
-  // Fail-closed: drop back to review mode if the active node does not allow interact.
+  // Fail-closed: drop back to review mode once nodes are loaded if the active node does not allow interact.
   useEffect(() => {
-    if (!canInteract && mode === 'interact') {
+    if (nodesLoaded && !canInteract && mode === 'interact') {
       setMode('review')
     }
-  }, [canInteract, mode])
+  }, [nodesLoaded, canInteract, mode])
 
   const persistPaneSelection = useCallback(
     (patch: {
@@ -832,15 +835,17 @@ export function DesktopCuaPane({
         selectedNode={selectedNode}
         windows={windows}
         selectedWindowKey={selectedWindowKey}
-        mode={mode}
+        mode={canInteract ? mode : 'review'}
         canObserve={canObserve}
         canInteract={canInteract}
         showEffects={showEffects}
         interactDisabledTooltip={interactDisabledTooltip}
+        settingsHref={settingsHref}
         onNodeChange={handleNodeChange}
         onWindowChange={handleWindowChange}
         onModeChange={handleModeChange}
         onToggleEffects={() => setShowEffects(prev => !prev)}
+        onOpenNodesSettings={onNavigateToNodesSettings ? () => onNavigateToNodesSettings(settingsHref) : undefined}
       />
 
       <div

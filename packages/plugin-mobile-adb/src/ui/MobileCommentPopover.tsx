@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Button, IconButton, Textarea } from 'cordisx/ui'
 import type { AdbBounds, AdbUiNode } from '../types.js'
 import { formatAndroidWidgetSelector } from '../ui-xml-parser.js'
 import { CloseIcon, SendIcon } from './mobile-adb-icons.js'
@@ -15,7 +16,8 @@ export interface MobileCommentPopoverProps {
 
 /**
  * Local native React comment popover rendered directly inside CordisX DOM
- * so Chinese IME composition is 100% native while reviewing Android screens.
+ * using `cordisx/ui` primitives so Chinese IME composition is 100% native
+ * while reviewing Android screens.
  */
 export function MobileCommentPopover({
   locale = 'zh-CN',
@@ -61,14 +63,11 @@ export function MobileCommentPopover({
         <span className="cxm-popover-selector" title={selectorLabel}>
           {selectorLabel}
         </span>
-        <button
-          type="button"
-          className="cxm-icon-btn cxm-icon-btn--ghost"
-          aria-label={zh ? '关闭批注框' : 'Close comment popover'}
+        <IconButton
+          icon={<CloseIcon size={13} />}
+          label={zh ? '关闭批注框' : 'Close comment popover'}
           onClick={onCancel}
-        >
-          <CloseIcon size={13} />
-        </button>
+        />
       </div>
 
       <div className="cxm-popover-meta">
@@ -82,8 +81,9 @@ export function MobileCommentPopover({
           : `${regionBox.width}×${regionBox.height} @ (${regionBox.x}, ${regionBox.y})`}
       </div>
 
-      <textarea
+      <Textarea
         ref={textareaRef}
+        size="small"
         className="cxm-popover-textarea"
         value={comment}
         disabled={submitting}
@@ -97,7 +97,7 @@ export function MobileCommentPopover({
         onCompositionEnd={() => {
           composingRef.current = false
         }}
-        onChange={event => setComment(event.target.value)}
+        onChange={setComment}
         onKeyDown={event => {
           if (composingRef.current) return
           if (event.key === 'Escape') {
@@ -111,25 +111,25 @@ export function MobileCommentPopover({
       />
 
       <div className="cxm-popover-actions">
-        <button
-          type="button"
-          className="cxm-btn"
+        <Button
+          size="small"
+          variant="secondary"
           disabled={!comment.trim() || submitting}
           data-submit-mode="draft"
           onClick={() => triggerSubmit('draft')}
         >
           {zh ? '插入左侧草稿' : 'Insert draft'}
-        </button>
-        <button
-          type="button"
-          className="cxm-btn cxm-btn--primary"
+        </Button>
+        <Button
+          size="small"
+          variant="primary"
           disabled={!comment.trim() || submitting}
           data-submit-mode="send"
           onClick={() => triggerSubmit('send')}
         >
           <SendIcon size={13} />
           <span>{zh ? '立即发送' : 'Send now'}</span>
-        </button>
+        </Button>
       </div>
     </div>
   )

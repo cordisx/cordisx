@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Button, IconButton, Textarea } from 'cordisx/ui'
 import type { BrowserInspectResult, ViewportBox } from '../types.js'
 import { CloseIcon, SendIcon } from './browser-cdp-icons.js'
 
@@ -14,7 +15,8 @@ export interface BrowserCommentPopoverProps {
 
 /**
  * Local native React comment popover rendered directly inside CordisX DOM
- * so Chinese IME composition is 100% native and never conflicts with remote page editors.
+ * using `cordisx/ui` primitives so Chinese IME composition is 100% native
+ * and never conflicts with remote page editors.
  */
 export function BrowserCommentPopover({
   locale = 'zh-CN',
@@ -59,14 +61,11 @@ export function BrowserCommentPopover({
         <span className="cxb-popover-selector" title={selectorLabel}>
           {selectorLabel}
         </span>
-        <button
-          type="button"
-          className="cxb-icon-btn cxb-icon-btn--ghost"
-          aria-label={zh ? '关闭批注框' : 'Close comment popover'}
+        <IconButton
+          icon={<CloseIcon size={13} />}
+          label={zh ? '关闭批注框' : 'Close comment popover'}
           onClick={onCancel}
-        >
-          <CloseIcon size={13} />
-        </button>
+        />
       </div>
 
       {inspected?.textSnippet
@@ -81,8 +80,9 @@ export function BrowserCommentPopover({
           </div>
         )}
 
-      <textarea
+      <Textarea
         ref={textareaRef}
+        size="small"
         className="cxb-popover-textarea"
         value={comment}
         disabled={submitting}
@@ -96,7 +96,7 @@ export function BrowserCommentPopover({
         onCompositionEnd={() => {
           composingRef.current = false
         }}
-        onChange={event => setComment(event.target.value)}
+        onChange={setComment}
         onKeyDown={event => {
           if (composingRef.current) return
           if (event.key === 'Escape') {
@@ -110,25 +110,25 @@ export function BrowserCommentPopover({
       />
 
       <div className="cxb-popover-actions">
-        <button
-          type="button"
-          className="cxb-btn"
+        <Button
+          size="small"
+          variant="secondary"
           disabled={!comment.trim() || submitting}
           data-submit-mode="draft"
           onClick={() => triggerSubmit('draft')}
         >
           {zh ? '插入左侧草稿' : 'Insert draft'}
-        </button>
-        <button
-          type="button"
-          className="cxb-btn cxb-btn--primary"
+        </Button>
+        <Button
+          size="small"
+          variant="primary"
           disabled={!comment.trim() || submitting}
           data-submit-mode="send"
           onClick={() => triggerSubmit('send')}
         >
           <SendIcon size={13} />
           <span>{zh ? '立即发送' : 'Send now'}</span>
-        </button>
+        </Button>
       </div>
     </div>
   )
