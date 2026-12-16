@@ -8,6 +8,8 @@ import type {
   BrowserProfile,
   BrowserProfileMode,
   BrowserScreenshotResult,
+  BrowserVisualEffectEmitter,
+  BrowserVisualEffectInput,
   CdpTargetInfo,
   DiscoveredChromeEndpoint,
   MeshRegistryAdapter,
@@ -42,6 +44,8 @@ interface ActiveBrowserSession {
   browserVersion?: string | undefined
   readonly managedInstanceId?: string | undefined
   readonly managedPid?: number | undefined
+  viewportWidth?: number | undefined
+  viewportHeight?: number | undefined
   readonly createdAt: string
   conversationId?: string | undefined
   paneId?: string | undefined
@@ -52,6 +56,20 @@ export interface BrowserCdpActionContext {
   readonly conversationId?: string | undefined
   readonly paneId?: string | undefined
   readonly accountId?: string | undefined
+  readonly actor?: 'ai' | 'user' | undefined
+}
+
+const GLOBAL_PANE_EFFECTS_HUB_SYMBOL = Symbol.for('cordisx.paneEffectsHub.v1')
+
+interface GlobalPaneEffectsHubLike {
+  emit?(input: BrowserVisualEffectInput): unknown
+}
+
+function defaultEmitVisualEffect(input: BrowserVisualEffectInput): void {
+  const hub = (globalThis as Record<PropertyKey, unknown>)[GLOBAL_PANE_EFFECTS_HUB_SYMBOL] as
+    | GlobalPaneEffectsHubLike
+    | undefined
+  hub?.emit?.(input)
 }
 
 export interface BrowserCdpSessionServiceOptions {
@@ -62,6 +80,7 @@ export interface BrowserCdpSessionServiceOptions {
   readonly cdpClientFactory?: ((wsUrl: string, options?: CdpClientOptions) => CdpClient) | undefined
   readonly discoverFn?: ((options?: DiscoverChromeOptions) => Promise<readonly DiscoveredChromeEndpoint[]>) | undefined
   readonly fetchFn?: ((input: string, init?: RequestInit) => Promise<Response>) | undefined
+  readonly onVisualEffect?: BrowserVisualEffectEmitter | undefined
 }
 
 function makeError(code: string, message: string, status = 400): Error & { code: string; status: number } {
@@ -103,6 +122,7 @@ export class BrowserCdpSessionService {
   private readonly discoverFn: (options?: DiscoverChromeOptions) => Promise<readonly DiscoveredChromeEndpoint[]>
   private readonly fetchFn: (input: string, init?: RequestInit) => Promise<Response>
   private readonly observabilityHooks?: BrowserCdpObservabilityHooks | undefined
+  private readonly emitVisualEffect: BrowserVisualEffectEmitter
   private readonly sessions = new Map<string, ActiveBrowserSession>()
   private readonly discoveredCache = new Map<string, DiscoveredChromeEndpoint>()
 
@@ -114,6 +134,7 @@ export class BrowserCdpSessionService {
     this.cdpClientFactory = options.cdpClientFactory ?? ((url, opts) => new CdpClient(url, opts))
     this.discoverFn = options.discoverFn ?? discoverRunningChromeEndpoints
     this.fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init))
+    this.emitVisualEffect = options.onVisualEffect ?? defaultEmitVisualEffect
 
     this.meshBridge.registerCapabilityHandler(async (action, params) => {
       return await this.executeMeshCapabilityAction(action, params)
@@ -466,6 +487,8 @@ export class BrowserCdpSessionService {
     const session = this.requireSession(sessionId)
     const targetId = viewport.targetId ?? session.activeTargetId
     if (!targetId) return
+    session.viewportWidth = viewport.width
+    session.viewportHeight = viewport.height
     await session.client.setViewport(targetId, { width: viewport.width, height: viewport.height })
   }
 
@@ -476,6 +499,7 @@ export class BrowserCdpSessionService {
       readonly y: number
       readonly targetId?: string | undefined
       readonly context?: BrowserCdpActionContext | undefined
+      readonly actor?: 'ai' | 'user' | undefined
     },
   ): Promise<BrowserInspectResult> {
     const session = this.requireSession(sessionId)
@@ -498,6 +522,20 @@ export class BrowserCdpSessionService {
       },
       input.context,
     )
+    const label = result.tagName ? `<${result.tagName}>` : undefined
+    this.emitVisualEffect({
+      ...(session.targetNodeId ? { nodeId: session.targetNodeId } : {}),
+      paneType: 'browser-cdp',
+      targetKey: session.sessionId,
+      actor: input.actor ?? input.context?.actor ?? 'user',
+      action: 'highlight',
+      x: input.x,
+      y: input.y,
+      ...(session.viewportWidth ? { viewportWidth: session.viewportWidth } : {}),
+      ...(session.viewportHeight ? { viewportHeight: session.viewportHeight } : {}),
+      ...(result.box.width > 0 && result.box.height > 0 ? { box: result.box } : {}),
+      ...(label ? { label } : {}),
+    })
     return result
   }
 
@@ -573,6 +611,64 @@ export class BrowserCdpSessionService {
       },
       context,
     )
+    this.emitInteractionVisualEffect(session, action, context?.actor ?? 'user')
+  }
+
+  private emitInteractionVisualEffect(
+    session: ActiveBrowserSession,
+    action: BrowserLightInteractAction,
+    actor: 'ai' | 'user',
+  ): void {
+    const base = {
+      ...(session.targetNodeId ? { nodeId: session.targetNodeId } : {}),
+      paneType: 'browser-cdp' as const,
+      targetKey: session.sessionId,
+      actor,
+      ...(session.viewportWidth ? { viewportWidth: session.viewportWidth } : {}),
+      ...(session.viewportHeight ? { viewportHeight: session.viewportHeight } : {}),
+    }
+
+    switch (action.kind) {
+      case 'click': {
+        const mapped = (action.clickCount ?? 1) >= 2
+          ? 'double-click'
+          : action.button === 'right'
+          ? 'right-click'
+          : 'click'
+        this.emitVisualEffect({ ...base, action: mapped, x: action.x, y: action.y })
+        break
+      }
+      case 'hover':
+        this.emitVisualEffect({ ...base, action: 'move', x: action.x, y: action.y })
+        break
+      case 'scroll':
+        this.emitVisualEffect({
+          ...base,
+          action: 'scroll',
+          x: action.x,
+          y: action.y,
+          deltaX: action.deltaX,
+          deltaY: action.deltaY,
+        })
+        break
+      case 'pressKey':
+        this.emitVisualEffect({
+          ...base,
+          action: 'key',
+          label: action.key,
+        })
+        break
+      case 'insertText': {
+        const len = action.text.length
+        this.emitVisualEffect({
+          ...base,
+          action: 'type',
+          textLength: len,
+          label: `输入 ${len} 字`,
+        })
+        break
+      }
+    }
   }
 
   async startScreencast(
@@ -584,9 +680,13 @@ export class BrowserCdpSessionService {
     const targetId = options.targetId ?? session.activeTargetId
     if (!targetId) throw makeError('NO_ACTIVE_TARGET', 'No active page target in browser session.', 409)
     const frameHook = this.observabilityHooks?.onFrame
-    const wrappedOnFrame = frameHook
-      ? async (frame: ScreencastFramePayload) => {
-        await onFrame(frame)
+    const wrappedOnFrame = async (frame: ScreencastFramePayload) => {
+      if (frame.deviceWidth > 0 && frame.deviceHeight > 0) {
+        session.viewportWidth = frame.deviceWidth
+        session.viewportHeight = frame.deviceHeight
+      }
+      await onFrame(frame)
+      if (frameHook) {
         void Promise.resolve(frameHook({
           sessionId: session.sessionId,
           accountId: session.ownerAccountId,
@@ -595,7 +695,7 @@ export class BrowserCdpSessionService {
           frame,
         })).catch(() => undefined)
       }
-      : onFrame
+    }
     return await session.client.startScreencast(targetId, sessionId, wrappedOnFrame, options)
   }
 
@@ -650,6 +750,7 @@ export class BrowserCdpSessionService {
           x: Number(params.x ?? 0),
           y: Number(params.y ?? 0),
           targetId,
+          actor: 'ai',
         })
       case 'screenshot':
         return await this.screenshot(sessionId, {
@@ -670,10 +771,26 @@ export class BrowserCdpSessionService {
       case 'reload':
         return await this.navigate(sessionId, { action: 'reload', targetId })
       case 'click':
-        await this.interact(sessionId, { kind: 'click', x: Number(params.x ?? 0), y: Number(params.y ?? 0) }, targetId)
+        await this.interact(
+          sessionId,
+          {
+            kind: 'click',
+            x: Number(params.x ?? 0),
+            y: Number(params.y ?? 0),
+            button: params.button === 'right' || params.button === 'middle' ? params.button : 'left',
+            clickCount: typeof params.clickCount === 'number' ? params.clickCount : 1,
+          },
+          targetId,
+          { actor: 'ai' },
+        )
         return { ok: true }
       case 'hover':
-        await this.interact(sessionId, { kind: 'hover', x: Number(params.x ?? 0), y: Number(params.y ?? 0) }, targetId)
+        await this.interact(
+          sessionId,
+          { kind: 'hover', x: Number(params.x ?? 0), y: Number(params.y ?? 0) },
+          targetId,
+          { actor: 'ai' },
+        )
         return { ok: true }
       case 'scroll':
         await this.interact(
@@ -686,6 +803,7 @@ export class BrowserCdpSessionService {
             deltaY: Number(params.deltaY ?? 0),
           },
           targetId,
+          { actor: 'ai' },
         )
         return { ok: true }
       case 'press-key': {
@@ -707,11 +825,14 @@ export class BrowserCdpSessionService {
           sessionId,
           { kind: 'pressKey', key: key as Extract<BrowserLightInteractAction, { kind: 'pressKey' }>['key'] },
           targetId,
+          { actor: 'ai' },
         )
         return { ok: true }
       }
       case 'insert-text':
-        await this.interact(sessionId, { kind: 'insertText', text: String(params.text ?? '') }, targetId)
+        await this.interact(sessionId, { kind: 'insertText', text: String(params.text ?? '') }, targetId, {
+          actor: 'ai',
+        })
         return { ok: true }
       case 'stop-session':
         return { stopped: await this.stopSession(sessionId) }

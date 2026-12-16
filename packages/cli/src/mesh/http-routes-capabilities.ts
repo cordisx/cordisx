@@ -7,11 +7,17 @@ import {
   getEffectiveCapabilityAccessLevel,
   isValidCapabilityId,
   isWriteCapabilityLevel,
-  type MeshCapabilityDescriptor,
   type MeshCapabilityInvokeResult,
-  type MeshNodeCapabilityEntry,
-  resolveDefaultCapabilityPolicy,
 } from './capabilities.js'
+import {
+  buildCachedPeerCapabilities,
+  defaultOwnerPrincipal,
+  type MeshNodeCapabilitiesResponse,
+  parseOptionalZone,
+  principalRole,
+  resolvePeerTarget,
+} from './http-routes-capabilities-helpers.js'
+export type { MeshNodeCapabilitiesResponse } from './http-routes-capabilities-helpers.js'
 import {
   checkInboundEdgeControl,
   decodeDelegatedRouteQueryParam,
@@ -20,17 +26,15 @@ import {
   verifyTaskPrincipalAndDelegation,
   writeMeshJson as writeJson,
 } from './http-routes-support.js'
-import type { MeshNodeService, MeshZoneRuntime, VerifiedInboundMeshRequest } from './node-service.js'
+import type { MeshNodeService, VerifiedInboundMeshRequest } from './node-service.js'
+import { emitRemoteMeshCapabilityVisualEffect } from '../pane-effects/cua-emitter.js'
 import {
   canMeshEdgeControl,
   isValidMeshNodeId,
-  isValidMeshZoneId,
   MESH_DEFAULT_ZONE_ID,
   MESH_SCHEMA_VERSION,
-  type MeshAdvertisedDeviceEndpoint,
   type MeshDelegatedRouteHop,
   type MeshPrincipalAssertion,
-  type MeshPrincipalRole,
   type MeshZoneId,
 } from './protocol-v1.js'
 
@@ -38,19 +42,6 @@ const LOCAL_NODE_CAPS_RE = /^\/api\/mesh\/nodes\/([^/]+)\/capabilities$/u
 const LOCAL_NODE_CAP_POLICY_RE = /^\/api\/mesh\/nodes\/([^/]+)\/capabilities\/([^/]+)\/policy$/u
 const LOCAL_NODE_CAP_INVOKE_RE = /^\/api\/mesh\/nodes\/([^/]+)\/capabilities\/([^/]+)\/invoke$/u
 const PEER_CAP_INVOKE_BY_ID_RE = /^\/mesh\/v1\/capabilities\/([^/]+)\/invoke$/u
-
-export interface MeshNodeCapabilitiesResponse {
-  readonly schemaVersion: 'mesh/v1'
-  readonly ok: true
-  readonly nodeId: string
-  readonly displayName: string
-  readonly isSelf: boolean
-  readonly zoneId?: MeshZoneId
-  readonly cached?: boolean
-  readonly offline?: boolean
-  readonly capabilities: readonly MeshNodeCapabilityEntry[]
-  readonly deviceEndpoints: readonly MeshAdvertisedDeviceEndpoint[]
-}
 
 export interface MeshCapabilityPolicyUpdateResponse {
   readonly schemaVersion: 'mesh/v1'
@@ -70,148 +61,6 @@ export interface MeshCapabilityInvokeApiResponse {
   readonly result: MeshCapabilityInvokeResult
   readonly delegated?: boolean
   readonly viaNodeId?: string
-}
-
-interface ResolvedPeerTarget {
-  readonly runtime: MeshZoneRuntime
-  readonly targetPeer?: ReturnType<MeshZoneRuntime['registry']['getPeerSync']>
-  readonly transportPeer: NonNullable<ReturnType<MeshZoneRuntime['registry']['getPeerSync']>>
-  readonly delegated: boolean
-  readonly viaNodeId?: string
-  readonly effectiveZoneId: MeshZoneId
-}
-
-function principalRole(principal: ManagerPrincipal): MeshPrincipalRole {
-  if (isGuestPrincipal(principal)) return 'viewer'
-  if (isAdminPrincipal(principal) || principal.role === 'admin') return 'admin'
-  return principal.role === 'viewer' ? 'viewer' : 'member'
-}
-
-function defaultOwnerPrincipal(): ManagerPrincipal {
-  return {
-    kind: 'owner',
-    accountId: 'local-owner',
-    role: 'admin',
-    displayName: 'Mesh Owner',
-  }
-}
-
-function parseOptionalZone(raw: unknown): MeshZoneId | undefined {
-  if (typeof raw !== 'string' || !raw.trim()) return undefined
-  const trimmed = raw.trim()
-  if (!isValidMeshZoneId(trimmed)) throw new Error(`Invalid zoneId "${trimmed}"`)
-  return trimmed
-}
-
-function hasHttpEndpoint(peer: NonNullable<ReturnType<MeshZoneRuntime['registry']['getPeerSync']>>): boolean {
-  return peer.descriptor.endpoints.some(ep => ep.url.startsWith('http://') || ep.url.startsWith('https://'))
-}
-
-function resolvePeerTarget(
-  service: MeshNodeService,
-  targetNodeId: string,
-  options: { readonly zoneId?: MeshZoneId; readonly viaNodeId?: string } = {},
-): ResolvedPeerTarget | { readonly error: string; readonly status: 403 | 404 | 503; readonly code: string } {
-  const candidateZones: MeshZoneId[] = options.zoneId ? [options.zoneId] : [...service.listJoinedZoneIds()]
-  if (candidateZones.length === 0) {
-    return { status: 404, code: 'PEER_NOT_FOUND', error: `Peer node "${targetNodeId}" not found (no joined zones)` }
-  }
-
-  for (const zId of candidateZones) {
-    const rt = service.getZoneRuntime(zId)
-    if (!rt) continue
-    if (options.viaNodeId) {
-      const viaEntry = rt.registry.getPeerSync(options.viaNodeId)
-      if (!viaEntry) continue
-      const directTarget = rt.registry.getPeerSync(targetNodeId)
-      return {
-        runtime: rt,
-        ...(directTarget ? { targetPeer: directTarget } : {}),
-        transportPeer: viaEntry,
-        delegated: true,
-        viaNodeId: options.viaNodeId,
-        effectiveZoneId: rt.zoneId,
-      }
-    }
-    const directEntry = rt.registry.getPeerSync(targetNodeId)
-    if (directEntry) {
-      // Auto-delegate through tagged relay peer in the SAME zone if target has no direct HTTP endpoint.
-      const taggedVia = directEntry.descriptor.tags?.viaNodeId?.trim()
-      if (!hasHttpEndpoint(directEntry) && taggedVia && isValidMeshNodeId(taggedVia)) {
-        const viaEntry = rt.registry.getPeerSync(taggedVia)
-        if (viaEntry && hasHttpEndpoint(viaEntry)) {
-          return {
-            runtime: rt,
-            targetPeer: directEntry,
-            transportPeer: viaEntry,
-            delegated: true,
-            viaNodeId: taggedVia,
-            effectiveZoneId: rt.zoneId,
-          }
-        }
-      }
-      return {
-        runtime: rt,
-        targetPeer: directEntry,
-        transportPeer: directEntry,
-        delegated: false,
-        effectiveZoneId: rt.zoneId,
-      }
-    }
-  }
-
-  return {
-    status: 404,
-    code: 'PEER_NOT_FOUND',
-    error: `Peer node "${targetNodeId}" not found in joined Mesh zones`,
-  }
-}
-
-function buildCachedPeerCapabilities(
-  targetNodeId: string,
-  peerEntry: NonNullable<ReturnType<MeshZoneRuntime['registry']['getPeerSync']>>,
-  zoneId: MeshZoneId,
-): MeshNodeCapabilitiesResponse {
-  const summaries = peerEntry.descriptor.capabilities.deviceCapabilities ?? []
-  const capabilities: MeshNodeCapabilityEntry[] = summaries.map(summary => {
-    const descriptor: MeshCapabilityDescriptor = {
-      id: summary.id,
-      kind: summary.kind,
-      ...(summary.deviceClass ? { deviceClass: summary.deviceClass } : {}),
-      ...(summary.carrier ? { carrier: summary.carrier } : {}),
-      label: summary.label,
-      version: summary.version,
-      available: summary.available,
-      transport: summary.transport,
-      actions: summary.actions,
-      ...(summary.endpoints ? { endpoints: summary.endpoints } : {}),
-    }
-    const accessLevel: CapabilityAccessLevel = summary.accessLevel ?? 'disabled'
-    const enabled = summary.enabled ?? (accessLevel !== 'disabled')
-    const policy: CapabilityAccessPolicy = {
-      ...resolveDefaultCapabilityPolicy(summary.id),
-      enabled,
-      accessLevel,
-    }
-    return {
-      descriptor,
-      policy,
-      effectiveAccessLevel: getEffectiveCapabilityAccessLevel(policy),
-      sourceNodeId: targetNodeId,
-    }
-  })
-  return {
-    schemaVersion: MESH_SCHEMA_VERSION,
-    ok: true,
-    nodeId: targetNodeId,
-    displayName: peerEntry.descriptor.displayName,
-    isSelf: false,
-    zoneId,
-    cached: true,
-    offline: peerEntry.descriptor.health === 'offline',
-    capabilities,
-    deviceEndpoints: peerEntry.descriptor.capabilities.deviceEndpoints ?? [],
-  }
 }
 
 /**
@@ -532,6 +381,14 @@ export async function invokeNodeCapabilityViaMesh(input: {
     timeoutMs: Math.max(1_000, Math.min(60_000, input.timeoutMs ?? 20_000)),
   })
   if (res.ok && res.data && res.data.ok) {
+    emitRemoteMeshCapabilityVisualEffect({
+      nodeId: requestedNodeId,
+      capabilityId,
+      action: action.trim(),
+      params: input.params ?? {},
+      resultData: res.data.result?.data,
+      actor: input.params?._actor === 'user' ? 'user' : 'ai',
+    })
     return {
       ok: true,
       data: {

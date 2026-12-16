@@ -56,7 +56,16 @@
     "./wallet-spend-provider/v1": {
       "types": "./packages/cli/dist/src/wallet-spend-provider.d.ts",
       "default": "./packages/cli/dist/src/wallet-spend-provider.js"
-    }
+    },
+    "./pane-effects": {
+      "types": "./packages/cli/dist/src/pane-effects/index.d.ts",
+      "default": "./packages/cli/dist/src/pane-effects/index.js"
+    },
+    "./pane-effects/ui": {
+      "types": "./packages/cli/dist/src/pane-effects/ui/index.d.ts",
+      "default": "./packages/cli/dist/src/pane-effects/ui/index.js"
+    },
+    "./pane-effects/styles.css": "./packages/cli/dist/src/pane-effects/ui/pane-action-overlay.css"
   },
   "bundledDependencies": [
     "@cordisx/schemastery-ui"

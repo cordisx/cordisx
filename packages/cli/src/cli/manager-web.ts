@@ -18,11 +18,12 @@ import {
   isPrincipalExpired,
   LOCAL_OWNER_PRINCIPAL,
   type ManagerPrincipal,
-  toSessionPrincipalV1,
 } from './manager-auth-principal.js'
+import { handleManagerWebStateRoute } from './manager-web-state-route.js'
 import type { AuthProviderRegistry } from './manager-auth-providers.js'
 import { createManagerWebBrowserCdpBridge } from './browser-cdp-runtime-loader.js'
 import { createManagerWebPaneControlBridge } from '../pane-control/http-routes.js'
+import { handlePaneEffectsHttpRequest } from '../pane-effects/http-routes.js'
 import { createManagerWebAuthController } from './manager-web-auth-controller.js'
 import { handlePublicBrandingRoutes } from './manager-web-branding-routes.js'
 import type { StartManagerWebOptions } from './manager-web-options.js'
@@ -610,30 +611,21 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
         })
       ) return
       const paneCtx = { request, response, url, principal: session.principal, policy }
-      if (await browserCdp.handleHttp(paneCtx) || await paneControl.handleHttp({ ...paneCtx, activeSession })) return
+      if (
+        await handlePaneEffectsHttpRequest({ ...paneCtx, signal: session.controller.signal })
+        || await browserCdp.handleHttp(paneCtx)
+        || await paneControl.handleHttp({ ...paneCtx, activeSession })
+      ) return
       if (request.method === 'GET' && url.pathname === '/api/state') {
-        if (isGuestPrincipal(session.principal)) {
-          return json(response, 200, authController.guestStateProjection(owner, session.principal))
-        }
-        const canQueryManagement = policy.isAdmin || policy.can('host.plugins.manage')
-        const canQueryServices = policy.isAdmin || policy.can('host.models.manage')
-        const canQueryConfigs = policy.isAdmin || policy.hasAnyPluginConfigAccess()
-        const [management, services, rendererPlugins] = await Promise.allSettled([
-          canQueryManagement ? scopedRequest({ kind: 'query' }) : Promise.resolve({ status: 'restricted' }),
-          canQueryServices
-            ? scopedRequest({ kind: 'codex', operation: 'model-services:read', input: {} })
-            : Promise.resolve({ status: 'restricted' }),
-          canQueryConfigs
-            ? scopedRequest({ kind: 'plugin-configuration', action: 'list' } as unknown as PluginManagementRpcOperation)
-            : Promise.resolve({ status: 'restricted' }),
-        ])
-        if (!activeSession()) return json(response, 401, { error: 'UNAUTHORIZED' })
-        return json(response, 200, {
-          owner: { appId: owner.appId, profileId: owner.profileId },
-          principal: toSessionPrincipalV1(session.principal, policy.toSnapshot()),
-          management: management.status === 'fulfilled' ? management.value : { status: 'unavailable' },
-          services: services.status === 'fulfilled' ? services.value : { status: 'unavailable' },
-          rendererPlugins: rendererPlugins.status === 'fulfilled' ? rendererPlugins.value : { status: 'unavailable' },
+        return await handleManagerWebStateRoute({
+          response,
+          owner,
+          ownerFull: owner,
+          principal: session.principal,
+          policy,
+          activeSession,
+          guestStateProjection: authController.guestStateProjection,
+          scopedRequest,
         })
       }
       if (

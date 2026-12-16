@@ -1,6 +1,11 @@
 import type { Server } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { BrowserCdpObservabilityHooks, DiscoveredChromeEndpoint, MeshRegistryAdapter } from './types.js'
+import type {
+  BrowserCdpObservabilityHooks,
+  BrowserVisualEffectEmitter,
+  DiscoveredChromeEndpoint,
+  MeshRegistryAdapter,
+} from './types.js'
 import type { CdpClient, CdpClientOptions } from './cdp-client.js'
 import type { DiscoverChromeOptions } from './discovery.js'
 import {
@@ -34,6 +39,7 @@ export interface CreateBrowserCdpPluginHostOptions {
   readonly cdpClientFactory?: ((wsUrl: string, options?: CdpClientOptions) => CdpClient) | undefined
   readonly discoverFn?: ((options?: DiscoverChromeOptions) => Promise<readonly DiscoveredChromeEndpoint[]>) | undefined
   readonly fetchFn?: ((input: string, init?: RequestInit) => Promise<Response>) | undefined
+  readonly onVisualEffect?: BrowserVisualEffectEmitter | undefined
 }
 
 export interface BrowserCdpPluginHost {
@@ -71,6 +77,7 @@ export function createBrowserCdpPluginHost(
     cdpClientFactory: options.cdpClientFactory,
     discoverFn: options.discoverFn,
     fetchFn: options.fetchFn,
+    onVisualEffect: options.onVisualEffect,
   })
   const wsControllers: BrowserCdpWebSocketController[] = []
 

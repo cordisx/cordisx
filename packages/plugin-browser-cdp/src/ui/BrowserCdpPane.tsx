@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Radio, RadioGroup } from 'tdesign-react/es/radio/index.js'
+import {
+  type OverlayViewportRect,
+  PaneActionOverlay,
+  type PaneVisualEffectEvent,
+  usePaneVisualEffects,
+} from 'cordisx/pane-effects/ui'
 import type {
   BrowserInspectResult,
   CdpTargetInfo,
@@ -11,19 +16,8 @@ import type {
   ViewportBox,
 } from '../types.js'
 import { type BrowserCdpApiClient, createBrowserCdpApiClient } from './browser-cdp-api.js'
-import {
-  ArrowLeftIcon,
-  ArrowRightIcon,
-  CloseIcon,
-  CommentIcon,
-  GlobeIcon,
-  PlayIcon,
-  PlusIcon,
-  PointerIcon,
-  RadarIcon,
-  ReloadIcon,
-  SendIcon,
-} from './browser-cdp-icons.js'
+import { CloseIcon, GlobeIcon, PlayIcon, PlusIcon, RadarIcon, SendIcon } from './browser-cdp-icons.js'
+import { BrowserCdpToolbar } from './BrowserCdpToolbar.js'
 import { BrowserCommentPopover } from './BrowserCommentPopover.js'
 
 export type BrowserPaneInteractionMode = 'review' | 'interact'
@@ -41,6 +35,9 @@ export interface BrowserCdpPaneProps {
   } | undefined
   readonly theme?: 'light' | 'dark' | undefined
   readonly disableWebSocket?: boolean | undefined
+  readonly disableEffectsStream?: boolean | undefined
+  readonly initialVisualEffects?: readonly PaneVisualEffectEvent[] | undefined
+  readonly persistentVisualEffects?: boolean | undefined
 }
 
 interface PendingCommentTarget {
@@ -54,6 +51,26 @@ interface DragSelectionState {
   readonly startY: number
   readonly currentX: number
   readonly currentY: number
+}
+
+function computeAspectFitViewportRect(
+  stageWidth: number,
+  stageHeight: number,
+  contentWidth: number,
+  contentHeight: number,
+): OverlayViewportRect {
+  if (stageWidth <= 0 || stageHeight <= 0 || contentWidth <= 0 || contentHeight <= 0) {
+    return { offsetX: 0, offsetY: 0, renderWidth: Math.max(0, stageWidth), renderHeight: Math.max(0, stageHeight) }
+  }
+  const scale = Math.min(stageWidth / contentWidth, stageHeight / contentHeight)
+  const renderWidth = contentWidth * scale
+  const renderHeight = contentHeight * scale
+  return {
+    offsetX: (stageWidth - renderWidth) / 2,
+    offsetY: (stageHeight - renderHeight) / 2,
+    renderWidth,
+    renderHeight,
+  }
 }
 
 function clampAnchor(box: ViewportBox, stageWidth: number, stageHeight: number): { left: number; top: number } {
@@ -83,6 +100,9 @@ export function BrowserCdpPane({
   initialCommentDraft,
   theme,
   disableWebSocket = false,
+  disableEffectsStream = false,
+  initialVisualEffects,
+  persistentVisualEffects = false,
 }: BrowserCdpPaneProps) {
   const api = useMemo(() => injectedApiClient ?? createBrowserCdpApiClient(), [injectedApiClient])
   const locale = context.locale ?? 'zh-CN'
@@ -104,6 +124,11 @@ export function BrowserCdpPane({
     width: 1280,
     height: 800,
   })
+  const [stageSize, setStageSize] = useState<{ readonly width: number; readonly height: number }>({
+    width: 720,
+    height: 480,
+  })
+  const [showEffects, setShowEffects] = useState(true)
   const [hoverInspect, setHoverInspect] = useState<BrowserInspectResult | undefined>(initialHoverInspect)
   const [dragSelection, setDragSelection] = useState<DragSelectionState | undefined>(undefined)
   const [pendingComment, setPendingComment] = useState<PendingCommentTarget | undefined>(() =>
@@ -129,6 +154,42 @@ export function BrowserCdpPane({
     window.setTimeout(() => {
       setToast(current => (current === message ? undefined : current))
     }, 3200)
+  }, [])
+
+  const { effects: visualEffects, pushLocalEffect } = usePaneVisualEffects({
+    enabled: showEffects,
+    paneType: 'browser-cdp',
+    nodeId: session?.targetNodeId ?? context.pane.targetNodeId,
+    targetKey: session?.sessionId,
+    disableStream: disableEffectsStream || Boolean(initialVisualEffects),
+    initialEffects: initialVisualEffects,
+  })
+
+  const viewportRect = useMemo(
+    () =>
+      computeAspectFitViewportRect(stageSize.width, stageSize.height, frameDimensions.width, frameDimensions.height),
+    [frameDimensions.height, frameDimensions.width, stageSize.height, stageSize.width],
+  )
+
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el) return
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect()
+      if (rect.width > 0 && rect.height > 0) {
+        setStageSize({ width: Math.round(rect.width), height: Math.round(rect.height) })
+      }
+    }
+    updateSize()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(entries => {
+      const rect = entries[0]?.contentRect
+      if (rect && rect.width > 0 && rect.height > 0) {
+        setStageSize({ width: Math.round(rect.width), height: Math.round(rect.height) })
+      }
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
   }, [])
 
   // Load configured profiles on mount
@@ -411,16 +472,34 @@ export function BrowserCdpPane({
           currentY: coords.localY,
         })
       } else {
+        const isDouble = event.detail >= 2
+        pushLocalEffect({
+          actor: 'user',
+          action: isDouble ? 'double-click' : 'click',
+          x: coords.x,
+          y: coords.y,
+          viewportWidth: frameDimensions.width,
+          viewportHeight: frameDimensions.height,
+        })
         void api
           .interact(
             session.sessionId,
-            { kind: 'click', x: coords.x, y: coords.y, button: 'left', clickCount: 1 },
+            { kind: 'click', x: coords.x, y: coords.y, button: 'left', clickCount: isDouble ? 2 : 1 },
             session.activeTargetId,
           )
           .catch(err => showToast(err instanceof Error ? err.message : 'Click failed'))
       }
     },
-    [api, mapPointerToViewport, mode, session, showToast],
+    [
+      api,
+      frameDimensions.height,
+      frameDimensions.width,
+      mapPointerToViewport,
+      mode,
+      pushLocalEffect,
+      session,
+      showToast,
+    ],
   )
 
   const handleStagePointerUp = useCallback(
@@ -485,6 +564,16 @@ export function BrowserCdpPane({
     (event: React.WheelEvent<HTMLDivElement>) => {
       if (!session || mode !== 'interact') return
       const coords = mapPointerToViewport(event.clientX, event.clientY)
+      pushLocalEffect({
+        actor: 'user',
+        action: 'scroll',
+        x: coords.x,
+        y: coords.y,
+        deltaX: event.deltaX,
+        deltaY: event.deltaY,
+        viewportWidth: frameDimensions.width,
+        viewportHeight: frameDimensions.height,
+      })
       void api
         .interact(
           session.sessionId,
@@ -493,7 +582,7 @@ export function BrowserCdpPane({
         )
         .catch(() => {})
     },
-    [api, mapPointerToViewport, mode, session],
+    [api, frameDimensions.height, frameDimensions.width, mapPointerToViewport, mode, pushLocalEffect, session],
   )
 
   const handleSubmitComment = useCallback(
@@ -543,13 +632,15 @@ export function BrowserCdpPane({
 
   const handleSendQuickText = useCallback(async () => {
     if (!session || !quickText) return
+    const textLength = quickText.length
     try {
       await api.interact(session.sessionId, { kind: 'insertText', text: quickText }, session.activeTargetId)
       setQuickText('')
+      pushLocalEffect({ actor: 'user', action: 'type', textLength })
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Text input failed')
     }
-  }, [api, quickText, session, showToast])
+  }, [api, pushLocalEffect, quickText, session, showToast])
 
   const highlightStyle = useMemo(() => {
     if (!hoverInspect || mode !== 'review') return undefined
@@ -584,151 +675,34 @@ export function BrowserCdpPane({
       data-browser-mode={mode}
     >
       {/* Top compact monochrome toolbar */}
-      <div className="cxb-toolbar" role="toolbar" aria-label={zh ? '浏览器工具栏' : 'Browser toolbar'}>
-        <select
-          className="cxb-profile-select"
-          aria-label={zh ? '选择浏览器配置或实例' : 'Select browser profile or endpoint'}
-          value={selectedSource}
-          onChange={event => setSelectedSource(event.target.value)}
-        >
-          {profiles.length === 0 && discovered.length === 0
-            ? <option value="">{zh ? '选择浏览器实例…' : 'Select browser…'}</option>
-            : null}
-          {discovered.map(ep => (
-            <option key={ep.id} value={`discovered:${ep.id}`}>
-              {ep.label}
-            </option>
-          ))}
-          {profiles.map(profile => (
-            <option key={profile.id} value={`profile:${profile.id}`}>
-              {profile.name}
-            </option>
-          ))}
-        </select>
-
-        <button
-          type="button"
-          className="cxb-icon-btn"
-          title={zh ? '自动发现本机 Chrome' : 'Auto-discover local Chrome'}
-          aria-label={zh ? '自动发现本机 Chrome' : 'Auto-discover local Chrome'}
-          disabled={discovering}
-          data-action="discover-local"
-          onClick={() => void handleDiscoverLocal()}
-        >
-          <RadarIcon size={14} />
-        </button>
-
-        {session
-          ? (
-            <button
-              type="button"
-              className="cxb-icon-btn cxb-icon-btn--danger"
-              title={zh ? '断开会话' : 'Disconnect session'}
-              aria-label={zh ? '断开会话' : 'Disconnect session'}
-              onClick={() => void handleDisconnect()}
-            >
-              <CloseIcon size={14} />
-            </button>
-          )
-          : (
-            <button
-              type="button"
-              className="cxb-icon-btn"
-              title={zh ? '连接或启动浏览器' : 'Connect or launch browser'}
-              aria-label={zh ? '连接或启动浏览器' : 'Connect or launch browser'}
-              disabled={connecting || !selectedSource}
-              data-action="connect-session"
-              onClick={() => void handleConnect()}
-            >
-              <PlayIcon size={14} />
-            </button>
-          )}
-
-        <div className="cxb-nav-group">
-          <button
-            type="button"
-            className="cxb-icon-btn"
-            title={zh ? '后退' : 'Back'}
-            aria-label={zh ? '后退' : 'Back'}
-            disabled={!session}
-            onClick={() => void handleNavigate('back')}
-          >
-            <ArrowLeftIcon size={14} />
-          </button>
-          <button
-            type="button"
-            className="cxb-icon-btn"
-            title={zh ? '前进' : 'Forward'}
-            aria-label={zh ? '前进' : 'Forward'}
-            disabled={!session}
-            onClick={() => void handleNavigate('forward')}
-          >
-            <ArrowRightIcon size={14} />
-          </button>
-          <button
-            type="button"
-            className="cxb-icon-btn"
-            title={zh ? '重新加载页面' : 'Reload page'}
-            aria-label={zh ? '重新加载页面' : 'Reload page'}
-            disabled={!session}
-            onClick={() => void handleNavigate('reload')}
-          >
-            <ReloadIcon size={14} />
-          </button>
-        </div>
-
-        <form
-          className="cxb-url-form"
-          onSubmit={event => {
-            event.preventDefault()
-            void handleNavigate('goto', urlInput)
-          }}
-        >
-          <input
-            type="text"
-            className="cxb-url-input"
-            value={urlInput}
-            disabled={!session}
-            placeholder={zh ? '输入网址并回车…' : 'Enter URL and press Enter…'}
-            aria-label={zh ? '页面地址' : 'Page URL'}
-            onChange={event => setUrlInput(event.target.value)}
-          />
-        </form>
-
-        {/* Segmented Control with leading icons: [评论批注 | 轻操作] */}
-        <div className="cxf-layered-scope-switch-wrap" data-browser-mode-switch="true">
-          <RadioGroup
-            className="cxf-segmented cxb-segmented"
-            theme="button"
-            variant="default-filled"
-            size="small"
-            value={mode}
-            aria-label={zh ? '交互模式' : 'Interaction mode'}
-            onChange={next => {
-              if (next === 'review') {
-                setMode('review')
-              } else if (next === 'interact') {
-                setMode('interact')
-                setPendingComment(undefined)
-                setHoverInspect(undefined)
-              }
-            }}
-          >
-            <Radio.Button value="review" data-mode-option="review">
-              <span className="cxb-segmented-option-label">
-                <CommentIcon size={13} />
-                <span>{zh ? '评论批注' : 'Review'}</span>
-              </span>
-            </Radio.Button>
-            <Radio.Button value="interact" data-mode-option="interact">
-              <span className="cxb-segmented-option-label">
-                <PointerIcon size={13} />
-                <span>{zh ? '轻操作' : 'Interact'}</span>
-              </span>
-            </Radio.Button>
-          </RadioGroup>
-        </div>
-      </div>
+      <BrowserCdpToolbar
+        zh={zh}
+        profiles={profiles}
+        discovered={discovered}
+        selectedSource={selectedSource}
+        session={session}
+        urlInput={urlInput}
+        connecting={connecting}
+        discovering={discovering}
+        mode={mode}
+        showEffects={showEffects}
+        onSelectSource={setSelectedSource}
+        onDiscoverLocal={() => void handleDiscoverLocal()}
+        onConnect={() => void handleConnect()}
+        onDisconnect={() => void handleDisconnect()}
+        onNavigate={(action, url) => void handleNavigate(action, url)}
+        onUrlInputChange={setUrlInput}
+        onModeChange={next => {
+          if (next === 'review') {
+            setMode('review')
+          } else {
+            setMode('interact')
+            setPendingComment(undefined)
+            setHoverInspect(undefined)
+          }
+        }}
+        onToggleEffects={() => setShowEffects(prev => !prev)}
+      />
 
       {/* CDP Tab Strip */}
       {session
@@ -795,6 +769,16 @@ export function BrowserCdpPane({
                 ref={canvasRef}
                 className="cxb-canvas"
                 aria-label={zh ? '浏览器实时画面' : 'Live browser viewport'}
+              />
+              <PaneActionOverlay
+                enabled={showEffects}
+                effects={visualEffects}
+                viewportRect={viewportRect}
+                contentWidth={frameDimensions.width}
+                contentHeight={frameDimensions.height}
+                locale={locale}
+                theme={theme}
+                persistent={persistentVisualEffects}
               />
               {highlightStyle && hoverInspect
                 ? (
@@ -894,20 +878,24 @@ export function BrowserCdpPane({
             <button
               type="button"
               className="cxb-btn"
-              onClick={() =>
+              onClick={() => {
+                pushLocalEffect({ actor: 'user', action: 'key', label: 'Enter' })
                 void api
                   .interact(session.sessionId, { kind: 'pressKey', key: 'Enter' }, session.activeTargetId)
-                  .catch(() => {})}
+                  .catch(() => {})
+              }}
             >
               Enter
             </button>
             <button
               type="button"
               className="cxb-btn"
-              onClick={() =>
+              onClick={() => {
+                pushLocalEffect({ actor: 'user', action: 'key', label: 'Esc' })
                 void api
                   .interact(session.sessionId, { kind: 'pressKey', key: 'Escape' }, session.activeTargetId)
-                  .catch(() => {})}
+                  .catch(() => {})
+              }}
             >
               Esc
             </button>

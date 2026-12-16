@@ -1,0 +1,433 @@
+/* Governed monochrome visual operation effects overlay for right-side interactive panes.
+ * Owns `.cx-pane-overlay*` inside Desktop CUA, Browser CDP, and Mobile ADB viewport stages.
+ * Strictly `pointer-events: none`, GPU-accelerated transforms, crisp Light & Dark contrast,
+ * and full `prefers-reduced-motion` support.
+ */
+
+.cx-pane-overlay {
+  --cx-po-ink: var(--cx-accent, #141416);
+  --cx-po-ink-fg: var(--cx-accent-fg, #ffffff);
+  --cx-po-user-ring: rgba(20, 20, 22, 0.56);
+  --cx-po-surface: rgba(255, 255, 255, 0.94);
+  --cx-po-surface-border: rgba(20, 20, 22, 0.2);
+  --cx-po-box-fill: rgba(20, 20, 22, 0.08);
+  --cx-po-shadow: 0 6px 18px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.1);
+  --cx-po-cursor-stroke: #ffffff;
+  --cx-po-pill-dot: #d4d4d8;
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+  overflow: hidden;
+  user-select: none;
+  font-family: var(
+    --cx-font-sans,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Inter",
+    "PingFang SC",
+    sans-serif
+  );
+}
+
+.cx-pane-overlay[data-theme="dark"],
+[data-theme="dark"] .cx-pane-overlay,
+.cx-dark .cx-pane-overlay {
+  --cx-po-ink: var(--cx-accent, #f4f4f6);
+  --cx-po-ink-fg: var(--cx-accent-fg, #111113);
+  --cx-po-user-ring: rgba(244, 244, 246, 0.62);
+  --cx-po-surface: rgba(24, 24, 28, 0.92);
+  --cx-po-surface-border: rgba(255, 255, 255, 0.24);
+  --cx-po-box-fill: rgba(244, 244, 246, 0.12);
+  --cx-po-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 1px 4px rgba(0, 0, 0, 0.36);
+  --cx-po-cursor-stroke: #111113;
+  --cx-po-pill-dot: #52525b;
+}
+
+/* Target AX / DOM element flash box */
+.cx-pane-overlay-box {
+  position: absolute;
+  border: 1.5px solid var(--cx-po-ink);
+  border-radius: 5px;
+  background: var(--cx-po-box-fill);
+  box-shadow: 0 0 0 1px var(--cx-po-cursor-stroke);
+  box-sizing: border-box;
+  animation: cx-po-box-flash 940ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.cx-pane-overlay-box[data-actor="user"] {
+  border-style: dashed;
+  border-color: var(--cx-po-user-ring);
+}
+
+.cx-pane-overlay-box-tag {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 4px);
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--cx-po-ink);
+  color: var(--cx-po-ink-fg);
+  font-size: 10px;
+  font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: nowrap;
+  box-shadow: var(--cx-po-shadow);
+}
+
+/* Drag / Swipe SVG vector trail */
+.cx-pane-overlay-trails {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.cx-pane-overlay-trail {
+  animation: cx-po-trail-fade 940ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.cx-pane-overlay-trail-dot,
+.cx-pane-overlay-arrow-fill {
+  fill: var(--cx-po-ink);
+}
+
+.cx-pane-overlay-trail-line {
+  stroke: var(--cx-po-ink);
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  stroke-dasharray: 6 4;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.22));
+}
+
+.cx-pane-overlay-trail[data-actor="user"] .cx-pane-overlay-trail-line {
+  stroke: var(--cx-po-user-ring);
+}
+
+/* Click / Double-click / Right-click ripples */
+.cx-pane-overlay-ripple {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  will-change: transform;
+}
+
+.cx-pane-overlay-ripple-ring {
+  position: absolute;
+  left: -18px;
+  top: -18px;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 2px solid var(--cx-po-ink);
+  box-shadow: 0 0 0 1px var(--cx-po-cursor-stroke);
+  box-sizing: border-box;
+  animation: cx-po-ripple-expand 760ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.cx-pane-overlay-ripple[data-actor="user"] .cx-pane-overlay-ripple-ring {
+  border-color: var(--cx-po-user-ring);
+}
+
+.cx-pane-overlay-ripple--right-click .cx-pane-overlay-ripple-ring {
+  border-style: dashed;
+}
+
+.cx-pane-overlay-ripple-ring--secondary {
+  animation-delay: 140ms;
+}
+
+.cx-pane-overlay-ripple-core {
+  position: absolute;
+  left: -4px;
+  top: -4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--cx-po-ink);
+  box-shadow: 0 0 0 1.5px var(--cx-po-cursor-stroke);
+  animation: cx-po-core-pop 520ms ease-out forwards;
+}
+
+.cx-pane-overlay-ripple[data-actor="user"] .cx-pane-overlay-ripple-core {
+  background: var(--cx-po-user-ring);
+}
+
+/* Scroll directional chevron indicator */
+.cx-pane-overlay-scroll {
+  position: absolute;
+  left: 0;
+  top: 0;
+  margin-left: -15px;
+  margin-top: -15px;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--cx-po-surface-border);
+  background: var(--cx-po-surface);
+  color: var(--cx-po-ink);
+  box-shadow: var(--cx-po-shadow);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  animation: cx-po-scroll-pulse 800ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.cx-pane-overlay-scroll[data-actor="ai"] {
+  background: var(--cx-po-ink);
+  color: var(--cx-po-ink-fg);
+  border-color: var(--cx-po-cursor-stroke);
+}
+
+/* Masked typing / keycap pill tray */
+.cx-pane-overlay-badge-tray {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.cx-pane-overlay-key-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--cx-po-surface-border);
+  background: var(--cx-po-surface);
+  color: var(--cx-po-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  box-shadow: var(--cx-po-shadow);
+  animation: cx-po-badge-rise 1600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.cx-pane-overlay-key-badge[data-actor="ai"] {
+  background: var(--cx-po-ink);
+  color: var(--cx-po-ink-fg);
+  border-color: var(--cx-po-cursor-stroke);
+}
+
+/* Animated CUA / AI gliding cursor + floating operation pill */
+.cx-pane-overlay-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  will-change: transform, opacity;
+  transition:
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 280ms ease;
+  opacity: 1;
+}
+
+.cx-pane-overlay-cursor[data-idle="true"] {
+  opacity: 0;
+}
+
+.cx-pane-overlay-cursor-svg {
+  display: block;
+  margin-left: -3px;
+  margin-top: -2px;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.28));
+}
+
+.cx-pane-overlay-cursor-shape {
+  fill: var(--cx-po-ink);
+  stroke: var(--cx-po-cursor-stroke);
+}
+
+.cx-pane-overlay-pill {
+  position: absolute;
+  left: 16px;
+  top: 15px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--cx-po-cursor-stroke);
+  background: var(--cx-po-ink);
+  color: var(--cx-po-ink-fg);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: var(--cx-po-shadow);
+}
+
+.cx-pane-overlay-cursor[data-flip-left="true"] .cx-pane-overlay-pill {
+  left: auto;
+  right: 12px;
+}
+
+.cx-pane-overlay-cursor[data-flip-up="true"] .cx-pane-overlay-pill {
+  top: -24px;
+}
+
+.cx-pane-overlay-pill-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--cx-po-pill-dot);
+  flex-shrink: 0;
+}
+
+.cx-pane-overlay-pill-text {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Keyframes */
+@keyframes cx-po-ripple-expand {
+  0% {
+    transform: scale(0.25);
+    opacity: 0.96;
+  }
+
+  70% {
+    opacity: 0.45;
+  }
+
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+
+@keyframes cx-po-core-pop {
+  0% {
+    transform: scale(0.6);
+    opacity: 1;
+  }
+
+  40% {
+    transform: scale(1.15);
+    opacity: 0.9;
+  }
+
+  100% {
+    transform: scale(0.8);
+    opacity: 0;
+  }
+}
+
+@keyframes cx-po-box-flash {
+  0% {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+
+  18% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  75% {
+    opacity: 0.82;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes cx-po-trail-fade {
+  0% {
+    opacity: 0.95;
+  }
+
+  65% {
+    opacity: 0.8;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes cx-po-scroll-pulse {
+  0% {
+    opacity: 0;
+    scale: 0.85;
+  }
+
+  22% {
+    opacity: 0.98;
+    scale: 1;
+  }
+
+  78% {
+    opacity: 0.85;
+  }
+
+  100% {
+    opacity: 0;
+    scale: 0.95;
+  }
+}
+
+@keyframes cx-po-badge-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  12% {
+    opacity: 0.98;
+    transform: translateY(0);
+  }
+
+  80% {
+    opacity: 0.92;
+    transform: translateY(0);
+  }
+
+  100% {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+
+.cx-pane-overlay[data-persistent="true"] .cx-pane-overlay-ripple-ring,
+.cx-pane-overlay[data-persistent="true"] .cx-pane-overlay-ripple-core,
+.cx-pane-overlay[data-persistent="true"] .cx-pane-overlay-box,
+.cx-pane-overlay[data-persistent="true"] .cx-pane-overlay-trail,
+.cx-pane-overlay[data-persistent="true"] .cx-pane-overlay-scroll,
+.cx-pane-overlay[data-persistent="true"] .cx-pane-overlay-key-badge {
+  animation: none;
+  opacity: 0.94;
+}
+
+.cx-pane-overlay[data-persistent="true"]
+  .cx-pane-overlay-ripple-ring--secondary {
+  transform: scale(1.42);
+  opacity: 0.52;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-pane-overlay-cursor {
+    transition: opacity 120ms ease;
+  }
+
+  .cx-pane-overlay-ripple-ring,
+  .cx-pane-overlay-ripple-core,
+  .cx-pane-overlay-box,
+  .cx-pane-overlay-trail,
+  .cx-pane-overlay-scroll,
+  .cx-pane-overlay-key-badge {
+    animation-duration: 1ms;
+    animation-iteration-count: 1;
+  }
+}

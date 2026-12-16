@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { PaneActionOverlay, type PaneVisualEffectEvent, usePaneVisualEffects } from 'cordisx/pane-effects/ui'
 import {
   computeCanvasViewportRect,
   formatAxBadge,
@@ -27,7 +28,8 @@ import {
   DESKTOP_CUA_PANE_TYPE,
   type DesktopCuaPaneMode,
 } from '../types.js'
-import { ExternalLinkIcon, MonitorIcon, SendIcon } from './desktop-cua-icons.js'
+import { ExternalLinkIcon, MonitorIcon } from './desktop-cua-icons.js'
+import { DesktopCuaInteractBar } from './DesktopCuaInteractBar.js'
 import {
   accessLevelLabel,
   clampAnchor,
@@ -46,6 +48,9 @@ export interface DesktopCuaPaneProps {
   readonly active?: boolean | undefined
   readonly theme?: 'light' | 'dark' | undefined
   readonly disablePolling?: boolean | undefined
+  readonly disableEffectsStream?: boolean | undefined
+  readonly initialVisualEffects?: readonly PaneVisualEffectEvent[] | undefined
+  readonly persistentVisualEffects?: boolean | undefined
   readonly initialNodes?: readonly CuaMeshNodeSummary[] | undefined
   readonly initialWindows?: readonly CuaWindowInfo[] | undefined
   readonly initialSnapshot?: CuaWindowSnapshot | undefined
@@ -82,6 +87,9 @@ export function DesktopCuaPane({
   active = true,
   theme,
   disablePolling = false,
+  disableEffectsStream = false,
+  initialVisualEffects,
+  persistentVisualEffects = false,
   initialNodes,
   initialWindows,
   initialSnapshot,
@@ -129,6 +137,7 @@ export function DesktopCuaPane({
   )
   const [submittingComment, setSubmittingComment] = useState(false)
   const [quickText, setQuickText] = useState('')
+  const [showEffects, setShowEffects] = useState(true)
   const [toast, setToast] = useState<string | undefined>(undefined)
 
   const stageRef = useRef<HTMLDivElement>(null)
@@ -155,6 +164,15 @@ export function DesktopCuaPane({
 
   const canObserve = Boolean(selectedNode && selectedNode.available && canObserveDesktopCua(selectedNode.accessLevel))
   const canInteract = Boolean(selectedNode && selectedNode.available && canInteractDesktopCua(selectedNode.accessLevel))
+
+  const { effects: visualEffects, pushLocalEffect } = usePaneVisualEffects({
+    enabled: showEffects && active,
+    paneType: DESKTOP_CUA_PANE_TYPE,
+    nodeId: selectedNode?.nodeId ?? context.pane.targetNodeId,
+    targetKey: selectedWindowKey || undefined,
+    disableStream: disableEffectsStream || Boolean(initialVisualEffects),
+    initialEffects: initialVisualEffects,
+  })
 
   // Fail-closed: drop back to review mode if the active node does not allow interact.
   useEffect(() => {
@@ -491,6 +509,15 @@ export function DesktopCuaPane({
         const isDouble = event.detail >= 2
         const invokeAction = isDouble ? client.doubleClick : client.click
         const actionName = isDouble ? 'interact.double_click' : 'interact.click'
+        pushLocalEffect({
+          actor: 'user',
+          action: isDouble ? 'double-click' : 'click',
+          x: coords.x,
+          y: coords.y,
+          viewportWidth: imageWidth,
+          viewportHeight: imageHeight,
+          ...(hit ? { box: hit.normalizedBounds } : {}),
+        })
         void invokeAction(selectedNode.nodeId, target, selectedNode.accessLevel, {
           zoneId: selectedNode.zoneId,
           viaNodeId: selectedNode.viaNodeId,
@@ -510,7 +537,20 @@ export function DesktopCuaPane({
           .catch(err => showToast(err instanceof Error ? err.message : 'Click failed'))
       }
     },
-    [canInteract, client, emitActivity, mapPointer, mode, selectedNode, selectedWindow, showToast, snapshot],
+    [
+      canInteract,
+      client,
+      emitActivity,
+      imageHeight,
+      imageWidth,
+      mapPointer,
+      mode,
+      pushLocalEffect,
+      selectedNode,
+      selectedWindow,
+      showToast,
+      snapshot,
+    ],
   )
 
   const handleStagePointerUp = useCallback(
@@ -581,6 +621,16 @@ export function DesktopCuaPane({
         1,
         Math.min(10, Math.round(Math.max(Math.abs(event.deltaY), Math.abs(event.deltaX)) / 40) || 3),
       )
+      pushLocalEffect({
+        actor: 'user',
+        action: 'scroll',
+        x: coords.x,
+        y: coords.y,
+        deltaX: event.deltaX,
+        deltaY: event.deltaY,
+        viewportWidth: imageWidth,
+        viewportHeight: imageHeight,
+      })
       void client
         .scroll(
           selectedNode.nodeId,
@@ -598,7 +648,19 @@ export function DesktopCuaPane({
         })
         .catch(() => {})
     },
-    [canInteract, client, emitActivity, mapPointer, mode, selectedNode, selectedWindow, snapshot],
+    [
+      canInteract,
+      client,
+      emitActivity,
+      imageHeight,
+      imageWidth,
+      mapPointer,
+      mode,
+      pushLocalEffect,
+      selectedNode,
+      selectedWindow,
+      snapshot,
+    ],
   )
 
   const handleSubmitComment = useCallback(
@@ -673,6 +735,11 @@ export function DesktopCuaPane({
         { zoneId: selectedNode.zoneId, viaNodeId: selectedNode.viaNodeId },
       )
       setQuickText('')
+      pushLocalEffect({
+        actor: 'user',
+        action: 'type',
+        textLength: textToSend.length,
+      })
       pollerRef.current?.triggerBurst(true)
       emitActivity({
         action: 'interact.type_text',
@@ -683,7 +750,7 @@ export function DesktopCuaPane({
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Text input failed')
     }
-  }, [canInteract, client, emitActivity, quickText, selectedNode, selectedWindow, showToast])
+  }, [canInteract, client, emitActivity, pushLocalEffect, quickText, selectedNode, selectedWindow, showToast])
 
   const handlePressKey = useCallback(
     async (key: string) => {
@@ -695,6 +762,11 @@ export function DesktopCuaPane({
           selectedNode.accessLevel,
           { zoneId: selectedNode.zoneId, viaNodeId: selectedNode.viaNodeId },
         )
+        pushLocalEffect({
+          actor: 'user',
+          action: 'key',
+          label: key === 'Return' ? 'Enter' : key === 'Escape' ? 'Esc' : key,
+        })
         pollerRef.current?.triggerBurst(true)
         emitActivity({
           action: 'interact.press_key',
@@ -706,7 +778,7 @@ export function DesktopCuaPane({
         showToast(err instanceof Error ? err.message : 'Key press failed')
       }
     },
-    [canInteract, client, emitActivity, selectedNode, selectedWindow, showToast],
+    [canInteract, client, emitActivity, pushLocalEffect, selectedNode, selectedWindow, showToast],
   )
 
   const highlightStyle = useMemo(() => {
@@ -763,10 +835,12 @@ export function DesktopCuaPane({
         mode={mode}
         canObserve={canObserve}
         canInteract={canInteract}
+        showEffects={showEffects}
         interactDisabledTooltip={interactDisabledTooltip}
         onNodeChange={handleNodeChange}
         onWindowChange={handleWindowChange}
         onModeChange={handleModeChange}
+        onToggleEffects={() => setShowEffects(prev => !prev)}
       />
 
       <div
@@ -792,6 +866,16 @@ export function DesktopCuaPane({
                   width: `${Math.round(viewportRect.renderWidth)}px`,
                   height: `${Math.round(viewportRect.renderHeight)}px`,
                 }}
+              />
+              <PaneActionOverlay
+                enabled={showEffects}
+                effects={visualEffects}
+                viewportRect={viewportRect}
+                contentWidth={imageWidth}
+                contentHeight={imageHeight}
+                locale={locale}
+                theme={theme}
+                persistent={persistentVisualEffects}
               />
               {highlightStyle && hoverAxNode
                 ? (
@@ -863,50 +947,13 @@ export function DesktopCuaPane({
 
       {canInteract && mode === 'interact' && selectedWindow
         ? (
-          <div className="cxc-interact-bar" data-light-interact-bar="true">
-            <input
-              type="text"
-              className="cxc-text-input"
-              value={quickText}
-              placeholder={zh
-                ? '后台输入文本（通过 type_text 发送，不抢占前台焦点）…'
-                : 'Type text in background (no focus steal)…'}
-              aria-label={zh ? '后台输入文本' : 'Background text input'}
-              onChange={event => setQuickText(event.target.value)}
-              onKeyDown={event => {
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  void handleSendQuickText()
-                }
-              }}
-            />
-            <button
-              type="button"
-              className="cxc-btn"
-              disabled={!quickText}
-              data-action="send-quick-text"
-              onClick={() => void handleSendQuickText()}
-            >
-              <SendIcon size={13} />
-              <span>{zh ? '输入' : 'Type'}</span>
-            </button>
-            <button
-              type="button"
-              className="cxc-btn"
-              data-action="press-key-enter"
-              onClick={() => void handlePressKey('Return')}
-            >
-              Enter
-            </button>
-            <button
-              type="button"
-              className="cxc-btn"
-              data-action="press-key-escape"
-              onClick={() => void handlePressKey('Escape')}
-            >
-              Esc
-            </button>
-          </div>
+          <DesktopCuaInteractBar
+            zh={zh}
+            quickText={quickText}
+            onQuickTextChange={setQuickText}
+            onSendQuickText={() => void handleSendQuickText()}
+            onPressKey={key => void handlePressKey(key)}
+          />
         )
         : null}
 
