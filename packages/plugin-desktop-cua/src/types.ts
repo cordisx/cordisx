@@ -203,6 +203,29 @@ export interface ConversationPaneRenderContext {
   readonly submitReviewComment: (payload: ConversationPaneReviewComment) => Promise<void>
 }
 
+export interface ConversationPaneLaunchTarget {
+  readonly id: string
+  readonly paneType: string
+  readonly title: string
+  readonly subtitle?: string | undefined
+  readonly thumbnailDataUrl?: string | undefined
+  readonly faviconUrl?: string | undefined
+  readonly browserBrand?: string | undefined
+  readonly accountAvatarUrl?: string | undefined
+  readonly accountInitials?: string | undefined
+  readonly paneTitle?: string | undefined
+  readonly targetNodeId?: string | undefined
+  readonly params: Readonly<Record<string, unknown>>
+}
+
+export interface ConversationPaneLaunchTargetGroup {
+  readonly id: string
+  readonly title: string
+  readonly icon?: 'device-laptop' | 'device-desktop' | 'device-mobile' | string | undefined
+  readonly order?: number | undefined
+  readonly items: readonly ConversationPaneLaunchTarget[]
+}
+
 export interface ConversationPaneProvider {
   readonly type: string
   readonly title: string
@@ -219,6 +242,9 @@ export interface ConversationPaneProvider {
   readonly defaultParams?: Readonly<Record<string, unknown>> | undefined
   readonly render: (ctx: ConversationPaneRenderContext) => ReactNode
   readonly onClosePane?: ((pane: ConversationPaneInstance, mode: 'hide' | 'close') => void | Promise<void>) | undefined
+  readonly listLaunchTargets?: (
+    ctx: { readonly locale?: 'zh-CN' | 'en' | string | undefined },
+  ) => Promise<readonly ConversationPaneLaunchTargetGroup[]>
 }
 
 export interface ConversationPaneRegistryV1 {

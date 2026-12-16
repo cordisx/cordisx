@@ -117,7 +117,7 @@ export function deriveBrowserTabTitle(
   return zh ? '浏览器' : 'Browser'
 }
 
-function detectBrowserBrand(
+export function detectBrowserBrand(
   browserVersion: string | undefined,
   profileName: string | undefined,
 ): { readonly icon: string; readonly label: string } {
@@ -143,7 +143,7 @@ function detectDeviceIcon(node: BrowserMeshNodeSummary | undefined): string {
   return 'server'
 }
 
-function deriveInitials(label: string): string {
+export function deriveInitials(label: string): string {
   const trimmed = label.trim()
   if (!trimmed) return 'U'
   const words = trimmed.split(/[\s._-]+/u).filter(Boolean)
@@ -153,7 +153,7 @@ function deriveInitials(label: string): string {
   return trimmed.slice(0, 2).toUpperCase()
 }
 
-const ANONYMOUS_ACCOUNT_RE = /^(?:incognito|anonymous|guest|无痕|匿名|访客)$/iu
+export const ANONYMOUS_ACCOUNT_RE = /^(?:incognito|anonymous|guest|无痕|匿名|访客)$/iu
 
 /**
  * Build the 3-to-4 layer composite tab icon stack (top-to-bottom z-index):
@@ -278,7 +278,8 @@ export function buildBoundPaneUpdate(
 export async function attachPersistedBrowserSession(
   api: BrowserCdpApiClient,
   input: {
-    readonly sessionId: string
+    readonly sessionId?: string | undefined
+    readonly discoveredEndpointId?: string | undefined
     readonly targetId?: string | undefined
     readonly url?: string | undefined
     readonly createNewTarget?: boolean | undefined
@@ -290,6 +291,27 @@ export async function attachPersistedBrowserSession(
     readonly activeTarget?: CdpTargetInfo | undefined
   } | undefined
 > {
+  if (!input.sessionId && input.discoveredEndpointId) {
+    const created = await api.startSession({ discoveredEndpointId: input.discoveredEndpointId })
+    const list = input.targetId
+      ? await api.activateTarget(created.sessionId, input.targetId).catch(() => api.listTargets(created.sessionId))
+      : await api.listTargets(created.sessionId).catch(() => [])
+    const activeTarget = (input.targetId ? list.find(t => t.targetId === input.targetId) : undefined)
+      ?? list.find(t => t.active)
+      ?? list[0]
+    return {
+      session: {
+        ...created,
+        activeTargetId: activeTarget?.targetId ?? input.targetId ?? created.activeTargetId,
+        activeUrl: activeTarget?.url ?? input.url ?? created.activeUrl,
+        activeTitle: activeTarget?.title ?? created.activeTitle,
+      },
+      targets: list,
+      activeTarget,
+    }
+  }
+  if (!input.sessionId) return undefined
+
   const existingSessions = await api.listSessions()
   const matched = existingSessions.find(item => item.sessionId === input.sessionId)
   if (!matched) return undefined

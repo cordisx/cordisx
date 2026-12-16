@@ -1,6 +1,13 @@
 import { createElement } from 'react'
-import type { DesktopCuaPaneClient } from '../cua-pane-client.js'
-import { type ConversationPaneProvider, type ConversationPaneRegistryV1, DESKTOP_CUA_PANE_TYPE } from '../types.js'
+import { createDesktopCuaPaneClient, type DesktopCuaPaneClient } from '../cua-pane-client.js'
+import {
+  canObserveDesktopCua,
+  type ConversationPaneLaunchTarget,
+  type ConversationPaneLaunchTargetGroup,
+  type ConversationPaneProvider,
+  type ConversationPaneRegistryV1,
+  DESKTOP_CUA_PANE_TYPE,
+} from '../types.js'
 import { DesktopCuaPane } from './DesktopCuaPane.js'
 
 declare global {
@@ -9,6 +16,68 @@ declare global {
 }
 
 export { DESKTOP_CUA_PANE_TYPE }
+
+async function listDesktopLaunchTargets(
+  client: DesktopCuaPaneClient,
+  locale: string | undefined,
+): Promise<readonly ConversationPaneLaunchTargetGroup[]> {
+  const zh = (locale ?? 'zh-CN').toLowerCase().startsWith('zh')
+  try {
+    const nodes = await client.listMeshCuaNodes()
+    const observable = nodes.filter(node => node.available && !node.offline && canObserveDesktopCua(node.accessLevel))
+    if (observable.length === 0) return []
+
+    const groups = await Promise.all(
+      observable.map(async (node): Promise<ConversationPaneLaunchTargetGroup | undefined> => {
+        const windows = await client
+          .listWindows(node.nodeId, {}, { zoneId: node.zoneId, viaNodeId: node.viaNodeId })
+          .catch(() => [])
+        if (windows.length === 0) return undefined
+
+        const items: ConversationPaneLaunchTarget[] = windows.map(win => {
+          const cleanTitle = win.title.trim()
+          const title = cleanTitle || win.appName
+          const subtitle = cleanTitle && cleanTitle !== win.appName
+            ? win.appName
+            : win.bounds
+            ? `${Math.round(win.bounds.width)}×${Math.round(win.bounds.height)}`
+            : undefined
+          const paneTitle = cleanTitle && cleanTitle !== win.appName ? `${win.appName} · ${cleanTitle}` : title
+          return {
+            id: `${DESKTOP_CUA_PANE_TYPE}:${node.nodeId}:${win.windowId}`,
+            paneType: DESKTOP_CUA_PANE_TYPE,
+            title,
+            ...(subtitle ? { subtitle } : {}),
+            paneTitle,
+            targetNodeId: node.nodeId,
+            params: {
+              targetNodeId: node.nodeId,
+              windowId: win.windowId,
+              pid: win.pid,
+              appName: win.appName,
+              windowTitle: win.title,
+              supportsDetachHide: true,
+            },
+          }
+        })
+
+        return {
+          id: node.isSelf ? 'local' : node.nodeId,
+          title: node.displayName?.trim() || (node.isSelf ? (zh ? '本机' : 'Local') : node.nodeId),
+          icon: node.isSelf ? 'device-laptop' : 'device-desktop',
+          order: node.isSelf ? 0 : 10,
+          items,
+        }
+      }),
+    )
+
+    return groups
+      .filter((group): group is ConversationPaneLaunchTargetGroup => group !== undefined)
+      .sort((a, b) => (a.order ?? 10) - (b.order ?? 10) || a.title.localeCompare(b.title))
+  } catch {
+    return []
+  }
+}
 
 /**
  * Create the `cordisx.conversation-pane/v1` provider descriptor for `@cordisx/plugin-desktop-cua`.
@@ -34,6 +103,10 @@ export function createDesktopCuaPaneProvider(options: {
     defaultScope: 'conversation',
     defaultParams: {},
     render: context => createElement(DesktopCuaPane, { context, client: options.client }),
+    listLaunchTargets: async ctx => {
+      const client = options.client ?? createDesktopCuaPaneClient()
+      return await listDesktopLaunchTargets(client, ctx?.locale)
+    },
   }
 }
 

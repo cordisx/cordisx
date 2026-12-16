@@ -130,6 +130,7 @@ describe('Pane plugins dark-mode inheritance & per-pane canDetachHide (#1674 + #
     ) {
       const src = readFileSync(path.join(REPO_ROOT, relTsx), 'utf8')
       expect(src, `${relTsx} must not nest cxh-tdesign-root`).not.toContain('cxh-tdesign-root')
+      expect(src, `${relTsx} must use cordisx/ui instead of raw tdesign-react`).not.toContain('tdesign-react')
     }
   })
 
@@ -162,24 +163,17 @@ describe('Pane plugins dark-mode inheritance & per-pane canDetachHide (#1674 + #
       { label: 'Browser .cxb-pane', css: browserCss, selector: '.cxb-pane', vars: browserDarkVars },
       { label: 'Browser .cxb-toolbar', css: browserCss, selector: '.cxb-toolbar', vars: browserDarkVars },
       { label: 'Browser .cxb-manage-pane', css: browserCss, selector: '.cxb-manage-pane', vars: browserDarkVars },
-      {
-        label: 'Browser .cxb-settings-toggle-card',
-        css: browserCss,
-        selector: '.cxb-settings-toggle-card',
-        vars: browserDarkVars,
-      },
       { label: 'Browser .cxb-browser-menu', css: browserCss, selector: '.cxb-browser-menu', vars: browserDarkVars },
       { label: 'Browser .cxb-submenu-panel', css: browserCss, selector: '.cxb-submenu-panel', vars: browserDarkVars },
-      {
-        label: 'Browser .cxb-settings-page',
-        css: browserSettingsCss,
-        selector: '.cxb-settings-page',
-        vars: browserDarkVars,
-      },
       { label: 'Browser .cxb-list', css: browserSettingsCss, selector: '.cxb-list', vars: browserDarkVars },
       { label: 'Browser .cxb-row-icon', css: browserSettingsCss, selector: '.cxb-row-icon', vars: browserDarkVars },
-      { label: 'Browser .cxb-badge', css: browserSettingsCss, selector: '.cxb-badge', vars: browserDarkVars },
       { label: 'Browser .cxb-form-card', css: browserSettingsCss, selector: '.cxb-form-card', vars: browserDarkVars },
+      {
+        label: 'Browser .cxb-layered-scope-switch',
+        css: browserSettingsCss,
+        selector: '.cxb-layered-scope-switch',
+        vars: browserDarkVars,
+      },
       {
         label: 'Browser .cxb-newtab-search-bar',
         css: browserSettingsCss,
@@ -210,9 +204,11 @@ describe('Pane plugins dark-mode inheritance & per-pane canDetachHide (#1674 + #
         .toBeLessThan(0.25)
     }
 
+    const managePaneDecls = parseDeclarations(extractRuleBlock(browserCss, '.cxb-manage-pane'))
     const settingsPageDecls = parseDeclarations(extractRuleBlock(browserSettingsCss, '.cxb-settings-page'))
-    expect(relativeLuminance(resolveCssValue(settingsPageDecls.background!, browserLightVars))).toBeGreaterThan(0.75)
+    expect(relativeLuminance(resolveCssValue(managePaneDecls.background!, browserLightVars))).toBeGreaterThan(0.75)
     expect(relativeLuminance(resolveCssValue(settingsPageDecls.color!, browserLightVars))).toBeLessThan(0.15)
+    expect(browserCss).not.toContain('.cxb-settings-toggle-card')
   })
 
   it('includes all CordisX Host dark-mode attribute selectors in fallback rules across all 3 plugins', () => {

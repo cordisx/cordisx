@@ -467,22 +467,19 @@ export function BrowserCdpPane({
     [activeProfile, context, faviconDataUrl, selectedNode, viewportMode, zh],
   )
 
-  const paramSessionId = typeof context.pane.params.sessionId === 'string'
-    ? context.pane.params.sessionId
-    : undefined
-  const paramTargetId = typeof context.pane.params.targetId === 'string'
-    ? context.pane.params.targetId
-    : undefined
-  const paramUrl = typeof context.pane.params.url === 'string'
-    ? context.pane.params.url
-    : undefined
-  const paramCreateNewTarget = context.pane.params.createNewTarget === true
+  const p = context.pane.params
+  const paramSessionId = typeof p.sessionId === 'string' ? p.sessionId : undefined
+  const paramDiscoveredEndpointId = typeof p.discoveredEndpointId === 'string' ? p.discoveredEndpointId : undefined
+  const paramTargetId = typeof p.targetId === 'string' ? p.targetId : undefined
+  const paramUrl = typeof p.url === 'string' ? p.url : undefined
+  const paramCreateNewTarget = p.createNewTarget === true
 
   useEffect(() => {
-    if (initialSession || session || !paramSessionId) return
+    if (initialSession || session || (!paramSessionId && !paramDiscoveredEndpointId)) return
     let active = true
     void attachPersistedBrowserSession(api, {
       sessionId: paramSessionId,
+      discoveredEndpointId: paramDiscoveredEndpointId,
       targetId: paramTargetId,
       url: paramUrl,
       createNewTarget: paramCreateNewTarget,
@@ -498,7 +495,17 @@ export function BrowserCdpPane({
     return () => {
       active = false
     }
-  }, [api, initialSession, paramCreateNewTarget, paramSessionId, paramTargetId, paramUrl, session, syncBoundPane])
+  }, [
+    api,
+    initialSession,
+    paramCreateNewTarget,
+    paramDiscoveredEndpointId,
+    paramSessionId,
+    paramTargetId,
+    paramUrl,
+    session,
+    syncBoundPane,
+  ])
 
   useEffect(() => {
     if (!session) return

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
-import { Button, Input } from 'cordisx/ui'
+import { EmptyState, FilterToolbar, IconButton, SearchField } from 'cordisx/ui'
 import type { BrowserHistoryEntry } from '../types.js'
-import { GlobeIcon, HistoryIcon, SearchIcon, TrashIcon, XIcon } from './browser-cdp-icons.js'
+import { GlobeIcon, TrashIcon, XIcon } from './browser-cdp-icons.js'
 import { formatHistoryRelativeTime } from './browser-history-store.js'
 
 export interface BrowserCdpHistoryViewProps {
@@ -46,55 +46,56 @@ export function BrowserCdpHistoryView({
   }, [entries, query])
 
   return (
-    <div className="cxb-history-view" data-browser-history-view="true">
-      <div className="cxb-history-header">
-        <div className="cxb-history-title-wrap">
-          <HistoryIcon size={16} />
-          <span className="cxb-history-title">{zh ? '历史记录' : 'History'}</span>
-        </div>
-        <div className="cxb-history-actions">
-          <div className="cxb-newtab-search">
-            <SearchIcon size={14} className="cxb-newtab-search-icon" />
-            <Input
-              size="small"
-              type="text"
-              value={query}
-              placeholder={zh ? '搜索历史标题或网址…' : 'Search history…'}
-              aria-label={zh ? '搜索历史记录' : 'Search history'}
-              onChange={setQuery}
-            />
-          </div>
-          <Button
-            size="small"
-            variant="secondary"
+    <div
+      className="cxb-history-view cxr-page cxr-settings-column cxr-settings-column--browse"
+      data-browser-history-view="true"
+    >
+      <FilterToolbar
+        className="cxb-filter-toolbar"
+        aria-label={zh ? '搜索历史记录' : 'Search history'}
+        search={
+          <SearchField
+            value={query}
+            onChange={setQuery}
+            clearable
+            clearLabel={zh ? '清空搜索' : 'Clear search'}
+            placeholder={zh ? '搜索历史标题或网址…' : 'Search history…'}
+            aria-label={zh ? '搜索历史记录' : 'Search history'}
+          />
+        }
+        actions={
+          <IconButton
+            size="medium"
+            tone="danger"
+            icon={<TrashIcon size={16} />}
+            label={zh ? '清空历史记录' : 'Clear history'}
             disabled={entries.length === 0}
             data-action="clear-browser-history"
             onClick={onClearAll}
-          >
-            <TrashIcon size={14} />
-            <span>{zh ? '清空' : 'Clear'}</span>
-          </Button>
-        </div>
-      </div>
+          />
+        }
+      />
 
       {filtered.length === 0
         ? (
-          <div className="cxb-newtab cxb-newtab--empty">
-            <HistoryIcon size={24} className="cxb-newtab-empty-icon" />
-            <p className="cxb-newtab-hint">
-              {entries.length === 0
-                ? (zh ? '暂无 CordisX 浏览历史记录。' : 'No CordisX browsing history yet.')
-                : (zh ? '没有匹配的历史记录。' : 'No matching history entries.')}
-            </p>
+          <div className="cxb-list">
+            <EmptyState
+              title={entries.length === 0
+                ? (zh ? '暂无 CordisX 浏览历史记录' : 'No CordisX browsing history yet')
+                : (zh ? '没有匹配的历史记录' : 'No matching history entries')}
+              description={entries.length === 0
+                ? (zh ? '在右侧浏览器中访问的网页会自动记录在此处。' : 'Pages opened in the browser pane appear here.')
+                : (zh ? '尝试更换关键词重新搜索。' : 'Try a different search keyword.')}
+            />
           </div>
         )
         : (
-          <div className="cxb-newtab-list">
+          <div className="cxb-list" role="list" aria-label={zh ? '浏览历史列表' : 'Browsing history'}>
             {filtered.map(entry => {
               const meta = [entry.deviceLabel, entry.accountLabel].filter(Boolean).join(' · ')
               const timeLabel = formatHistoryRelativeTime(entry.visitedAt, zh)
               return (
-                <div key={entry.id} className="cxb-history-row" data-history-entry={entry.id}>
+                <div key={entry.id} role="listitem" className="cxb-history-row" data-history-entry={entry.id}>
                   <button
                     type="button"
                     className="cxb-history-row-main"
@@ -104,23 +105,22 @@ export function BrowserCdpHistoryView({
                       ? <img src={entry.faviconDataUrl} alt="" className="cxb-newtab-favicon" />
                       : <GlobeIcon size={16} className="cxb-newtab-row-icon" />}
                     <span className="cxb-newtab-row-copy">
-                      <span className="cxb-newtab-row-title">{entry.title}</span>
-                      <span className="cxb-newtab-row-url">
+                      <span className="cxb-history-row-title">{entry.title}</span>
+                      <span className="cxb-history-row-url">
                         {formatHostPath(entry.url)}
                         {meta ? ` · ${meta}` : ''}
                       </span>
                     </span>
                     {timeLabel ? <span className="cxb-history-time">{timeLabel}</span> : null}
                   </button>
-                  <button
-                    type="button"
+                  <IconButton
+                    size="medium"
                     className="cxb-history-remove"
-                    aria-label={zh ? `删除 ${entry.title}` : `Remove ${entry.title}`}
+                    icon={<XIcon size={14} />}
+                    label={zh ? `删除 ${entry.title}` : `Remove ${entry.title}`}
                     data-action="remove-history-entry"
                     onClick={() => onRemoveEntry(entry.id)}
-                  >
-                    <XIcon size={13} />
-                  </button>
+                  />
                 </div>
               )
             })}

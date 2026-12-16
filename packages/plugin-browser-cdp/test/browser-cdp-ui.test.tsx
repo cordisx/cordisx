@@ -641,10 +641,28 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
       )
     })
 
-    // Unified list standard: Auto-discover Switch + search + create '+' button, ZERO manual refresh button
-    expect(domEnv.container.querySelector('[data-action="toggle-auto-discover-setting"]')).not.toBeNull()
+    // Unified Host FilterToolbar at top (ZERO redundant .cxb-settings-toggle-card, ZERO manual refresh button)
+    expect(domEnv.container.querySelector('.cxb-settings-toggle-card')).toBeNull()
+    expect(domEnv.container.querySelector('.cxr-ui-filter-toolbar')).not.toBeNull()
+    const autoDiscoverSwitch = domEnv.container.querySelector(
+      '[data-action="toggle-auto-discover-setting"]',
+    ) as HTMLButtonElement
+    expect(autoDiscoverSwitch).not.toBeNull()
+    expect(autoDiscoverSwitch.getAttribute('role')).toBe('switch')
     expect(domEnv.container.querySelector('[data-action="create-profile"]')).not.toBeNull()
     expect(domEnv.container.textContent).not.toContain('刷新')
+
+    // Toggling inline Switch on local-chrome-discover row saves immediately without opening detail sub-page
+    await act(async () => {
+      autoDiscoverSwitch.click()
+    })
+    expect(api.saveProfile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'local-chrome-discover',
+        profile: expect.objectContaining({ enabled: false }),
+      }),
+    )
+    expect(domEnv.container.querySelector('[data-browser-profile-detail="true"]')).toBeNull()
 
     // Open detail sub-page for managed-qa profile -> includes 窗口尺寸模式 (viewportMode) & 无痕模式 (incognito)
     const row = domEnv.container.querySelector('[data-profile-row="managed-qa"]') as HTMLElement
