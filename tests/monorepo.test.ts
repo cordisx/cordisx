@@ -30,14 +30,22 @@ describe('npm workspace boundary', () => {
     })
     expect(root.exports).toEqual(Object.fromEntries(
       Object.entries(
-        cli.exports as Record<string, {
-          readonly types: string
-          readonly default: string
-        }>,
-      ).map(([name, value]) => [name, {
-        types: `./packages/cli/${value.types.slice(2)}`,
-        default: `./packages/cli/${value.default.slice(2)}`,
-      }]),
+        cli.exports as Record<
+          string,
+          string | {
+            readonly types: string
+            readonly default: string
+          }
+        >,
+      ).map(([name, value]) => [
+        name,
+        typeof value === 'string'
+          ? `./packages/cli/${value.slice(2)}`
+          : {
+            types: `./packages/cli/${value.types.slice(2)}`,
+            default: `./packages/cli/${value.default.slice(2)}`,
+          },
+      ]),
     ))
     expect(root.dependencies).toEqual(Object.fromEntries(
       Object.entries({
