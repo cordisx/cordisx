@@ -46,7 +46,7 @@ export function DesktopCuaInteractBar({
         data-action="send-quick-text"
         onClick={onSendQuickText}
       >
-        <SendIcon size={13} />
+        <SendIcon size={16} />
         <span>{zh ? '输入' : 'Type'}</span>
       </Button>
       <Button

@@ -694,7 +694,7 @@ export function BrowserCdpPane({
                   data-active={active ? 'true' : 'false'}
                   onClick={() => void handleSelectTab(target.targetId)}
                 >
-                  <GlobeIcon size={12} />
+                  <GlobeIcon size={16} />
                   <span className="cxb-tab-title">{target.title || target.url || 'New Tab'}</span>
                   <button
                     type="button"
@@ -707,13 +707,13 @@ export function BrowserCdpPane({
                       void handleCloseTab(target.targetId)
                     }}
                   >
-                    <CloseIcon size={11} />
+                    <CloseIcon size={14} />
                   </button>
                 </div>
               )
             })}
             <IconButton
-              icon={<PlusIcon size={13} />}
+              icon={<PlusIcon size={16} />}
               label={zh ? '新建标签页' : 'New tab'}
               data-action="new-tab"
               onClick={() => void handleCreateTab()}
@@ -874,7 +874,7 @@ export function BrowserCdpPane({
               disabled={!quickText}
               onClick={() => void handleSendQuickText()}
             >
-              <SendIcon size={13} />
+              <SendIcon size={16} />
               <span>{zh ? '输入' : 'Insert'}</span>
             </Button>
             <Button

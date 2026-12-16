@@ -70,7 +70,7 @@ export function MobileAdbBottomBars({
               data-action="send-quick-text"
               onClick={onSendQuickText}
             >
-              <SendIcon size={13} />
+              <SendIcon size={16} />
               <span>{zh ? '输入' : 'Type'}</span>
             </Button>
           </div>
@@ -117,7 +117,7 @@ export function MobileAdbBottomBars({
           title={zh ? '返回 (BACK)' : 'Back'}
           onClick={() => onKeyevent('BACK')}
         >
-          <BackNavIcon size={14} />
+          <BackNavIcon size={16} />
           <span>{zh ? '返回' : 'Back'}</span>
         </Button>
         <Button
@@ -128,7 +128,7 @@ export function MobileAdbBottomBars({
           title={zh ? '主页 (HOME)' : 'Home'}
           onClick={() => onKeyevent('HOME')}
         >
-          <HomeNavIcon size={14} />
+          <HomeNavIcon size={16} />
           <span>{zh ? '主页' : 'Home'}</span>
         </Button>
         <Button
@@ -139,7 +139,7 @@ export function MobileAdbBottomBars({
           title={zh ? '多任务 (APP_SWITCH)' : 'Recents'}
           onClick={() => onKeyevent('APP_SWITCH')}
         >
-          <RecentsNavIcon size={14} />
+          <RecentsNavIcon size={16} />
           <span>{zh ? '多任务' : 'Recents'}</span>
         </Button>
         {canFullControl
@@ -152,7 +152,7 @@ export function MobileAdbBottomBars({
               title={zh ? '无线 ADB 连接 (host:port)' : 'Connect wireless ADB'}
               onClick={onToggleWireless}
             >
-              <WifiIcon size={13} />
+              <WifiIcon size={16} />
               <span>{zh ? '无线连接' : 'Wireless'}</span>
             </Button>
           )

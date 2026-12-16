@@ -157,7 +157,7 @@ export function MobileAdbToolbar({
           className="cxm-popover-panel"
           trigger={
             <IconButton
-              icon={<SmartphoneIcon size={15} />}
+              icon={<SmartphoneIcon size={16} />}
               label={zh ? '安卓设备' : 'Android device'}
               description={deviceSummary}
               statusDot={selectedDevice && canObserve ? 'connected' : 'idle'}
@@ -180,7 +180,7 @@ export function MobileAdbToolbar({
           className="cxm-device-select"
           density="compact"
           portal
-          prefixIcon={<SmartphoneIcon size={13} />}
+          prefixIcon={<SmartphoneIcon size={16} />}
           aria-label={zh ? '选择安卓设备' : 'Select Android device'}
           placeholder={canObserve
             ? (zh ? '未检测到安卓设备…' : 'No Android devices…')
@@ -195,7 +195,7 @@ export function MobileAdbToolbar({
 
       <div className="cxm-toolbar-cluster">
         <IconButton
-          icon={<CommentIcon size={14} />}
+          icon={<CommentIcon size={16} />}
           label={zh ? '批注模式' : 'Annotate mode'}
           title={!canInteract
             ? (interactDisabledTooltip
@@ -228,7 +228,7 @@ export function MobileAdbToolbar({
           className="cxm-popover-panel"
           trigger={
             <IconButton
-              icon={<SettingsIcon size={14} />}
+              icon={<SettingsIcon size={16} />}
               label={zh ? '设置' : 'Settings'}
               aria-haspopup="dialog"
               aria-expanded={settingsOpen}

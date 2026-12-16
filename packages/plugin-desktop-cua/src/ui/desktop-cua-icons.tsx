@@ -2,7 +2,7 @@ import type { SVGProps } from 'react'
 
 type IconProps = SVGProps<SVGSVGElement> & { readonly size?: number | undefined }
 
-function BaseIcon({ size = 14, children, ...props }: IconProps) {
+function BaseIcon({ size = 16, children, style, ...props }: IconProps) {
   return (
     <svg
       width={size}
@@ -10,10 +10,11 @@ function BaseIcon({ size = 14, children, ...props }: IconProps) {
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.5"
+      strokeWidth="1.4"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
+      style={{ display: 'block', flexShrink: 0, ...style }}
       {...props}
     >
       {children}

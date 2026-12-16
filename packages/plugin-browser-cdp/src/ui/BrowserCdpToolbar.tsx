@@ -162,7 +162,7 @@ export function BrowserCdpToolbar({
           className="cxb-popover-panel"
           trigger={
             <IconButton
-              icon={<GlobeIcon size={15} />}
+              icon={<GlobeIcon size={16} />}
               label={zh ? '浏览器实例' : 'Browser instance'}
               description={activeSourceLabel}
               statusDot={session ? 'connected' : 'idle'}
@@ -180,21 +180,21 @@ export function BrowserCdpToolbar({
         />
 
         <IconButton
-          icon={<ArrowLeftIcon size={14} />}
+          icon={<ArrowLeftIcon size={16} />}
           label={zh ? '后退' : 'Back'}
           disabled={!session}
           data-action="nav-back"
           onClick={() => onNavigate('back')}
         />
         <IconButton
-          icon={<ArrowRightIcon size={14} />}
+          icon={<ArrowRightIcon size={16} />}
           label={zh ? '前进' : 'Forward'}
           disabled={!session}
           data-action="nav-forward"
           onClick={() => onNavigate('forward')}
         />
         <IconButton
-          icon={<ReloadIcon size={14} />}
+          icon={<ReloadIcon size={16} />}
           label={zh ? '重新加载页面' : 'Reload page'}
           disabled={!session}
           data-action="nav-reload"
@@ -223,7 +223,7 @@ export function BrowserCdpToolbar({
 
       <div className="cxb-toolbar-cluster">
         <IconButton
-          icon={<CommentIcon size={14} />}
+          icon={<CommentIcon size={16} />}
           label={zh ? '批注模式' : 'Annotate mode'}
           title={isAnnotating
             ? (zh ? '批注模式已开启（点击切换回操作模式）' : 'Annotate mode ON (click to return to operate mode)')
@@ -249,7 +249,7 @@ export function BrowserCdpToolbar({
           className="cxb-popover-panel"
           trigger={
             <IconButton
-              icon={<SettingsIcon size={14} />}
+              icon={<SettingsIcon size={16} />}
               label={zh ? '设置' : 'Settings'}
               aria-haspopup="dialog"
               aria-expanded={settingsOpen}

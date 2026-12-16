@@ -8,11 +8,17 @@
 }
 
 .cxr-ui-button[data-size="small"] {
-  min-height: 28px;
-  padding: 4px 10px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
   font-size: 12px;
-  line-height: 1.25;
-  gap: 5px;
+  line-height: 1;
+  gap: 6px;
+}
+
+.cxr-ui-button > svg {
+  display: block;
+  flex-shrink: 0;
 }
 
 .cxr-ui-button:focus {
@@ -27,15 +33,17 @@
 
 .cxr-ui-icon-button {
   position: relative;
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  min-width: 28px;
-  height: 28px;
-  min-height: 28px;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
   flex: none;
   padding: 0;
+  line-height: 1;
   border: 1px solid transparent;
   border-radius: var(--cx-control-radius, 8px);
   background: transparent;
@@ -46,6 +54,11 @@
     border-color 120ms ease,
     color 120ms ease,
     opacity 120ms ease;
+}
+
+.cxr-ui-icon-button > svg {
+  display: block;
+  flex-shrink: 0;
 }
 
 .cxr-ui-icon-button[data-size="medium"] {
@@ -140,8 +153,8 @@
 }
 
 .cxr-ui-input[data-size="small"] {
-  height: 28px;
-  padding: 0 9px;
+  height: 30px;
+  padding: 0 10px;
   font-size: 12px;
 }
 
@@ -302,10 +315,17 @@
 }
 
 .cxr-ui-select[data-density="compact"] .cxr-ui-select-trigger {
-  height: 28px;
-  min-height: 28px;
+  height: 30px;
+  min-height: 30px;
   border-radius: var(--cx-control-radius, 8px);
+  padding: 0 8px;
   font-size: 12px;
+  line-height: 1;
+}
+
+.cxr-ui-select-trigger > svg {
+  display: block;
+  flex-shrink: 0;
 }
 
 .cxr-ui-select-trigger:focus {

@@ -130,7 +130,7 @@ export function DesktopCuaToolbar({
           className="cxc-popover-panel"
           trigger={
             <IconButton
-              icon={<MonitorIcon size={15} />}
+              icon={<MonitorIcon size={16} />}
               label={zh ? '桌面节点' : 'Desktop node'}
               description={nodeDescription}
               statusDot={canObserve ? 'connected' : 'idle'}
@@ -153,7 +153,7 @@ export function DesktopCuaToolbar({
           className="cxc-window-select"
           density="compact"
           portal
-          prefixIcon={<WindowIcon size={13} />}
+          prefixIcon={<WindowIcon size={16} />}
           aria-label={zh ? '选择桌面窗口' : 'Select desktop window'}
           placeholder={canObserve
             ? (zh ? '暂无可见窗口…' : 'No visible windows…')
@@ -168,7 +168,7 @@ export function DesktopCuaToolbar({
 
       <div className="cxc-toolbar-cluster">
         <IconButton
-          icon={<CommentIcon size={14} />}
+          icon={<CommentIcon size={16} />}
           label={zh ? '批注模式' : 'Annotate mode'}
           title={!canInteract
             ? (interactDisabledTooltip
@@ -201,7 +201,7 @@ export function DesktopCuaToolbar({
           className="cxc-popover-panel"
           trigger={
             <IconButton
-              icon={<SettingsIcon size={14} />}
+              icon={<SettingsIcon size={16} />}
               label={zh ? '设置' : 'Settings'}
               aria-haspopup="dialog"
               aria-expanded={settingsOpen}
