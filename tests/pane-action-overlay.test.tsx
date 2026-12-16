@@ -445,15 +445,38 @@ describe('PaneActionOverlay UI, coordinate normalization & pane toolbar toggles'
     await act(async () => {
       settingsBtn!.click()
     })
-    const toggleSwitch = document.body.querySelector<HTMLButtonElement>('[data-action="toggle-action-overlay"]')
-    expect(toggleSwitch).not.toBeNull()
-    expect(toggleSwitch?.getAttribute('role')).toBe('switch')
-    expect(toggleSwitch?.getAttribute('aria-checked')).toBe('true')
+    // #1650: BrowserCdpPane keeps action effects ON by default without cluttering the [⋮] menu;
+    // disabling via pane params (`showActionOverlay: false`) turns the overlay off cleanly.
+    expect(document.body.querySelector('[data-action="toggle-action-overlay"]')).toBeNull()
 
     await act(async () => {
-      toggleSwitch!.click()
+      root.render(
+        <BrowserCdpPane
+          context={{
+            ...ctx,
+            pane: { ...ctx.pane, params: { showActionOverlay: false } },
+          }}
+          apiClient={mockApi}
+          disableWebSocket={true}
+          disableEffectsStream={true}
+          initialSession={SAMPLE_BROWSER_SESSION}
+          initialVisualEffects={[
+            {
+              id: 'ai-cdp-1',
+              ts: 1000,
+              paneType: 'browser-cdp',
+              actor: 'ai',
+              action: 'click',
+              x: 480,
+              y: 260,
+              viewportWidth: 1280,
+              viewportHeight: 800,
+            },
+          ]}
+          persistentVisualEffects={true}
+        />,
+      )
     })
-    expect(toggleSwitch?.getAttribute('aria-checked')).toBe('false')
     expect(domEnv.container.querySelector('[data-pane-action-overlay="true"]')).toBeNull()
   })
 })
