@@ -4,34 +4,42 @@
  */
 
 .cxc-root {
-  --cxc-bg: var(--cx-bg, #ffffff);
-  --cxc-surface: var(--cx-surface, #f7f7f8);
-  --cxc-surface-hover: var(--cx-surface-hover, #efefef);
-  --cxc-surface-elevated: var(--cx-surface-elevated, #ffffff);
-  --cxc-border: var(--cx-border, rgba(17, 17, 19, 0.1));
-  --cxc-border-strong: var(--cx-border-strong, rgba(17, 17, 19, 0.18));
+  --cxc-bg: var(--cx-surface, #ffffff);
+  --cxc-surface: var(--cx-surface-raised, var(--cx-surface, #f7f7f8));
+  --cxc-surface-hover: var(
+    --cx-hover,
+    color-mix(in srgb, var(--cx-text, currentColor) 8%, transparent)
+  );
+  --cxc-surface-elevated: var(--cx-surface-raised, var(--cx-surface, #ffffff));
+  --cxc-border: var(
+    --cx-border,
+    color-mix(in srgb, var(--cx-text, currentColor) 12%, transparent)
+  );
+  --cxc-border-strong: color-mix(
+    in srgb,
+    var(--cx-text, currentColor) 22%,
+    transparent
+  );
   --cxc-text: var(--cx-text, #141416);
-  --cxc-text-muted: var(--cx-text-muted, #65656d);
-  --cxc-accent: var(--cx-accent, #18181b);
-  --cxc-accent-fg: var(--cx-accent-fg, #ffffff);
+  --cxc-text-muted: var(
+    --cx-muted,
+    color-mix(in srgb, var(--cx-text, currentColor) 62%, transparent)
+  );
+  --cxc-accent: var(--cx-primary, var(--cx-text, #18181b));
+  --cxc-accent-fg: var(--cx-primary-text, var(--cx-surface, #ffffff));
   --cxc-highlight-stroke: var(--cx-text, #18181b);
-  --cxc-highlight-fill: rgba(24, 24, 27, 0.08);
+  --cxc-highlight-fill: color-mix(
+    in srgb,
+    var(--cx-text, currentColor) 10%,
+    transparent
+  );
   --cxc-radius: var(--cx-action-radius, 8px);
-  --cxc-shadow: 0 8px 28px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.08);
+  --cxc-shadow: 0 8px 28px var(--cx-shadow, rgba(0, 0, 0, 0.16));
   --td-brand-color: var(--cxc-accent);
   --td-brand-color-hover: var(--cxc-accent);
   --td-brand-color-active: var(--cxc-accent);
   --td-brand-color-focus: var(--cxc-border-strong);
   --td-brand-color-light: var(--cxc-surface-hover);
-  --td-text-color-primary: var(--cxc-text);
-  --td-text-color-secondary: var(--cxc-text-muted);
-  --td-text-color-disabled: rgba(20, 20, 22, 0.42);
-  --td-text-color-anti: var(--cxc-accent-fg);
-  --td-bg-color-container: var(--cxc-surface-elevated);
-  --td-bg-color-container-hover: var(--cxc-surface-hover);
-  --td-bg-color-secondarycontainer: var(--cxc-surface);
-  --td-border-level-1-color: var(--cxc-border);
-  --td-border-level-2-color: var(--cxc-border-strong);
   --td-radius-default: var(--cxc-radius);
   color: var(--cxc-text);
   font-family: var(
@@ -46,38 +54,33 @@
 
 .cxc-root[data-theme="dark"],
 [data-theme="dark"] .cxc-root,
-.cx-dark .cxc-root {
-  --cxc-bg: var(--cx-bg, #111113);
-  --cxc-surface: var(--cx-surface, #1a1a1e);
-  --cxc-surface-hover: var(--cx-surface-hover, #242429);
-  --cxc-surface-elevated: var(--cx-surface-elevated, #202025);
-  --cxc-border: var(--cx-border, rgba(255, 255, 255, 0.1));
-  --cxc-border-strong: var(--cx-border-strong, rgba(255, 255, 255, 0.2));
+[data-cordisx-app-theme="dark"] .cxc-root,
+[data-color-scheme="dark"] .cxc-root,
+[data-color-theme="dark"] .cxc-root,
+[theme-mode="dark"] .cxc-root,
+.cx-dark .cxc-root,
+:root.dark .cxc-root {
+  --cxc-bg: var(--cx-surface, #111113);
+  --cxc-surface: var(--cx-surface-raised, var(--cx-surface, #1a1a1e));
+  --cxc-surface-hover: var(--cx-hover, #242429);
+  --cxc-surface-elevated: var(--cx-surface-raised, var(--cx-surface, #202025));
+  --cxc-border: var(--cx-border, rgba(255, 255, 255, 0.12));
+  --cxc-border-strong: color-mix(
+    in srgb,
+    var(--cx-text, #f4f4f6) 24%,
+    transparent
+  );
   --cxc-text: var(--cx-text, #f4f4f6);
-  --cxc-text-muted: var(--cx-text-muted, #9a9aa5);
-  --cxc-accent: var(--cx-accent, #f4f4f6);
-  --cxc-accent-fg: var(--cx-accent-fg, #111113);
-  --cxc-highlight-stroke: #f4f4f6;
-  --cxc-highlight-fill: rgba(244, 244, 246, 0.12);
-  --cxc-shadow: 0 10px 32px rgba(0, 0, 0, 0.45), 0 1px 4px rgba(0, 0, 0, 0.35);
-  --td-brand-color: #f4f4f6;
-  --td-brand-color-hover: #ffffff;
-  --td-brand-color-active: #e4e4e7;
-  --td-brand-color-focus: rgba(255, 255, 255, 0.24);
-  --td-brand-color-light: #242429;
-  --td-text-color-primary: #f4f4f6;
-  --td-text-color-secondary: #a1a1aa;
-  --td-text-color-placeholder: #71717a;
-  --td-text-color-disabled: rgba(244, 244, 246, 0.48);
-  --td-text-color-anti: #111113;
-  --td-bg-color-container: #1a1a1e;
-  --td-bg-color-container-hover: #242429;
-  --td-bg-color-secondarycontainer: #16161a;
-  --td-bg-color-component: #242429;
-  --td-bg-color-component-hover: #2c2c33;
-  --td-bg-color-specialcomponent: #1a1a1e;
-  --td-border-level-1-color: rgba(255, 255, 255, 0.12);
-  --td-border-level-2-color: rgba(255, 255, 255, 0.2);
+  --cxc-text-muted: var(--cx-muted, #9a9aa5);
+  --cxc-accent: var(--cx-primary, var(--cx-text, #f4f4f6));
+  --cxc-accent-fg: var(--cx-primary-text, var(--cx-surface, #111113));
+  --cxc-highlight-stroke: var(--cx-text, #f4f4f6);
+  --cxc-highlight-fill: color-mix(
+    in srgb,
+    var(--cx-text, #f4f4f6) 14%,
+    transparent
+  );
+  --cxc-shadow: 0 10px 32px var(--cx-shadow, rgba(0, 0, 0, 0.45));
 }
 
 /* Monochrome TDesign segmented control override inside plugin surface */
@@ -139,7 +142,7 @@
   flex: 0 0 var(--cx-pane-bar-height, 44px);
   box-sizing: border-box;
   padding: 0 8px;
-  background: var(--cxc-surface);
+  background: var(--cxc-bg);
   border-bottom: 1px solid var(--cxc-border);
   overflow: hidden;
 }
@@ -206,11 +209,15 @@
 
 .cxc-browser-menu {
   width: 224px;
+  box-sizing: border-box;
   max-width: calc(100vw - 24px);
   padding: 6px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  border-radius: 10px;
+  background: var(--cx-surface-raised, var(--cx-surface, #ffffff));
+  color: var(--cx-text, #141416);
   font-size: 12px;
 }
 

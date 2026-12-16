@@ -3,33 +3,42 @@
  */
 
 .cxb-root {
-  --cxb-bg: var(--cx-bg, #ffffff);
-  --cxb-surface: var(--cx-surface, #f7f7f8);
-  --cxb-surface-hover: var(--cx-surface-hover, #efefef);
-  --cxb-surface-elevated: var(--cx-surface-elevated, #ffffff);
-  --cxb-border: var(--cx-border, rgba(17, 17, 19, 0.1));
-  --cxb-border-strong: var(--cx-border-strong, rgba(17, 17, 19, 0.18));
+  --cxb-bg: var(--cx-surface, #ffffff);
+  --cxb-surface: var(--cx-surface-raised, var(--cx-surface, #f7f7f8));
+  --cxb-surface-hover: var(
+    --cx-hover,
+    color-mix(in srgb, var(--cx-text, currentColor) 8%, transparent)
+  );
+  --cxb-surface-elevated: var(--cx-surface-raised, var(--cx-surface, #ffffff));
+  --cxb-border: var(
+    --cx-border,
+    color-mix(in srgb, var(--cx-text, currentColor) 12%, transparent)
+  );
+  --cxb-border-strong: color-mix(
+    in srgb,
+    var(--cx-text, currentColor) 22%,
+    transparent
+  );
   --cxb-text: var(--cx-text, #141416);
-  --cxb-text-muted: var(--cx-text-muted, #65656d);
-  --cxb-accent: var(--cx-accent, #18181b);
-  --cxb-accent-fg: var(--cx-accent-fg, #ffffff);
+  --cxb-text-muted: var(
+    --cx-muted,
+    color-mix(in srgb, var(--cx-text, currentColor) 62%, transparent)
+  );
+  --cxb-accent: var(--cx-primary, var(--cx-text, #18181b));
+  --cxb-accent-fg: var(--cx-primary-text, var(--cx-surface, #ffffff));
   --cxb-highlight-stroke: var(--cx-text, #18181b);
-  --cxb-highlight-fill: rgba(24, 24, 27, 0.08);
+  --cxb-highlight-fill: color-mix(
+    in srgb,
+    var(--cx-text, currentColor) 10%,
+    transparent
+  );
   --cxb-radius: var(--cx-action-radius, 8px);
-  --cxb-shadow: 0 8px 28px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.08);
+  --cxb-shadow: 0 8px 28px var(--cx-shadow, rgba(0, 0, 0, 0.16));
   --td-brand-color: var(--cxb-accent);
   --td-brand-color-hover: var(--cxb-accent);
   --td-brand-color-active: var(--cxb-accent);
   --td-brand-color-focus: var(--cxb-border-strong);
   --td-brand-color-light: var(--cxb-surface-hover);
-  --td-text-color-primary: var(--cxb-text);
-  --td-text-color-secondary: var(--cxb-text-muted);
-  --td-text-color-anti: var(--cxb-accent-fg);
-  --td-bg-color-container: var(--cxb-surface-elevated);
-  --td-bg-color-container-hover: var(--cxb-surface-hover);
-  --td-bg-color-secondarycontainer: var(--cxb-surface);
-  --td-border-level-1-color: var(--cxb-border);
-  --td-border-level-2-color: var(--cxb-border-strong);
   --td-radius-default: var(--cxb-radius);
   color: var(--cxb-text);
   font-family: var(
@@ -50,37 +59,33 @@
 
 .cxb-root[data-theme="dark"],
 [data-theme="dark"] .cxb-root,
-.cx-dark .cxb-root {
-  --cxb-bg: var(--cx-bg, #111113);
-  --cxb-surface: var(--cx-surface, #1a1a1e);
-  --cxb-surface-hover: var(--cx-surface-hover, #242429);
-  --cxb-surface-elevated: var(--cx-surface-elevated, #202025);
-  --cxb-border: var(--cx-border, rgba(255, 255, 255, 0.1));
-  --cxb-border-strong: var(--cx-border-strong, rgba(255, 255, 255, 0.2));
+[data-cordisx-app-theme="dark"] .cxb-root,
+[data-color-scheme="dark"] .cxb-root,
+[data-color-theme="dark"] .cxb-root,
+[theme-mode="dark"] .cxb-root,
+.cx-dark .cxb-root,
+:root.dark .cxb-root {
+  --cxb-bg: var(--cx-surface, #111113);
+  --cxb-surface: var(--cx-surface-raised, var(--cx-surface, #1a1a1e));
+  --cxb-surface-hover: var(--cx-hover, #242429);
+  --cxb-surface-elevated: var(--cx-surface-raised, var(--cx-surface, #202025));
+  --cxb-border: var(--cx-border, rgba(255, 255, 255, 0.12));
+  --cxb-border-strong: color-mix(
+    in srgb,
+    var(--cx-text, #f4f4f6) 24%,
+    transparent
+  );
   --cxb-text: var(--cx-text, #f4f4f6);
-  --cxb-text-muted: var(--cx-text-muted, #9a9aa5);
-  --cxb-accent: var(--cx-accent, #f4f4f6);
-  --cxb-accent-fg: var(--cx-accent-fg, #111113);
-  --cxb-highlight-stroke: #f4f4f6;
-  --cxb-highlight-fill: rgba(244, 244, 246, 0.12);
-  --cxb-shadow: 0 10px 32px rgba(0, 0, 0, 0.45), 0 1px 4px rgba(0, 0, 0, 0.35);
-  --td-brand-color: #f4f4f6;
-  --td-brand-color-hover: #ffffff;
-  --td-brand-color-active: #e4e4e7;
-  --td-brand-color-focus: rgba(255, 255, 255, 0.24);
-  --td-brand-color-light: #242429;
-  --td-text-color-primary: #f4f4f6;
-  --td-text-color-secondary: #a1a1aa;
-  --td-text-color-placeholder: #71717a;
-  --td-text-color-anti: #111113;
-  --td-bg-color-container: #1a1a1e;
-  --td-bg-color-container-hover: #242429;
-  --td-bg-color-secondarycontainer: #16161a;
-  --td-bg-color-component: #242429;
-  --td-bg-color-component-hover: #2c2c33;
-  --td-bg-color-specialcomponent: #1a1a1e;
-  --td-border-level-1-color: rgba(255, 255, 255, 0.12);
-  --td-border-level-2-color: rgba(255, 255, 255, 0.2);
+  --cxb-text-muted: var(--cx-muted, #9a9aa5);
+  --cxb-accent: var(--cx-primary, var(--cx-text, #f4f4f6));
+  --cxb-accent-fg: var(--cx-primary-text, var(--cx-surface, #111113));
+  --cxb-highlight-stroke: var(--cx-text, #f4f4f6);
+  --cxb-highlight-fill: color-mix(
+    in srgb,
+    var(--cx-text, #f4f4f6) 14%,
+    transparent
+  );
+  --cxb-shadow: 0 10px 32px var(--cx-shadow, rgba(0, 0, 0, 0.45));
 }
 
 .cxb-root .t-radio-group--filled {
@@ -226,10 +231,14 @@
   display: flex;
   flex-direction: column;
   padding: 6px;
-  border: 1px solid var(--cx-border, rgba(17, 17, 19, 0.14));
+  border: 1px solid
+    var(
+      --cx-border,
+      color-mix(in srgb, var(--cx-text, currentColor) 14%, transparent)
+    );
   border-radius: 10px;
-  background: var(--cx-surface-raised, #ffffff);
-  box-shadow: 0 8px 24px var(--cx-shadow, rgba(15, 23, 42, 0.16));
+  background: var(--cx-surface-raised, var(--cx-surface, #ffffff));
+  box-shadow: 0 8px 24px var(--cx-shadow, rgba(0, 0, 0, 0.2));
   z-index: 12;
 }
 
@@ -242,7 +251,24 @@
   position: sticky;
   top: 0;
   z-index: 2;
-  background: var(--cx-surface-raised, #ffffff);
+  background: var(--cx-surface-raised, var(--cx-surface, #ffffff));
+}
+
+[data-theme="dark"] .cxb-submenu-panel,
+[data-cordisx-app-theme="dark"] .cxb-submenu-panel,
+[data-color-scheme="dark"] .cxb-submenu-panel,
+[data-color-theme="dark"] .cxb-submenu-panel,
+[theme-mode="dark"] .cxb-submenu-panel,
+.cx-dark .cxb-submenu-panel,
+:root.dark .cxb-submenu-panel,
+[data-theme="dark"] .cxb-submenu-sticky-head,
+[data-cordisx-app-theme="dark"] .cxb-submenu-sticky-head,
+[data-color-scheme="dark"] .cxb-submenu-sticky-head,
+[data-color-theme="dark"] .cxb-submenu-sticky-head,
+[theme-mode="dark"] .cxb-submenu-sticky-head,
+.cx-dark .cxb-submenu-sticky-head,
+:root.dark .cxb-submenu-sticky-head {
+  background: var(--cx-surface-raised, var(--cx-surface, #202025));
 }
 
 .cxb-submenu-scroll {
@@ -304,6 +330,9 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  border-radius: 10px;
+  background: var(--cx-surface-raised, var(--cx-surface, #ffffff));
+  color: var(--cx-text, #141416);
   font-size: 12px;
 }
 
