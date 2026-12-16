@@ -315,6 +315,10 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     })
 
     expect(submitted).toHaveLength(1)
+    // Fallback server screenshot omits `box`/`clip` so active `Page.startScreencast` is never warped
+    expect(api.captureScreenshot).toHaveBeenCalledWith('bs-ui-1', { targetId: 't-1' })
+    // No duplicate success toast inside BrowserCdpPane (plugin-conversations shows the confirmation toast)
+    expect(domEnv.container.querySelector('.cxb-toast')).toBeNull()
     expect(submitted[0]).toMatchObject({
       paneType: 'browser-cdp',
       selector: 'button#cta-save',
@@ -332,6 +336,95 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     expect(annotateToggle.getAttribute('aria-pressed')).toBe('false')
     const quickBar = domEnv.container.querySelector('[data-light-interact-bar="true"]')
     expect(quickBar).not.toBeNull()
+  })
+
+  it('crops review comment screenshots directly from the live painted screencast canvas without calling CDP captureScreenshot', async () => {
+    const submitted: ConversationPaneReviewComment[] = []
+    const api = createMockApiClient()
+    const drawImage = vi.fn()
+    const getContextSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage,
+    } as unknown as CanvasRenderingContext2D)
+    const toDataUrlSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, 'toDataURL')
+      .mockReturnValue('data:image/png;base64,CROPPED_CANVAS_PNG')
+    const OriginalImage = globalThis.Image
+    class MockLoadedImage {
+      naturalWidth = 1280
+      naturalHeight = 800
+      onload: (() => void) | null = null
+      set src(_value: string) {
+        this.onload?.()
+      }
+    }
+    ;(globalThis as unknown as { Image: typeof Image }).Image = MockLoadedImage as unknown as typeof Image
+
+    try {
+      const context: ConversationPaneRenderContext = {
+        pane: {
+          paneId: 'pane-canvas-1',
+          type: 'browser-cdp',
+          title: '浏览器',
+          params: {},
+          scope: 'conversation',
+        },
+        activeConversationId: 'conv-1',
+        locale: 'zh-CN',
+        updatePane: vi.fn(),
+        closePane: vi.fn(),
+        submitReviewComment: async payload => {
+          submitted.push(payload)
+        },
+      }
+
+      await act(async () => {
+        root.render(
+          React.createElement(BrowserCdpPane, {
+            context,
+            apiClient: api,
+            disableWebSocket: true,
+            initialFrameDataUrl: 'data:image/jpeg;base64,LIVE_FRAME',
+            initialCommentDraft: {
+              box: { x: 100, y: 120, width: 120, height: 36 },
+            },
+            initialSession: {
+              sessionId: 'bs-ui-2',
+              profileId: 'local-chrome-discover',
+              profileName: '本机 Chrome 自动发现',
+              mode: 'auto-discover',
+              status: 'connected',
+              activeTargetId: 't-1',
+              activeUrl: 'https://cordisx.dev/app',
+              activeTitle: 'CordisX App',
+              targetNodeId: 'node-mac-1',
+              createdAt: new Date().toISOString(),
+            },
+          }),
+        )
+      })
+
+      const popover = domEnv.container.querySelector('[data-browser-comment-popover="true"]')!
+      const textarea = popover.querySelector('textarea') as HTMLTextAreaElement
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+        setter.call(textarea, '从画布直接裁切区域截图')
+        textarea.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      const draftBtn = popover.querySelector('[data-submit-mode="draft"]') as HTMLButtonElement
+      await act(async () => {
+        draftBtn.click()
+      })
+
+      expect(api.captureScreenshot).not.toHaveBeenCalled()
+      expect(drawImage).toHaveBeenCalled()
+      expect(submitted).toHaveLength(1)
+      expect(submitted[0]?.screenshotDataUrl).toBe('data:image/png;base64,CROPPED_CANVAS_PNG')
+      expect(domEnv.container.querySelector('.cxb-toast')).toBeNull()
+    } finally {
+      ;(globalThis as unknown as { Image: typeof Image }).Image = OriginalImage
+      getContextSpy.mockRestore()
+      toDataUrlSpy.mockRestore()
+    }
   })
 
   it('renders BrowserProfilesPage unified entity-list and secondary detail page with admin-only LayeredScopeSwitch', async () => {

@@ -86,6 +86,43 @@ function clampAnchor(box: ViewportBox, stageWidth: number, stageHeight: number):
 }
 
 /**
+ * Crop a padded region directly from the live painted screencast canvas.
+ * Avoids calling CDP `Page.captureScreenshot({ clip })`, which can warp
+ * active `Page.startScreencast` frames in headless Chrome.
+ */
+function cropRegionFromCanvas(
+  canvas: HTMLCanvasElement | null,
+  box: ViewportBox,
+  viewportSize?: { readonly width: number; readonly height: number },
+): string | undefined {
+  if (!canvas || canvas.width <= 0 || canvas.height <= 0) return undefined
+  if (box.width <= 0 || box.height <= 0) return undefined
+  const scaleX = viewportSize && viewportSize.width > 0 ? canvas.width / viewportSize.width : 1
+  const scaleY = viewportSize && viewportSize.height > 0 ? canvas.height / viewportSize.height : 1
+  const pad = 8
+  const sx = Math.max(0, Math.floor((box.x - pad) * scaleX))
+  const sy = Math.max(0, Math.floor((box.y - pad) * scaleY))
+  const sw = Math.max(1, Math.min(canvas.width - sx, Math.ceil((box.width + pad * 2) * scaleX)))
+  const sh = Math.max(1, Math.min(canvas.height - sy, Math.ceil((box.height + pad * 2) * scaleY)))
+  if (sw <= 0 || sh <= 0) return undefined
+  try {
+    const offscreen = document.createElement('canvas')
+    offscreen.width = sw
+    offscreen.height = sh
+    const ctx2d = offscreen.getContext('2d')
+    if (!ctx2d) return undefined
+    ctx2d.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh)
+    const dataUrl = offscreen.toDataURL('image/png')
+    if (dataUrl && dataUrl.startsWith('data:image/')) {
+      return dataUrl
+    }
+  } catch {
+    // Tainted or unsupported canvas export -> fall back to server capture.
+  }
+  return undefined
+}
+
+/**
  * Right-pane Browser Review & Light Control UI implementing `cordisx.conversation-pane/v1`.
  * Streams live CDP screencast frames onto a Canvas (zero `iframe`), defaults to
  * Review & Comment mode with DOM hover inspection + drag-box selection + native local
@@ -151,6 +188,7 @@ export function BrowserCdpPane({
 
   const stageRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const hasPaintedFrameRef = useRef(false)
   const wsRef = useRef<WebSocket | null>(null)
   const hoverTimerRef = useRef<number | undefined>(undefined)
 
@@ -216,6 +254,10 @@ export function BrowserCdpPane({
     }
   }, [api])
 
+  useEffect(() => {
+    hasPaintedFrameRef.current = false
+  }, [session?.sessionId, session?.activeTargetId])
+
   // Render live frame into canvas when frameSrc updates
   useEffect(() => {
     const canvas = canvasRef.current
@@ -229,6 +271,7 @@ export function BrowserCdpPane({
       canvas.width = nextWidth
       canvas.height = nextHeight
       ctx2d.drawImage(img, 0, 0, canvas.width, canvas.height)
+      hasPaintedFrameRef.current = true
       if (nextWidth !== frameDimensions.width || nextHeight !== frameDimensions.height) {
         setFrameDimensions({ width: nextWidth, height: nextHeight })
       }
@@ -368,6 +411,8 @@ export function BrowserCdpPane({
   const handleDisconnect = useCallback(async () => {
     if (!session) return
     const id = session.sessionId
+    hasPaintedFrameRef.current = false
+    setFrameSrc(undefined)
     setSession(undefined)
     setTargets([])
     setHoverInspect(undefined)
@@ -595,11 +640,14 @@ export function BrowserCdpPane({
       if (!pendingComment) return
       setSubmittingComment(true)
       try {
-        let screenshotDataUrl: string | undefined
-        if (session) {
+        let screenshotDataUrl = hasPaintedFrameRef.current
+          ? cropRegionFromCanvas(canvasRef.current, pendingComment.box, frameDimensions)
+          : undefined
+        if (!screenshotDataUrl && session) {
+          // Omit `box`/`clip` on server fallback so `Page.captureScreenshot` never warps
+          // an active `Page.startScreencast` stream in headless Chrome.
           const captured = await api
             .captureScreenshot(session.sessionId, {
-              box: pendingComment.box,
               targetId: session.activeTargetId,
             })
             .catch(() => undefined)
@@ -621,18 +669,13 @@ export function BrowserCdpPane({
           mode: submitMode,
         })
         setPendingComment(undefined)
-        showToast(
-          submitMode === 'send'
-            ? (zh ? '批注已发送到左侧对话' : 'Comment sent')
-            : (zh ? '批注已插入左侧草稿' : 'Draft inserted'),
-        )
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Failed to submit review comment')
       } finally {
         setSubmittingComment(false)
       }
     },
-    [api, context, pendingComment, session, showToast, urlInput, zh],
+    [api, context, frameDimensions, pendingComment, session, showToast, urlInput],
   )
 
   const handleSendQuickText = useCallback(async () => {

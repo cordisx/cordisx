@@ -320,7 +320,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
     // Browser annotation tools inject style elements; inline scripts and style attributes stay restricted.
     response.setHeader(
       'content-security-policy',
-      "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; "
+      "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; "
         + (consoleOrigins === undefined ? '' : `frame-src ${consoleOrigins.join(' ')}; `)
         + `base-uri 'none'; frame-ancestors ${isPublicListener ? "'none'" : frameAncestors}; form-action 'self'`,
     )

@@ -764,11 +764,6 @@ export function MobileAdbPane({
         })
 
         setPendingComment(undefined)
-        showToast(
-          submitMode === 'send'
-            ? (zh ? '批注已发送到左侧对话' : 'Comment sent')
-            : (zh ? '批注已插入左侧草稿' : 'Draft inserted'),
-        )
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Failed to submit review comment')
       } finally {

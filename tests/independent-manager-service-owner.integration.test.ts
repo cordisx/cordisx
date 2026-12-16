@@ -128,7 +128,7 @@ it('connects the independent manager to a real service owner without Channel or 
       expect(policy).toContain("script-src 'self'")
       expect(policy).toContain("style-src 'self'")
       expect(policy).toContain("style-src-elem 'self' 'unsafe-inline'")
-      expect(policy).toContain("img-src 'self' data:")
+      expect(policy).toContain("img-src 'self' data: blob: https:")
       expect(policy).toContain(`frame-src ${endpoint!.managerConsoleOrigins!.join(' ')};`)
       expect(policy).not.toMatch(/(?:script-src|style-src)\s+[^;]*'unsafe-inline'/u)
     }
