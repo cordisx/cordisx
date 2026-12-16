@@ -106,6 +106,7 @@ export function MobileAdbToolbar({
           align="start"
           aria-label={zh ? '安卓设备与节点连接管理' : 'Android device and node connection manager'}
           className="cxm-popover-panel"
+          style={{ padding: 0 }}
           trigger={
             <IconButton
               icon={<SmartphoneIcon size={16} />}
@@ -241,6 +242,7 @@ export function MobileAdbToolbar({
           align="end"
           aria-label={zh ? '安卓手机菜单' : 'Android ADB menu'}
           className="cxm-popover-panel"
+          style={{ padding: 0 }}
           trigger={
             <IconButton
               icon={<MoreVerticalIcon size={16} />}

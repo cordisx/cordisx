@@ -328,4 +328,38 @@ describe('Pane plugins dark-mode inheritance & per-pane canDetachHide (#1674 + #
       }),
     ).toBe(true)
   })
+
+  it('aligns all pane toolbars to 16px horizontal inset and enforces single-layer Popover menu padding', () => {
+    const browserCss = readFileSync(path.join(REPO_ROOT, PANE_CSS_FILES[0]), 'utf8')
+    const desktopCss = readFileSync(path.join(REPO_ROOT, PANE_CSS_FILES[2]), 'utf8')
+    const mobileCss = readFileSync(path.join(REPO_ROOT, PANE_CSS_FILES[3]), 'utf8')
+
+    expect(parseDeclarations(extractRuleBlock(browserCss, '.cxb-toolbar')).padding).toBe('0 16px')
+    expect(parseDeclarations(extractRuleBlock(desktopCss, '.cxc-toolbar')).padding).toBe('0 16px')
+    expect(parseDeclarations(extractRuleBlock(mobileCss, '.cxm-toolbar')).padding).toBe('0 16px')
+
+    expect(parseDeclarations(extractRuleBlock(browserCss, '.cxb-browser-menu')).padding).toBe('4px')
+    expect(parseDeclarations(extractRuleBlock(browserCss, '.cxb-submenu-panel')).padding).toBe('4px')
+    expect(parseDeclarations(extractRuleBlock(desktopCss, '.cxc-browser-menu')).padding).toBe('4px')
+    expect(parseDeclarations(extractRuleBlock(desktopCss, '.cxc-menu')).padding).toBe('8px')
+    expect(parseDeclarations(extractRuleBlock(mobileCss, '.cxm-browser-menu')).padding).toBe('4px')
+    expect(parseDeclarations(extractRuleBlock(mobileCss, '.cxm-menu')).padding).toBe('8px')
+
+    const browserToolbar = readFileSync(
+      path.join(REPO_ROOT, 'packages/plugin-browser-cdp/src/ui/BrowserCdpToolbar.tsx'),
+      'utf8',
+    )
+    const desktopToolbar = readFileSync(
+      path.join(REPO_ROOT, 'packages/plugin-desktop-cua/src/ui/DesktopCuaToolbar.tsx'),
+      'utf8',
+    )
+    const mobileToolbar = readFileSync(
+      path.join(REPO_ROOT, 'packages/plugin-mobile-adb/src/ui/MobileAdbToolbar.tsx'),
+      'utf8',
+    )
+
+    expect(browserToolbar.match(/style=\{\{ padding: 0, overflow: 'visible' \}\}/gu)?.length).toBe(2)
+    expect(desktopToolbar.match(/style=\{\{ padding: 0 \}\}/gu)?.length).toBe(2)
+    expect(mobileToolbar.match(/style=\{\{ padding: 0 \}\}/gu)?.length).toBe(2)
+  })
 })

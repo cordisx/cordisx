@@ -141,7 +141,7 @@
   min-height: var(--cx-pane-bar-height, 44px);
   flex: 0 0 var(--cx-pane-bar-height, 44px);
   box-sizing: border-box;
-  padding: 0 8px;
+  padding: 0 16px;
   background: var(--cxc-bg);
   border-bottom: 1px solid var(--cxc-border);
   overflow: hidden;
@@ -174,7 +174,7 @@
 .cxc-menu {
   width: 268px;
   max-width: calc(100vw - 24px);
-  padding: 10px;
+  padding: 8px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -211,7 +211,7 @@
   width: 224px;
   box-sizing: border-box;
   max-width: calc(100vw - 24px);
-  padding: 6px;
+  padding: 4px;
   display: flex;
   flex-direction: column;
   gap: 2px;
