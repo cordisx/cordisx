@@ -7,8 +7,20 @@ import type {
 import type { FeishuSdkChannel } from './feishu-adapter.js'
 import { channelPublicCardContent } from './channel-public-card-content.js'
 
-export type ChannelMessageSearchRequest = Omit<ChannelMessageSearchRequestV1, 'account' | 'pageSize'> & {
-  pageSize: number
+export type ChannelMessageSearchRequest =
+  & Omit<ChannelMessageSearchRequestV1, 'account' | 'pageSize' | 'startTime' | 'endTime'>
+  & {
+    startTime: string | number
+    endTime: string | number
+    pageSize: number
+  }
+export const normalizeMessageSearchTime = (value: unknown): string | undefined => {
+  if (typeof value === 'string') return /^[0-9]{1,13}$/u.test(value) ? value : undefined
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+    const text = String(value)
+    return /^[0-9]{1,13}$/u.test(text) ? text : undefined
+  }
+  return undefined
 }
 const active = new WeakMap<object, number>()
 const object = (value: unknown): Record<string, unknown> => {
@@ -38,16 +50,18 @@ export async function channelMessageSearch(
   const client = channel?.rawClient
   if (!client?.request) return { status: 'unavailable', code: 'CHANNEL_SEARCH_UNAVAILABLE' }
   if ((active.get(client) ?? 0) >= 8) return { status: 'unavailable', code: 'CHANNEL_SEARCH_BUSY' }
+  const startTime = normalizeMessageSearchTime(request.startTime)
+  const endTime = normalizeMessageSearchTime(request.endTime)
   if (
     !request.query.trim() || request.query.length > 1024 || request.query.includes('\u0000')
-    || !/^[0-9]{1,13}$/u.test(request.startTime) || !/^[0-9]{1,13}$/u.test(request.endTime)
+    || !startTime || !endTime
     || !Number.isInteger(request.pageSize) || request.pageSize < 1 || request.pageSize > 50
     || request.pageToken !== undefined
       && (!request.pageToken || request.pageToken.length > 2048 || /[\u0000\r\n]/u.test(request.pageToken))
   ) {
     return { status: 'rejected', code: 'CHANNEL_SEARCH_INVALID_REQUEST' }
   }
-  const start = BigInt(request.startTime) * 1000n, end = BigInt(request.endTime) * 1000n
+  const start = BigInt(startTime) * 1000n, end = BigInt(endTime) * 1000n
   if (start >= end || end > 8_640_000_000_000_000n) {
     return { status: 'rejected', code: 'CHANNEL_SEARCH_INVALID_REQUEST' }
   }
@@ -176,8 +190,8 @@ export async function channelMessageSearch(
         account: ref,
         conversation: { id: request.conversationId, kind: request.kind },
         query: request.query,
-        startTime: request.startTime,
-        endTime: request.endTime,
+        startTime,
+        endTime,
         hasMore: search.has_more,
         ...(typeof search.page_token === 'string' ? { pageToken: search.page_token } : {}),
         messages,

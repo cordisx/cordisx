@@ -1,6 +1,7 @@
 import type { ChannelEventRef, ChannelTenantRef } from '@cordisx/channel-runtime'
 import type { ChannelConversationAccess } from './channel-conversation-access.js'
 import type { ChannelConversationConsumer } from './channel-conversation-consumer.js'
+import { normalizeMessageSearchTime } from './channel-message-search.js'
 
 const sameAccount = (left: ChannelTenantRef, right: ChannelTenantRef) =>
   left.adapterId === right.adapterId && left.accountId === right.accountId && left.tenantId === right.tenantId
@@ -19,14 +20,15 @@ export async function channelMessageSearchRpc(input: Record<string, unknown>, re
   ) {
     throw new Error('INVALID_REQUEST')
   }
-  const { conversationId, kind, query, startTime, endTime, pageToken } = input
+  const { conversationId, kind, query, pageToken } = input
+  const startTime = normalizeMessageSearchTime(input.startTime)
+  const endTime = normalizeMessageSearchTime(input.endTime)
   const pageSize = input.pageSize ?? 50
   if (
     typeof conversationId !== 'string' || !/^oc_[A-Za-z0-9_]{1,200}$/u.test(conversationId)
     || kind !== 'direct' && kind !== 'group' || typeof query !== 'string' || !query.trim() || query.length > 1024
     || query.includes('\u0000')
-    || typeof startTime !== 'string' || !/^[0-9]{1,13}$/u.test(startTime) || typeof endTime !== 'string'
-    || !/^[0-9]{1,13}$/u.test(endTime)
+    || !startTime || !endTime
     || BigInt(startTime) >= BigInt(endTime) || BigInt(endTime) * 1000n > 8_640_000_000_000_000n
     || !Number.isInteger(pageSize) || Number(pageSize) < 1 || Number(pageSize) > 50
     || pageToken !== undefined

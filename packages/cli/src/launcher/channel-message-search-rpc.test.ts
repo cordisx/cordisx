@@ -55,10 +55,37 @@ describe('authorized message-search RPC', () => {
     ).rejects.toThrow('CONNECTION_NOT_READY')
     expect(read).toHaveBeenCalledTimes(1)
   })
+  it('accepts finite non-negative integer Unix timestamps alongside string values', async () => {
+    const read = vi.fn(async () => ({ status: 'ok', messages: [] }))
+    expect(
+      await channelMessageSearchRpc({ ...request, startTime: 1797177600, endTime: 1797264000 }, ref, {
+        current: current(read),
+        source,
+        active: () => true,
+      }),
+    ).toEqual({ status: 'ok', messages: [] })
+    expect(read).toHaveBeenCalledWith(
+      ref,
+      expect.objectContaining({ startTime: '1797177600', endTime: '1797264000' }),
+      expect.any(Function),
+    )
+  })
   it('rejects extra selectors and malformed windows before platform reads', async () => {
     const read = vi.fn()
     for (
-      const changed of [{ chatIds: ['other'] }, { startTime: 1 }, { endTime: '1' }, { query: ' ' }, { pageSize: 51 }]
+      const changed of [
+        { chatIds: ['other'] },
+        { startTime: -1 },
+        { startTime: 1.5 },
+        { startTime: Number.NaN },
+        { startTime: Number.POSITIVE_INFINITY },
+        { startTime: true },
+        { startTime: {} },
+        { endTime: '1' },
+        { endTime: 1 },
+        { query: ' ' },
+        { pageSize: 51 },
+      ]
     ) {
       await expect(
         channelMessageSearchRpc({ ...request, ...changed }, ref, {

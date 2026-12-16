@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { channelRemoteHistory } from '../packages/cli/src/launcher/channel-remote-history.js'
 import { ChannelConversationTools } from '../packages/cli/src/launcher/channel-conversation-tools.js'
+import { feishuDirectoryFailureCode } from '../packages/cli/src/launcher/feishu-operation-error.js'
 
 const account = { adapterId: 'feishu', accountId: 'app', tenantId: 'tenant' }
 const request = {
@@ -58,8 +59,24 @@ describe('remote Channel history', () => {
     })
   })
   it('reports missing permissions and invalid pages without leaking API messages', async () => {
+    expect(feishuDirectoryFailureCode({ stage: 'directory', httpStatus: 400, platformCode: 230027 })).toBe(
+      'CHANNEL_DIRECTORY_PERMISSION_DENIED',
+    )
     expect(await channelRemoteHistory(account, request, sdk(async () => ({ code: 99991672, msg: 'private' }))))
       .toMatchObject({ status: 'rejected', code: 'CHANNEL_REMOTE_HISTORY_PERMISSION_DENIED' })
+    expect(
+      await channelRemoteHistory(
+        account,
+        request,
+        sdk(async () => {
+          throw { response: { status: 400, data: { code: 230027, msg: 'private' } } }
+        }),
+      ),
+    ).toMatchObject({
+      status: 'rejected',
+      code: 'CHANNEL_REMOTE_HISTORY_PERMISSION_DENIED',
+      diagnostic: { stage: 'directory', httpStatus: 400, platformCode: 230027 },
+    })
     expect(
       await channelRemoteHistory(account, request, sdk(async () => ({ code: 0, data: { items: [], has_more: true } }))),
     ).toMatchObject({ status: 'rejected', code: 'CHANNEL_REMOTE_HISTORY_INVALID_PAGE' })

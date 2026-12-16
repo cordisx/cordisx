@@ -75,6 +75,34 @@ describe('bounded remote message search', () => {
       status: 'unavailable',
     })
   })
+  it('accepts finite non-negative integer Unix timestamps and rejects malformed numeric windows', async () => {
+    const empty = vi.fn(async () => ({ code: 0, data: { items: [], has_more: false } }))
+    const ok = await channelMessageSearch(
+      account,
+      { ...input, startTime: 1797177600, endTime: 1797264000 },
+      channel(empty),
+      () => {},
+    )
+    expect(ok).toMatchObject({
+      status: 'ok',
+      startTime: '1797177600',
+      endTime: '1797264000',
+      messages: [],
+    })
+    for (
+      const invalid of [
+        { startTime: -1 },
+        { startTime: 1.5 },
+        { startTime: Number.NaN },
+        { startTime: true as unknown as number },
+        { endTime: {} as unknown as number },
+      ]
+    ) {
+      expect(await channelMessageSearch(account, { ...input, ...invalid }, channel(empty), () => {}))
+        .toMatchObject({ status: 'rejected', code: 'CHANNEL_SEARCH_INVALID_REQUEST' })
+    }
+    expect(empty).toHaveBeenCalledTimes(1)
+  })
   it('rejects invalid filters, malformed pages and nonadvancing cursors', async () => {
     const request = vi.fn(async () => search)
     for (

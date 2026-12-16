@@ -26,6 +26,7 @@ export function feishuFailureDiagnostic(
 export function feishuDirectoryFailureCode(diagnostic: FeishuFailureDiagnostic): string {
   return diagnostic.httpStatus === 401 || diagnostic.httpStatus === 403
       || diagnostic.platformCode === 99991672 || diagnostic.platformCode === 99991679
+      || diagnostic.platformCode === 230027
     ? 'CHANNEL_DIRECTORY_PERMISSION_DENIED'
     : 'CHANNEL_DIRECTORY_FAILED'
 }
