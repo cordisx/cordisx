@@ -24,6 +24,9 @@ export const HELP = `Usage:
   cordisx source <command> [options]
   cordisx ssh-workspace <list|verify|add|remove> [options]
   cordisx pane-activity <list|tail|summary|recordings|config> [options]
+  cordisx pane <open|focus|update|close|list> [options]
+  cordisx browser <discover|profiles|sessions|start|stop> [options]
+  cordisx device <list|discover-ssh|connect-ssh|enable-capability> [options]
   cordisx adapter [status|install|use|pin|unpin|revoke|prune]
 
 Restart scope (selected App and profile):
@@ -56,5 +59,8 @@ Options:
   source --help            Show source management commands
   feedback --help          Show local, privacy-filtered feedback commands
   pane-activity --help     Inspect user sidebar UI actions, recordings, and storage config
+  pane --help              Show AI Conversations right-pane orchestration commands
+  browser --help           Show CDP browser discovery, session, and sidebar launch commands
+  device --help            Show physical & abstract Mesh device discovery/connection commands
   --create-shortcut        Create/update a macOS launch entry after readiness
   -h, --help               Show this help`

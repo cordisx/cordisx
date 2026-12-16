@@ -76,6 +76,12 @@ debugging; it does not prohibit Computer Use for unrelated tasks. Follow the
   panes (or list saved pane recordings and storage config), run `cordisx pane-activity summary`
   (or `tail` / `list` / `recordings`, auto-scoped to `CORDISX_CONVERSATION_ID`/`CORDISX_THREAD_ID`,
   or pass `--all` / `--since 15m` / `--json`).
+- For programmatic AI UI & device orchestration — opening/focusing/updating/closing/listing
+  Conversations right-side tabs (`cordisx pane open|focus|update|close|list`), discovering/starting
+  CDP browsers (`cordisx browser discover|profiles|start --open-pane|stop`), or listing/connecting
+  Mesh devices and capabilities (`cordisx device list|discover-ssh|connect-ssh|enable-capability`) —
+  run the corresponding CLI with `--help` or `--json` (`--conversation` auto-defaults from
+  `CORDISX_CONVERSATION_ID` / `CORDISX_THREAD_ID`).
 - For a mixed request, use each relevant guide in dependency order. Resolve
   product facts before applying experience or changing plugin code.
 

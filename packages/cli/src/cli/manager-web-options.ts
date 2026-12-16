@@ -3,6 +3,7 @@ import type { ConfigLayerProvider } from '../config/layered-config.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import type { LocalMultiRuntimeHistoryCatalog, UsageOverviewService } from '../local-history/index.js'
 import type { MeshNodeService } from '../mesh/node-service.js'
+import type { PaneCommandHub } from '../pane-control/command-hub.js'
 import type { AuthProviderRegistry } from './manager-auth-providers.js'
 import type { ManagerRecoveryStore } from './manager-recovery-store.js'
 import type { ManagerRendererGatewayProof } from './manager-renderer-gateway.js'
@@ -61,4 +62,6 @@ export interface StartManagerWebOptions {
   readonly browserCdpPluginDirs?: readonly string[]
   /** Optional host options forwarded to `createBrowserCdpPluginHost` (primarily for tests). */
   readonly browserCdpHostOptions?: Readonly<Record<string, unknown>>
+  /** Optional shared AI UI pane command hub (`/api/pane-control/*`). */
+  readonly paneCommandHub?: PaneCommandHub
 }
