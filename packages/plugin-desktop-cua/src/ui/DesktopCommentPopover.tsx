@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Button, IconButton, Textarea } from 'cordisx/ui'
 import type { CuaAxNode, CuaBounds } from '../types.js'
 import { CloseIcon, SendIcon } from './desktop-cua-icons.js'
 
@@ -14,7 +15,8 @@ export interface DesktopCommentPopoverProps {
 
 /**
  * Local native React comment popover rendered directly inside CordisX DOM
- * so Chinese IME composition is 100% native and never steals focus from the target desktop app.
+ * using `cordisx/ui` primitives so Chinese IME composition is 100% native
+ * and never steals focus from the target desktop app.
  */
 export function DesktopCommentPopover({
   locale = 'zh-CN',
@@ -60,14 +62,11 @@ export function DesktopCommentPopover({
         <span className="cxc-popover-selector" title={selectorLabel}>
           {selectorLabel}
         </span>
-        <button
-          type="button"
-          className="cxc-icon-btn cxc-icon-btn--ghost"
-          aria-label={zh ? '关闭批注框' : 'Close comment popover'}
+        <IconButton
+          icon={<CloseIcon size={13} />}
+          label={zh ? '关闭批注框' : 'Close comment popover'}
           onClick={onCancel}
-        >
-          <CloseIcon size={13} />
-        </button>
+        />
       </div>
 
       <div className="cxc-popover-meta">
@@ -81,8 +80,9 @@ export function DesktopCommentPopover({
           : `${regionBox.width}×${regionBox.height} @ (${regionBox.x}, ${regionBox.y})`}
       </div>
 
-      <textarea
+      <Textarea
         ref={textareaRef}
+        size="small"
         className="cxc-popover-textarea"
         value={comment}
         disabled={submitting}
@@ -96,7 +96,7 @@ export function DesktopCommentPopover({
         onCompositionEnd={() => {
           composingRef.current = false
         }}
-        onChange={event => setComment(event.target.value)}
+        onChange={setComment}
         onKeyDown={event => {
           if (composingRef.current) return
           if (event.key === 'Escape') {
@@ -110,25 +110,25 @@ export function DesktopCommentPopover({
       />
 
       <div className="cxc-popover-actions">
-        <button
-          type="button"
-          className="cxc-btn"
+        <Button
+          size="small"
+          variant="secondary"
           disabled={!comment.trim() || submitting}
           data-submit-mode="draft"
           onClick={() => triggerSubmit('draft')}
         >
           {zh ? '插入左侧草稿' : 'Insert draft'}
-        </button>
-        <button
-          type="button"
-          className="cxc-btn cxc-btn--primary"
+        </Button>
+        <Button
+          size="small"
+          variant="primary"
           disabled={!comment.trim() || submitting}
           data-submit-mode="send"
           onClick={() => triggerSubmit('send')}
         >
           <SendIcon size={13} />
           <span>{zh ? '立即发送' : 'Send now'}</span>
-        </button>
+        </Button>
       </div>
     </div>
   )

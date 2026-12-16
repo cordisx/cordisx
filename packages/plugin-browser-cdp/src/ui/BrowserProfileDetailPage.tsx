@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Button } from 'tdesign-react/es/button/index.js'
-import { Input } from 'tdesign-react/es/input/index.js'
-import { Radio, RadioGroup } from 'tdesign-react/es/radio/index.js'
-import { Select } from 'tdesign-react/es/select/index.js'
-import { Switch } from 'tdesign-react/es/switch/index.js'
-import type { BrowserMeshAccessLevel, BrowserProfile, BrowserProfileMode, PublicBrowserProfile } from '../types.js'
+import { Button, Input, Select, StatusBadge, Switch } from 'cordisx/ui'
+import type {
+  BrowserMeshAccessLevel,
+  BrowserProfile,
+  BrowserProfileMode,
+  BrowserViewportMode,
+  PublicBrowserProfile,
+} from '../types.js'
 import { ArrowLeftIcon, GlobeIcon, LockIcon, UserIcon } from './browser-cdp-icons.js'
 
 export type BrowserConfigScope = 'user' | 'platform'
@@ -41,7 +43,10 @@ interface DraftValues {
   name: string
   description: string
   mode: BrowserProfileMode
+  viewportMode: BrowserViewportMode
   enabled: boolean
+  accountLabel: string
+  incognito: boolean
   targetNodeId: string
   cdpUrl: string
   autoDiscoverPorts: string
@@ -64,7 +69,10 @@ function toDraft(profile: PublicBrowserProfile): DraftValues {
     name: profile.name,
     description: profile.description ?? '',
     mode: profile.mode,
+    viewportMode: profile.viewportMode ?? 'fit-pane',
     enabled: profile.enabled,
+    accountLabel: profile.accountLabel ?? '',
+    incognito: Boolean(profile.incognito ?? false),
     targetNodeId: profile.targetNodeId ?? '',
     cdpUrl: '',
     autoDiscoverPorts: (profile.autoDiscoverPorts ?? []).join(', '),
@@ -108,7 +116,10 @@ function draftToProfilePatch(id: string, draft: DraftValues, canLaunchPrivileged
     name: draft.name.trim() || id,
     description: draft.description.trim() || undefined,
     mode: draft.mode,
+    viewportMode: draft.viewportMode,
     enabled: draft.enabled,
+    accountLabel: draft.accountLabel.trim() || undefined,
+    incognito: draft.incognito,
     targetNodeId: draft.targetNodeId.trim() || undefined,
     cdpUrl: draft.cdpUrl.trim() || undefined,
     autoDiscoverPorts: ports.length > 0 ? ports : undefined,
@@ -170,6 +181,36 @@ export function buildBrowserProfileSchemaFields(input: {
         { value: 'manual-cdp', label: zh ? '手动 / 远端 CDP 端点' : 'Manual / Remote CDP endpoint' },
         { value: 'managed-launch', label: zh ? '托管启动隔离 Chrome' : 'Managed isolated launch' },
       ],
+    },
+    {
+      key: 'viewportMode',
+      type: 'select',
+      label: zh ? '窗口尺寸模式' : 'Viewport sizing mode',
+      description: zh
+        ? '默认自适应右侧栏宽度并跟随拖拽实时重排网页；选择保持原窗口大小则按比例缩放展示。'
+        : 'Default fits the right pane width and reflows live while dragging; Native keeps the original window size scaled.',
+      options: [
+        { value: 'fit-pane', label: zh ? '自适应窗口大小（默认）' : 'Fit pane size (default)' },
+        { value: 'native', label: zh ? '保持原窗口大小' : 'Keep original window size' },
+      ],
+    },
+    {
+      key: 'accountLabel',
+      type: 'string',
+      label: zh ? '账号名称 / 身份标签' : 'Account / Identity label',
+      description: zh
+        ? '可选：用于区分工作账号、个人账号等，将在标签组合图标中显示。'
+        : 'Optional account identity label shown in the stacked tab icon.',
+      placeholder: zh ? '例如：工作账号' : 'e.g. Work account',
+      visibleWhen: d => !d.incognito,
+    },
+    {
+      key: 'incognito',
+      type: 'boolean',
+      label: zh ? '无痕 / 匿名模式' : 'Incognito / Anonymous mode',
+      description: zh
+        ? '开启后标签组合图标将省略账号头像层，仅保留网站、浏览器与设备图标。'
+        : 'Omit the account avatar layer from the stacked tab icon.',
     },
     {
       key: 'autoDiscoverPorts',
@@ -378,66 +419,67 @@ export function BrowserProfileDetailPage({
 
   return (
     <section
-      className="cxb-root cxb-settings-page cxh-tdesign-root"
+      className="cxb-root cxb-settings-page cxr-page cxr-settings-column cxr-settings-column--browse"
       data-theme={theme}
       data-browser-profile-detail="true"
       aria-label={zh ? `浏览器配置详情：${draft.name}` : `Browser profile detail: ${draft.name}`}
     >
       <div className="cxb-detail-header">
         <div className="cxb-breadcrumb">
-          <Button
-            size="small"
-            variant="outline"
-            icon={<ArrowLeftIcon size={13} />}
-            onClick={onBack}
-          >
-            {zh ? '浏览器配置' : 'Browser Profiles'}
+          <Button variant="secondary" onClick={onBack}>
+            <ArrowLeftIcon size={14} />
+            <span>{zh ? '浏览器配置' : 'Browser Profiles'}</span>
           </Button>
-          <span>/</span>
-          <span>{draft.name || profile.id}</span>
+          <span className="cxb-breadcrumb-sep" aria-hidden="true">/</span>
+          <span className="cxb-breadcrumb-name">{draft.name || profile.id}</span>
           {locked
             ? (
-              <span className="cxb-badge" data-platform-locked-badge="true">
+              <StatusBadge tone="warning" data-platform-locked-badge="true">
                 {zh ? '平台已锁定' : 'Platform locked'}
-              </span>
+              </StatusBadge>
             )
             : null}
         </div>
 
-        {/* Admin-only LayeredScopeSwitch matching HostForm cxf-segmented */}
+        {/* Admin-only LayeredScopeSwitch using Host monochrome tokens */}
         {canManagePlatform
           ? (
-            <div className="cxf-layered-scope-switch-wrap" data-layered-scope-switch="true">
-              <RadioGroup
-                className="cxf-segmented cxf-layered-scope-switch"
-                theme="button"
-                variant="default-filled"
-                size="small"
-                value={scope}
-                aria-label={zh ? '配置层级' : 'Configuration scope'}
-                onChange={next => {
-                  if (next === 'user' || next === 'platform') setScope(next)
-                }}
+            <div
+              className="cxb-layered-scope-switch"
+              role="radiogroup"
+              aria-label={zh ? '配置层级' : 'Configuration scope'}
+              data-layered-scope-switch="true"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={scope === 'user'}
+                className="cxb-layered-scope-option"
+                data-layered-scope="user"
+                data-active={scope === 'user' ? 'true' : 'false'}
+                onClick={() => setScope('user')}
               >
-                <Radio.Button value="user" data-layered-scope="user">
-                  <span className="cxb-segmented-option-label">
-                    <UserIcon size={13} />
-                    <span>{zh ? '个人偏好' : 'Personal'}</span>
-                  </span>
-                </Radio.Button>
-                <Radio.Button value="platform" data-layered-scope="platform">
-                  <span className="cxb-segmented-option-label">
-                    <GlobeIcon size={13} />
-                    <span>{zh ? '平台默认' : 'Platform default'}</span>
-                  </span>
-                </Radio.Button>
-              </RadioGroup>
+                <UserIcon size={14} />
+                <span>{zh ? '个人偏好' : 'Personal'}</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={scope === 'platform'}
+                className="cxb-layered-scope-option"
+                data-layered-scope="platform"
+                data-active={scope === 'platform' ? 'true' : 'false'}
+                onClick={() => setScope('platform')}
+              >
+                <GlobeIcon size={14} />
+                <span>{zh ? '平台默认' : 'Platform default'}</span>
+              </button>
             </div>
           )
           : null}
       </div>
 
-      {/* Unified declarative SchemaForm rows — zero redundant <h3> heading */}
+      {/* Unified declarative SchemaForm rows — full-size Host controls, zero redundant <h3> heading */}
       <div className="cxb-form-card" data-schema-form="browser-profile">
         {visibleFields.map(field => {
           const fieldDisabled = readOnly || (Boolean(field.privileged) && !canLaunchPrivileged)
@@ -447,7 +489,7 @@ export function BrowserProfileDetailPage({
               <div className="cxb-form-label-wrap">
                 <span className="cxb-form-label">
                   <span>{field.label}</span>
-                  {field.badge ? <span className="cxb-badge">{field.badge}</span> : null}
+                  {field.badge ? <StatusBadge tone="neutral">{field.badge}</StatusBadge> : null}
                 </span>
                 <span className="cxb-form-help">{field.description}</span>
               </div>
@@ -455,34 +497,36 @@ export function BrowserProfileDetailPage({
                 {field.type === 'boolean'
                   ? (
                     <Switch
-                      size="small"
-                      value={Boolean(rawValue)}
+                      size="medium"
+                      checked={Boolean(rawValue)}
                       disabled={fieldDisabled}
                       aria-label={field.label}
-                      onChange={checked => updateDiscrete(field.key, Boolean(checked) as DraftValues[typeof field.key])}
+                      onChange={checked => updateDiscrete(field.key, checked as DraftValues[typeof field.key])}
                     />
                   )
                   : field.type === 'select'
                   ? (
                     <Select
-                      size="small"
+                      density="default"
                       value={String(rawValue)}
                       disabled={fieldDisabled}
                       options={[...(field.options ?? [])]}
                       aria-label={field.label}
-                      onChange={next => updateDiscrete(field.key, String(next) as DraftValues[typeof field.key])}
+                      onChange={next => updateDiscrete(field.key, next as DraftValues[typeof field.key])}
                     />
                   )
                   : (
                     <Input
-                      size="small"
+                      size="medium"
                       value={String(rawValue)}
                       disabled={fieldDisabled}
                       {...(field.placeholder === undefined ? {} : { placeholder: field.placeholder })}
                       aria-label={field.label}
-                      onChange={next => updateText(field.key, String(next) as DraftValues[typeof field.key])}
+                      onChange={next => updateText(field.key, next as DraftValues[typeof field.key])}
                       onBlur={flushText}
-                      onEnter={flushText}
+                      onKeyDown={event => {
+                        if (event.key === 'Enter') flushText()
+                      }}
                     />
                   )}
               </div>
@@ -495,7 +539,7 @@ export function BrowserProfileDetailPage({
             <div className="cxb-form-row" data-schema-field="platformLock">
               <div className="cxb-form-label-wrap">
                 <span className="cxb-form-label">
-                  <LockIcon size={13} />
+                  <LockIcon size={14} />
                   <span>{zh ? '锁定此配置禁止个人覆盖' : 'Lock against personal overrides'}</span>
                 </span>
                 <span className="cxb-form-help">
@@ -506,11 +550,10 @@ export function BrowserProfileDetailPage({
               </div>
               <div className="cxb-form-control">
                 <Switch
-                  size="small"
-                  value={locked}
+                  size="medium"
+                  checked={locked}
                   aria-label={zh ? '锁定此配置' : 'Lock profile'}
-                  onChange={next => {
-                    const nextLocked = Boolean(next)
+                  onChange={nextLocked => {
                     setLocked(nextLocked)
                     void onToggleLock(profile.id, nextLocked)
                   }}

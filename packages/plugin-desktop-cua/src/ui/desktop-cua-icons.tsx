@@ -2,7 +2,7 @@ import type { SVGProps } from 'react'
 
 type IconProps = SVGProps<SVGSVGElement> & { readonly size?: number | undefined }
 
-function BaseIcon({ size = 14, children, ...props }: IconProps) {
+function BaseIcon({ size = 16, children, style, ...props }: IconProps) {
   return (
     <svg
       width={size}
@@ -10,10 +10,11 @@ function BaseIcon({ size = 14, children, ...props }: IconProps) {
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.5"
+      strokeWidth="1.4"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
+      style={{ display: 'block', flexShrink: 0, ...style }}
       {...props}
     >
       {children}
@@ -103,6 +104,34 @@ export function ActionEffectsIcon(props: IconProps) {
     <BaseIcon {...props}>
       <circle cx="8" cy="8" r="5.5" strokeDasharray="2.5 2" />
       <circle cx="8" cy="8" r="2.2" />
+    </BaseIcon>
+  )
+}
+
+export function SettingsIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <circle cx="8" cy="8" r="2.1" />
+      <path d="M12.9 9.2a1.1 1.1 0 0 0 .22 1.21l.04.04a1.3 1.3 0 1 1-1.84 1.84l-.04-.04a1.1 1.1 0 0 0-1.21-.22 1.1 1.1 0 0 0-.67 1.01v.11a1.3 1.3 0 0 1-2.6 0v-.06a1.1 1.1 0 0 0-.72-1.01 1.1 1.1 0 0 0-1.21.22l-.04.04a1.3 1.3 0 1 1-1.84-1.84l.04-.04a1.1 1.1 0 0 0 .22-1.21 1.1 1.1 0 0 0-1.01-.67h-.11a1.3 1.3 0 0 1 0-2.6h.06a1.1 1.1 0 0 0 1.01-.72 1.1 1.1 0 0 0-.22-1.21l-.04-.04a1.3 1.3 0 1 1 1.84-1.84l.04.04a1.1 1.1 0 0 0 1.21.22h.05a1.1 1.1 0 0 0 .67-1.01v-.11a1.3 1.3 0 0 1 2.6 0v.06a1.1 1.1 0 0 0 .67 1.01 1.1 1.1 0 0 0 1.21-.22l.04-.04a1.3 1.3 0 1 1 1.84 1.84l-.04.04a1.1 1.1 0 0 0-.22 1.21v.05a1.1 1.1 0 0 0 1.01.67h.11a1.3 1.3 0 0 1 0 2.6h-.06a1.1 1.1 0 0 0-1.01.67Z" />
+    </BaseIcon>
+  )
+}
+
+export function FilmIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="2.2" y="3" width="11.6" height="10" rx="1.4" />
+      <path d="M5 3v10M11 3v10M2.2 6.3H5M2.2 9.7H5M11 6.3h2.8M11 9.7h2.8" />
+    </BaseIcon>
+  )
+}
+
+export function MoreVerticalIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <circle cx="8" cy="3.5" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="12.5" r="1.1" fill="currentColor" stroke="none" />
     </BaseIcon>
   )
 }

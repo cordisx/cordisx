@@ -2,6 +2,7 @@
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { installSharedReactRuntime, type SharedReactRuntime } from '../../cli/src/renderer/react-runtime.js'
 import type { MobileAdbClient } from '../src/mobile-adb-client.js'
 import type {
   AdbDeviceDescriptor,
@@ -148,9 +149,11 @@ function setTextareaValue(el: HTMLTextAreaElement | HTMLInputElement, value: str
 describe('MobileAdbPane UI, conversation-pane/v1 registration & review/interact workflows', () => {
   let domEnv: ReturnType<typeof setupDom>
   let root: Root
+  let sharedRuntime: SharedReactRuntime
 
   beforeEach(() => {
     domEnv = setupDom()
+    sharedRuntime = installSharedReactRuntime(document)
     root = createRoot(domEnv.container)
     delete globalThis.__CORDISX_CONVERSATION_PANE_REGISTRY_V1__
     delete globalThis.__CORDISX_CONVERSATION_PANE_QUEUE_V1__
@@ -166,6 +169,7 @@ describe('MobileAdbPane UI, conversation-pane/v1 registration & review/interact 
     await act(async () => {
       root.unmount()
     })
+    sharedRuntime.dispose()
     domEnv.cleanup()
   })
 
@@ -253,11 +257,14 @@ describe('MobileAdbPane UI, conversation-pane/v1 registration & review/interact 
       )
     })
 
-    // Fail-closed: mode drops back to 'review' and 轻操作 radio is disabled
+    // Fail-closed: mode drops back to 'review' and Annotate toggle is locked ON
     const paneEl = domEnv.container.querySelector('[data-mobile-adb-pane="true"]') as HTMLElement
     expect(paneEl.getAttribute('data-mobile-adb-mode')).toBe('review')
-    const interactBtn = domEnv.container.querySelector('[data-mode-option="interact"]') as HTMLElement
-    expect(interactBtn.className.includes('t-is-disabled') || interactBtn.hasAttribute('disabled')).toBe(true)
+    expect(domEnv.container.querySelector('select')).toBeNull()
+    expect(domEnv.container.querySelector('[data-single-row-toolbar="true"]')).not.toBeNull()
+    const annotateToggle = domEnv.container.querySelector('[data-action="toggle-annotate-mode"]') as HTMLButtonElement
+    expect(annotateToggle.getAttribute('aria-pressed')).toBe('true')
+    expect(annotateToggle.getAttribute('aria-disabled')).toBe('true')
 
     // Mock stage rect (480x640) -> viewportRect: offsetX=105, offsetY=20, renderW=270, renderH=600 (scale=0.25)
     // Button bounds [180,1800][900,1980] -> center device=(540,1890) -> stage=(240, 492)
@@ -418,11 +425,20 @@ describe('MobileAdbPane UI, conversation-pane/v1 registration & review/interact 
       { zoneId: undefined, viaNodeId: undefined },
     )
 
-    // 5. Device switch persists { targetNodeId, serial, mode } via ctx.updatePane
-    const devicePicker = domEnv.container.querySelector('[data-adb-device-picker="true"]') as HTMLSelectElement
+    // 5. Device switch via cordisx/ui Select persists { targetNodeId, serial, mode } via ctx.updatePane
+    expect(domEnv.container.querySelector('select')).toBeNull()
+    const deviceTrigger = domEnv.container.querySelector(
+      'button.cxr-ui-select-trigger[data-select-id="adb-device"]',
+    ) as HTMLButtonElement
     await act(async () => {
-      devicePicker.value = '192.168.1.42:5555'
-      devicePicker.dispatchEvent(new Event('change', { bubbles: true }))
+      deviceTrigger.click()
+    })
+    const wirelessOption = document.body.querySelector(
+      'button.cxr-ui-select-option[data-option-value="192.168.1.42:5555"]',
+    ) as HTMLButtonElement
+    expect(wirelessOption).not.toBeNull()
+    await act(async () => {
+      wirelessOption.click()
     })
     expect(updatePane).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -434,6 +450,35 @@ describe('MobileAdbPane UI, conversation-pane/v1 registration & review/interact 
         }),
       }),
     )
+
+    // 6. Far-left Connection popover contains Node Select, access/carrier badges & Wireless ADB action
+    const deviceBtn = domEnv.container.querySelector('[data-action="adb-device-menu"]') as HTMLButtonElement
+    await act(async () => {
+      deviceBtn.click()
+    })
+    const devicePopover = document.body.querySelector('[data-adb-device-popover="true"]')
+    expect(devicePopover).not.toBeNull()
+    expect(devicePopover?.querySelector('[data-adb-access-badge="full-control"]')).not.toBeNull()
+    expect(devicePopover?.querySelector('[data-select-id="adb-node"]')).not.toBeNull()
+    expect(devicePopover?.querySelector('[data-action="menu-toggle-wireless-connect"]')).not.toBeNull()
+    await act(async () => {
+      deviceBtn.click()
+    })
+
+    // 7. Far-right Settings popover contains Action Overlay Switch & management links (no duplicate Node picker)
+    const settingsBtn = domEnv.container.querySelector('[data-action="adb-settings-menu"]') as HTMLButtonElement
+    await act(async () => {
+      settingsBtn.click()
+    })
+    const settingsPopover = document.body.querySelector('[data-adb-settings-popover="true"]')
+    expect(settingsPopover).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-select-id="adb-node"]')).toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="toggle-action-overlay"]')?.getAttribute('role')).toBe('switch')
+    expect(settingsPopover?.querySelector('[data-action="open-nodes-settings"]')).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="open-observability-settings"]')).not.toBeNull()
+    await act(async () => {
+      settingsBtn.click()
+    })
   })
 
   it('renders calm empty state with USB debugging guidance and link to Connections / Nodes & Devices when disabled', async () => {

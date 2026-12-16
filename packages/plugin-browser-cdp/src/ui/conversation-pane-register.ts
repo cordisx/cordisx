@@ -1,14 +1,137 @@
 import { createElement } from 'react'
-import type { ConversationPaneProvider, ConversationPaneRegistryV1 } from '../types.js'
-import type { BrowserCdpApiClient } from './browser-cdp-api.js'
+import type {
+  ConversationPaneCommandBusV1,
+  ConversationPaneInstance,
+  ConversationPaneLaunchTarget,
+  ConversationPaneLaunchTargetGroup,
+  ConversationPaneProvider,
+  ConversationPaneRegistryV1,
+  PublicOpenBrowserWindow,
+} from '../types.js'
+import { type BrowserCdpApiClient, createBrowserCdpApiClient } from './browser-cdp-api.js'
+import {
+  ANONYMOUS_ACCOUNT_RE,
+  deriveBrowserTabTitle,
+  deriveInitials,
+  detectBrowserBrand,
+} from './browser-cdp-pane-utils.js'
 import { BrowserCdpPane } from './BrowserCdpPane.js'
 
 declare global {
   var __CORDISX_CONVERSATION_PANE_REGISTRY_V1__: ConversationPaneRegistryV1 | undefined
   var __CORDISX_CONVERSATION_PANE_QUEUE_V1__: ConversationPaneProvider[] | undefined
+  var __CORDISX_PANE_COMMAND_BUS_V1__: ConversationPaneCommandBusV1 | undefined
 }
 
 export const BROWSER_CDP_PANE_TYPE = 'browser-cdp'
+
+function readNonEmptyParam(pane: ConversationPaneInstance, key: string): string | undefined {
+  const value = pane.params?.[key]
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined
+}
+
+function formatWindowSubtitle(url: string | undefined): string | undefined {
+  const trimmed = url?.trim()
+  if (!trimmed || trimmed.toLowerCase() === 'about:blank') return undefined
+  try {
+    const parsed = new URL(trimmed)
+    const path = parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : ''
+    return `${parsed.host}${path}`
+  } catch {
+    return trimmed
+  }
+}
+
+async function listBrowserLaunchTargets(
+  client: BrowserCdpApiClient,
+  locale: string | undefined,
+): Promise<readonly ConversationPaneLaunchTargetGroup[]> {
+  if (!client.listOpenWindows) return []
+  const zh = (locale ?? 'zh-CN').toLowerCase().startsWith('zh')
+  let windows: readonly PublicOpenBrowserWindow[]
+  try {
+    windows = await client.listOpenWindows()
+  } catch {
+    return []
+  }
+  if (windows.length === 0) return []
+
+  // Lazily enrich active sessions that do not yet include a thumbnail (bounded to 12 items, fail-open).
+  const thumbnails = new Map<string, string>()
+  if (client.getThumbnail) {
+    const candidates = windows.filter(win => !win.thumbnailDataUrl && Boolean(win.sessionId)).slice(0, 12)
+    await Promise.all(
+      candidates.map(async win => {
+        try {
+          const res = await client.getThumbnail!(win.sessionId!, win.targetId)
+          if (res?.thumbnailDataUrl) thumbnails.set(win.id, res.thumbnailDataUrl)
+        } catch {
+          // Ignore thumbnail misses so launch target discovery stays fast and resilient.
+        }
+      }),
+    )
+  }
+
+  const grouped = new Map<
+    string,
+    {
+      readonly id: string
+      readonly title: string
+      readonly icon: string
+      readonly order: number
+      readonly items: ConversationPaneLaunchTarget[]
+    }
+  >()
+
+  for (const win of windows) {
+    const groupId = win.isLocalNode ? 'local' : win.nodeId
+    let group = grouped.get(groupId)
+    if (!group) {
+      group = {
+        id: groupId,
+        title: win.nodeLabel?.trim() || (win.isLocalNode ? (zh ? '本机' : 'Local') : win.nodeId),
+        icon: win.isLocalNode ? 'device-laptop' : 'device-desktop',
+        order: win.isLocalNode ? 0 : 10,
+        items: [],
+      }
+      grouped.set(groupId, group)
+    }
+
+    const title = deriveBrowserTabTitle(win.title, win.url, zh)
+    const subtitle = formatWindowSubtitle(win.url)
+    const brand = detectBrowserBrand(win.browserName, undefined).icon
+    const rawAccount = win.accountLabel?.trim()
+    const isAnonymous = Boolean(win.incognito) || (Boolean(rawAccount) && ANONYMOUS_ACCOUNT_RE.test(rawAccount!))
+    const accountAvatarUrl = !isAnonymous ? win.accountAvatarUrl : undefined
+    const accountInitials = !isAnonymous && !accountAvatarUrl && rawAccount ? deriveInitials(rawAccount) : undefined
+    const thumbnailDataUrl = win.thumbnailDataUrl ?? thumbnails.get(win.id)
+
+    group.items.push({
+      id: `${BROWSER_CDP_PANE_TYPE}:${win.id}`,
+      paneType: BROWSER_CDP_PANE_TYPE,
+      title,
+      ...(subtitle ? { subtitle } : {}),
+      ...(thumbnailDataUrl ? { thumbnailDataUrl } : {}),
+      ...(win.faviconDataUrl ? { faviconUrl: win.faviconDataUrl } : {}),
+      browserBrand: brand,
+      ...(accountAvatarUrl ? { accountAvatarUrl } : {}),
+      ...(accountInitials ? { accountInitials } : {}),
+      paneTitle: title,
+      targetNodeId: win.nodeId,
+      params: {
+        ...(win.profileId ? { profileId: win.profileId } : {}),
+        ...(win.sessionId ? { sessionId: win.sessionId } : {}),
+        ...(win.discoveredEndpointId ? { discoveredEndpointId: win.discoveredEndpointId } : {}),
+        ...(win.targetId ? { targetId: win.targetId } : {}),
+        ...(win.url ? { url: win.url } : {}),
+        targetNodeId: win.nodeId,
+        supportsDetachHide: true,
+      },
+    })
+  }
+
+  return [...grouped.values()].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title))
+}
 
 /**
  * Create the `cordisx.conversation-pane/v1` provider descriptor for `@cordisx/plugin-browser-cdp`.
@@ -26,9 +149,28 @@ export function createBrowserCdpPaneProvider(options: {
     keepAlive: true,
     supportsRemoteNode: true,
     supportsReviewComments: true,
+    canDetachHide: pane => {
+      const view = readNonEmptyParam(pane, 'view')
+      if (view === 'manage' || view === 'history') return false
+      if (typeof pane.params?.supportsDetachHide === 'boolean') return pane.params.supportsDetachHide
+      return Boolean(readNonEmptyParam(pane, 'sessionId') && readNonEmptyParam(pane, 'targetId'))
+    },
     defaultScope: 'conversation',
     defaultParams: {},
     render: context => createElement(BrowserCdpPane, { context, apiClient: options.apiClient }),
+    onClosePane: async (pane, mode) => {
+      // 'hide' detaches the tab from the sidebar while leaving the real Chrome window/tab untouched.
+      if (mode !== 'close') return
+      const sessionId = readNonEmptyParam(pane, 'sessionId')
+      const targetId = readNonEmptyParam(pane, 'targetId')
+      if (!sessionId || !targetId) return
+      const client = options.apiClient ?? createBrowserCdpApiClient()
+      await client.closeTarget(sessionId, targetId).catch(() => {})
+    },
+    listLaunchTargets: async ctx => {
+      const client = options.apiClient ?? createBrowserCdpApiClient()
+      return await listBrowserLaunchTargets(client, ctx?.locale)
+    },
   }
 }
 

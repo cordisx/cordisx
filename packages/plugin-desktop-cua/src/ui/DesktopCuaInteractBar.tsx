@@ -1,3 +1,4 @@
+import { Button, Input } from 'cordisx/ui'
 import { SendIcon } from './desktop-cua-icons.js'
 
 export interface DesktopCuaInteractBarProps {
@@ -10,7 +11,7 @@ export interface DesktopCuaInteractBarProps {
 
 /**
  * Compact background-delivery text & quick-key bar rendered below `DesktopCuaPane`
- * when Light Interaction (`轻操作`) mode is active.
+ * when operate mode is active, built with `cordisx/ui` primitives.
  */
 export function DesktopCuaInteractBar({
   zh,
@@ -21,7 +22,8 @@ export function DesktopCuaInteractBar({
 }: DesktopCuaInteractBarProps) {
   return (
     <div className="cxc-interact-bar" data-light-interact-bar="true">
-      <input
+      <Input
+        size="small"
         type="text"
         className="cxc-text-input"
         value={quickText}
@@ -29,7 +31,7 @@ export function DesktopCuaInteractBar({
           ? '后台输入文本（通过 type_text 发送，不抢占前台焦点）…'
           : 'Type text in background (no focus steal)…'}
         aria-label={zh ? '后台输入文本' : 'Background text input'}
-        onChange={event => onQuickTextChange(event.target.value)}
+        onChange={onQuickTextChange}
         onKeyDown={event => {
           if (event.key === 'Enter') {
             event.preventDefault()
@@ -37,32 +39,32 @@ export function DesktopCuaInteractBar({
           }
         }}
       />
-      <button
-        type="button"
-        className="cxc-btn"
+      <Button
+        size="small"
+        variant="secondary"
         disabled={!quickText}
         data-action="send-quick-text"
         onClick={onSendQuickText}
       >
-        <SendIcon size={13} />
+        <SendIcon size={16} />
         <span>{zh ? '输入' : 'Type'}</span>
-      </button>
-      <button
-        type="button"
-        className="cxc-btn"
+      </Button>
+      <Button
+        size="small"
+        variant="secondary"
         data-action="press-key-enter"
         onClick={() => onPressKey('Return')}
       >
         Enter
-      </button>
-      <button
-        type="button"
-        className="cxc-btn"
+      </Button>
+      <Button
+        size="small"
+        variant="secondary"
         data-action="press-key-escape"
         onClick={() => onPressKey('Escape')}
       >
         Esc
-      </button>
+      </Button>
     </div>
   )
 }

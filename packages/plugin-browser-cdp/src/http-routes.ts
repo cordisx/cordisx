@@ -209,7 +209,7 @@ export async function handleBrowserCdpHttpRequest(context: BrowserCdpHttpRouteCo
       return true
     }
 
-    // 2. Mode 1a Auto-Discover running Chrome endpoints
+    // 2. Mode 1a Auto-Discover running Chrome endpoints & Already-Open Windows
     if (subPath === '/discover' && (method === 'POST' || method === 'GET')) {
       if (!requireCapability(response, policy, 'view')) return true
       const body = method === 'POST' ? await readJsonBody(request) : {}
@@ -218,6 +218,13 @@ export async function handleBrowserCdpHttpRequest(context: BrowserCdpHttpRouteCo
         : undefined
       const endpoints = await service.discoverLocalBrowsers({ probePorts })
       sendJson(response, 200, { endpoints })
+      return true
+    }
+
+    if (subPath === '/open-windows' && method === 'GET') {
+      if (!requireCapability(response, policy, 'view')) return true
+      const windows = await service.listOpenWindows({ accountId: principal.accountId, policy })
+      sendJson(response, 200, { windows })
       return true
     }
 
@@ -331,12 +338,34 @@ export async function handleBrowserCdpHttpRequest(context: BrowserCdpHttpRouteCo
     if (viewportMatch && method === 'POST') {
       if (!requireCapability(response, policy, 'view')) return true
       const body = await readJsonBody(request)
-      await service.setViewport(decodeURIComponent(viewportMatch[1]!), {
-        width: Number(body.width ?? 1280),
-        height: Number(body.height ?? 800),
+      const mode = body.mode === 'native' ? 'native' : 'fit-pane'
+      const result = await service.setViewport(decodeURIComponent(viewportMatch[1]!), {
+        mode,
+        width: typeof body.width === 'number' ? body.width : undefined,
+        height: typeof body.height === 'number' ? body.height : undefined,
+        deviceScaleFactor: typeof body.deviceScaleFactor === 'number' ? body.deviceScaleFactor : undefined,
+        pageScaleFactor: typeof body.pageScaleFactor === 'number' ? body.pageScaleFactor : undefined,
         targetId: typeof body.targetId === 'string' ? body.targetId : undefined,
       })
-      sendJson(response, 200, { ok: true })
+      sendJson(response, 200, { ok: true, mode: result.mode })
+      return true
+    }
+
+    const faviconMatch = /^\/sessions\/([^/]+)\/favicon$/u.exec(subPath)
+    if (faviconMatch && method === 'GET') {
+      if (!requireCapability(response, policy, 'view')) return true
+      const targetId = url.searchParams.get('targetId')?.trim() || undefined
+      const result = await service.getFavicon(decodeURIComponent(faviconMatch[1]!), { targetId })
+      sendJson(response, 200, result)
+      return true
+    }
+
+    const thumbnailMatch = /^\/sessions\/([^/]+)\/thumbnail$/u.exec(subPath)
+    if (thumbnailMatch && method === 'GET') {
+      if (!requireCapability(response, policy, 'view')) return true
+      const targetId = url.searchParams.get('targetId')?.trim() || undefined
+      const result = await service.getThumbnail(decodeURIComponent(thumbnailMatch[1]!), { targetId })
+      sendJson(response, 200, result)
       return true
     }
 
@@ -466,14 +495,22 @@ export function attachBrowserCdpWebSocket(
       return
     }
     const targetId = parsed.searchParams.get('targetId')?.trim() || undefined
-    const maxWidth = Number(parsed.searchParams.get('width') ?? 1280) || 1280
-    const maxHeight = Number(parsed.searchParams.get('height') ?? 800) || 800
+    const initialMode = parsed.searchParams.get('mode') === 'native' ? 'native' : 'fit-pane'
+    const initialWidth = Number(parsed.searchParams.get('width') ?? 1280) || 1280
+    const initialHeight = Number(parsed.searchParams.get('height') ?? 800) || 800
+    const initialDpr = Math.max(1, Math.min(3, Number(parsed.searchParams.get('dpr') ?? 1) || 1))
 
     wss.handleUpgrade(request, socket, head, ws => {
       activeSockets.add(ws)
       let screencast: ScreencastHandle | undefined
+      let currentTargetId = targetId
 
-      const startStream = async (nextTargetId?: string, width = maxWidth, height = maxHeight) => {
+      const startStream = async (opts: {
+        readonly targetId?: string | undefined
+        readonly maxWidth?: number | undefined
+        readonly maxHeight?: number | undefined
+      }) => {
+        currentTargetId = opts.targetId ?? currentTargetId
         await screencast?.stop().catch(() => {})
         screencast = await options.service.startScreencast(
           sessionId,
@@ -483,11 +520,48 @@ export function attachBrowserCdpWebSocket(
               ws.send(JSON.stringify({ type: 'frame', frame }), () => resolve())
             })
           },
-          { targetId: nextTargetId, format: 'jpeg', quality: 72, maxWidth: width, maxHeight: height },
+          {
+            targetId: currentTargetId,
+            format: 'jpeg',
+            quality: 72,
+            ...(opts.maxWidth ? { maxWidth: opts.maxWidth } : {}),
+            ...(opts.maxHeight ? { maxHeight: opts.maxHeight } : {}),
+          },
         )
       }
 
-      void startStream(targetId).catch(err => {
+      const unregisterRebinder = options.service.registerViewportRebinder(sessionId, async update => {
+        if (currentTargetId && update.targetId !== currentTargetId) return
+        if (update.mode === 'native') {
+          await startStream({ targetId: update.targetId })
+          return
+        }
+        const dpr = update.deviceScaleFactor ?? 1
+        const nextMaxW = update.width ? Math.round(update.width * dpr) : undefined
+        const nextMaxH = update.height ? Math.round(update.height * dpr) : undefined
+        await startStream({ targetId: update.targetId, maxWidth: nextMaxW, maxHeight: nextMaxH })
+      })
+
+      void (async () => {
+        if (initialMode === 'fit-pane' && initialWidth >= 320 && initialHeight >= 240) {
+          await options.service
+            .setViewport(sessionId, {
+              mode: 'fit-pane',
+              width: initialWidth,
+              height: initialHeight,
+              deviceScaleFactor: initialDpr,
+              targetId,
+            })
+            .catch(() => {})
+          await startStream({
+            targetId,
+            maxWidth: Math.round(initialWidth * initialDpr),
+            maxHeight: Math.round(initialHeight * initialDpr),
+          })
+        } else {
+          await startStream({ targetId })
+        }
+      })().catch(err => {
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'error', message: err instanceof Error ? err.message : 'Screencast error' }))
           ws.close(1011, 'screencast-failed')
@@ -497,16 +571,32 @@ export function attachBrowserCdpWebSocket(
       ws.on('message', (raw: RawData) => {
         try {
           const text = typeof raw === 'string' ? raw : Buffer.from(raw as Buffer).toString('utf8')
-          const msg = JSON.parse(text) as { type?: string; width?: number; height?: number; targetId?: string }
-          if (msg.type === 'resize' && typeof msg.width === 'number' && typeof msg.height === 'number') {
-            void options.service.setViewport(sessionId, { width: msg.width, height: msg.height }).catch(() => {})
+          const msg = JSON.parse(text) as {
+            type?: string
+            mode?: 'fit-pane' | 'native'
+            width?: number
+            height?: number
+            deviceScaleFactor?: number
+            targetId?: string
+          }
+          if (msg.type === 'resize') {
+            void options.service
+              .setViewport(sessionId, {
+                mode: msg.mode,
+                width: typeof msg.width === 'number' ? msg.width : undefined,
+                height: typeof msg.height === 'number' ? msg.height : undefined,
+                deviceScaleFactor: typeof msg.deviceScaleFactor === 'number' ? msg.deviceScaleFactor : undefined,
+                targetId: msg.targetId ?? currentTargetId,
+              })
+              .catch(() => {})
           } else if (msg.type === 'switchTarget' && typeof msg.targetId === 'string') {
-            void startStream(msg.targetId).catch(() => {})
+            void startStream({ targetId: msg.targetId }).catch(() => {})
           }
         } catch { /* ignore malformed client messages */ }
       })
 
       ws.once('close', () => {
+        unregisterRebinder()
         activeSockets.delete(ws)
         void screencast?.stop().catch(() => {})
       })

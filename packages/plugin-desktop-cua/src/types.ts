@@ -158,11 +158,21 @@ export const CONVERSATION_PANE_CONTRACT_V1 = 'cordisx.conversation-pane/v1'
 export const DESKTOP_CUA_PANE_TYPE = 'desktop-cua'
 export const DESKTOP_CUA_CAPABILITY_ID = 'desktop-cua'
 
+export interface ConversationPaneIconLayer {
+  readonly id: string
+  readonly kind: 'favicon' | 'account' | 'browser' | 'device' | 'app' | 'custom'
+  readonly label: string
+  readonly imageUrl?: string | undefined
+  readonly icon?: string | undefined
+  readonly initials?: string | undefined
+}
+
 export interface ConversationPaneInstance {
   readonly paneId: string
   readonly type: string
   readonly title: string
   readonly targetNodeId?: string | undefined
+  readonly iconStack?: readonly ConversationPaneIconLayer[] | undefined
   readonly params: Readonly<Record<string, unknown>>
   readonly scope: 'conversation' | 'global'
 }
@@ -187,10 +197,33 @@ export interface ConversationPaneRenderContext {
   readonly activeConversationId: string | null
   readonly locale?: 'zh-CN' | 'en' | string | undefined
   readonly updatePane: (
-    patch: Partial<Pick<ConversationPaneInstance, 'title' | 'targetNodeId' | 'params' | 'scope'>>,
+    patch: Partial<Pick<ConversationPaneInstance, 'title' | 'targetNodeId' | 'iconStack' | 'params' | 'scope'>>,
   ) => void
   readonly closePane: () => void
   readonly submitReviewComment: (payload: ConversationPaneReviewComment) => Promise<void>
+}
+
+export interface ConversationPaneLaunchTarget {
+  readonly id: string
+  readonly paneType: string
+  readonly title: string
+  readonly subtitle?: string | undefined
+  readonly thumbnailDataUrl?: string | undefined
+  readonly faviconUrl?: string | undefined
+  readonly browserBrand?: string | undefined
+  readonly accountAvatarUrl?: string | undefined
+  readonly accountInitials?: string | undefined
+  readonly paneTitle?: string | undefined
+  readonly targetNodeId?: string | undefined
+  readonly params: Readonly<Record<string, unknown>>
+}
+
+export interface ConversationPaneLaunchTargetGroup {
+  readonly id: string
+  readonly title: string
+  readonly icon?: 'device-laptop' | 'device-desktop' | 'device-mobile' | string | undefined
+  readonly order?: number | undefined
+  readonly items: readonly ConversationPaneLaunchTarget[]
 }
 
 export interface ConversationPaneProvider {
@@ -203,9 +236,15 @@ export interface ConversationPaneProvider {
   readonly keepAlive?: boolean | undefined
   readonly supportsRemoteNode?: boolean | undefined
   readonly supportsReviewComments?: boolean | undefined
+  readonly supportsDetachHide?: boolean | undefined
+  readonly canDetachHide?: ((pane: ConversationPaneInstance) => boolean) | undefined
   readonly defaultScope?: 'conversation' | 'global' | undefined
   readonly defaultParams?: Readonly<Record<string, unknown>> | undefined
   readonly render: (ctx: ConversationPaneRenderContext) => ReactNode
+  readonly onClosePane?: ((pane: ConversationPaneInstance, mode: 'hide' | 'close') => void | Promise<void>) | undefined
+  readonly listLaunchTargets?: (
+    ctx: { readonly locale?: 'zh-CN' | 'en' | string | undefined },
+  ) => Promise<readonly ConversationPaneLaunchTargetGroup[]>
 }
 
 export interface ConversationPaneRegistryV1 {

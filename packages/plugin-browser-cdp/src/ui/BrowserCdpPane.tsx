@@ -1,24 +1,45 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  type OverlayViewportRect,
-  PaneActionOverlay,
-  type PaneVisualEffectEvent,
-  usePaneVisualEffects,
-} from 'cordisx/pane-effects/ui'
+import { PaneActionOverlay, type PaneVisualEffectEvent, usePaneVisualEffects } from 'cordisx/pane-effects/ui'
 import type {
+  BrowserHistoryEntry,
   BrowserInspectResult,
+  BrowserMeshNodeSummary,
+  BrowserViewportMode,
   CdpTargetInfo,
   ConversationPaneRenderContext,
   PublicBrowserProfile,
   PublicBrowserSessionSummary,
   PublicDiscoveredChromeEndpoint,
-  ScreencastFramePayload,
+  PublicOpenBrowserWindow,
   ViewportBox,
 } from '../types.js'
 import { type BrowserCdpApiClient, createBrowserCdpApiClient } from './browser-cdp-api.js'
-import { CloseIcon, GlobeIcon, PlayIcon, PlusIcon, RadarIcon, SendIcon } from './browser-cdp-icons.js'
+import { BrowserCdpHistoryView } from './BrowserCdpHistoryView.js'
+import { BrowserCdpInteractBar, BrowserCdpNewTabView } from './BrowserCdpInteractBar.js'
+import {
+  attachOpenBrowserWindow,
+  attachPersistedBrowserSession,
+  buildBoundPaneUpdate,
+  buildBrowserIconStack,
+  clampAnchor,
+  computeAspectFitViewportRect,
+  computeDomHighlightStyle,
+  computeDragCommentTarget,
+  computeDragSelectionStyle,
+  cropRegionFromCanvas,
+  dispatchOpenBrowserHistoryTabCommand,
+  dispatchOpenBrowserManageTabCommand,
+  filterProfilesForNode,
+  mapStagePointerToViewport,
+  normalizeNavigableUrl,
+  resolveInitialViewportMode,
+  sendViewportUpdateToApi,
+} from './browser-cdp-pane-utils.js'
 import { BrowserCdpToolbar } from './BrowserCdpToolbar.js'
 import { BrowserCommentPopover } from './BrowserCommentPopover.js'
+import { clampBrowserZoom } from './browser-history-store.js'
+import { BrowserProfilesPage } from './BrowserProfilesPage.js'
+import { useBrowserPaneHistoryAndFullscreen, useBrowserScreencastCanvas } from './use-browser-pane-controls.js'
 
 export type BrowserPaneInteractionMode = 'review' | 'interact'
 
@@ -26,7 +47,12 @@ export interface BrowserCdpPaneProps {
   readonly context: ConversationPaneRenderContext
   readonly apiClient?: BrowserCdpApiClient | undefined
   readonly initialSession?: PublicBrowserSessionSummary | undefined
+  readonly initialNodes?: readonly BrowserMeshNodeSummary[] | undefined
+  readonly initialProfiles?: readonly PublicBrowserProfile[] | undefined
+  readonly initialOpenWindows?: readonly PublicOpenBrowserWindow[] | undefined
+  readonly initialHistory?: readonly BrowserHistoryEntry[] | undefined
   readonly initialTargets?: readonly CdpTargetInfo[] | undefined
+  readonly onNavigateToSettings?: ((path: string) => void) | undefined
   readonly initialFrameDataUrl?: string | undefined
   readonly initialHoverInspect?: BrowserInspectResult | undefined
   readonly initialCommentDraft?: {
@@ -53,37 +79,6 @@ interface DragSelectionState {
   readonly currentY: number
 }
 
-function computeAspectFitViewportRect(
-  stageWidth: number,
-  stageHeight: number,
-  contentWidth: number,
-  contentHeight: number,
-): OverlayViewportRect {
-  if (stageWidth <= 0 || stageHeight <= 0 || contentWidth <= 0 || contentHeight <= 0) {
-    return { offsetX: 0, offsetY: 0, renderWidth: Math.max(0, stageWidth), renderHeight: Math.max(0, stageHeight) }
-  }
-  const scale = Math.min(stageWidth / contentWidth, stageHeight / contentHeight)
-  const renderWidth = contentWidth * scale
-  const renderHeight = contentHeight * scale
-  return {
-    offsetX: (stageWidth - renderWidth) / 2,
-    offsetY: (stageHeight - renderHeight) / 2,
-    renderWidth,
-    renderHeight,
-  }
-}
-
-function clampAnchor(box: ViewportBox, stageWidth: number, stageHeight: number): { left: number; top: number } {
-  const popoverWidth = 316
-  const popoverHeight = 190
-  const preferredLeft = box.x + box.width + 10
-  const left = preferredLeft + popoverWidth <= stageWidth - 10
-    ? preferredLeft
-    : Math.max(10, Math.min(stageWidth - popoverWidth - 10, box.x))
-  const top = Math.max(10, Math.min(Math.max(10, stageHeight - popoverHeight - 10), box.y))
-  return { left: Math.round(left), top: Math.round(top) }
-}
-
 /**
  * Right-pane Browser Review & Light Control UI implementing `cordisx.conversation-pane/v1`.
  * Streams live CDP screencast frames onto a Canvas (zero `iframe`), defaults to
@@ -94,7 +89,12 @@ export function BrowserCdpPane({
   context,
   apiClient: injectedApiClient,
   initialSession,
+  initialNodes,
+  initialProfiles,
+  initialOpenWindows,
+  initialHistory,
   initialTargets,
+  onNavigateToSettings,
   initialFrameDataUrl,
   initialHoverInspect,
   initialCommentDraft,
@@ -108,27 +108,50 @@ export function BrowserCdpPane({
   const locale = context.locale ?? 'zh-CN'
   const zh = locale.toLowerCase().startsWith('zh')
 
-  const [mode, setMode] = useState<BrowserPaneInteractionMode>('review')
-  const [profiles, setProfiles] = useState<readonly PublicBrowserProfile[]>([])
-  const [discovered, setDiscovered] = useState<readonly PublicDiscoveredChromeEndpoint[]>([])
+  const initialMode: BrowserPaneInteractionMode = context.pane.params.mode === 'review'
+      || Boolean(initialCommentDraft || initialHoverInspect)
+    ? 'review'
+    : 'interact'
+  const [mode, setMode] = useState<BrowserPaneInteractionMode>(initialMode)
+  const [nodes, setNodes] = useState<readonly BrowserMeshNodeSummary[]>(() =>
+    initialNodes && initialNodes.length > 0
+      ? initialNodes
+      : [{ nodeId: 'self', displayName: zh ? '本机' : 'Local', isSelf: true }]
+  )
+  const [localNodeId, setLocalNodeId] = useState<string | undefined>(undefined)
+  const [selectedNodeId, setSelectedNodeId] = useState<string>(
+    initialSession?.targetNodeId
+      ?? context.pane.targetNodeId
+      ?? initialNodes?.[0]?.nodeId
+      ?? 'self',
+  )
+  const [profiles, setProfiles] = useState<readonly PublicBrowserProfile[]>(initialProfiles ?? [])
+  const [discovered] = useState<readonly PublicDiscoveredChromeEndpoint[]>([])
+  const [openWindows, setOpenWindows] = useState<readonly PublicOpenBrowserWindow[]>(initialOpenWindows ?? [])
   const [selectedSource, setSelectedSource] = useState<string>(
-    typeof context.pane.params.profileId === 'string' ? `profile:${context.pane.params.profileId}` : '',
+    typeof context.pane.params.profileId === 'string'
+      ? `profile:${context.pane.params.profileId}`
+      : initialSession?.profileId
+      ? `profile:${initialSession.profileId}`
+      : initialProfiles?.[0]
+      ? `profile:${initialProfiles[0].id}`
+      : '',
   )
   const [session, setSession] = useState<PublicBrowserSessionSummary | undefined>(initialSession)
   const [targets, setTargets] = useState<readonly CdpTargetInfo[]>(initialTargets ?? [])
   const [urlInput, setUrlInput] = useState(initialSession?.activeUrl ?? '')
   const [connecting, setConnecting] = useState(false)
-  const [discovering, setDiscovering] = useState(false)
-  const [frameSrc, setFrameSrc] = useState<string | undefined>(initialFrameDataUrl)
-  const [frameDimensions, setFrameDimensions] = useState<{ width: number; height: number }>({
-    width: 1280,
-    height: 800,
-  })
   const [stageSize, setStageSize] = useState<{ readonly width: number; readonly height: number }>({
     width: 720,
     height: 480,
   })
-  const [showEffects, setShowEffects] = useState(true)
+  const [viewportMode, setViewportMode] = useState<BrowserViewportMode>(() =>
+    resolveInitialViewportMode(context.pane.params, initialSession, initialProfiles)
+  )
+  const [zoomPercent, setZoomPercent] = useState<number>(() => clampBrowserZoom(context.pane.params.zoomPercent))
+  const [faviconDataUrl, setFaviconDataUrl] = useState<string | undefined>(undefined)
+  const showEffects = context.pane.params.showActionOverlay !== false
+  const paneRootRef = useRef<HTMLDivElement>(null)
   const [hoverInspect, setHoverInspect] = useState<BrowserInspectResult | undefined>(initialHoverInspect)
   const [dragSelection, setDragSelection] = useState<DragSelectionState | undefined>(undefined)
   const [pendingComment, setPendingComment] = useState<PendingCommentTarget | undefined>(() =>
@@ -146,8 +169,22 @@ export function BrowserCdpPane({
 
   const stageRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const hasPaintedFrameRef = useRef(false)
+  const lastSyncedPaneKeyRef = useRef<string | undefined>(undefined)
   const wsRef = useRef<WebSocket | null>(null)
   const hoverTimerRef = useRef<number | undefined>(undefined)
+
+  const { frameDimensions } = useBrowserScreencastCanvas({
+    api,
+    disableWebSocket,
+    session,
+    viewportMode,
+    initialFrameDataUrl,
+    stageRef,
+    canvasRef,
+    hasPaintedFrameRef,
+    wsRef,
+  })
 
   const showToast = useCallback((message: string) => {
     setToast(message)
@@ -167,8 +204,15 @@ export function BrowserCdpPane({
 
   const viewportRect = useMemo(
     () =>
-      computeAspectFitViewportRect(stageSize.width, stageSize.height, frameDimensions.width, frameDimensions.height),
-    [frameDimensions.height, frameDimensions.width, stageSize.height, stageSize.width],
+      viewportMode === 'fit-pane'
+        ? { offsetX: 0, offsetY: 0, renderWidth: stageSize.width, renderHeight: stageSize.height }
+        : computeAspectFitViewportRect(
+          stageSize.width,
+          stageSize.height,
+          frameDimensions.width,
+          frameDimensions.height,
+        ),
+    [frameDimensions.height, frameDimensions.width, stageSize.height, stageSize.width, viewportMode],
   )
 
   useEffect(() => {
@@ -192,246 +236,382 @@ export function BrowserCdpPane({
     return () => observer.disconnect()
   }, [])
 
-  // Load configured profiles on mount
+  // Load configured profiles and available Mesh computer nodes on mount
   useEffect(() => {
     let active = true
+    const controller = new AbortController()
     void api
       .listProfiles()
       .then(res => {
         if (!active) return
         setProfiles(res.profiles)
-        if (!selectedSource && res.profiles.length > 0) {
+        if (res.localNodeId) setLocalNodeId(res.localNodeId)
+        setSelectedSource(current => {
+          if (current || res.profiles.length === 0) return current
           const firstEnabled = res.profiles.find(p => p.enabled) ?? res.profiles[0]!
-          setSelectedSource(`profile:${firstEnabled.id}`)
-        }
+          return `profile:${firstEnabled.id}`
+        })
       })
       .catch(() => {})
+
+    if (!initialNodes && api.listMeshNodes) {
+      void api
+        .listMeshNodes(controller.signal)
+        .then(foundNodes => {
+          if (!active || foundNodes.length === 0) return
+          setNodes(foundNodes)
+          setSelectedNodeId(current => {
+            if (foundNodes.some(node => node.nodeId === current)) return current
+            const selfNode = foundNodes.find(node => node.isSelf) ?? foundNodes[0]!
+            return selfNode.nodeId
+          })
+        })
+        .catch(() => {})
+    }
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [api, initialNodes])
+
+  const selectedNode = useMemo(
+    () => nodes.find(node => node.nodeId === selectedNodeId) ?? nodes[0],
+    [nodes, selectedNodeId],
+  )
+
+  const nodeFilteredProfiles = useMemo(() => {
+    const matched = filterProfilesForNode(profiles, selectedNode, localNodeId)
+    return matched.length > 0 ? matched : profiles
+  }, [localNodeId, profiles, selectedNode])
+
+  const handleSelectNode = useCallback(
+    (nextNodeId: string) => {
+      setSelectedNodeId(nextNodeId)
+      const nextNode = nodes.find(node => node.nodeId === nextNodeId)
+      const matching = filterProfilesForNode(profiles, nextNode, localNodeId)
+      if (matching.length > 0 && !matching.some(profile => `profile:${profile.id}` === selectedSource)) {
+        const firstEnabled = matching.find(profile => profile.enabled) ?? matching[0]!
+        setSelectedSource(`profile:${firstEnabled.id}`)
+      }
+    },
+    [localNodeId, nodes, profiles, selectedSource],
+  )
+
+  const handleNavigateToSettings = useCallback(
+    (path: string) => {
+      if (onNavigateToSettings) {
+        onNavigateToSettings(path)
+      } else if (typeof window !== 'undefined') {
+        window.location.assign(path)
+      }
+    },
+    [onNavigateToSettings],
+  )
+
+  const handleCopyUrl = useCallback(
+    async (url: string) => {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(url)
+          showToast(zh ? '已复制当前链接' : 'URL copied')
+        }
+      } catch {
+        showToast(zh ? '复制链接失败' : 'Failed to copy URL')
+      }
+    },
+    [showToast, zh],
+  )
+
+  const handleOpenExternalUrl = useCallback((url: string) => {
+    if (typeof window !== 'undefined') {
+      window.open(url, '_blank', 'noopener,noreferrer')
+    }
+  }, [])
+
+  const activeProfile = useMemo(() => {
+    const profileId = session?.profileId
+      ?? (selectedSource.startsWith('profile:') ? selectedSource.slice('profile:'.length) : undefined)
+    return profileId ? profiles.find(profile => profile.id === profileId) : undefined
+  }, [profiles, selectedSource, session?.profileId])
+
+  const {
+    isFullscreen,
+    historyEntries,
+    handleToggleFullscreen,
+    handleRemoveHistoryEntry,
+    handleClearHistory,
+  } = useBrowserPaneHistoryAndFullscreen({
+    paneRootRef,
+    initialHistory,
+    session,
+    faviconDataUrl,
+    selectedNode,
+    activeProfile,
+  })
+
+  const sendViewportToSession = useCallback(
+    (
+      targetSession: PublicBrowserSessionSummary,
+      nextMode: BrowserViewportMode,
+      sizeOverride?: { readonly width: number; readonly height: number },
+      zoomOverride?: number,
+    ) =>
+      sendViewportUpdateToApi(
+        api,
+        targetSession,
+        nextMode,
+        stageRef.current,
+        stageSize,
+        sizeOverride,
+        (zoomOverride ?? zoomPercent) / 100,
+      ),
+    [api, stageSize, zoomPercent],
+  )
+
+  // Fetch safe data-URI favicon for active page to populate composite stacked tab icon
+  useEffect(() => {
+    if (!session || !api.getFavicon) {
+      setFaviconDataUrl(undefined)
+      return
+    }
+    let active = true
+    void api
+      .getFavicon(session.sessionId, session.activeTargetId)
+      .then(res => {
+        if (active) setFaviconDataUrl(res?.faviconDataUrl)
+      })
+      .catch(() => {
+        if (active) setFaviconDataUrl(undefined)
+      })
     return () => {
       active = false
     }
-  }, [api])
+  }, [api, session?.sessionId, session?.activeTargetId, session?.activeUrl])
 
-  // Render live frame into canvas when frameSrc updates
+  // Sync stage size with CDP viewport via debounced ResizeObserver (100ms) + immediate sync on connect/mode switch
   useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas || !frameSrc) return
-    const ctx2d = canvas.getContext('2d')
-    if (!ctx2d) return
-    const img = new Image()
-    img.onload = () => {
-      const nextWidth = img.naturalWidth || frameDimensions.width
-      const nextHeight = img.naturalHeight || frameDimensions.height
-      canvas.width = nextWidth
-      canvas.height = nextHeight
-      ctx2d.drawImage(img, 0, 0, canvas.width, canvas.height)
-      if (nextWidth !== frameDimensions.width || nextHeight !== frameDimensions.height) {
-        setFrameDimensions({ width: nextWidth, height: nextHeight })
-      }
-    }
-    img.src = frameSrc
-  }, [frameSrc, frameDimensions.height, frameDimensions.width])
-
-  // Sync stage size with CDP viewport via ResizeObserver
-  useEffect(() => {
+    if (!session) return
+    sendViewportToSession(session, viewportMode)
     const el = stageRef.current
-    if (!el || !session || typeof ResizeObserver === 'undefined') return
+    if (!el || viewportMode !== 'fit-pane' || typeof ResizeObserver === 'undefined') return
     let timer: number | undefined
     const observer = new ResizeObserver(entries => {
       const rect = entries[0]?.contentRect
       if (!rect || rect.width < 120 || rect.height < 120) return
       window.clearTimeout(timer)
       timer = window.setTimeout(() => {
-        const width = Math.round(rect.width)
-        const height = Math.round(rect.height)
-        const socket = wsRef.current
-        if (socket && socket.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify({ type: 'resize', width, height }))
-        } else {
-          void api.setViewport(session.sessionId, { width, height }).catch(() => {})
-        }
-      }, 250)
+        sendViewportToSession(session, 'fit-pane', { width: rect.width, height: rect.height })
+      }, 100)
     })
     observer.observe(el)
     return () => {
       window.clearTimeout(timer)
       observer.disconnect()
     }
-  }, [api, session])
-
-  // Connect authenticated WebSocket screencast stream for active session
-  useEffect(() => {
-    if (disableWebSocket || !session || typeof WebSocket === 'undefined') return
-    const rect = stageRef.current?.getBoundingClientRect()
-    const wsUrl = api.buildStreamWsUrl(session.sessionId, {
-      targetId: session.activeTargetId,
-      width: rect && rect.width > 120 ? Math.round(rect.width) : 1280,
-      height: rect && rect.height > 120 ? Math.round(rect.height) : 800,
-    })
-    const socket = new WebSocket(wsUrl)
-    wsRef.current = socket
-    socket.onmessage = event => {
-      try {
-        const parsed = JSON.parse(String(event.data)) as {
-          type?: string
-          frame?: ScreencastFramePayload
-        }
-        if (parsed.type === 'frame' && parsed.frame) {
-          setFrameDimensions({
-            width: parsed.frame.deviceWidth || 1280,
-            height: parsed.frame.deviceHeight || 800,
-          })
-          setFrameSrc(`data:image/${parsed.frame.format};base64,${parsed.frame.data}`)
-        }
-      } catch { /* ignore malformed frame */ }
-    }
-    return () => {
-      wsRef.current = null
-      try {
-        socket.close()
-      } catch { /* ignore */ }
-    }
-  }, [api, disableWebSocket, session?.sessionId, session?.activeTargetId])
+  }, [sendViewportToSession, session, viewportMode])
 
   const mapPointerToViewport = useCallback(
-    (clientX: number, clientY: number): { x: number; y: number; localX: number; localY: number } => {
-      const stage = stageRef.current
-      if (!stage) return { x: 0, y: 0, localX: 0, localY: 0 }
-      const rect = stage.getBoundingClientRect()
-      const localX = Math.max(0, Math.min(rect.width, clientX - rect.left))
-      const localY = Math.max(0, Math.min(rect.height, clientY - rect.top))
-      const scaleX = rect.width > 0 ? frameDimensions.width / rect.width : 1
-      const scaleY = rect.height > 0 ? frameDimensions.height / rect.height : 1
-      return {
-        x: Math.round(localX * scaleX),
-        y: Math.round(localY * scaleY),
-        localX: Math.round(localX),
-        localY: Math.round(localY),
-      }
-    },
+    (clientX: number, clientY: number) =>
+      mapStagePointerToViewport(stageRef.current, clientX, clientY, frameDimensions.width, frameDimensions.height),
     [frameDimensions.height, frameDimensions.width],
   )
 
-  const handleDiscoverLocal = useCallback(async () => {
-    setDiscovering(true)
-    try {
-      const found = await api.discoverLocal()
-      setDiscovered(found)
-      if (found.length === 0) {
-        showToast(
-          zh
-            ? '未发现开启调试的本机 Chrome，请先在 chrome://inspect/#remote-debugging 开启远程调试'
-            : 'No running Chrome found. Enable chrome://inspect/#remote-debugging first.',
-        )
-      } else {
-        setSelectedSource(`discovered:${found[0]!.id}`)
-        showToast(zh ? `已发现 ${found.length} 个本机浏览器实例` : `Discovered ${found.length} local browser(s)`)
-      }
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Discovery failed')
-    } finally {
-      setDiscovering(false)
+  // Silently query already-open windows across local & remote devices on New Tab mount
+  useEffect(() => {
+    if (session || initialOpenWindows || !api.listOpenWindows) return
+    let active = true
+    void api
+      .listOpenWindows()
+      .then(list => {
+        if (active) setOpenWindows(list)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
     }
-  }, [api, showToast, zh])
+  }, [api, initialOpenWindows, session])
 
-  const handleConnect = useCallback(
-    async (sourceOverride?: string) => {
-      const targetSource = sourceOverride ?? selectedSource
-      if (!targetSource) return
+  const syncBoundPane = useCallback(
+    (
+      boundSession: PublicBrowserSessionSummary,
+      boundTarget?: {
+        readonly targetId?: string | undefined
+        readonly title?: string | undefined
+        readonly url?: string | undefined
+      },
+      viewportModeOverride?: BrowserViewportMode,
+    ) => {
+      const resolvedMode = viewportModeOverride ?? viewportMode
+      const iconStack = buildBrowserIconStack({
+        pageTitle: boundTarget?.title ?? boundSession.activeTitle,
+        url: boundTarget?.url ?? boundSession.activeUrl,
+        faviconDataUrl,
+        profile: activeProfile,
+        session: boundSession,
+        node: selectedNode,
+        zh,
+      })
+      const update = buildBoundPaneUpdate(context.pane.params, boundSession, boundTarget, zh, {
+        viewportMode: resolvedMode,
+        iconStack,
+      })
+      if (lastSyncedPaneKeyRef.current === update.syncKey) return
+      lastSyncedPaneKeyRef.current = update.syncKey
+      context.updatePane({
+        title: update.title,
+        targetNodeId: update.targetNodeId,
+        iconStack: update.iconStack,
+        params: update.params,
+      })
+    },
+    [activeProfile, context, faviconDataUrl, selectedNode, viewportMode, zh],
+  )
+
+  const p = context.pane.params
+  const paramSessionId = typeof p.sessionId === 'string' ? p.sessionId : undefined
+  const paramDiscoveredEndpointId = typeof p.discoveredEndpointId === 'string' ? p.discoveredEndpointId : undefined
+  const paramTargetId = typeof p.targetId === 'string' ? p.targetId : undefined
+  const paramUrl = typeof p.url === 'string' ? p.url : undefined
+  const paramCreateNewTarget = p.createNewTarget === true
+
+  useEffect(() => {
+    if (initialSession || session || (!paramSessionId && !paramDiscoveredEndpointId)) return
+    let active = true
+    void attachPersistedBrowserSession(api, {
+      sessionId: paramSessionId,
+      discoveredEndpointId: paramDiscoveredEndpointId,
+      targetId: paramTargetId,
+      url: paramUrl,
+      createNewTarget: paramCreateNewTarget,
+    })
+      .then(attached => {
+        if (!active || !attached) return
+        setTargets(attached.targets)
+        setSession(attached.session)
+        setUrlInput(attached.session.activeUrl ?? '')
+        syncBoundPane(attached.session, attached.activeTarget)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [
+    api,
+    initialSession,
+    paramCreateNewTarget,
+    paramDiscoveredEndpointId,
+    paramSessionId,
+    paramTargetId,
+    paramUrl,
+    session,
+    syncBoundPane,
+  ])
+
+  useEffect(() => {
+    if (!session) return
+    const activeTarget = targets.find(t => t.targetId === session.activeTargetId) ?? targets.find(t => t.active)
+    syncBoundPane(session, activeTarget)
+  }, [session, syncBoundPane, targets])
+
+  const handleAttachOpenWindow = useCallback(
+    async (win: PublicOpenBrowserWindow) => {
       setConnecting(true)
       try {
-        const created = targetSource.startsWith('discovered:')
-          ? await api.startSession({ discoveredEndpointId: targetSource.slice('discovered:'.length) })
-          : await api.startSession({ profileId: targetSource.replace(/^profile:/u, '') })
-        setSession(created)
-        setUrlInput(created.activeUrl ?? '')
-        const list = await api.listTargets(created.sessionId).catch(() => [])
-        setTargets(list)
-        context.updatePane({
-          title: created.profileName,
-          targetNodeId: created.targetNodeId,
-          params: { ...context.pane.params, sessionId: created.sessionId, profileId: created.profileId },
-        })
+        const attached = await attachOpenBrowserWindow(api, win)
+        setTargets(attached.targets)
+        setSession(attached.session)
+        if (attached.session.viewportMode) setViewportMode(attached.session.viewportMode)
+        setUrlInput(attached.session.activeUrl ?? '')
+        syncBoundPane(attached.session, attached.activeTarget, attached.session.viewportMode)
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Failed to connect CDP browser')
+        showToast(err instanceof Error ? err.message : 'Failed to attach browser window')
       } finally {
         setConnecting(false)
       }
     },
-    [api, context, selectedSource, showToast],
+    [api, showToast, syncBoundPane],
   )
-
-  const handleDisconnect = useCallback(async () => {
-    if (!session) return
-    const id = session.sessionId
-    setSession(undefined)
-    setTargets([])
-    setHoverInspect(undefined)
-    setPendingComment(undefined)
-    await api.stopSession(id).catch(() => {})
-  }, [api, session])
 
   const handleNavigate = useCallback(
     async (action: 'goto' | 'back' | 'forward' | 'reload', url?: string) => {
-      if (!session) return
+      if (!session) {
+        if (action !== 'goto') return
+        const targetUrl = normalizeNavigableUrl(url ?? urlInput)
+        if (!targetUrl) return
+        const targetSource = selectedSource
+          || (nodeFilteredProfiles[0] ? `profile:${nodeFilteredProfiles[0].id}` : '')
+        if (!targetSource) return
+        setConnecting(true)
+        try {
+          const created = targetSource.startsWith('discovered:')
+            ? await api.startSession({ discoveredEndpointId: targetSource.slice('discovered:'.length) })
+            : await api.startSession({ profileId: targetSource.replace(/^profile:/u, '') })
+          const nextTargets = await api.createTarget(created.sessionId, targetUrl).catch(async () => {
+            await api.navigate(created.sessionId, { action: 'goto', url: targetUrl, targetId: created.activeTargetId })
+            return await api.listTargets(created.sessionId).catch(() => [])
+          })
+          const activeTarget = nextTargets.find(t => t.active) ?? nextTargets[nextTargets.length - 1]
+          const boundSession: PublicBrowserSessionSummary = {
+            ...created,
+            activeTargetId: activeTarget?.targetId ?? created.activeTargetId,
+            activeUrl: activeTarget?.url ?? targetUrl,
+            activeTitle: activeTarget?.title ?? created.activeTitle,
+          }
+          setTargets(nextTargets)
+          setSession(boundSession)
+          if (boundSession.viewportMode) setViewportMode(boundSession.viewportMode)
+          setUrlInput(boundSession.activeUrl ?? targetUrl)
+          syncBoundPane(boundSession, activeTarget, boundSession.viewportMode)
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Failed to open URL')
+        } finally {
+          setConnecting(false)
+        }
+        return
+      }
       try {
-        const res = await api.navigate(session.sessionId, { action, url, targetId: session.activeTargetId })
-        if (res.activeUrl) setUrlInput(res.activeUrl)
+        const normalizedUrl = action === 'goto' ? (normalizeNavigableUrl(url ?? urlInput) ?? url) : url
+        const res = await api.navigate(session.sessionId, {
+          action,
+          url: normalizedUrl,
+          targetId: session.activeTargetId,
+        })
         const refreshed = await api.listTargets(session.sessionId).catch(() => targets)
         setTargets(refreshed)
+        const activeTarget = refreshed.find(t => t.targetId === session.activeTargetId)
+          ?? refreshed.find(t => t.active)
+        const nextUrl = res.activeUrl ?? activeTarget?.url ?? normalizedUrl ?? session.activeUrl
+        const nextTitle = activeTarget?.title ?? session.activeTitle
+        if (nextUrl) setUrlInput(nextUrl)
+        const nextSession: PublicBrowserSessionSummary = {
+          ...session,
+          activeTargetId: activeTarget?.targetId ?? session.activeTargetId,
+          activeUrl: nextUrl,
+          activeTitle: nextTitle,
+        }
+        setSession(nextSession)
+        syncBoundPane(nextSession, { targetId: nextSession.activeTargetId, title: nextTitle, url: nextUrl })
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Navigation failed')
       }
     },
-    [api, session, showToast, targets],
+    [api, nodeFilteredProfiles, selectedSource, session, showToast, syncBoundPane, targets, urlInput],
   )
 
-  const handleCreateTab = useCallback(async () => {
-    if (!session) return
-    try {
-      const nextTargets = await api.createTarget(session.sessionId, 'about:blank')
-      setTargets(nextTargets)
-      const active = nextTargets.find(t => t.active) ?? nextTargets[nextTargets.length - 1]
-      if (active) {
-        setSession(prev => (prev ? { ...prev, activeTargetId: active.targetId, activeUrl: active.url } : prev))
-        setUrlInput(active.url)
-      }
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to open tab')
-    }
-  }, [api, session, showToast])
-
-  const handleSelectTab = useCallback(
-    async (targetId: string) => {
-      if (!session) return
-      try {
-        const nextTargets = await api.activateTarget(session.sessionId, targetId)
-        setTargets(nextTargets)
-        const active = nextTargets.find(t => t.targetId === targetId)
-        setSession(prev =>
-          prev ? { ...prev, activeTargetId: targetId, activeUrl: active?.url, activeTitle: active?.title } : prev
-        )
-        if (active?.url) setUrlInput(active.url)
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Failed to switch tab')
-      }
+  const handleZoomChange = useCallback(
+    (rawZoom: number) => {
+      const nextZoom = clampBrowserZoom(rawZoom)
+      setZoomPercent(nextZoom)
+      context.updatePane({ params: { ...context.pane.params, zoomPercent: nextZoom } })
+      if (session) sendViewportToSession(session, viewportMode, undefined, nextZoom)
     },
-    [api, session, showToast],
+    [context, sendViewportToSession, session, viewportMode],
   )
 
-  const handleCloseTab = useCallback(
-    async (targetId: string) => {
-      if (!session) return
-      try {
-        const nextTargets = await api.closeTarget(session.sessionId, targetId)
-        setTargets(nextTargets)
-        const active = nextTargets.find(t => t.active) ?? nextTargets[0]
-        setSession(prev => (prev ? { ...prev, activeTargetId: active?.targetId, activeUrl: active?.url } : prev))
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Failed to close tab')
-      }
-    },
-    [api, session, showToast],
-  )
+  const handleOpenAllHistory = useCallback(() => {
+    if (dispatchOpenBrowserHistoryTabCommand(zh)) return
+    context.updatePane({ title: zh ? '历史记录' : 'History', params: { ...context.pane.params, view: 'history' } })
+  }, [context, zh])
 
   const handleStagePointerMove = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
@@ -509,55 +689,35 @@ export function BrowserCdpPane({
       const stageWidth = stageRect?.width || 720
       const stageHeight = stageRect?.height || 520
       const coords = mapPointerToViewport(event.clientX, event.clientY)
-      const dx = Math.abs(coords.localX - dragSelection.startX)
-      const dy = Math.abs(coords.localY - dragSelection.startY)
       setDragSelection(undefined)
 
-      if (dx >= 12 && dy >= 12) {
-        const scaleX = stageWidth > 0 ? frameDimensions.width / stageWidth : 1
-        const scaleY = stageHeight > 0 ? frameDimensions.height / stageHeight : 1
-        const localBox: ViewportBox = {
-          x: Math.min(dragSelection.startX, coords.localX),
-          y: Math.min(dragSelection.startY, coords.localY),
-          width: dx,
-          height: dy,
-        }
-        const viewportBox: ViewportBox = {
-          x: Math.round(localBox.x * scaleX),
-          y: Math.round(localBox.y * scaleY),
-          width: Math.round(localBox.width * scaleX),
-          height: Math.round(localBox.height * scaleY),
-        }
-        setPendingComment({
-          box: viewportBox,
-          anchor: clampAnchor(localBox, stageWidth, stageHeight),
-        })
+      const dragTarget = computeDragCommentTarget(
+        dragSelection,
+        coords,
+        { width: stageWidth, height: stageHeight },
+        frameDimensions,
+      )
+      if (dragTarget) {
+        setPendingComment(dragTarget)
         return
       }
 
-      // Single click: inspect element at pointer and open native local comment popover
       try {
         const inspected = await api.inspectPoint(session.sessionId, coords.x, coords.y, session.activeTargetId)
         setHoverInspect(inspected)
         const box = inspected.box.width > 0 && inspected.box.height > 0
           ? inspected.box
           : { x: coords.x, y: coords.y, width: 80, height: 32 }
-        const localAnchorBox: ViewportBox = {
-          x: coords.localX,
-          y: coords.localY,
-          width: 12,
-          height: 12,
-        }
         setPendingComment({
           inspected,
           box,
-          anchor: clampAnchor(localAnchorBox, stageWidth, stageHeight),
+          anchor: clampAnchor({ x: coords.localX, y: coords.localY, width: 12, height: 12 }, stageWidth, stageHeight),
         })
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Inspect failed')
       }
     },
-    [api, dragSelection, frameDimensions.height, frameDimensions.width, mapPointerToViewport, mode, session, showToast],
+    [api, dragSelection, frameDimensions, mapPointerToViewport, mode, session, showToast],
   )
 
   const handleStageWheel = useCallback(
@@ -590,11 +750,14 @@ export function BrowserCdpPane({
       if (!pendingComment) return
       setSubmittingComment(true)
       try {
-        let screenshotDataUrl: string | undefined
-        if (session) {
+        let screenshotDataUrl = hasPaintedFrameRef.current
+          ? cropRegionFromCanvas(canvasRef.current, pendingComment.box, frameDimensions)
+          : undefined
+        if (!screenshotDataUrl && session) {
+          // Omit `box`/`clip` on server fallback so `Page.captureScreenshot` never warps
+          // an active `Page.startScreencast` stream in headless Chrome.
           const captured = await api
             .captureScreenshot(session.sessionId, {
-              box: pendingComment.box,
               targetId: session.activeTargetId,
             })
             .catch(() => undefined)
@@ -616,18 +779,13 @@ export function BrowserCdpPane({
           mode: submitMode,
         })
         setPendingComment(undefined)
-        showToast(
-          submitMode === 'send'
-            ? (zh ? '批注已发送到左侧对话' : 'Comment sent')
-            : (zh ? '批注已插入左侧草稿' : 'Draft inserted'),
-        )
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Failed to submit review comment')
       } finally {
         setSubmittingComment(false)
       }
     },
-    [api, context, pendingComment, session, showToast, urlInput, zh],
+    [api, context, frameDimensions, pendingComment, session, showToast, urlInput],
   )
 
   const handleSendQuickText = useCallback(async () => {
@@ -642,55 +800,90 @@ export function BrowserCdpPane({
     }
   }, [api, pushLocalEffect, quickText, session, showToast])
 
-  const highlightStyle = useMemo(() => {
-    if (!hoverInspect || mode !== 'review') return undefined
-    const stage = stageRef.current
-    const width = stage?.clientWidth || frameDimensions.width
-    const height = stage?.clientHeight || frameDimensions.height
-    const sx = frameDimensions.width > 0 ? width / frameDimensions.width : 1
-    const sy = frameDimensions.height > 0 ? height / frameDimensions.height : 1
-    return {
-      left: `${Math.round(hoverInspect.box.x * sx)}px`,
-      top: `${Math.round(hoverInspect.box.y * sy)}px`,
-      width: `${Math.max(8, Math.round(hoverInspect.box.width * sx))}px`,
-      height: `${Math.max(8, Math.round(hoverInspect.box.height * sy))}px`,
-    }
-  }, [frameDimensions.height, frameDimensions.width, hoverInspect, mode])
+  const highlightStyle = useMemo(
+    () =>
+      hoverInspect && mode === 'review'
+        ? computeDomHighlightStyle(stageRef.current, hoverInspect.box, frameDimensions.width, frameDimensions.height)
+        : undefined,
+    [frameDimensions.height, frameDimensions.width, hoverInspect, mode],
+  )
 
-  const dragBoxStyle = useMemo(() => {
-    if (!dragSelection) return undefined
-    const left = Math.min(dragSelection.startX, dragSelection.currentX)
-    const top = Math.min(dragSelection.startY, dragSelection.currentY)
-    const width = Math.abs(dragSelection.currentX - dragSelection.startX)
-    const height = Math.abs(dragSelection.currentY - dragSelection.startY)
-    if (width < 4 && height < 4) return undefined
-    return { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` }
-  }, [dragSelection])
+  const dragBoxStyle = useMemo(
+    () => (dragSelection ? computeDragSelectionStyle(dragSelection) : undefined),
+    [dragSelection],
+  )
+
+  const handleOpenManageTab = useCallback(() => {
+    if (dispatchOpenBrowserManageTabCommand(zh)) return
+    handleNavigateToSettings('/manager/app/browser-profiles-nav/browser-profiles')
+  }, [handleNavigateToSettings, zh])
+
+  if (context.pane.params.view === 'manage') {
+    return (
+      <div className="cxb-root cxb-pane cxb-manage-pane" data-theme={theme} data-browser-manage-pane="true">
+        <BrowserProfilesPage locale={locale} apiClient={api} theme={theme} />
+      </div>
+    )
+  }
+
+  if (context.pane.params.view === 'history') {
+    return (
+      <div className="cxb-root cxb-pane cxb-manage-pane" data-theme={theme} data-browser-history-pane="true">
+        <BrowserCdpHistoryView
+          zh={zh}
+          entries={historyEntries}
+          onOpenUrl={url => {
+            const nextParams = { ...context.pane.params }
+            delete nextParams.view
+            context.updatePane({ params: nextParams })
+            setUrlInput(url)
+            void handleNavigate('goto', url)
+          }}
+          onRemoveEntry={handleRemoveHistoryEntry}
+          onClearAll={handleClearHistory}
+        />
+      </div>
+    )
+  }
 
   return (
     <div
-      className="cxb-root cxb-pane"
+      ref={paneRootRef}
+      className={isFullscreen ? 'cxb-root cxb-pane cxb-root--fullscreen' : 'cxb-root cxb-pane'}
       data-theme={theme}
       data-browser-cdp-pane="true"
       data-browser-mode={mode}
+      data-zoom-percent={zoomPercent}
+      data-fullscreen={isFullscreen ? 'true' : 'false'}
     >
-      {/* Top compact monochrome toolbar */}
+      {/* Single-row monochrome address bar toolbar (top-level Right Dock tab bar owns browser tabs) */}
       <BrowserCdpToolbar
         zh={zh}
-        profiles={profiles}
+        nodes={nodes}
+        selectedNodeId={selectedNode?.nodeId ?? selectedNodeId}
+        profiles={nodeFilteredProfiles}
         discovered={discovered}
         selectedSource={selectedSource}
         session={session}
         urlInput={urlInput}
         connecting={connecting}
-        discovering={discovering}
         mode={mode}
-        showEffects={showEffects}
+        viewportMode={viewportMode}
+        zoomPercent={zoomPercent}
+        isFullscreen={isFullscreen}
+        historyEntries={historyEntries}
+        onSelectNode={handleSelectNode}
         onSelectSource={setSelectedSource}
-        onDiscoverLocal={() => void handleDiscoverLocal()}
-        onConnect={() => void handleConnect()}
-        onDisconnect={() => void handleDisconnect()}
         onNavigate={(action, url) => void handleNavigate(action, url)}
+        onCopyUrl={url => void handleCopyUrl(url)}
+        onOpenExternalUrl={handleOpenExternalUrl}
+        onOpenHistoryUrl={url => {
+          setUrlInput(url)
+          void handleNavigate('goto', url)
+        }}
+        onOpenAllHistory={handleOpenAllHistory}
+        onZoomChange={handleZoomChange}
+        onToggleFullscreen={handleToggleFullscreen}
         onUrlInputChange={setUrlInput}
         onModeChange={next => {
           if (next === 'review') {
@@ -701,61 +894,26 @@ export function BrowserCdpPane({
             setHoverInspect(undefined)
           }
         }}
-        onToggleEffects={() => setShowEffects(prev => !prev)}
+        onToggleViewportMode={() => {
+          const nextMode: BrowserViewportMode = viewportMode === 'fit-pane' ? 'native' : 'fit-pane'
+          setViewportMode(nextMode)
+          if (session) {
+            const activeTarget = targets.find(t => t.targetId === session.activeTargetId) ?? targets.find(t => t.active)
+            syncBoundPane(session, activeTarget, nextMode)
+          } else {
+            context.updatePane({ params: { ...context.pane.params, viewportMode: nextMode } })
+          }
+        }}
+        onOpenManageTab={handleOpenManageTab}
+        onNavigateToSettings={handleNavigateToSettings}
       />
-
-      {/* CDP Tab Strip */}
-      {session
-        ? (
-          <div className="cxb-tabstrip" role="tablist" aria-label={zh ? '浏览器标签页' : 'Browser tabs'}>
-            {targets.map(target => {
-              const active = target.targetId === session.activeTargetId || Boolean(target.active)
-              return (
-                <div
-                  key={target.targetId}
-                  role="tab"
-                  aria-selected={active}
-                  className="cxb-tab"
-                  data-active={active ? 'true' : 'false'}
-                  onClick={() => void handleSelectTab(target.targetId)}
-                >
-                  <GlobeIcon size={12} />
-                  <span className="cxb-tab-title">{target.title || target.url || 'New Tab'}</span>
-                  <button
-                    type="button"
-                    className="cxb-tab-close"
-                    aria-label={zh
-                      ? `关闭标签 ${target.title || target.url}`
-                      : `Close tab ${target.title || target.url}`}
-                    onClick={event => {
-                      event.stopPropagation()
-                      void handleCloseTab(target.targetId)
-                    }}
-                  >
-                    <CloseIcon size={11} />
-                  </button>
-                </div>
-              )
-            })}
-            <button
-              type="button"
-              className="cxb-icon-btn cxb-icon-btn--ghost"
-              title={zh ? '新建标签页' : 'New tab'}
-              aria-label={zh ? '新建标签页' : 'New tab'}
-              data-action="new-tab"
-              onClick={() => void handleCreateTab()}
-            >
-              <PlusIcon size={13} />
-            </button>
-          </div>
-        )
-        : null}
 
       {/* Screencast Canvas Viewport + DOM Highlight + Local Comment Popover */}
       <div
         ref={stageRef}
         className="cxb-stage"
         data-mode={mode}
+        data-viewport-mode={viewportMode}
         data-browser-viewport="true"
         onPointerMove={handleStagePointerMove}
         onPointerDown={handleStagePointerDown}
@@ -808,98 +966,31 @@ export function BrowserCdpPane({
             </>
           )
           : (
-            <div className="cxb-empty-stage">
-              <GlobeIcon size={28} />
-              <p className="cxb-empty-title">
-                {zh ? '连接本机或远端 CDP 浏览器' : 'Connect local or remote CDP browser'}
-              </p>
-              <p className="cxb-empty-desc">
-                {zh
-                  ? '免 iframe 统一通过 Chrome DevTools Protocol 串流画面。点击即可检查 DOM 元素、框选区域并使用原生中文输入法发送批注到左侧对话。'
-                  : 'Streams local or Mesh remote browsers over CDP without iframes. Inspect DOM elements, drag regions, and send structured review comments to your conversation.'}
-              </p>
-              <div className="cxb-empty-actions">
-                <button
-                  type="button"
-                  className="cxb-btn cxb-btn--primary"
-                  disabled={discovering}
-                  onClick={() => void handleDiscoverLocal()}
-                >
-                  <RadarIcon size={14} />
-                  <span>{zh ? '自动发现本机 Chrome' : 'Auto-discover local Chrome'}</span>
-                </button>
-                {selectedSource
-                  ? (
-                    <button
-                      type="button"
-                      className="cxb-btn"
-                      disabled={connecting}
-                      onClick={() => void handleConnect()}
-                    >
-                      <PlayIcon size={14} />
-                      <span>{zh ? '启动选中配置' : 'Launch selected profile'}</span>
-                    </button>
-                  )
-                  : null}
-              </div>
-            </div>
+            <BrowserCdpNewTabView
+              zh={zh}
+              openWindows={openWindows}
+              connecting={connecting}
+              onAttachWindow={win => void handleAttachOpenWindow(win)}
+              onLoadThumbnail={api.getThumbnail
+                ? (sessionId, targetId) => api.getThumbnail!(sessionId, targetId)
+                : undefined}
+            />
           )}
       </div>
 
       {/* Light Interaction Simple Text Bar */}
       {session && mode === 'interact'
         ? (
-          <div className="cxb-interact-bar" data-light-interact-bar="true">
-            <input
-              type="text"
-              className="cxb-url-input"
-              value={quickText}
-              placeholder={zh
-                ? '轻输入文本（通过 Input.insertText 发送到当前焦点）…'
-                : 'Insert simple text via Input.insertText…'}
-              aria-label={zh ? '轻输入文本' : 'Quick text input'}
-              onChange={event => setQuickText(event.target.value)}
-              onKeyDown={event => {
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  void handleSendQuickText()
-                }
-              }}
-            />
-            <button
-              type="button"
-              className="cxb-btn"
-              disabled={!quickText}
-              onClick={() => void handleSendQuickText()}
-            >
-              <SendIcon size={13} />
-              <span>{zh ? '输入' : 'Insert'}</span>
-            </button>
-            <button
-              type="button"
-              className="cxb-btn"
-              onClick={() => {
-                pushLocalEffect({ actor: 'user', action: 'key', label: 'Enter' })
-                void api
-                  .interact(session.sessionId, { kind: 'pressKey', key: 'Enter' }, session.activeTargetId)
-                  .catch(() => {})
-              }}
-            >
-              Enter
-            </button>
-            <button
-              type="button"
-              className="cxb-btn"
-              onClick={() => {
-                pushLocalEffect({ actor: 'user', action: 'key', label: 'Esc' })
-                void api
-                  .interact(session.sessionId, { kind: 'pressKey', key: 'Escape' }, session.activeTargetId)
-                  .catch(() => {})
-              }}
-            >
-              Esc
-            </button>
-          </div>
+          <BrowserCdpInteractBar
+            zh={zh}
+            quickText={quickText}
+            onQuickTextChange={setQuickText}
+            onSendQuickText={() => void handleSendQuickText()}
+            onPressKey={key => {
+              pushLocalEffect({ actor: 'user', action: 'key', label: key === 'Escape' ? 'Esc' : 'Enter' })
+              void api.interact(session.sessionId, { kind: 'pressKey', key }, session.activeTargetId).catch(() => {})
+            }}
+          />
         )
         : null}
 

@@ -17,6 +17,7 @@ const preservedRendererStyles = [
   'renderer/host-ui/empty-state.css',
   'renderer/host-ui/empty-state-illustration-theme.css',
   'renderer/host-ui/action-group.css',
+  'renderer/host-ui/public-form-controls.css',
   'renderer/host-ui/row-actions.css',
   'renderer/host-ui/account-identity.css',
   'renderer/host-ui/brand-loader.css',

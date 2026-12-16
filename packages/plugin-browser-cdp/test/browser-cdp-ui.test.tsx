@@ -3,6 +3,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { installSharedReactRuntime, type SharedReactRuntime } from '../../cli/src/renderer/react-runtime.js'
 import type {
   BrowserInspectResult,
   ConversationPaneProvider,
@@ -44,6 +45,7 @@ function createMockApiClient(overrides: Partial<BrowserCdpApiClient> = {}): Brow
       enabled: true,
       hasCdpUrl: false,
       autoDiscoverPorts: [9222],
+      viewportMode: 'fit-pane',
       meshAccessLevel: 'comment-inspect',
       layer: 'default',
       locked: false,
@@ -56,6 +58,8 @@ function createMockApiClient(overrides: Partial<BrowserCdpApiClient> = {}): Brow
       mode: 'managed-launch',
       enabled: true,
       hasCdpUrl: false,
+      viewportMode: 'fit-pane',
+      accountLabel: '工作账号',
       launchConfig: {
         headless: false,
         windowSize: { width: 1280, height: 800 },
@@ -82,6 +86,10 @@ function createMockApiClient(overrides: Partial<BrowserCdpApiClient> = {}): Brow
 
   return {
     listProfiles: vi.fn(async () => profilesResponse),
+    listMeshNodes: vi.fn(async () => [
+      { nodeId: 'node-mac-1', displayName: 'MacBook Pro', isSelf: true, health: 'healthy' as const },
+      { nodeId: 'node-n37', displayName: 'n37-051-228', isSelf: false, health: 'healthy' as const },
+    ]),
     saveProfile: vi.fn(async input => ({
       profile: {
         ...sampleProfiles[1]!,
@@ -128,6 +136,10 @@ function createMockApiClient(overrides: Partial<BrowserCdpApiClient> = {}): Brow
     closeTarget: vi.fn(async () => []),
     navigate: vi.fn(async (_id, input) => ({ activeUrl: input.url ?? 'https://cordisx.dev/app' })),
     setViewport: vi.fn(async () => {}),
+    getFavicon: vi.fn(async () => ({
+      faviconDataUrl: 'data:image/png;base64,FAVICON_PNG',
+      sourceUrl: 'https://cordisx.dev/app',
+    })),
     inspectPoint: vi.fn(
       async (): Promise<BrowserInspectResult> => ({
         tagName: 'button',
@@ -155,18 +167,22 @@ function createMockApiClient(overrides: Partial<BrowserCdpApiClient> = {}): Brow
 describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & BrowserProfilesPage UI', () => {
   let domEnv: ReturnType<typeof setupDom>
   let root: Root
+  let sharedRuntime: SharedReactRuntime
 
   beforeEach(() => {
     domEnv = setupDom()
+    sharedRuntime = installSharedReactRuntime(document)
     root = createRoot(domEnv.container)
     delete globalThis.__CORDISX_CONVERSATION_PANE_REGISTRY_V1__
     delete globalThis.__CORDISX_CONVERSATION_PANE_QUEUE_V1__
+    delete globalThis.__CORDISX_PANE_COMMAND_BUS_V1__
   })
 
   afterEach(async () => {
     await act(async () => {
       root.unmount()
     })
+    sharedRuntime.dispose()
     domEnv.cleanup()
   })
 
@@ -241,9 +257,97 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
       )
     })
 
-    // Zero iframe used
+    // Zero iframe, zero raw native <select>, and ZERO nested .cxb-tabstrip (each browser page is its own top-level Right Dock tab)
     expect(domEnv.container.querySelector('iframe')).toBeNull()
+    expect(domEnv.container.querySelector('select')).toBeNull()
+    expect(domEnv.container.querySelector('.cxb-tabstrip')).toBeNull()
     expect(domEnv.container.querySelector('canvas')).not.toBeNull()
+    const toolbar = domEnv.container.querySelector('[data-single-row-toolbar="true"]')!
+    expect(toolbar).not.toBeNull()
+    // Bound page title & params sync automatically to the top-level Right Dock tab via updatePane
+    expect(context.updatePane).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'CordisX App',
+        targetNodeId: 'node-mac-1',
+        params: expect.objectContaining({
+          sessionId: 'bs-ui-1',
+          profileId: 'local-chrome-discover',
+          targetId: 't-1',
+          url: 'https://cordisx.dev/app',
+        }),
+      }),
+    )
+
+    // Default mode is operate ('interact') with Annotate toggle OFF -> shows quick text bar
+    const annotateToggle = domEnv.container.querySelector('[data-action="toggle-annotate-mode"]') as HTMLButtonElement
+    expect(annotateToggle).not.toBeNull()
+    expect(annotateToggle.getAttribute('aria-pressed')).toBe('false')
+    expect(domEnv.container.querySelector('[data-light-interact-bar="true"]')).not.toBeNull()
+
+    // Open far-left [🌐●] menu on an opened webpage -> sleek 2-row read-only menu (Account, Device), NO header/select/discover/disconnect
+    const connectionBtn = domEnv.container.querySelector('[data-action="browser-instance-menu"]') as HTMLButtonElement
+    await act(async () => {
+      connectionBtn.click()
+    })
+    const connectionPopover = document.body.querySelector('[data-browser-connection-popover="true"]')
+    expect(connectionPopover).not.toBeNull()
+    expect(connectionPopover?.querySelector('select')).toBeNull()
+    expect(connectionPopover?.getAttribute('data-connection-readonly')).toBe('true')
+    const rows = [...(connectionPopover?.querySelectorAll('[data-menu-row]') ?? [])]
+    expect(rows.map(r => r.getAttribute('data-menu-row'))).toEqual(['account', 'device'])
+    expect(rows.every(r => r.getAttribute('data-readonly') === 'true')).toBe(true)
+    expect(connectionPopover?.querySelector('[data-action="discover-local"]')).toBeNull()
+    expect(connectionPopover?.querySelector('[data-action="disconnect-session"]')).toBeNull()
+    await act(async () => {
+      ;(rows[0] as HTMLButtonElement).click()
+    })
+    // Clicking read-only row does NOT open cascading submenu
+    expect(document.body.querySelector('[data-browser-account-submenu="true"]')).toBeNull()
+    await act(async () => {
+      connectionBtn.click()
+    })
+
+    // Open far-right Chrome-style vertical menu -> ultra-clean menu (#1650):
+    // Copy URL, Open External, History ▸, Zoom (−) 100% (+) | ⛶, Fit Pane Switch, single Settings item
+    // NO "新建标签页", NO "显示操作效果" toggle, NO 3 redundant "更多设置" links!
+    const settingsBtn = domEnv.container.querySelector('[data-action="browser-settings-menu"]') as HTMLButtonElement
+    await act(async () => {
+      settingsBtn.click()
+    })
+    const settingsPopover = document.body.querySelector('[data-browser-settings-popover="true"]')
+    expect(settingsPopover).not.toBeNull()
+    expect(settingsPopover?.querySelector('select')).toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="menu-new-tab"]')).toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="toggle-action-overlay"]')).toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="open-nodes-settings"]')).toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="open-observability-settings"]')).toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="menu-copy-url"]')).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="menu-open-external"]')).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="menu-history-trigger"]')).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-browser-zoom-row="true"]')).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="open-browser-settings"]')).not.toBeNull()
+    const viewportSwitch = settingsPopover?.querySelector('[data-action="toggle-viewport-mode"]') as HTMLButtonElement
+    expect(viewportSwitch.getAttribute('role')).toBe('switch')
+    expect(viewportSwitch.getAttribute('aria-checked')).toBe('true')
+    await act(async () => {
+      viewportSwitch.click()
+    })
+    expect(viewportSwitch.getAttribute('aria-checked')).toBe('false')
+    expect(api.setViewport).toHaveBeenCalledWith('bs-ui-1', expect.objectContaining({ mode: 'native' }))
+    await act(async () => {
+      viewportSwitch.click()
+    })
+    expect(viewportSwitch.getAttribute('aria-checked')).toBe('true')
+    await act(async () => {
+      settingsBtn.click()
+    })
+
+    // Toggle Annotate mode ON -> enters Review & Comment mode
+    await act(async () => {
+      annotateToggle.click()
+    })
+    expect(annotateToggle.getAttribute('aria-pressed')).toBe('true')
+    expect(domEnv.container.querySelector('[data-light-interact-bar="true"]')).toBeNull()
 
     // Click viewport in Review mode -> opens local native comment popover with inspected selector
     const stage = domEnv.container.querySelector('[data-browser-viewport="true"]') as HTMLElement
@@ -272,6 +376,10 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     })
 
     expect(submitted).toHaveLength(1)
+    // Fallback server screenshot omits `box`/`clip` so active `Page.startScreencast` is never warped
+    expect(api.captureScreenshot).toHaveBeenCalledWith('bs-ui-1', { targetId: 't-1' })
+    // No duplicate success toast inside BrowserCdpPane (plugin-conversations shows the confirmation toast)
+    expect(domEnv.container.querySelector('.cxb-toast')).toBeNull()
     expect(submitted[0]).toMatchObject({
       paneType: 'browser-cdp',
       selector: 'button#cta-save',
@@ -282,13 +390,241 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
       mode: 'draft',
     })
 
-    // Switch to 轻操作 mode -> shows quick text bar and dispatches Input.insertText
-    const interactRadio = domEnv.container.querySelector('[data-mode-option="interact"]') as HTMLElement
+    // Toggle Annotate mode OFF -> returns to Operate mode and shows quick text bar
     await act(async () => {
-      interactRadio.click()
+      annotateToggle.click()
     })
+    expect(annotateToggle.getAttribute('aria-pressed')).toBe('false')
     const quickBar = domEnv.container.querySelector('[data-light-interact-bar="true"]')
     expect(quickBar).not.toBeNull()
+  })
+
+  it('opens a new top-level Right Dock tab via command bus, creates a fresh target on createNewTarget mount, and switches active page from Connection popover', async () => {
+    const dispatched: unknown[] = []
+    globalThis.__CORDISX_PANE_COMMAND_BUS_V1__ = {
+      dispatch: cmd => {
+        dispatched.push(cmd)
+      },
+    }
+    const existingSession = {
+      sessionId: 'bs-shared-1',
+      profileId: 'local-chrome-discover',
+      profileName: '本机 Chrome 自动发现',
+      mode: 'auto-discover' as const,
+      status: 'connected' as const,
+      activeTargetId: 't-1',
+      activeUrl: 'https://github.com/cordisx/cordisx',
+      activeTitle: 'GitHub - cordisx/cordisx',
+      targetNodeId: 'node-mac-1',
+      createdAt: new Date().toISOString(),
+    }
+    const api = createMockApiClient({
+      listSessions: vi.fn(async () => [existingSession]),
+      createTarget: vi.fn(async () => [
+        { targetId: 't-1', type: 'page', title: 'GitHub - cordisx/cordisx', url: 'https://github.com/cordisx/cordisx' },
+        { targetId: 't-2', type: 'page', title: 'MDN Web Docs', url: 'https://developer.mozilla.org/', active: true },
+      ]),
+      activateTarget: vi.fn(async () => [
+        {
+          targetId: 't-1',
+          type: 'page',
+          title: 'GitHub - cordisx/cordisx',
+          url: 'https://github.com/cordisx/cordisx',
+          active: true,
+        },
+        { targetId: 't-2', type: 'page', title: 'MDN Web Docs', url: 'https://developer.mozilla.org/' },
+      ]),
+    })
+    const updatePane = vi.fn()
+    const context: ConversationPaneRenderContext = {
+      pane: {
+        paneId: 'pane-new-tab',
+        type: 'browser-cdp',
+        title: '新标签页',
+        targetNodeId: 'node-mac-1',
+        params: {
+          sessionId: 'bs-shared-1',
+          profileId: 'local-chrome-discover',
+          createNewTarget: true,
+        },
+        scope: 'conversation',
+      },
+      activeConversationId: 'conv-1',
+      locale: 'zh-CN',
+      updatePane,
+      closePane: vi.fn(),
+      submitReviewComment: vi.fn(async () => {}),
+    }
+
+    await act(async () => {
+      root.render(React.createElement(BrowserCdpPane, { context, apiClient: api, disableWebSocket: true }))
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    // 1. Mount with createNewTarget: true attaches to session, opens fresh CDP target, clears createNewTarget, and binds targetId + title
+    expect(api.createTarget).toHaveBeenCalledWith('bs-shared-1', 'about:blank')
+    expect(updatePane).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'MDN Web Docs',
+        params: expect.objectContaining({
+          sessionId: 'bs-shared-1',
+          targetId: 't-2',
+          url: 'https://developer.mozilla.org/',
+        }),
+      }),
+    )
+    const lastPatch = updatePane.mock.calls.at(-1)?.[0] as { params?: Record<string, unknown> }
+    expect(lastPatch?.params?.createNewTarget).toBeUndefined()
+
+    // 2. Clicking [⋮] -> 历史记录 ▸ -> 全部历史记录 dispatches a top-level Right Dock open command for view: 'history'
+    const menuBtn = domEnv.container.querySelector('[data-action="browser-settings-menu"]') as HTMLButtonElement
+    await act(async () => {
+      menuBtn.click()
+    })
+    expect(document.body.querySelector('[data-action="menu-new-tab"]')).toBeNull()
+    const historyTrigger = document.body.querySelector('[data-action="menu-history-trigger"]') as HTMLButtonElement
+    expect(historyTrigger).not.toBeNull()
+    await act(async () => {
+      historyTrigger.click()
+    })
+    const allHistoryBtn = document.body.querySelector('[data-action="open-all-history"]') as HTMLButtonElement
+    expect(allHistoryBtn).not.toBeNull()
+    await act(async () => {
+      allHistoryBtn.click()
+    })
+    expect(dispatched).toHaveLength(1)
+    expect(dispatched[0]).toMatchObject({
+      action: 'open',
+      type: 'browser-cdp',
+      params: { view: 'history' },
+    })
+
+    // 3. On a blank/unopened tab, far-left [🌐●] opens cascading Account & Device submenus with sticky "管理设备与账号"
+    await act(async () => {
+      root.render(
+        React.createElement(BrowserCdpPane, {
+          key: 'blank-tab',
+          context: { ...context, pane: { ...context.pane, paneId: 'pane-blank', params: {} } },
+          apiClient: api,
+          disableWebSocket: true,
+        }),
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    const connBtn = domEnv.container.querySelector('[data-action="browser-instance-menu"]') as HTMLButtonElement
+    await act(async () => {
+      connBtn.click()
+    })
+    const accountRow = document.body.querySelector('[data-menu-row="account"]') as HTMLButtonElement
+    expect(accountRow.getAttribute('data-readonly')).toBe('false')
+    await act(async () => {
+      accountRow.click()
+    })
+    const accountSubmenu = document.body.querySelector('[data-browser-account-submenu="true"]')
+    expect(accountSubmenu).not.toBeNull()
+    const manageBtn = accountSubmenu?.querySelector('[data-action="open-manage-devices-accounts"]') as HTMLButtonElement
+    expect(manageBtn).not.toBeNull()
+    await act(async () => {
+      manageBtn.click()
+    })
+    expect(dispatched.at(-1)).toMatchObject({
+      action: 'open',
+      type: 'browser-cdp',
+      params: { view: 'manage' },
+    })
+  })
+
+  it('crops review comment screenshots directly from the live painted screencast canvas without calling CDP captureScreenshot', async () => {
+    const submitted: ConversationPaneReviewComment[] = []
+    const api = createMockApiClient()
+    const drawImage = vi.fn()
+    const getContextSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage,
+    } as unknown as CanvasRenderingContext2D)
+    const toDataUrlSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, 'toDataURL')
+      .mockReturnValue('data:image/png;base64,CROPPED_CANVAS_PNG')
+    const OriginalImage = globalThis.Image
+    class MockLoadedImage {
+      naturalWidth = 1280
+      naturalHeight = 800
+      onload: (() => void) | null = null
+      set src(_value: string) {
+        this.onload?.()
+      }
+    }
+    ;(globalThis as unknown as { Image: typeof Image }).Image = MockLoadedImage as unknown as typeof Image
+
+    try {
+      const context: ConversationPaneRenderContext = {
+        pane: {
+          paneId: 'pane-canvas-1',
+          type: 'browser-cdp',
+          title: '浏览器',
+          params: {},
+          scope: 'conversation',
+        },
+        activeConversationId: 'conv-1',
+        locale: 'zh-CN',
+        updatePane: vi.fn(),
+        closePane: vi.fn(),
+        submitReviewComment: async payload => {
+          submitted.push(payload)
+        },
+      }
+
+      await act(async () => {
+        root.render(
+          React.createElement(BrowserCdpPane, {
+            context,
+            apiClient: api,
+            disableWebSocket: true,
+            initialFrameDataUrl: 'data:image/jpeg;base64,LIVE_FRAME',
+            initialCommentDraft: {
+              box: { x: 100, y: 120, width: 120, height: 36 },
+            },
+            initialSession: {
+              sessionId: 'bs-ui-2',
+              profileId: 'local-chrome-discover',
+              profileName: '本机 Chrome 自动发现',
+              mode: 'auto-discover',
+              status: 'connected',
+              activeTargetId: 't-1',
+              activeUrl: 'https://cordisx.dev/app',
+              activeTitle: 'CordisX App',
+              targetNodeId: 'node-mac-1',
+              createdAt: new Date().toISOString(),
+            },
+          }),
+        )
+      })
+
+      const popover = domEnv.container.querySelector('[data-browser-comment-popover="true"]')!
+      const textarea = popover.querySelector('textarea') as HTMLTextAreaElement
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+        setter.call(textarea, '从画布直接裁切区域截图')
+        textarea.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      const draftBtn = popover.querySelector('[data-submit-mode="draft"]') as HTMLButtonElement
+      await act(async () => {
+        draftBtn.click()
+      })
+
+      expect(api.captureScreenshot).not.toHaveBeenCalled()
+      expect(drawImage).toHaveBeenCalled()
+      expect(submitted).toHaveLength(1)
+      expect(submitted[0]?.screenshotDataUrl).toBe('data:image/png;base64,CROPPED_CANVAS_PNG')
+      expect(domEnv.container.querySelector('.cxb-toast')).toBeNull()
+    } finally {
+      ;(globalThis as unknown as { Image: typeof Image }).Image = OriginalImage
+      getContextSpy.mockRestore()
+      toDataUrlSpy.mockRestore()
+    }
   })
 
   it('renders BrowserProfilesPage unified entity-list and secondary detail page with admin-only LayeredScopeSwitch', async () => {
@@ -305,11 +641,30 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
       )
     })
 
-    // Unified list standard: search + create '+' button, ZERO manual refresh button
+    // Unified Host FilterToolbar at top (ZERO redundant .cxb-settings-toggle-card, ZERO manual refresh button)
+    expect(domEnv.container.querySelector('.cxb-settings-toggle-card')).toBeNull()
+    expect(domEnv.container.querySelector('.cxr-ui-filter-toolbar')).not.toBeNull()
+    const autoDiscoverSwitch = domEnv.container.querySelector(
+      '[data-action="toggle-auto-discover-setting"]',
+    ) as HTMLButtonElement
+    expect(autoDiscoverSwitch).not.toBeNull()
+    expect(autoDiscoverSwitch.getAttribute('role')).toBe('switch')
     expect(domEnv.container.querySelector('[data-action="create-profile"]')).not.toBeNull()
     expect(domEnv.container.textContent).not.toContain('刷新')
 
-    // Open detail sub-page for managed-qa profile
+    // Toggling inline Switch on local-chrome-discover row saves immediately without opening detail sub-page
+    await act(async () => {
+      autoDiscoverSwitch.click()
+    })
+    expect(api.saveProfile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'local-chrome-discover',
+        profile: expect.objectContaining({ enabled: false }),
+      }),
+    )
+    expect(domEnv.container.querySelector('[data-browser-profile-detail="true"]')).toBeNull()
+
+    // Open detail sub-page for managed-qa profile -> includes 窗口尺寸模式 (viewportMode) & 无痕模式 (incognito)
     const row = domEnv.container.querySelector('[data-profile-row="managed-qa"]') as HTMLElement
     await act(async () => {
       row.click()
@@ -317,6 +672,8 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
 
     const detail = domEnv.container.querySelector('[data-browser-profile-detail="true"]')
     expect(detail).not.toBeNull()
+    expect(detail?.querySelector('[data-schema-field="viewportMode"]')).not.toBeNull()
+    expect(detail?.querySelector('[data-schema-field="incognito"]')).not.toBeNull()
     // Zero redundant <h3> on single-form page
     expect(detail?.querySelector('h3')).toBeNull()
     // Admin sees LayeredScopeSwitch (个人偏好 | 平台默认)

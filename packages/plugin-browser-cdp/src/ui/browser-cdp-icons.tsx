@@ -2,7 +2,7 @@ import type { SVGProps } from 'react'
 
 type IconProps = SVGProps<SVGSVGElement> & { readonly size?: number | undefined }
 
-function BaseIcon({ size = 14, children, ...props }: IconProps) {
+function BaseIcon({ size = 16, children, style, ...props }: IconProps) {
   return (
     <svg
       width={size}
@@ -10,10 +10,11 @@ function BaseIcon({ size = 14, children, ...props }: IconProps) {
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.5"
+      strokeWidth="1.4"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
+      style={{ display: 'block', flexShrink: 0, ...style }}
       {...props}
     >
       {children}
@@ -160,6 +161,162 @@ export function ActionEffectsIcon(props: IconProps) {
     <BaseIcon {...props}>
       <circle cx="8" cy="8" r="5.5" strokeDasharray="2.5 2" />
       <circle cx="8" cy="8" r="2.2" />
+    </BaseIcon>
+  )
+}
+
+export function SettingsIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <circle cx="8" cy="8" r="2.1" />
+      <path d="M12.9 9.2a1.1 1.1 0 0 0 .22 1.21l.04.04a1.3 1.3 0 1 1-1.84 1.84l-.04-.04a1.1 1.1 0 0 0-1.21-.22 1.1 1.1 0 0 0-.67 1.01v.11a1.3 1.3 0 0 1-2.6 0v-.06a1.1 1.1 0 0 0-.72-1.01 1.1 1.1 0 0 0-1.21.22l-.04.04a1.3 1.3 0 1 1-1.84-1.84l.04-.04a1.1 1.1 0 0 0 .22-1.21 1.1 1.1 0 0 0-1.01-.67h-.11a1.3 1.3 0 0 1 0-2.6h.06a1.1 1.1 0 0 0 1.01-.72 1.1 1.1 0 0 0-.22-1.21l-.04-.04a1.3 1.3 0 1 1 1.84-1.84l.04.04a1.1 1.1 0 0 0 1.21.22h.05a1.1 1.1 0 0 0 .67-1.01v-.11a1.3 1.3 0 0 1 2.6 0v.06a1.1 1.1 0 0 0 .67 1.01 1.1 1.1 0 0 0 1.21-.22l.04-.04a1.3 1.3 0 1 1 1.84 1.84l-.04.04a1.1 1.1 0 0 0-.22 1.21v.05a1.1 1.1 0 0 0 1.01.67h.11a1.3 1.3 0 0 1 0 2.6h-.06a1.1 1.1 0 0 0-1.01.67Z" />
+    </BaseIcon>
+  )
+}
+
+export function MonitorIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="2" y="2.8" width="12" height="8.2" rx="1.4" />
+      <path d="M5.5 13.5h5M8 11v2.5" />
+    </BaseIcon>
+  )
+}
+
+export function FilmIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="2.2" y="3" width="11.6" height="10" rx="1.4" />
+      <path d="M5 3v10M11 3v10M2.2 6.3H5M2.2 9.7H5M11 6.3h2.8M11 9.7h2.8" />
+    </BaseIcon>
+  )
+}
+
+export function MoreVerticalIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <circle cx="8" cy="3.5" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="12.5" r="1.1" fill="currentColor" stroke="none" />
+    </BaseIcon>
+  )
+}
+
+export function CopyIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="5.5" y="5.5" width="8" height="8" rx="1.4" />
+      <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7" />
+    </BaseIcon>
+  )
+}
+
+export function ExternalLinkIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M12 9.2v3.3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3.3" />
+    </BaseIcon>
+  )
+}
+
+export function ResizeViewportIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M9.5 2.5h4v4M13.5 2.5 9.2 6.8M6.5 13.5h-4v-4M2.5 13.5l4.3-4.3" />
+    </BaseIcon>
+  )
+}
+
+export function ChevronRightIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M6 3.5 10.5 8 6 12.5" />
+    </BaseIcon>
+  )
+}
+
+export function CheckIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M3.2 8.4 6.5 11.6 12.8 4.6" />
+    </BaseIcon>
+  )
+}
+
+export function HistoryIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M2.5 8a5.5 5.5 0 1 0 1.4-3.7L2.5 5.7" />
+      <path d="M2.5 2.8v2.9h2.9" />
+      <path d="M8 5.2V8l2 1.3" />
+    </BaseIcon>
+  )
+}
+
+export function ZoomIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <circle cx="7.2" cy="7.2" r="4.5" />
+      <path d="M10.6 10.6 13.8 13.8" />
+    </BaseIcon>
+  )
+}
+
+export function MinusIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M3.5 8h9" />
+    </BaseIcon>
+  )
+}
+
+export function MaximizeIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M2.8 5.8V3.5a.7.7 0 0 1 .7-.7h2.3" />
+      <path d="M10.2 2.8h2.3a.7.7 0 0 1 .7.7v2.3" />
+      <path d="M13.2 10.2v2.3a.7.7 0 0 1-.7.7h-2.3" />
+      <path d="M5.8 13.2H3.5a.7.7 0 0 1-.7-.7v-2.3" />
+    </BaseIcon>
+  )
+}
+
+export function MinimizeIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M5.8 2.8v2.3a.7.7 0 0 1-.7.7H2.8" />
+      <path d="M13.2 5.8h-2.3a.7.7 0 0 1-.7-.7V2.8" />
+      <path d="M10.2 13.2v-2.3a.7.7 0 0 1 .7-.7h2.3" />
+      <path d="M2.8 10.2h2.3a.7.7 0 0 1 .7.7v2.3" />
+    </BaseIcon>
+  )
+}
+
+export function XIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M4 4l8 8M12 4l-8 8" />
+    </BaseIcon>
+  )
+}
+
+export function ChevronDownIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M3.5 6 8 10.5 12.5 6" />
+    </BaseIcon>
+  )
+}
+
+export function GripVerticalIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <circle cx="6" cy="4.2" r="1" fill="currentColor" stroke="none" />
+      <circle cx="10" cy="4.2" r="1" fill="currentColor" stroke="none" />
+      <circle cx="6" cy="8" r="1" fill="currentColor" stroke="none" />
+      <circle cx="10" cy="8" r="1" fill="currentColor" stroke="none" />
+      <circle cx="6" cy="11.8" r="1" fill="currentColor" stroke="none" />
+      <circle cx="10" cy="11.8" r="1" fill="currentColor" stroke="none" />
     </BaseIcon>
   )
 }

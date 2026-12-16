@@ -1,11 +1,19 @@
 import { useCallback, useMemo, useState } from 'react'
 import useSWR from 'swr'
-import { Button } from 'tdesign-react/es/button/index.js'
-import { Input } from 'tdesign-react/es/input/index.js'
-import { Select } from 'tdesign-react/es/select/index.js'
+import {
+  ActionGroup,
+  Button,
+  EmptyState,
+  FilterToolbar,
+  IconButton,
+  SearchField,
+  Select,
+  StatusBadge,
+  Switch,
+} from 'cordisx/ui'
 import type { BrowserProfileMode, PublicBrowserProfile } from '../types.js'
 import { type BrowserCdpApiClient, type BrowserProfilesResponse, createBrowserCdpApiClient } from './browser-cdp-api.js'
-import { EditIcon, GlobeIcon, LockIcon, PlusIcon, RadarIcon, SearchIcon, TrashIcon } from './browser-cdp-icons.js'
+import { EditIcon, GlobeIcon, LockIcon, PlusIcon, RadarIcon, TrashIcon } from './browser-cdp-icons.js'
 import { BrowserProfileDetailPage } from './BrowserProfileDetailPage.js'
 
 export interface BrowserProfilesPageProps {
@@ -83,6 +91,43 @@ export function BrowserProfilesPage({
     [zh],
   )
 
+  const autoDiscoverProfileId = useMemo(
+    () =>
+      profiles.find(p => p.id === 'local-chrome-discover')?.id
+        ?? profiles.find(p => p.mode === 'auto-discover')?.id,
+    [profiles],
+  )
+
+  const handleToggleProfileEnabled = useCallback(
+    async (profile: PublicBrowserProfile, nextEnabled: boolean) => {
+      const layer = profile.layer === 'platform' && canManagePlatform ? 'platform' : 'user'
+      try {
+        await api.saveProfile({
+          id: profile.id,
+          layer,
+          profile: {
+            id: profile.id,
+            name: profile.name,
+            description: profile.description,
+            mode: profile.mode,
+            enabled: nextEnabled,
+            autoDiscoverPorts: profile.autoDiscoverPorts,
+            autoDiscoverPaths: profile.autoDiscoverPaths,
+            viewportMode: profile.viewportMode ?? 'fit-pane',
+            accountLabel: profile.accountLabel,
+            incognito: profile.incognito,
+            targetNodeId: profile.targetNodeId,
+            meshAccessLevel: profile.meshAccessLevel,
+          },
+        })
+        await mutate()
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to update browser profile')
+      }
+    },
+    [api, canManagePlatform, mutate, showToast],
+  )
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     return profiles.filter(profile => {
@@ -92,6 +137,10 @@ export function BrowserProfilesPage({
         profile.name.toLowerCase().includes(q)
         || profile.id.toLowerCase().includes(q)
         || (profile.description?.toLowerCase().includes(q) ?? false)
+        || (profile.targetNodeId?.toLowerCase().includes(q) ?? false)
+        || (profile.accountLabel?.toLowerCase().includes(q) ?? false)
+        || (profile.launchConfig?.profileDirectory?.toLowerCase().includes(q) ?? false)
+        || (profile.launchConfig?.runAsUser?.toLowerCase().includes(q) ?? false)
       )
     })
   }, [modeFilter, profiles, query])
@@ -176,173 +225,172 @@ export function BrowserProfilesPage({
 
   return (
     <section
-      className="cxb-root cxb-settings-page cxh-tdesign-root"
+      className="cxb-root cxb-settings-page cxr-page cxr-browse-page cxr-settings-column cxr-settings-column--browse"
       data-theme={theme}
+      data-settings-layout="browse"
       data-browser-profiles-page="true"
       aria-label={zh ? '浏览器配置' : 'Browser Profiles'}
     >
-      {/* Unified SearchToolbar: search + mode filter + compact 8px IconButtons (ZERO manual refresh button) */}
-      <div
-        className="cxb-settings-toolbar"
-        role="search"
+      {/* Unified Host FilterToolbar: full-size SearchField + Select + IconButton ActionGroup (ZERO manual refresh) */}
+      <FilterToolbar
+        className="cxb-filter-toolbar"
         aria-label={zh ? '搜索浏览器配置' : 'Search browser profiles'}
-      >
-        <div className="cxb-search-box">
-          <Input
-            size="small"
-            clearable
-            prefixIcon={<SearchIcon size={14} />}
+        search={
+          <SearchField
             value={query}
+            onChange={setQuery}
+            clearable
+            clearLabel={zh ? '清空搜索' : 'Clear search'}
             placeholder={zh ? '搜索浏览器配置名称、模式或节点…' : 'Search browser profiles…'}
             aria-label={zh ? '搜索浏览器配置' : 'Search browser profiles'}
-            onChange={value => setQuery(String(value))}
           />
-        </div>
-
-        <Select
-          size="small"
-          autoWidth
-          value={modeFilter}
-          options={modeFilterOptions}
-          aria-label={zh ? '按连接模式筛选' : 'Filter by connection mode'}
-          onChange={next => setModeFilter(String(next ?? 'all'))}
-        />
-
-        <Button
-          size="small"
-          shape="square"
-          variant="outline"
-          className="cxb-icon-btn"
-          title={zh ? '扫描本机运行中的 Chrome' : 'Scan local running Chrome'}
-          aria-label={zh ? '扫描本机运行中的 Chrome' : 'Scan local running Chrome'}
-          disabled={discovering}
-          icon={<RadarIcon size={14} />}
-          data-action="scan-chrome"
-          onClick={() => void handleQuickDiscover()}
-        />
-
-        {canManageProfiles
-          ? (
-            <Button
-              size="small"
-              shape="square"
-              variant="outline"
-              className="cxb-icon-btn"
-              title={zh ? '新建浏览器配置' : 'Create browser profile'}
-              aria-label={zh ? '新建浏览器配置' : 'Create browser profile'}
-              icon={<PlusIcon size={14} />}
-              data-action="create-profile"
-              onClick={() => void handleCreateProfile()}
+        }
+        filters={[
+          <Select
+            key="mode"
+            className="cxb-mode-filter-select"
+            density="default"
+            value={modeFilter}
+            options={modeFilterOptions}
+            aria-label={zh ? '按连接模式筛选' : 'Filter by connection mode'}
+            onChange={setModeFilter}
+          />,
+        ]}
+        actions={
+          <>
+            <IconButton
+              size="medium"
+              icon={<RadarIcon size={16} />}
+              label={zh ? '扫描本机运行中的 Chrome' : 'Scan local running Chrome'}
+              disabled={discovering}
+              data-action="scan-chrome"
+              onClick={() => void handleQuickDiscover()}
             />
-          )
-          : null}
-      </div>
+            {canManageProfiles
+              ? (
+                <IconButton
+                  size="medium"
+                  icon={<PlusIcon size={16} />}
+                  label={zh ? '新建浏览器配置' : 'Create browser profile'}
+                  data-action="create-profile"
+                  onClick={() => void handleCreateProfile()}
+                />
+              )
+              : null}
+          </>
+        }
+      />
 
       {error
         ? (
           <div className="cxb-list">
-            <div className="cxb-empty-stage">
-              <p className="cxb-empty-title">{zh ? '无法加载浏览器配置' : 'Unable to load browser profiles'}</p>
-              <p className="cxb-empty-desc">{error instanceof Error ? error.message : String(error)}</p>
-              <Button size="small" variant="outline" onClick={() => void mutate()}>
-                {zh ? '重试' : 'Retry'}
-              </Button>
-            </div>
+            <EmptyState
+              title={zh ? '无法加载浏览器配置' : 'Unable to load browser profiles'}
+              description={error instanceof Error ? error.message : String(error)}
+              action={
+                <Button variant="secondary" onClick={() => void mutate()}>
+                  {zh ? '重试' : 'Retry'}
+                </Button>
+              }
+            />
           </div>
         )
         : (
           <div className="cxb-list" role="list" aria-label={zh ? '浏览器配置列表' : 'Browser profile list'}>
             {filtered.length === 0
               ? (
-                <div className="cxb-empty-stage">
-                  <GlobeIcon size={24} />
-                  <p className="cxb-empty-title">{zh ? '暂无匹配的浏览器配置' : 'No matching browser profiles'}</p>
-                  <p className="cxb-empty-desc">
-                    {zh
-                      ? '点击右上角 + 新建托管或远端 CDP 配置，或扫描已开启远程调试的本机 Chrome。'
-                      : 'Click + to add a managed or remote CDP profile, or scan for running local Chrome.'}
-                  </p>
-                </div>
+                <EmptyState
+                  title={zh ? '暂无匹配的浏览器配置' : 'No matching browser profiles'}
+                  description={zh
+                    ? '点击右上角 + 新建托管或远端 CDP 配置，或扫描已开启远程调试的本机 Chrome。'
+                    : 'Click + to add a managed or remote CDP profile, or scan for running local Chrome.'}
+                />
               )
-              : filtered.map(profile => (
-                <div
-                  key={profile.id}
-                  role="listitem"
-                  className="cxb-row"
-                  data-profile-row={profile.id}
-                  onClick={() => setSelectedProfileId(profile.id)}
-                >
-                  <div className="cxb-row-main">
-                    <span className="cxb-row-icon">
-                      <GlobeIcon size={16} />
-                    </span>
-                    <div className="cxb-row-copy">
-                      <div className="cxb-row-title-line">
-                        <span className="cxb-row-title">{profile.name}</span>
-                        <span className="cxb-badge cxb-badge--active">{modeLabel(profile.mode, zh)}</span>
-                        {profile.layer === 'platform'
-                          ? <span className="cxb-badge">{zh ? '平台默认' : 'Platform'}</span>
-                          : null}
-                        {profile.overridden
-                          ? <span className="cxb-badge">{zh ? '个人覆盖' : 'Personal override'}</span>
-                          : null}
-                        {profile.locked
-                          ? (
-                            <span className="cxb-badge">
-                              <LockIcon size={11} />
-                              <span>{zh ? '已锁定' : 'Locked'}</span>
-                            </span>
-                          )
-                          : null}
-                        {profile.targetNodeId
-                          ? <span className="cxb-badge">Mesh · {profile.targetNodeId}</span>
-                          : null}
-                        {profile.launchConfig?.runAsUser
-                          ? <span className="cxb-badge">runAs: {profile.launchConfig.runAsUser}</span>
+              : filtered.map(profile => {
+                const isAutoDiscover = profile.id === autoDiscoverProfileId
+                const canToggle = !profile.locked || canManagePlatform
+                return (
+                  <div
+                    key={profile.id}
+                    role="listitem"
+                    className="cxb-row"
+                    data-profile-row={profile.id}
+                    data-enabled={profile.enabled ? 'true' : 'false'}
+                    onClick={() => setSelectedProfileId(profile.id)}
+                  >
+                    <div className="cxb-row-main">
+                      <span className="cxb-row-icon" aria-hidden="true">
+                        {isAutoDiscover ? <RadarIcon size={16} /> : <GlobeIcon size={16} />}
+                      </span>
+                      <div className="cxb-row-copy">
+                        <div className="cxb-row-title-line">
+                          <span className="cxb-row-title">{profile.name}</span>
+                          <StatusBadge tone="neutral">{modeLabel(profile.mode, zh)}</StatusBadge>
+                          {profile.layer === 'platform'
+                            ? <StatusBadge tone="neutral">{zh ? '平台默认' : 'Platform'}</StatusBadge>
+                            : null}
+                          {profile.overridden
+                            ? <StatusBadge tone="info">{zh ? '个人覆盖' : 'Personal override'}</StatusBadge>
+                            : null}
+                          {profile.locked
+                            ? (
+                              <StatusBadge tone="warning">
+                                <LockIcon size={11} />
+                                <span>{zh ? '已锁定' : 'Locked'}</span>
+                              </StatusBadge>
+                            )
+                            : null}
+                          {profile.targetNodeId
+                            ? <StatusBadge tone="neutral">Mesh · {profile.targetNodeId}</StatusBadge>
+                            : null}
+                          {profile.launchConfig?.runAsUser
+                            ? <StatusBadge tone="neutral">runAs: {profile.launchConfig.runAsUser}</StatusBadge>
+                            : null}
+                        </div>
+                        {profile.description
+                          ? <span className="cxb-row-desc">{profile.description}</span>
                           : null}
                       </div>
-                      {profile.description
-                        ? <span className="cxb-row-desc">{profile.description}</span>
-                        : null}
+                    </div>
+
+                    {/* Uniform Host ActionGroup + right-aligned Switch column */}
+                    <div
+                      className="cxb-row-actions"
+                      data-row-actions="true"
+                      onClick={event => event.stopPropagation()}
+                    >
+                      <ActionGroup label={zh ? `${profile.name} 操作` : `${profile.name} actions`}>
+                        <IconButton
+                          size="medium"
+                          icon={<EditIcon size={15} />}
+                          label={zh ? `编辑 ${profile.name}` : `Edit ${profile.name}`}
+                          onClick={() => setSelectedProfileId(profile.id)}
+                        />
+                        {canManageProfiles && profile.layer !== 'default' && (!profile.locked || canManagePlatform)
+                          ? (
+                            <IconButton
+                              size="medium"
+                              tone="danger"
+                              icon={<TrashIcon size={15} />}
+                              label={zh ? `删除 ${profile.name}` : `Delete ${profile.name}`}
+                              onClick={() => void handleDeleteProfile(profile)}
+                            />
+                          )
+                          : null}
+                      </ActionGroup>
+                      <Switch
+                        size="medium"
+                        checked={profile.enabled}
+                        disabled={!canToggle}
+                        aria-label={zh ? `启用 ${profile.name}` : `Enable ${profile.name}`}
+                        data-action={isAutoDiscover ? 'toggle-auto-discover-setting' : 'toggle-profile-enabled'}
+                        data-profile-enabled-switch={profile.id}
+                        onChange={nextEnabled => void handleToggleProfileEnabled(profile, nextEnabled)}
+                      />
                     </div>
                   </div>
-
-                  {/* Unified 28x28 / 8px RowActions */}
-                  <div
-                    className="cxb-row-actions"
-                    role="group"
-                    aria-label={zh ? `${profile.name} 操作` : `${profile.name} actions`}
-                    data-row-actions="true"
-                    onClick={event => event.stopPropagation()}
-                  >
-                    <Button
-                      size="small"
-                      shape="square"
-                      variant="text"
-                      className="cxb-icon-btn cxb-icon-btn--ghost"
-                      title={zh ? '编辑配置' : 'Edit profile'}
-                      aria-label={zh ? `编辑 ${profile.name}` : `Edit ${profile.name}`}
-                      icon={<EditIcon size={14} />}
-                      onClick={() => setSelectedProfileId(profile.id)}
-                    />
-                    {canManageProfiles && profile.layer !== 'default' && (!profile.locked || canManagePlatform)
-                      ? (
-                        <Button
-                          size="small"
-                          shape="square"
-                          variant="text"
-                          theme="danger"
-                          className="cxb-icon-btn cxb-icon-btn--ghost cxb-icon-btn--danger"
-                          title={zh ? '删除配置' : 'Delete profile'}
-                          aria-label={zh ? `删除 ${profile.name}` : `Delete ${profile.name}`}
-                          icon={<TrashIcon size={14} />}
-                          onClick={() => void handleDeleteProfile(profile)}
-                        />
-                      )
-                      : null}
-                  </div>
-                </div>
-              ))}
+                )
+              })}
           </div>
         )}
 

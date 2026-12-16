@@ -127,7 +127,10 @@ export function MobileAdbPane({
     ?? initialNodes?.[0]?.nodeId
     ?? ''
   const persistedSerial = readPersistedParamString(context.pane.params, 'serial')
-  const persistedMode: MobileAdbPaneMode = context.pane.params.mode === 'interact' ? 'interact' : 'review'
+  const persistedMode: MobileAdbPaneMode = context.pane.params.mode === 'review'
+      || Boolean(initialCommentDraft || initialHoverUiNode)
+    ? 'review'
+    : 'interact'
 
   const [nodes, setNodes] = useState<readonly AdbMeshNodeSummary[]>(initialNodes ?? [])
   const [nodesLoaded, setNodesLoaded] = useState(Boolean(initialNodes))
@@ -155,6 +158,7 @@ export function MobileAdbPane({
   )
   const [submittingComment, setSubmittingComment] = useState(false)
   const [quickText, setQuickText] = useState('')
+  const [showEffects, setShowEffects] = useState(true)
   const [wirelessOpen, setWirelessOpen] = useState(false)
   const [wirelessAddress, setWirelessAddress] = useState('')
   const [connectingWireless, setConnectingWireless] = useState(false)
@@ -198,12 +202,12 @@ export function MobileAdbPane({
     selectedNode && selectedNode.available && canFullControlMobileAdb(selectedNode.accessLevel),
   )
 
-  // Fail-closed: drop back to review mode if the active node does not allow interact.
+  // Fail-closed: drop back to review mode once nodes are loaded if the active node does not allow interact.
   useEffect(() => {
-    if (!canInteract && mode === 'interact') {
+    if (nodesLoaded && !canInteract && mode === 'interact') {
       setMode('review')
     }
-  }, [canInteract, mode])
+  }, [nodesLoaded, canInteract, mode])
 
   const persistPaneSelection = useCallback(
     (patch: {
@@ -216,18 +220,35 @@ export function MobileAdbPane({
       const dev = patch.device ?? selectedDevice
       const nextMode = patch.mode ?? mode
       const nextTitle = dev ? formatDeviceShortTitle(dev) : (zh ? '安卓手机' : 'Android Mobile')
+      const activeNode = nodes.find(node => node.nodeId === nextNodeId) ?? selectedNode
+      const iconStack = [
+        {
+          id: 'mobile',
+          kind: 'device' as const,
+          label: dev ? formatDeviceShortTitle(dev) : (zh ? '安卓设备' : 'Android Device'),
+          icon: 'mobile',
+        },
+        {
+          id: 'host-device',
+          kind: 'device' as const,
+          label: activeNode?.displayName || (zh ? '本机' : 'Local'),
+          icon: activeNode?.isSelf ? 'laptop' : 'server',
+        },
+      ]
       ctx.updatePane({
         title: nextTitle,
         targetNodeId: nextNodeId,
+        iconStack,
         params: {
           ...ctx.pane.params,
           ...(nextNodeId ? { targetNodeId: nextNodeId } : {}),
           ...(dev ? { serial: dev.serial } : {}),
+          supportsDetachHide: Boolean(dev),
           mode: nextMode,
         },
       })
     },
-    [mode, selectedDevice, selectedNode?.nodeId, zh],
+    [mode, nodes, selectedDevice, selectedNode, zh],
   )
 
   const emitActivity = useCallback(
@@ -760,11 +781,6 @@ export function MobileAdbPane({
         })
 
         setPendingComment(undefined)
-        showToast(
-          submitMode === 'send'
-            ? (zh ? '批注已发送到左侧对话' : 'Comment sent')
-            : (zh ? '批注已插入左侧草稿' : 'Draft inserted'),
-        )
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Failed to submit review comment')
       } finally {
@@ -912,13 +928,19 @@ export function MobileAdbPane({
         devices={devices}
         selectedDevice={selectedDevice}
         resolutionText={resolutionText}
-        mode={mode}
+        mode={canInteract ? mode : 'review'}
         canObserve={canObserve}
         canInteract={canInteract}
+        canFullControl={canFullControl}
+        showEffects={showEffects}
         interactDisabledTooltip={interactDisabledTooltip}
+        settingsHref={settingsHref}
         onNodeChange={handleNodeChange}
         onDeviceChange={handleDeviceChange}
         onModeChange={handleModeChange}
+        onToggleEffects={() => setShowEffects(prev => !prev)}
+        onToggleWireless={() => setWirelessOpen(prev => !prev)}
+        onOpenNodesSettings={onNavigateToNodesSettings ? () => onNavigateToNodesSettings(settingsHref) : undefined}
       />
 
       <MobileAdbStage
@@ -937,7 +959,7 @@ export function MobileAdbPane({
         screenHeight={screenHeight}
         hoverUiNode={hoverUiNode}
         dragBoxStyle={dragBoxStyle}
-        effects={effects}
+        effects={showEffects ? effects : []}
         pendingComment={pendingComment}
         submittingComment={submittingComment}
         settingsHref={settingsHref}

@@ -108,7 +108,10 @@ export function DesktopCuaPane({
   const persistedAppName = readPersistedParamString(context.pane.params, 'appName')
   const persistedWindowTitle = readPersistedParamString(context.pane.params, 'windowTitle')
   const persistedWindowId = readPersistedParamNumber(context.pane.params, 'windowId')
-  const persistedMode: DesktopCuaPaneMode = context.pane.params.mode === 'interact' ? 'interact' : 'review'
+  const persistedMode: DesktopCuaPaneMode = context.pane.params.mode === 'review'
+      || Boolean(initialCommentDraft || initialHoverAxNode)
+    ? 'review'
+    : 'interact'
 
   const [nodes, setNodes] = useState<readonly CuaMeshNodeSummary[]>(initialNodes ?? [])
   const [nodesLoaded, setNodesLoaded] = useState(Boolean(initialNodes))
@@ -174,12 +177,12 @@ export function DesktopCuaPane({
     initialEffects: initialVisualEffects,
   })
 
-  // Fail-closed: drop back to review mode if the active node does not allow interact.
+  // Fail-closed: drop back to review mode once nodes are loaded if the active node does not allow interact.
   useEffect(() => {
-    if (!canInteract && mode === 'interact') {
+    if (nodesLoaded && !canInteract && mode === 'interact') {
       setMode('review')
     }
-  }, [canInteract, mode])
+  }, [nodesLoaded, canInteract, mode])
 
   const persistPaneSelection = useCallback(
     (patch: {
@@ -192,9 +195,25 @@ export function DesktopCuaPane({
       const win = patch.window ?? selectedWindow
       const nextMode = patch.mode ?? mode
       const nextTitle = win ? formatWindowLabel(win) : (zh ? '桌面应用' : 'Desktop Apps')
+      const activeNode = nodes.find(node => node.nodeId === nextNodeId) ?? selectedNode
+      const iconStack = [
+        {
+          id: 'app',
+          kind: 'app' as const,
+          label: win?.appName || (zh ? '桌面窗口' : 'Desktop Window'),
+          icon: 'window',
+        },
+        {
+          id: 'device',
+          kind: 'device' as const,
+          label: activeNode?.displayName || (zh ? '本机' : 'Local'),
+          icon: activeNode?.isSelf ? 'laptop' : 'desktop',
+        },
+      ]
       ctx.updatePane({
         title: nextTitle,
         targetNodeId: nextNodeId,
+        iconStack,
         params: {
           ...ctx.pane.params,
           ...(nextNodeId ? { targetNodeId: nextNodeId } : {}),
@@ -206,11 +225,12 @@ export function DesktopCuaPane({
               windowTitle: win.title,
             }
             : {}),
+          supportsDetachHide: Boolean(win),
           mode: nextMode,
         },
       })
     },
-    [mode, selectedNode?.nodeId, selectedWindow, zh],
+    [mode, nodes, selectedNode, selectedWindow, zh],
   )
 
   const emitActivity = useCallback(
@@ -701,11 +721,6 @@ export function DesktopCuaPane({
         })
 
         setPendingComment(undefined)
-        showToast(
-          submitMode === 'send'
-            ? (zh ? '批注已发送到左侧对话' : 'Comment sent')
-            : (zh ? '批注已插入左侧草稿' : 'Draft inserted'),
-        )
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Failed to submit review comment')
       } finally {
@@ -832,15 +847,17 @@ export function DesktopCuaPane({
         selectedNode={selectedNode}
         windows={windows}
         selectedWindowKey={selectedWindowKey}
-        mode={mode}
+        mode={canInteract ? mode : 'review'}
         canObserve={canObserve}
         canInteract={canInteract}
         showEffects={showEffects}
         interactDisabledTooltip={interactDisabledTooltip}
+        settingsHref={settingsHref}
         onNodeChange={handleNodeChange}
         onWindowChange={handleWindowChange}
         onModeChange={handleModeChange}
         onToggleEffects={() => setShowEffects(prev => !prev)}
+        onOpenNodesSettings={onNavigateToNodesSettings ? () => onNavigateToNodesSettings(settingsHref) : undefined}
       />
 
       <div

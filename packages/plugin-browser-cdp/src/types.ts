@@ -3,6 +3,9 @@ import type { ReactNode } from 'react'
 /** Connection strategy for a configured CDP browser profile. */
 export type BrowserProfileMode = 'auto-discover' | 'manual-cdp' | 'managed-launch'
 
+/** Viewport sizing behavior for a browser pane tab. */
+export type BrowserViewportMode = 'fit-pane' | 'native'
+
 /** Config layer origin matching CordisX's 3-layer config model. */
 export type BrowserConfigLayer = 'default' | 'platform' | 'user'
 
@@ -51,6 +54,10 @@ export interface BrowserProfile {
   readonly autoDiscoverPaths?: readonly string[] | undefined
   readonly autoDiscoverPorts?: readonly number[] | undefined
   readonly launchConfig?: BrowserLaunchConfig | undefined
+  readonly viewportMode?: BrowserViewportMode | undefined
+  readonly accountLabel?: string | undefined
+  readonly accountAvatarUrl?: string | undefined
+  readonly incognito?: boolean | undefined
   readonly meshZoneIds?: readonly string[] | undefined
   readonly meshAccessLevel?: BrowserMeshAccessLevel | undefined
   readonly updatedAt?: string | undefined
@@ -69,6 +76,10 @@ export interface PublicBrowserProfile {
   readonly autoDiscoverPaths?: readonly string[] | undefined
   readonly autoDiscoverPorts?: readonly number[] | undefined
   readonly launchConfig?: PublicBrowserLaunchConfig | undefined
+  readonly viewportMode: BrowserViewportMode
+  readonly accountLabel?: string | undefined
+  readonly accountAvatarUrl?: string | undefined
+  readonly incognito?: boolean | undefined
   readonly meshZoneIds?: readonly string[] | undefined
   readonly meshAccessLevel: BrowserMeshAccessLevel
   readonly layer: BrowserConfigLayer
@@ -106,6 +117,14 @@ export interface DiscoveredChromeEndpoint {
   readonly discoveredAt: string
 }
 
+/** Mesh node summary displayed in the browser pane connection manager. */
+export interface BrowserMeshNodeSummary {
+  readonly nodeId: string
+  readonly displayName: string
+  readonly isSelf: boolean
+  readonly health?: 'healthy' | 'degraded' | 'draining' | 'reconciling' | 'offline' | undefined
+}
+
 /** Public frontend projection of a discovered endpoint (never exposes raw wsUrl or port to frontend). */
 export interface PublicDiscoveredChromeEndpoint {
   readonly id: string
@@ -115,6 +134,37 @@ export interface PublicDiscoveredChromeEndpoint {
   readonly label: string
   readonly targetCount: number
   readonly discoveredAt: string
+}
+
+/** Public frontend projection of an already-open browser page/window available for 1-click direct attach. */
+export interface PublicOpenBrowserWindow {
+  readonly id: string
+  readonly nodeId: string
+  readonly nodeLabel: string
+  readonly isLocalNode: boolean
+  readonly browserName: string
+  readonly accountLabel?: string | undefined
+  readonly accountAvatarUrl?: string | undefined
+  readonly incognito?: boolean | undefined
+  readonly sessionId?: string | undefined
+  readonly discoveredEndpointId?: string | undefined
+  readonly profileId?: string | undefined
+  readonly targetId?: string | undefined
+  readonly title: string
+  readonly url: string
+  readonly faviconDataUrl?: string | undefined
+  readonly thumbnailDataUrl?: string | undefined
+}
+
+/** CordisX-internal browsing history entry persisted across reloads. */
+export interface BrowserHistoryEntry {
+  readonly id: string
+  readonly url: string
+  readonly title: string
+  readonly faviconDataUrl?: string | undefined
+  readonly deviceLabel?: string | undefined
+  readonly accountLabel?: string | undefined
+  readonly visitedAt: string
 }
 
 /** A single browser tab/page target returned by CDP. */
@@ -210,6 +260,7 @@ export interface PublicBrowserSessionSummary {
   readonly activeTargetId?: string | undefined
   readonly activeUrl?: string | undefined
   readonly activeTitle?: string | undefined
+  readonly viewportMode?: BrowserViewportMode | undefined
   readonly targetNodeId?: string | undefined
   readonly meshDeviceId?: string | undefined
   readonly browserVersion?: string | undefined
@@ -223,11 +274,21 @@ export interface PublicBrowserSessionSummary {
  */
 export const CONVERSATION_PANE_CONTRACT_V1 = 'cordisx.conversation-pane/v1'
 
+export interface ConversationPaneIconLayer {
+  readonly id: string
+  readonly kind: 'favicon' | 'account' | 'browser' | 'device' | 'app' | 'custom'
+  readonly label: string
+  readonly imageUrl?: string | undefined
+  readonly icon?: string | undefined
+  readonly initials?: string | undefined
+}
+
 export interface ConversationPaneInstance {
   readonly paneId: string
   readonly type: string
   readonly title: string
   readonly targetNodeId?: string | undefined
+  readonly iconStack?: readonly ConversationPaneIconLayer[] | undefined
   readonly params: Readonly<Record<string, unknown>>
   readonly scope: 'conversation' | 'global'
 }
@@ -252,10 +313,33 @@ export interface ConversationPaneRenderContext {
   readonly activeConversationId: string | null
   readonly locale?: 'zh-CN' | 'en' | string | undefined
   readonly updatePane: (
-    patch: Partial<Pick<ConversationPaneInstance, 'title' | 'targetNodeId' | 'params' | 'scope'>>,
+    patch: Partial<Pick<ConversationPaneInstance, 'title' | 'targetNodeId' | 'iconStack' | 'params' | 'scope'>>,
   ) => void
   readonly closePane: () => void
   readonly submitReviewComment: (payload: ConversationPaneReviewComment) => Promise<void>
+}
+
+export interface ConversationPaneLaunchTarget {
+  readonly id: string
+  readonly paneType: string
+  readonly title: string
+  readonly subtitle?: string | undefined
+  readonly thumbnailDataUrl?: string | undefined
+  readonly faviconUrl?: string | undefined
+  readonly browserBrand?: string | undefined
+  readonly accountAvatarUrl?: string | undefined
+  readonly accountInitials?: string | undefined
+  readonly paneTitle?: string | undefined
+  readonly targetNodeId?: string | undefined
+  readonly params: Readonly<Record<string, unknown>>
+}
+
+export interface ConversationPaneLaunchTargetGroup {
+  readonly id: string
+  readonly title: string
+  readonly icon?: 'device-laptop' | 'device-desktop' | 'device-mobile' | string | undefined
+  readonly order?: number | undefined
+  readonly items: readonly ConversationPaneLaunchTarget[]
 }
 
 export interface ConversationPaneProvider {
@@ -268,14 +352,31 @@ export interface ConversationPaneProvider {
   readonly keepAlive?: boolean | undefined
   readonly supportsRemoteNode?: boolean | undefined
   readonly supportsReviewComments?: boolean | undefined
+  readonly supportsDetachHide?: boolean | undefined
+  readonly canDetachHide?: ((pane: ConversationPaneInstance) => boolean) | undefined
   readonly defaultScope?: 'conversation' | 'global' | undefined
   readonly defaultParams?: Readonly<Record<string, unknown>> | undefined
   readonly render: (ctx: ConversationPaneRenderContext) => ReactNode
+  readonly onClosePane?: ((pane: ConversationPaneInstance, mode: 'hide' | 'close') => void | Promise<void>) | undefined
+  readonly listLaunchTargets?: (
+    ctx: { readonly locale?: 'zh-CN' | 'en' | string | undefined },
+  ) => Promise<readonly ConversationPaneLaunchTargetGroup[]>
 }
 
 export interface ConversationPaneRegistryV1 {
   register(provider: ConversationPaneProvider): () => void
   unregister?(type: string): void
+}
+
+export interface ConversationPaneCommandBusV1 {
+  dispatch(command: {
+    readonly commandId: string
+    readonly action: 'open' | 'focus' | 'close' | 'update'
+    readonly type?: string | undefined
+    readonly title?: string | undefined
+    readonly targetNodeId?: string | undefined
+    readonly params?: Readonly<Record<string, unknown>> | undefined
+  }): unknown
 }
 
 /**

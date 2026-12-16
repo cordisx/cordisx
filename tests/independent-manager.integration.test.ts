@@ -71,6 +71,7 @@ describe('independent manager production boundaries', () => {
       expect(directives.get('style-src')).toBe("'self'")
       expect(directives.get('style-src-elem')).toBe("'self' 'unsafe-inline'")
       expect(directives.get('script-src')).toBe("'self'")
+      expect(directives.get('img-src')).toBe("'self' data: blob: https:")
       expect(response.headers.get('x-frame-options')).toBeNull()
       expect(directives.get('frame-ancestors')).toBe(
         "'self' app: vscode-webview: file: http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:*",

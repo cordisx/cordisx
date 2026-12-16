@@ -2,6 +2,7 @@
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { installSharedReactRuntime, type SharedReactRuntime } from '../packages/cli/src/renderer/react-runtime.js'
 import {
   normalizePaneEffectBox,
   normalizePaneEffectPoint,
@@ -83,9 +84,11 @@ const SAMPLE_BROWSER_SESSION: PublicBrowserSessionSummary = {
 describe('PaneActionOverlay UI, coordinate normalization & pane toolbar toggles', () => {
   let domEnv: ReturnType<typeof setupDom>
   let root: Root
+  let sharedRuntime: SharedReactRuntime
 
   beforeEach(() => {
     domEnv = setupDom()
+    sharedRuntime = installSharedReactRuntime(document)
     root = createRoot(domEnv.container)
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
       clearRect: vi.fn(),
@@ -99,6 +102,7 @@ describe('PaneActionOverlay UI, coordinate normalization & pane toolbar toggles'
     await act(async () => {
       root.unmount()
     })
+    sharedRuntime.dispose()
     domEnv.cleanup()
   })
 
@@ -347,25 +351,31 @@ describe('PaneActionOverlay UI, coordinate normalization & pane toolbar toggles'
       )
     })
 
-    // Default ON: toggle button pressed & overlay visible with CUA · 点击 pill
-    const toggleBtn = domEnv.container.querySelector<HTMLButtonElement>('[data-action="toggle-action-overlay"]')
-    expect(toggleBtn).not.toBeNull()
-    expect(toggleBtn?.getAttribute('aria-pressed')).toBe('true')
+    // Default ON: overlay visible with CUA · 点击 pill; Settings popover holds the cordisx/ui Switch
     expect(domEnv.container.querySelector('[data-pane-action-overlay="true"]')).not.toBeNull()
     expect(domEnv.container.textContent).toContain('CUA · 点击')
-
-    // Click toggle -> OFF removes overlay
+    const settingsBtn = domEnv.container.querySelector<HTMLButtonElement>('[data-action="cua-settings-menu"]')
+    expect(settingsBtn).not.toBeNull()
     await act(async () => {
-      toggleBtn!.click()
+      settingsBtn!.click()
     })
-    expect(toggleBtn?.getAttribute('aria-pressed')).toBe('false')
+    const toggleSwitch = document.body.querySelector<HTMLButtonElement>('[data-action="toggle-action-overlay"]')
+    expect(toggleSwitch).not.toBeNull()
+    expect(toggleSwitch?.getAttribute('role')).toBe('switch')
+    expect(toggleSwitch?.getAttribute('aria-checked')).toBe('true')
+
+    // Click switch -> OFF removes overlay
+    await act(async () => {
+      toggleSwitch!.click()
+    })
+    expect(toggleSwitch?.getAttribute('aria-checked')).toBe('false')
     expect(domEnv.container.querySelector('[data-pane-action-overlay="true"]')).toBeNull()
 
-    // Click toggle -> ON restores overlay
+    // Click switch -> ON restores overlay
     await act(async () => {
-      toggleBtn!.click()
+      toggleSwitch!.click()
     })
-    expect(toggleBtn?.getAttribute('aria-pressed')).toBe('true')
+    expect(toggleSwitch?.getAttribute('aria-checked')).toBe('true')
     expect(domEnv.container.querySelector('[data-pane-action-overlay="true"]')).not.toBeNull()
   })
 
@@ -428,16 +438,45 @@ describe('PaneActionOverlay UI, coordinate normalization & pane toolbar toggles'
       )
     })
 
-    const toggleBtn = domEnv.container.querySelector<HTMLButtonElement>('[data-action="toggle-action-overlay"]')
-    expect(toggleBtn).not.toBeNull()
-    expect(toggleBtn?.getAttribute('aria-pressed')).toBe('true')
     expect(domEnv.container.querySelector('[data-pane-action-overlay="true"]')).not.toBeNull()
     expect(domEnv.container.textContent).toContain('CDP · 点击')
+    const settingsBtn = domEnv.container.querySelector<HTMLButtonElement>('[data-action="browser-settings-menu"]')
+    expect(settingsBtn).not.toBeNull()
+    await act(async () => {
+      settingsBtn!.click()
+    })
+    // #1650: BrowserCdpPane keeps action effects ON by default without cluttering the [⋮] menu;
+    // disabling via pane params (`showActionOverlay: false`) turns the overlay off cleanly.
+    expect(document.body.querySelector('[data-action="toggle-action-overlay"]')).toBeNull()
 
     await act(async () => {
-      toggleBtn!.click()
+      root.render(
+        <BrowserCdpPane
+          context={{
+            ...ctx,
+            pane: { ...ctx.pane, params: { showActionOverlay: false } },
+          }}
+          apiClient={mockApi}
+          disableWebSocket={true}
+          disableEffectsStream={true}
+          initialSession={SAMPLE_BROWSER_SESSION}
+          initialVisualEffects={[
+            {
+              id: 'ai-cdp-1',
+              ts: 1000,
+              paneType: 'browser-cdp',
+              actor: 'ai',
+              action: 'click',
+              x: 480,
+              y: 260,
+              viewportWidth: 1280,
+              viewportHeight: 800,
+            },
+          ]}
+          persistentVisualEffects={true}
+        />,
+      )
     })
-    expect(toggleBtn?.getAttribute('aria-pressed')).toBe('false')
     expect(domEnv.container.querySelector('[data-pane-action-overlay="true"]')).toBeNull()
   })
 })

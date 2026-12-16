@@ -11,6 +11,8 @@ import * as jsxDevRuntime from 'react/jsx-dev-runtime'
 import * as jsxRuntime from 'react/jsx-runtime'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { CordisXPageMetadata, CordisXRouteDefinition, CordisXSurfaceName } from '../packages/cli/src/contracts.js'
+import { inspectServiceRendererInitialPackage } from '../packages/cli/src/cli/service-renderer-projection.js'
+import { isServiceRendererVisualManifest } from '../packages/cli/src/cli/service-renderer-visual-manifest.js'
 import { isOfficialCordisXCanonicalSource } from '../packages/cli/src/launcher/official-plugin-provenance.js'
 import { stagePluginPackageSourceV1 } from '../packages/cli/src/launcher/packages/index.js'
 import { readStoredBrowserArtifact } from '../packages/cli/src/launcher/plugin-package-artifact.js'
@@ -254,8 +256,27 @@ describe('official pane plugins v13 packaging, exports, and Host UI validation',
       )
 
       expect(staged.manifest.id).toBe(plugin.pluginId)
-      expect(staged.manifest.canonicalSource).toBe('https://github.com/cordisx/cordisx')
+      const expectedCanonicalSource = `https://github.com/cordisx/cordisx/tree/main/packages/${plugin.dirName}`
+      expect(staged.manifest.canonicalSource).toBe(expectedCanonicalSource)
+      expect(staged.manifest.canonicalSource).not.toBe('https://github.com/cordisx/cordisx')
       expect(isOfficialCordisXCanonicalSource(staged.manifest.canonicalSource)).toBe(true)
+      expect(isServiceRendererVisualManifest(staged.manifest.runtimeManifest, plugin.pluginId)).toBe(true)
+
+      const serviceInspected = await inspectServiceRendererInitialPackage(
+        homeDir,
+        {
+          id: plugin.pluginId,
+          version: staged.manifest.version,
+          digest: staged.digest,
+          canonicalSource: expectedCanonicalSource,
+          dependencies: [],
+          enabled: true,
+          state: 'active',
+          updatedAt: '2026-12-16T00:00:00.000Z',
+        } as Parameters<typeof inspectServiceRendererInitialPackage>[1],
+      )
+      expect(serviceInspected.supported).toBe(true)
+      expect(serviceInspected.safeToOmit).toBe(true)
 
       const browserArtifact = await readStoredBrowserArtifact(
         stagedPluginBrowserArtifactDirectory(homeDir, staged.digest),

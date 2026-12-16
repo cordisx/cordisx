@@ -2,6 +2,7 @@
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { installSharedReactRuntime, type SharedReactRuntime } from '../../cli/src/renderer/react-runtime.js'
 import type { DesktopCuaPaneClient } from '../src/cua-pane-client.js'
 import type {
   ConversationPaneProvider,
@@ -110,9 +111,11 @@ function createMockClient(
 describe('DesktopCuaPane UI, conversation-pane/v1 registration & fail-closed gating', () => {
   let domEnv: ReturnType<typeof setupDom>
   let root: Root
+  let sharedRuntime: SharedReactRuntime
 
   beforeEach(() => {
     domEnv = setupDom()
+    sharedRuntime = installSharedReactRuntime(document)
     root = createRoot(domEnv.container)
     delete globalThis.__CORDISX_CONVERSATION_PANE_REGISTRY_V1__
     delete globalThis.__CORDISX_CONVERSATION_PANE_QUEUE_V1__
@@ -128,6 +131,7 @@ describe('DesktopCuaPane UI, conversation-pane/v1 registration & fail-closed gat
     await act(async () => {
       root.unmount()
     })
+    sharedRuntime.dispose()
     domEnv.cleanup()
   })
 
@@ -216,13 +220,15 @@ describe('DesktopCuaPane UI, conversation-pane/v1 registration & fail-closed gat
       )
     })
 
-    // Fail-closed: view-only node forces mode back to 'review' and disables 轻操作 radio
+    // Fail-closed: view-only node forces mode back to 'review' and locks Annotate toggle ON
     const paneEl = domEnv.container.querySelector('[data-desktop-cua-pane="true"]') as HTMLElement
     expect(paneEl.getAttribute('data-desktop-cua-mode')).toBe('review')
-    const interactBtn = domEnv.container.querySelector('[data-mode-option="interact"]') as HTMLElement
-    expect(interactBtn.getAttribute('title')).toContain('仅查看')
-    const interactInput = interactBtn.querySelector('input') as HTMLInputElement | null
-    expect(interactInput?.disabled).toBe(true)
+    expect(domEnv.container.querySelector('select')).toBeNull()
+    expect(domEnv.container.querySelector('[data-single-row-toolbar="true"]')).not.toBeNull()
+    const annotateToggle = domEnv.container.querySelector('[data-action="toggle-annotate-mode"]') as HTMLButtonElement
+    expect(annotateToggle.getAttribute('aria-pressed')).toBe('true')
+    expect(annotateToggle.getAttribute('aria-disabled')).toBe('true')
+    expect(annotateToggle.getAttribute('title')).toContain('仅查看')
 
     // Zero manual refresh buttons
     expect(domEnv.container.textContent).not.toContain('刷新')
@@ -366,11 +372,25 @@ describe('DesktopCuaPane UI, conversation-pane/v1 registration & fail-closed gat
       )
     })
 
-    // Switch window to Xcode -> calls updatePane with persisted appName/windowTitle/windowId
-    const windowPicker = domEnv.container.querySelector('[data-cua-window-picker="true"]') as HTMLSelectElement
+    // Default mode for interact-capable node is operate ('interact'), Annotate toggle OFF
+    expect(domEnv.container.querySelector('select')).toBeNull()
+    const annotateToggle = domEnv.container.querySelector('[data-action="toggle-annotate-mode"]') as HTMLButtonElement
+    expect(annotateToggle.getAttribute('aria-pressed')).toBe('false')
+    expect(domEnv.container.querySelector('[data-light-interact-bar="true"]')).not.toBeNull()
+
+    // Switch window to Xcode via cordisx/ui Select -> calls updatePane with persisted appName/windowTitle/windowId
+    const windowTrigger = domEnv.container.querySelector(
+      'button.cxr-ui-select-trigger[data-select-id="cua-window"]',
+    ) as HTMLButtonElement
     await act(async () => {
-      windowPicker.value = '912:20800'
-      windowPicker.dispatchEvent(new Event('change', { bubbles: true }))
+      windowTrigger.click()
+    })
+    const xcodeOption = document.body.querySelector(
+      'button.cxr-ui-select-option[data-option-value="912:20800"]',
+    ) as HTMLButtonElement
+    expect(xcodeOption).not.toBeNull()
+    await act(async () => {
+      xcodeOption.click()
     })
     expect(updatePane).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -385,17 +405,50 @@ describe('DesktopCuaPane UI, conversation-pane/v1 registration & fail-closed gat
       }),
     )
 
-    // Switch to 轻操作 mode
-    const interactBtn = domEnv.container.querySelector('[data-mode-option="interact"]') as HTMLElement
+    // Toggle Annotate ON and back OFF -> persists mode changes cleanly
     await act(async () => {
-      interactBtn.click()
+      annotateToggle.click()
     })
+    expect(annotateToggle.getAttribute('aria-pressed')).toBe('true')
+    expect(domEnv.container.querySelector('[data-light-interact-bar="true"]')).toBeNull()
+    await act(async () => {
+      annotateToggle.click()
+    })
+    expect(annotateToggle.getAttribute('aria-pressed')).toBe('false')
     expect(domEnv.container.querySelector('[data-light-interact-bar="true"]')).not.toBeNull()
     expect(updatePane).toHaveBeenLastCalledWith(
       expect.objectContaining({
         params: expect.objectContaining({ mode: 'interact' }),
       }),
     )
+
+    // Open far-left Connection popover -> verify Node Select and access badge
+    const nodeBtn = domEnv.container.querySelector('[data-action="cua-node-menu"]') as HTMLButtonElement
+    await act(async () => {
+      nodeBtn.click()
+    })
+    const nodePopover = document.body.querySelector('[data-cua-node-popover="true"]')
+    expect(nodePopover).not.toBeNull()
+    expect(nodePopover?.querySelector('[data-cua-access-badge="interact"]')).not.toBeNull()
+    expect(nodePopover?.querySelector('[data-select-id="cua-node"]')).not.toBeNull()
+    await act(async () => {
+      nodeBtn.click()
+    })
+
+    // Open far-right Settings popover -> verify Action Overlay Switch & management links (no duplicate Node picker)
+    const settingsBtn = domEnv.container.querySelector('[data-action="cua-settings-menu"]') as HTMLButtonElement
+    await act(async () => {
+      settingsBtn.click()
+    })
+    const settingsPopover = document.body.querySelector('[data-cua-settings-popover="true"]')
+    expect(settingsPopover).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-select-id="cua-node"]')).toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="toggle-action-overlay"]')?.getAttribute('role')).toBe('switch')
+    expect(settingsPopover?.querySelector('[data-action="open-nodes-settings"]')).not.toBeNull()
+    expect(settingsPopover?.querySelector('[data-action="open-observability-settings"]')).not.toBeNull()
+    await act(async () => {
+      settingsBtn.click()
+    })
 
     // Click stage in interact mode -> invokes background click
     const stage = domEnv.container.querySelector('[data-desktop-cua-viewport="true"]') as HTMLElement

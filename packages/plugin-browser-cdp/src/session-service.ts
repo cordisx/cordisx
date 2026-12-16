@@ -8,6 +8,7 @@ import type {
   BrowserProfile,
   BrowserProfileMode,
   BrowserScreenshotResult,
+  BrowserViewportMode,
   BrowserVisualEffectEmitter,
   BrowserVisualEffectInput,
   CdpTargetInfo,
@@ -15,12 +16,21 @@ import type {
   MeshRegistryAdapter,
   PublicBrowserSessionSummary,
   PublicDiscoveredChromeEndpoint,
+  PublicOpenBrowserWindow,
   ScreencastFramePayload,
   ViewportBox,
 } from './types.js'
 import { CdpClient, type CdpClientOptions, type ScreencastHandle, type ScreencastOptions } from './cdp-client.js'
 import { type DiscoverChromeOptions, discoverRunningChromeEndpoints, toPublicDiscoveredEndpoint } from './discovery.js'
+import {
+  captureCachedTargetThumbnail,
+  extractPageFavicon,
+  type FaviconCache,
+  type FaviconFetchResult,
+  type ThumbnailCache,
+} from './favicon-fetcher.js'
 import { BrowserCdpMeshBridge } from './mesh-bridge.js'
+import { enumerateOpenBrowserWindows } from './open-windows.js'
 import { ManagedBrowserProcessManager } from './process-manager.js'
 import { BrowserProfileStore } from './profile-store.js'
 import { authorizeBrowserCapability, type BrowserPolicyLike } from './rbac.js'
@@ -46,6 +56,16 @@ interface ActiveBrowserSession {
   readonly managedPid?: number | undefined
   viewportWidth?: number | undefined
   viewportHeight?: number | undefined
+  viewportMode: BrowserViewportMode
+  readonly viewportRebinders: Set<
+    (opts: {
+      readonly mode: BrowserViewportMode
+      readonly width?: number | undefined
+      readonly height?: number | undefined
+      readonly deviceScaleFactor?: number | undefined
+      readonly targetId: string
+    }) => Promise<void>
+  >
   readonly createdAt: string
   conversationId?: string | undefined
   paneId?: string | undefined
@@ -100,6 +120,7 @@ function toPublicSession(session: ActiveBrowserSession): PublicBrowserSessionSum
     activeTargetId: session.activeTargetId,
     activeUrl: session.activeUrl,
     activeTitle: session.activeTitle,
+    viewportMode: session.viewportMode,
     targetNodeId: session.targetNodeId,
     meshDeviceId: session.meshDeviceId,
     browserVersion: session.browserVersion,
@@ -125,6 +146,8 @@ export class BrowserCdpSessionService {
   private readonly emitVisualEffect: BrowserVisualEffectEmitter
   private readonly sessions = new Map<string, ActiveBrowserSession>()
   private readonly discoveredCache = new Map<string, DiscoveredChromeEndpoint>()
+  private readonly faviconCache: FaviconCache = new Map()
+  private readonly thumbnailCache: ThumbnailCache = new Map()
 
   constructor(options: BrowserCdpSessionServiceOptions = {}) {
     this.profileStore = options.profileStore ?? new BrowserProfileStore()
@@ -352,6 +375,8 @@ export class BrowserCdpSessionService {
       browserVersion: version.product,
       managedInstanceId,
       managedPid,
+      viewportMode: profile?.viewportMode ?? 'fit-pane',
+      viewportRebinders: new Set(),
       createdAt: new Date().toISOString(),
       conversationId: input.conversationId?.trim() || undefined,
       paneId: input.paneId?.trim() || undefined,
@@ -480,16 +505,124 @@ export class BrowserCdpSessionService {
     return { ok: true, activeUrl: session.activeUrl }
   }
 
+  registerViewportRebinder(
+    sessionId: string,
+    rebinder: (opts: {
+      readonly mode: BrowserViewportMode
+      readonly width?: number | undefined
+      readonly height?: number | undefined
+      readonly deviceScaleFactor?: number | undefined
+      readonly targetId: string
+    }) => Promise<void>,
+  ): () => void {
+    const session = this.sessions.get(sessionId)
+    if (!session) return () => {}
+    session.viewportRebinders.add(rebinder)
+    return () => {
+      session.viewportRebinders.delete(rebinder)
+    }
+  }
+
   async setViewport(
     sessionId: string,
-    viewport: { readonly width: number; readonly height: number; readonly targetId?: string | undefined },
-  ): Promise<void> {
+    viewport: {
+      readonly mode?: BrowserViewportMode | undefined
+      readonly width?: number | undefined
+      readonly height?: number | undefined
+      readonly deviceScaleFactor?: number | undefined
+      readonly pageScaleFactor?: number | undefined
+      readonly targetId?: string | undefined
+    },
+  ): Promise<{ readonly mode: BrowserViewportMode }> {
     const session = this.requireSession(sessionId)
     const targetId = viewport.targetId ?? session.activeTargetId
-    if (!targetId) return
-    session.viewportWidth = viewport.width
-    session.viewportHeight = viewport.height
-    await session.client.setViewport(targetId, { width: viewport.width, height: viewport.height })
+    const mode: BrowserViewportMode = viewport.mode === 'native' ? 'native' : 'fit-pane'
+    session.viewportMode = mode
+    if (!targetId) return { mode }
+
+    if (mode === 'native') {
+      await session.client.clearViewport(targetId)
+      if (typeof viewport.pageScaleFactor === 'number' && Number.isFinite(viewport.pageScaleFactor)) {
+        await session.client.setPageScaleFactor(targetId, viewport.pageScaleFactor).catch(() => {})
+      }
+      await Promise.all(
+        [...session.viewportRebinders].map(fn => fn({ mode: 'native', targetId }).catch(() => {})),
+      )
+      return { mode }
+    }
+
+    const width = Math.max(320, Math.min(3840, Math.round(viewport.width ?? session.viewportWidth ?? 1280)))
+    const height = Math.max(240, Math.min(2160, Math.round(viewport.height ?? session.viewportHeight ?? 800)))
+    const rawDpr = Number(viewport.deviceScaleFactor ?? 1)
+    const deviceScaleFactor = Number.isFinite(rawDpr) ? Math.max(1, Math.min(3, rawDpr)) : 1
+    session.viewportWidth = width
+    session.viewportHeight = height
+    await session.client.setViewport(targetId, { width, height, deviceScaleFactor })
+    if (typeof viewport.pageScaleFactor === 'number' && Number.isFinite(viewport.pageScaleFactor)) {
+      await session.client.setPageScaleFactor(targetId, viewport.pageScaleFactor).catch(() => {})
+    }
+    await Promise.all(
+      [...session.viewportRebinders].map(fn =>
+        fn({ mode: 'fit-pane', width, height, deviceScaleFactor, targetId }).catch(() => {})
+      ),
+    )
+    return { mode }
+  }
+
+  async getFavicon(
+    sessionId: string,
+    options: { readonly targetId?: string | undefined } = {},
+  ): Promise<FaviconFetchResult> {
+    const session = this.requireSession(sessionId)
+    const targetId = options.targetId ?? session.activeTargetId
+    if (!targetId) return {}
+    return await extractPageFavicon(session.client, targetId, {
+      fetchImpl: this.fetchFn as typeof fetch,
+      cache: this.faviconCache,
+    })
+  }
+
+  async getThumbnail(
+    sessionId: string,
+    options: { readonly targetId?: string | undefined } = {},
+  ): Promise<{ readonly thumbnailDataUrl?: string | undefined }> {
+    const session = this.requireSession(sessionId)
+    const targetId = options.targetId ?? session.activeTargetId
+    if (!targetId) return {}
+    return await captureCachedTargetThumbnail(session.client, targetId, this.thumbnailCache)
+  }
+
+  async listOpenWindows(options: {
+    readonly accountId?: string | undefined
+    readonly policy?: BrowserPolicyLike | undefined
+  } = {}): Promise<readonly PublicOpenBrowserWindow[]> {
+    let allowLocalDiscovery = true
+    if (options.accountId && options.policy) {
+      const resolved = await this.profileStore.resolveForAccount(options.accountId, options.policy).catch(() =>
+        undefined
+      )
+      const autoProfile = resolved?.profiles.find(p => p.id === 'local-chrome-discover')
+        ?? resolved?.profiles.find(p => p.mode === 'auto-discover')
+      if (autoProfile && !autoProfile.enabled) allowLocalDiscovery = false
+    }
+
+    return await enumerateOpenBrowserWindows({
+      sessions: [...this.sessions.values()].map(s => ({
+        sessionId: s.sessionId,
+        profileId: s.profileId,
+        profileName: s.profileName,
+        status: s.status,
+        activeTargetId: s.activeTargetId,
+        targetNodeId: s.targetNodeId,
+        browserVersion: s.browserVersion,
+        listTargets: activeId => s.client.listTargets(activeId),
+      })),
+      localNodeId: this.meshBridge.localNodeId ?? 'self',
+      allowLocalDiscovery,
+      discoverFn: () => this.discoverFn(),
+      cacheDiscovered: ep => this.discoveredCache.set(ep.id, ep),
+      fetchFn: this.fetchFn,
+    })
   }
 
   async inspect(
