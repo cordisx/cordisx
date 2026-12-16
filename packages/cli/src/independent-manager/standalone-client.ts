@@ -143,6 +143,7 @@ export function startStandaloneManager(input: {
   let notified = false
   let admissionConfirmed = false
   let resumeId: string | undefined
+  let cookieLanTransport = false
   let resumeRetrySafe = false
   let navigating = false
   let navigationTimer: ReturnType<typeof setTimeout> | undefined
@@ -213,7 +214,8 @@ export function startStandaloneManager(input: {
       || interruptedTransport && removeBindings?.canRecoverAfterTransport() === false
     // Before runtime admission, a lost bootstrap response has dispatched no
     // user operation. The owner still confirms retirement before resuming.
-    const initialIdle = !uncertain && resumeId !== undefined && sessionToken !== undefined
+    const canRecoverSession = resumeId !== undefined || cookieLanTransport
+    const initialIdle = !uncertain && canRecoverSession && sessionToken !== undefined
       && !admissionConfirmed && lifecycle === undefined && removeBindings === undefined && runtime === undefined
     const retryableOpen = initialIdle && openUnavailable
     const retryableOpenTransport = initialIdle && startupTransport === 'open'
@@ -221,7 +223,7 @@ export function startStandaloneManager(input: {
     const retryableResumeTransport = !uncertain && resumeRetrySafe && resumeId !== undefined
       && sessionToken === undefined
       && startupTransport === 'resume'
-    const refresh = !uncertain && resumeId !== undefined && (
+    const refresh = !uncertain && canRecoverSession && (
       interruptedTransport && admissionConfirmed
         && lifecycle?.canResume() === true && removeBindings?.canRecoverAfterTransport() === true
       || retryableOpen || retryableOpenTransport || retryableBootstrap
@@ -250,7 +252,7 @@ export function startStandaloneManager(input: {
     }
     // An interrupted exchange has not dispatched a new session operation. The
     // same tab can retry it; the owner still has to confirm every retirement.
-    void close(refresh || sessionToken === undefined && resumeId !== undefined)
+    void close(resumeId !== undefined && (refresh || sessionToken === undefined))
   }
   const canPreserveResume = () =>
     resumeId !== undefined
@@ -314,6 +316,7 @@ export function startStandaloneManager(input: {
       const isEntry = tokenPattern.test(entryToken)
       const previousResume = isShareDocument ? undefined : readResumeId()
       const useCookieLanTransport = browser.isSecureContext === false && !workerContainer && !isEntry && !previousResume
+      cookieLanTransport = useCookieLanTransport && !isShareDocument
       if (browser.isSecureContext === false && !workerContainer && (isEntry || previousResume !== undefined)) {
         fail('insecure-context')
         return false
@@ -781,7 +784,7 @@ export function startStandaloneManager(input: {
             if (!notified) {
               notified = true
               try {
-                input.onUnavailable?.(canResume ? 'owner-quiesced' : undefined)
+                input.onUnavailable?.(canResume || cookieLanTransport ? 'owner-quiesced' : undefined)
               } catch { /* presentation cannot keep a retired session alive */ }
             }
             void close(canResume)

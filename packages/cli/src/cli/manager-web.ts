@@ -829,7 +829,8 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
           return json(response, 503, { error: 'OPERATION_RESULT_UNKNOWN' })
         }
         if (
-          input.channel === 'permission-policy' && result?.status === 'unavailable'
+          input.channel === 'permission-policy'
+          && (result?.status === 'unavailable' || result?.status === 'busy')
           && Object.keys(result).length === 1
         ) {
           // The owner returns unavailable only before dispatch. This exact
@@ -839,7 +840,8 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
           return json(response, 503, { error: 'PERMISSION_WRITE_NOT_DISPATCHED' })
         }
         if (
-          (input.channel === 'desktop-package-config' || accountToggle) && result?.status === 'unavailable'
+          (input.channel === 'desktop-package-config' || accountToggle)
+          && (result?.status === 'unavailable' || result?.status === 'busy')
           && Object.keys(result).length === 1
         ) {
           // An unavailable write has not reached its handler. Preserve the
@@ -857,6 +859,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
             )
           }
         }
+        if (result?.status === 'busy') return json(response, 503, { error: 'RENDERER_BUSY' })
         if (result?.status !== 'ok') return json(response, 503, { error: 'RENDERER_BINDING_UNAVAILABLE' })
         if (publicOrigin !== undefined && consoleRequest) {
           try {

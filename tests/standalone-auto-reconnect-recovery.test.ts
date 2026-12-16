@@ -109,20 +109,33 @@ describe('createStandaloneReconnectBanner', () => {
 })
 
 function createAutoReconnectHarness(options: {
+  readonly url?: string
+  readonly isSecureContext?: boolean
+  readonly autoReconnect?: boolean
+  readonly synchronizeFirst?: boolean
   readonly serverBundleDigestAfterRestart?: string
   readonly terminalErrorOnPoll?: { readonly status: number; readonly error: string }
   readonly denyCookieOnReconnect?: boolean
 } = {}) {
   const dom = new JSDOM('<!doctype html><html lang="zh-CN"><body><div id="app">live-ui</div></body></html>', {
-    url: 'http://127.0.0.1:19645/',
+    url: options.url ?? 'http://127.0.0.1:19645/',
   })
   const win = dom.window as unknown as Window & Record<string, any>
-  Object.defineProperty(win, 'isSecureContext', { value: true, configurable: true })
+  Object.defineProperty(win, 'isSecureContext', { value: options.isSecureContext ?? true, configurable: true })
   Object.defineProperty(win, 'crypto', { value: globalThis.crypto, configurable: true })
   Object.defineProperty(win.navigator, 'serviceWorker', { value: undefined, configurable: true })
 
   let phase: 'v1' | 'down' | 'v2' = 'v1'
+  let syncedV1 = false
   let triggerPollDisconnect: (() => void) | undefined
+  const initialActive = {
+    recordKind: 'active' as const,
+    profileId: 'work',
+    runtimeGeneration: 'owner-1',
+    revision: 0,
+    lastGoodRevision: 0,
+    plugins: [],
+  }
   const disposeRuntime = vi.fn()
   const rebindResource = vi.fn(async () => true)
   const connectionStates: string[] = []
@@ -190,8 +203,25 @@ function createAutoReconnectHarness(options: {
     if (url === '/api/renderer/admit') {
       return new Response(JSON.stringify({ admitted: true }), { status: 200 })
     }
+    if (url === '/api/renderer/acknowledge') {
+      return new Response(JSON.stringify({ accepted: true }), { status: 200 })
+    }
     if (url === '/api/renderer/poll') {
       if (phase === 'v1' && auth === `Bearer ${tokenA}`) {
+        if (options.synchronizeFirst && !syncedV1) {
+          syncedV1 = true
+          return new Response(
+            JSON.stringify({
+              command: {
+                id: 'e'.repeat(64),
+                sequence: 1,
+                method: 'synchronize',
+                payload: { active: initialActive, registryEpoch: 0 },
+              },
+            }),
+            { status: 200 },
+          )
+        }
         return await new Promise<Response>((resolve, reject) => {
           triggerPollDisconnect = () => {
             if (options.terminalErrorOnPoll) {
@@ -237,7 +267,7 @@ function createAutoReconnectHarness(options: {
 
   const manager = startStandaloneManager({
     window: win,
-    autoReconnect: true,
+    autoReconnect: options.autoReconnect ?? true,
     createResourceAuth: () => ({
       start: async () => true,
       isBound: async () => true,
@@ -250,12 +280,7 @@ function createAutoReconnectHarness(options: {
     importBundle: async () => ({
       startStandaloneManagerComposition: async () => {
         const runtime = {
-          activePluginGeneration: () => ({
-            recordKind: 'active' as const,
-            profileId: 'work',
-            runtimeGeneration: 'owner-1',
-            plugins: [],
-          }),
+          activePluginGeneration: () => initialActive,
           pluginRegistryEpoch: () => 0,
           configuredPluginGraphGenerations: () => [],
           settleRegistryProjection: async () => {},
@@ -414,6 +439,72 @@ describe('standalone non-destructive auto-reconnect & seamless recovery', () => 
     } finally {
       await harness.manager.close()
       harness.dom.window.close()
+    }
+  })
+
+  it('recovers plain-HTTP Cookie-LAN sessions cleanly on transient poll errors and refresh-recovers on peer eviction', async () => {
+    vi.useFakeTimers()
+    const lanUrl = 'http://10.37.51.228:19646/'
+
+    // 1. With autoReconnect enabled, transient poll errors on Cookie-LAN hot-swap cleanly without dead-ending.
+    const reconnectHarness = createAutoReconnectHarness({
+      url: lanUrl,
+      isSecureContext: false,
+      autoReconnect: true,
+    })
+    try {
+      expect(await reconnectHarness.manager.ready).toBe(true)
+      reconnectHarness.setPhase('v2')
+      reconnectHarness.triggerPollDisconnect()
+      await vi.advanceTimersByTimeAsync(1_500)
+      expect(reconnectHarness.connectionStates).toEqual(['reconnecting', 'reconnected'])
+      expect(reconnectHarness.unavailable).not.toHaveBeenCalled()
+      expect(reconnectHarness.disposeRuntime).not.toHaveBeenCalled()
+    } finally {
+      await reconnectHarness.manager.close()
+      reconnectHarness.dom.window.close()
+    }
+
+    // 2. Genuine peer eviction (503 RENDERER_COMMANDS_UNAVAILABLE) on Cookie-LAN emits 'refresh'
+    //    instead of dead-ending on onUnavailable(undefined), and does not send preserveResume.
+    const evictedHarness = createAutoReconnectHarness({
+      url: lanUrl,
+      isSecureContext: false,
+      autoReconnect: true,
+      synchronizeFirst: true,
+      terminalErrorOnPoll: { status: 503, error: 'RENDERER_COMMANDS_UNAVAILABLE' },
+    })
+    try {
+      expect(await evictedHarness.manager.ready).toBe(true)
+      await vi.advanceTimersByTimeAsync(50)
+      evictedHarness.triggerPollDisconnect()
+      await vi.advanceTimersByTimeAsync(50)
+      expect(evictedHarness.unavailable).toHaveBeenCalledExactlyOnceWith('refresh')
+      expect(evictedHarness.terminalReasons).toEqual([])
+      const closeCall = evictedHarness.fetchMock.mock.calls.find(call => call[0] === '/api/renderer/close')
+      expect(closeCall).toBeDefined()
+      expect(JSON.parse(String(closeCall![1]?.body ?? '{}'))).toEqual({})
+    } finally {
+      await evictedHarness.manager.close()
+      evictedHarness.dom.window.close()
+    }
+
+    // 3. Genuine terminal revocation (401 LOGGED_OUT) on Cookie-LAN still terminates immediately.
+    const revokedHarness = createAutoReconnectHarness({
+      url: lanUrl,
+      isSecureContext: false,
+      autoReconnect: true,
+      terminalErrorOnPoll: { status: 401, error: 'LOGGED_OUT' },
+    })
+    try {
+      expect(await revokedHarness.manager.ready).toBe(true)
+      revokedHarness.triggerPollDisconnect()
+      await vi.advanceTimersByTimeAsync(50)
+      expect(revokedHarness.terminalReasons).toEqual(['logged-out'])
+      expect(revokedHarness.unavailable).not.toHaveBeenCalled()
+    } finally {
+      await revokedHarness.manager.close()
+      revokedHarness.dom.window.close()
     }
   })
 })

@@ -62,6 +62,7 @@ export interface ManagerRendererChannel {
 
 export type ManagerRendererCallResult =
   | { readonly status: 'ok'; readonly value: unknown }
+  | { readonly status: 'busy' }
   | { readonly status: 'unavailable' }
   | { readonly status: 'unknown' }
 
@@ -77,9 +78,12 @@ interface Session {
   admitted?: boolean
   retirement?: Promise<boolean>
   inFlight: number
+  lifecycleInFlight: number
   longLivedReads: number
 }
 
+const MAX_IN_FLIGHT_CALLS = 32
+const MAX_LIFECYCLE_IN_FLIGHT = 8
 const MAX_LONG_LIVED_READS = 32
 // Match the sidecar's retirement deadline while staying below its client request timeout.
 const OPEN_RETIREMENT_WAIT_MS = 15_000
@@ -385,6 +389,7 @@ export class ManagerRendererSessions {
       controller,
       timer,
       inFlight: 0,
+      lifecycleInFlight: 0,
       longLivedReads: 0,
     }
     this.sessions.set(handle.rendererId, session)
@@ -415,13 +420,14 @@ export class ManagerRendererSessions {
     const session = this.lookup(invocation)
     const peer = session?.peer
     const participant = this.input.participant
-    if (!session || !peer || !participant || !this.admissionAvailable(session) || session.inFlight >= 8) {
+    if (!session || !peer || !participant || peer.closed || !this.admissionAvailable(session)) {
       return { status: 'unavailable' }
     }
-    session.inFlight++
+    if (session.lifecycleInFlight >= MAX_LIFECYCLE_IN_FLIGHT) return { status: 'busy' }
+    session.lifecycleInFlight++
     this.admissionsInFlight++
     try {
-      if (!await this.authenticated(session.gateway) || !this.admissionAvailable(session)) {
+      if (!await this.authenticated(session.gateway) || !this.admissionAvailable(session) || peer.closed) {
         return { status: 'unavailable' }
       }
       session.admission ??= Promise.resolve().then(() => participant.attach(peer)).then(() => true).catch(() => {
@@ -440,7 +446,7 @@ export class ManagerRendererSessions {
       session.admitted = true
       return { status: 'ok', value: { admitted: true } }
     } finally {
-      session.inFlight--
+      session.lifecycleInFlight--
       this.admissionsInFlight--
       for (const notify of this.writeWaiters) notify()
     }
@@ -455,11 +461,14 @@ export class ManagerRendererSessions {
   async poll(invocation: ManagerRendererInvocation, timeoutMs: number): Promise<ManagerRendererCallResult> {
     const session = this.lookup(invocation)
     const peer = session?.peer
-    if (!session || !peer || !this.current(session) || session.inFlight >= 8) return { status: 'unavailable' }
-    session.inFlight++
+    if (!session || !peer || peer.closed || !this.current(session)) return { status: 'unavailable' }
+    if (session.lifecycleInFlight >= MAX_LIFECYCLE_IN_FLIGHT) return { status: 'busy' }
+    session.lifecycleInFlight++
     let offered = false
     try {
-      if (!await this.authenticated(session.gateway) || !this.current(session)) return { status: 'unavailable' }
+      if (!await this.authenticated(session.gateway) || !this.current(session) || peer.closed) {
+        return { status: 'unavailable' }
+      }
       const command = await peer.next({ signal: session.controller.signal, timeoutMs })
       offered = command !== undefined
       if (!this.current(session) || peer.closed || !await this.authenticated(session.gateway)) {
@@ -471,12 +480,18 @@ export class ManagerRendererSessions {
         return { status: offered ? 'unknown' : 'unavailable' }
       }
       return { status: 'ok', value: { command: command ?? null } }
-    } catch {
+    } catch (error) {
       // A command may have been offered; never replay it after transport loss.
       if (offered) peer.close()
+      if (
+        !offered && error instanceof Error && error.message === 'renderer-command-poll-in-progress'
+        && this.current(session) && !peer.closed
+      ) {
+        return { status: 'busy' }
+      }
       return { status: offered ? 'unknown' : 'unavailable' }
     } finally {
-      session.inFlight--
+      session.lifecycleInFlight--
     }
   }
 
@@ -484,11 +499,14 @@ export class ManagerRendererSessions {
   async acknowledge(invocation: ManagerRendererInvocation, receipt: unknown): Promise<ManagerRendererCallResult> {
     const session = this.lookup(invocation)
     const peer = session?.peer
-    if (!session || !peer || !this.current(session) || session.inFlight >= 8) return { status: 'unavailable' }
-    session.inFlight++
+    if (!session || !peer || peer.closed || !this.current(session)) return { status: 'unavailable' }
+    if (session.lifecycleInFlight >= MAX_LIFECYCLE_IN_FLIGHT) return { status: 'busy' }
+    session.lifecycleInFlight++
     let consumed = false
     try {
-      if (!await this.authenticated(session.gateway) || !this.current(session)) return { status: 'unavailable' }
+      if (!await this.authenticated(session.gateway) || !this.current(session) || peer.closed) {
+        return { status: 'unavailable' }
+      }
       const encoded = JSON.stringify(receipt)
       if (encoded === undefined || Buffer.byteLength(encoded) > 196 * 1024) return { status: 'unavailable' }
       consumed = peer.acknowledge(receipt)
@@ -500,7 +518,7 @@ export class ManagerRendererSessions {
     } catch {
       return { status: consumed ? 'unknown' : 'unavailable' }
     } finally {
-      session.inFlight--
+      session.lifecycleInFlight--
     }
   }
 
@@ -534,9 +552,10 @@ export class ManagerRendererSessions {
   ): Promise<ManagerRendererCallResult> {
     const unavailable: ManagerRendererCallResult = { status: 'unavailable' }
     const session = this.lookup(invocation)
-    if (!session || !this.current(session) || session.inFlight >= 8) return unavailable
+    if (!session || !this.current(session)) return unavailable
     const target = typeof channel === 'string' ? this.channels.get(channel) : undefined
     if (!target) return unavailable
+    if (session.inFlight >= MAX_IN_FLIGHT_CALLS) return { status: 'busy' }
     session.inFlight++
     let dispatched: 'read' | 'write' | undefined
     let trackedWrite = false
@@ -573,7 +592,8 @@ export class ManagerRendererSessions {
       })
       if (prepared.mode !== 'read' && prepared.mode !== 'write') return unavailable
       if (prepared.longLivedRead) {
-        if (prepared.mode !== 'read' || session.longLivedReads >= MAX_LONG_LIVED_READS) return unavailable
+        if (prepared.mode !== 'read') return unavailable
+        if (session.longLivedReads >= MAX_LONG_LIVED_READS) return { status: 'busy' }
         session.inFlight--
         session.longLivedReads++
         longLivedRead = true

@@ -10,12 +10,31 @@ interface Client {
 }
 
 class PollTransportError extends Error {}
+class PollBusyError extends PollTransportError {}
 class PollReconnectRequiredError extends PollTransportError {}
 class PollPeerEvictedError extends Error {}
 class PollTerminalDisconnectError extends Error {
   constructor(readonly reason: TerminalDisconnectReason) {
     super(`renderer-poll-terminal:${reason}`)
   }
+}
+
+function waitBackoff(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new Error('renderer-pump-closed'))
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new Error('renderer-pump-closed'))
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 /** A failure retires this renderer; the owner decides whether reconciliation is required. */
@@ -116,17 +135,26 @@ export function startManagerRendererLifecyclePump(input: {
         referrerPolicy: 'no-referrer',
         signal: AbortSignal.any([controller.signal, timeout.signal]),
       }).catch(transportFailure)
-      // A proxy's gateway failure is equivalent to a lost poll response,
-      // except when the live owner explicitly evicted this renderer peer
-      // (`RENDERER_COMMANDS_UNAVAILABLE`, e.g. Desktop seat loss/change).
-      if (path === '/api/renderer/poll' && [502, 503, 504].includes(response.status)) {
-        if (response.status === 503 && input.shouldPreserveClientOnFailure !== undefined) {
-          const errorCode = await readHttpErrorCode(response)
-          if (errorCode === 'RENDERER_COMMANDS_UNAVAILABLE') {
-            throw new PollPeerEvictedError('renderer-peer-evicted')
-          }
+      // A proxy's gateway failure or transient backpressure is equivalent to a
+      // retryable transport interruption, except when the live owner explicitly
+      // evicted this renderer peer (`RENDERER_COMMANDS_UNAVAILABLE`, e.g. Desktop
+      // seat loss/change).
+      if (path === '/api/renderer/poll' && [429, 502, 503, 504].includes(response.status)) {
+        const errorCode = response.status === 429 || response.status === 503
+          ? await readHttpErrorCode(response)
+          : undefined
+        if (errorCode === 'RENDERER_BUSY') {
+          throw new PollBusyError('renderer-poll-busy')
         }
-        transportFailure(new Error('renderer-upstream-unavailable'))
+        if (
+          response.status === 503 && errorCode === 'RENDERER_COMMANDS_UNAVAILABLE'
+          && input.shouldPreserveClientOnFailure !== undefined
+        ) {
+          throw new PollPeerEvictedError('renderer-peer-evicted')
+        }
+        transportFailure(
+          new Error(response.status === 429 ? 'renderer-poll-rate-limited' : 'renderer-upstream-unavailable'),
+        )
       }
       if (path === '/api/renderer/poll' && response.status === 409 && input.resumeId !== undefined) {
         const body = await response.text()
@@ -212,14 +240,25 @@ export function startManagerRendererLifecyclePump(input: {
     : (async () => {
       let polling = firstPoll!
       let consecutiveRecoveries = 0
+      let consecutiveBusy = 0
       try {
         while (!closed) {
           let result: Record<string, unknown>
           try {
             result = await polling.result
           } catch (error) {
+            if (error instanceof PollBusyError && consecutiveBusy < 4 && !closed) {
+              const delayMs = Math.min(100 * (2 ** consecutiveBusy), 1_000)
+              consecutiveBusy++
+              await waitBackoff(delayMs, controller.signal)
+              if (!closed) {
+                polling = poll()
+                continue
+              }
+            }
             if (
               error instanceof PollTransportError && !(error instanceof PollReconnectRequiredError)
+              && !(error instanceof PollBusyError)
               && consecutiveRecoveries === 0 && canRecover()
             ) {
               try {
@@ -237,6 +276,7 @@ export function startManagerRendererLifecyclePump(input: {
             throw new Error('renderer-pump-invalid')
           }
           consecutiveRecoveries = 0
+          consecutiveBusy = 0
           if (result.command !== null) {
             const receipt = await input.client.handle(result.command)
             if (closed) return

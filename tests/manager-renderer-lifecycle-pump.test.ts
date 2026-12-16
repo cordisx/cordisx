@@ -370,3 +370,99 @@ it('closes a quiesced renderer only after the owner accepts its receipt', async 
     await pump.close()
   }
 })
+
+it('retries transient 503/429 RENDERER_BUSY backpressure without evicting the peer', async () => {
+  vi.useFakeTimers()
+  let polls = 0
+  const fetch = vi.fn((path: string, options: RequestInit) => {
+    if (path === '/api/renderer/admit') return Promise.resolve(response({ admitted: true }))
+    if (path === '/api/renderer/poll') {
+      polls++
+      if (polls === 1) return Promise.resolve(response({ command: null }))
+      if (polls === 2) return Promise.resolve(new Response(JSON.stringify({ error: 'RENDERER_BUSY' }), { status: 503 }))
+      if (polls === 3) return Promise.resolve(new Response(JSON.stringify({ error: 'RENDERER_BUSY' }), { status: 429 }))
+      if (polls === 4) return Promise.resolve(response({ command: null }))
+    }
+    return waitForAbort(options.signal!)
+  })
+  const client = { closed: false, handle: vi.fn(), close: vi.fn(async () => {}) }
+  const failed = vi.fn()
+  const pump = startManagerRendererLifecyclePump({
+    window: { fetch } as never,
+    sessionToken: 'b'.repeat(64),
+    client,
+    shouldPreserveClientOnFailure: () => true,
+    canRecoverPoll: () => true,
+    onFailure: failed,
+  })
+  try {
+    expect(await pump.admitted).toBe(true)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(polls).toBeGreaterThanOrEqual(4)
+    expect(failed).not.toHaveBeenCalled()
+    expect(client.close).not.toHaveBeenCalled()
+  } finally {
+    await pump.close()
+    await pump.stopped
+  }
+})
+
+it.each([
+  { label: 'exhausted 503 RENDERER_BUSY', status: 503, body: { error: 'RENDERER_BUSY' } },
+  { label: 'bare 429 rate limit', status: 429, body: { error: 'TOO_MANY_REQUESTS' } },
+])('treats $label as retryable poll-transport instead of peer-evicted', async ({ status, body }) => {
+  vi.useFakeTimers()
+  let polls = 0
+  const fetch = vi.fn((path: string) => {
+    if (path === '/api/renderer/admit') return Promise.resolve(response({ admitted: true }))
+    if (path === '/api/renderer/poll-recover') return Promise.resolve(response({ recovered: false }))
+    if (path === '/api/renderer/poll') {
+      polls++
+      if (polls === 1) return Promise.resolve(response({ command: null }))
+      return Promise.resolve(new Response(JSON.stringify(body), { status }))
+    }
+    return Promise.resolve(response({}))
+  })
+  const client = { closed: false, handle: vi.fn(), close: vi.fn(async () => {}) }
+  const failed = vi.fn()
+  const pump = startManagerRendererLifecyclePump({
+    window: { fetch } as never,
+    sessionToken: 'b'.repeat(64),
+    client,
+    shouldPreserveClientOnFailure: () => true,
+    canRecoverPoll: () => true,
+    onFailure: failed,
+  })
+  expect(await pump.admitted).toBe(true)
+  await vi.advanceTimersByTimeAsync(5_000)
+  await pump.stopped
+  expect(failed).toHaveBeenCalledExactlyOnceWith('poll-transport')
+  expect(client.close).not.toHaveBeenCalled()
+})
+
+it('still classifies genuine 503 RENDERER_COMMANDS_UNAVAILABLE as peer-evicted', async () => {
+  let polls = 0
+  const fetch = vi.fn((path: string) => {
+    if (path === '/api/renderer/admit') return Promise.resolve(response({ admitted: true }))
+    if (path === '/api/renderer/poll') {
+      polls++
+      if (polls === 1) return Promise.resolve(response({ command: null }))
+      return Promise.resolve(new Response(JSON.stringify({ error: 'RENDERER_COMMANDS_UNAVAILABLE' }), { status: 503 }))
+    }
+    return Promise.resolve(response({}))
+  })
+  const client = { closed: false, handle: vi.fn(), close: vi.fn(async () => {}) }
+  const failed = vi.fn()
+  const pump = startManagerRendererLifecyclePump({
+    window: { fetch } as never,
+    sessionToken: 'b'.repeat(64),
+    client,
+    shouldPreserveClientOnFailure: () => true,
+    canRecoverPoll: () => true,
+    onFailure: failed,
+  })
+  expect(await pump.admitted).toBe(true)
+  await pump.stopped
+  expect(failed).toHaveBeenCalledExactlyOnceWith('peer-evicted')
+  expect(client.close).toHaveBeenCalledOnce()
+})
