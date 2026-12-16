@@ -121,6 +121,7 @@ async function createHostNode(options: {
     homeDir,
     autoInitIfPresent: false,
     disableBuiltinCuaAdapter: true,
+    disableBuiltinAdbAdapter: true,
     includeGlobalCapabilities: false,
     getEndpoints: () => (origin ? [{ transport: 'lan-http', url: origin, priority: 10 }] : []),
   })

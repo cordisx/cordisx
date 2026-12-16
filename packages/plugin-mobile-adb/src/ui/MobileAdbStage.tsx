@@ -1,0 +1,168 @@
+import type { PointerEvent, RefObject } from 'react'
+import type {
+  AdbBounds,
+  AdbDeviceDescriptor,
+  AdbDeviceSnapshot,
+  AdbUiNode,
+  MobileAdbPaneMode,
+  MobileVisualActionEffect,
+} from '../types.js'
+import { formatAndroidWidgetBadge, mapDeviceBoxToStage, type PhoneViewportRect } from '../ui-xml-parser.js'
+import { MobileActionOverlay } from './MobileActionOverlay.js'
+import { MobileAdbEmptyState } from './MobileAdbEmptyState.js'
+import { MobileCommentPopover } from './MobileCommentPopover.js'
+
+export interface MobileAdbStageProps {
+  readonly zh: boolean
+  readonly locale: string
+  readonly mode: MobileAdbPaneMode
+  readonly canObserve: boolean
+  readonly nodesLoaded: boolean
+  readonly hasEnabledNode: boolean
+  readonly selectedDevice?: AdbDeviceDescriptor | undefined
+  readonly snapshot?: AdbDeviceSnapshot | undefined
+  readonly stageRef: RefObject<HTMLDivElement | null>
+  readonly canvasRef: RefObject<HTMLCanvasElement | null>
+  readonly viewportRect: PhoneViewportRect
+  readonly screenWidth: number
+  readonly screenHeight: number
+  readonly hoverUiNode?: AdbUiNode | undefined
+  readonly dragBoxStyle?: {
+    readonly left: string
+    readonly top: string
+    readonly width: string
+    readonly height: string
+  } | undefined
+  readonly effects: readonly MobileVisualActionEffect[]
+  readonly pendingComment?: {
+    readonly uiNode?: AdbUiNode | undefined
+    readonly box: AdbBounds
+    readonly anchor: { readonly left: number; readonly top: number }
+  } | undefined
+  readonly submittingComment: boolean
+  readonly settingsHref: string
+  readonly onNavigateToNodesSettings?: ((path: string) => void) | undefined
+  readonly onPointerMove: (event: PointerEvent<HTMLDivElement>) => void
+  readonly onPointerDown: (event: PointerEvent<HTMLDivElement>) => void
+  readonly onPointerUp: (event: PointerEvent<HTMLDivElement>) => void
+  readonly onSubmitComment: (comment: string, mode: 'draft' | 'send') => Promise<void> | void
+  readonly onCancelComment: () => void
+}
+
+/**
+ * Centered phone-proportioned canvas stage with Android bezel framing,
+ * `uiautomator` widget highlight box, drag-box selection, live tap/swipe visual overlay,
+ * native Chinese-IME comment popover, and calm empty/disabled state.
+ */
+export function MobileAdbStage({
+  zh,
+  locale,
+  mode,
+  canObserve,
+  nodesLoaded,
+  hasEnabledNode,
+  selectedDevice,
+  snapshot,
+  stageRef,
+  canvasRef,
+  viewportRect,
+  screenWidth,
+  screenHeight,
+  hoverUiNode,
+  dragBoxStyle,
+  effects,
+  pendingComment,
+  submittingComment,
+  settingsHref,
+  onNavigateToNodesSettings,
+  onPointerMove,
+  onPointerDown,
+  onPointerUp,
+  onSubmitComment,
+  onCancelComment,
+}: MobileAdbStageProps) {
+  const highlightStyle = hoverUiNode && mode === 'review'
+    ? (() => {
+      const mapped = mapDeviceBoxToStage(hoverUiNode.bounds, viewportRect)
+      return { left: `${mapped.x}px`, top: `${mapped.y}px`, width: `${mapped.width}px`, height: `${mapped.height}px` }
+    })()
+    : undefined
+
+  return (
+    <div
+      ref={stageRef}
+      className="cxm-stage"
+      data-mode={mode}
+      data-mobile-adb-viewport="true"
+      onPointerMove={onPointerMove}
+      onPointerDown={onPointerDown}
+      onPointerUp={onPointerUp}
+    >
+      {canObserve && snapshot
+        ? (
+          <>
+            <div
+              className="cxm-phone-frame"
+              style={{
+                left: `${Math.round(viewportRect.offsetX) - 6}px`,
+                top: `${Math.round(viewportRect.offsetY) - 6}px`,
+                width: `${Math.round(viewportRect.renderWidth) + 12}px`,
+                height: `${Math.round(viewportRect.renderHeight) + 12}px`,
+              }}
+            />
+            <canvas
+              ref={canvasRef}
+              className="cxm-canvas"
+              aria-label={zh ? '安卓手机实时画面' : 'Live Android device viewport'}
+              style={{
+                left: `${Math.round(viewportRect.offsetX)}px`,
+                top: `${Math.round(viewportRect.offsetY)}px`,
+                width: `${Math.round(viewportRect.renderWidth)}px`,
+                height: `${Math.round(viewportRect.renderHeight)}px`,
+              }}
+            />
+            {highlightStyle && hoverUiNode
+              ? (
+                <div className="cxm-highlight-box" data-android-ui-highlight="true" style={highlightStyle}>
+                  <span className="cxm-highlight-tag">{formatAndroidWidgetBadge(hoverUiNode)}</span>
+                </div>
+              )
+              : null}
+            {dragBoxStyle
+              ? <div className="cxm-selection-box" data-drag-selection="true" style={dragBoxStyle} />
+              : null}
+            <MobileActionOverlay
+              effects={effects}
+              viewportRect={viewportRect}
+              screenWidth={screenWidth}
+              screenHeight={screenHeight}
+            />
+            {pendingComment
+              ? (
+                <MobileCommentPopover
+                  locale={locale}
+                  uiNode={pendingComment.uiNode}
+                  regionBox={pendingComment.box}
+                  anchor={pendingComment.anchor}
+                  submitting={submittingComment}
+                  onSubmit={onSubmitComment}
+                  onCancel={onCancelComment}
+                />
+              )
+              : null}
+          </>
+        )
+        : (
+          <MobileAdbEmptyState
+            zh={zh}
+            nodesLoaded={nodesLoaded}
+            hasEnabledNode={hasEnabledNode}
+            canObserve={canObserve}
+            selectedDevice={selectedDevice}
+            settingsHref={settingsHref}
+            onNavigateToNodesSettings={onNavigateToNodesSettings}
+          />
+        )}
+    </div>
+  )
+}

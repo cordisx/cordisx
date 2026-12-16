@@ -109,7 +109,9 @@ export class MeshNodeService {
       ...(options.resolveUpstreamAuth ? { resolveUpstreamAuth: options.resolveUpstreamAuth } : {}),
     })
     this.topology = new MeshTopologyService(options.homeDir)
-    this.capabilities = createNodeCapabilityManager(options)
+    this.capabilities = createNodeCapabilityManager(options, {
+      getParentNodeId: () => this.getSelfNodeIdSync(),
+    })
     this.fleetCoordinator = new MeshPeerFleetCoordinator({
       peerRegistry: this.peerRegistry,
       httpClient: this.httpClient,
