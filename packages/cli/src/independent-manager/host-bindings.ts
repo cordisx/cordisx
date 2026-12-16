@@ -315,9 +315,12 @@ export function installIndependentHostBindings(input: {
               continue
             }
           }
-          if (retryBusyRead && response.status === 503 && Date.now() < retryDeadline) {
+          if (retryBusyRead && (response.status === 503 || response.status === 429) && Date.now() < retryDeadline) {
             const value = await response.clone().json().catch(() => undefined) as { error?: unknown } | undefined
-            if (value && Object.keys(value).length === 1 && value.error === 'RENDERER_BINDING_UNAVAILABLE') {
+            if (
+              value && Object.keys(value).length === 1
+              && (value.error === 'RENDERER_BINDING_UNAVAILABLE' || value.error === 'RENDERER_BUSY')
+            ) {
               const remaining = retryDeadline - Date.now()
               if (remaining > 0) {
                 await yieldObservation(controller.signal, Math.min(busyReadDelay, remaining))

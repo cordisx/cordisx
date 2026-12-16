@@ -256,3 +256,159 @@ it('waits for the old page retirement before completing another page open', asyn
     await web.close()
   }
 })
+
+it(
+  'decouples lifecycle polling from concurrent bindings, returns RENDERER_BUSY on cap, and preserves peer eviction',
+  async () => {
+    const gateway = { pid: 42, processStartedAt: 'fixture-start', instanceToken: secret() }
+    const peers: ManagerRendererCommandPeer[] = []
+    let releaseBindings!: () => void
+    let bindingGate = new Promise<void>(resolve => {
+      releaseBindings = resolve
+    })
+    let dispatchedBindings = 0
+    const authority = new ManagerRendererSessions({
+      profileId: 'fixture',
+      ownerGeneration: 'generation',
+      ownerCurrent: () => true,
+      authenticateGateway: async input => JSON.stringify(input) === JSON.stringify(gateway),
+      channels: new Map([
+        ['plugin-management', {
+          prepare: () => {
+            throw new Error('unused')
+          },
+        }],
+        ['platform-tasks', {
+          prepare: payload => ({
+            mode: 'read' as const,
+            dispatch: async () => {
+              dispatchedBindings++
+              const parsed = JSON.parse(String(payload)) as { requestId: string }
+              await bindingGate
+              return { requestId: parsed.requestId, ok: true, value: { ok: true } }
+            },
+          }),
+        }],
+        ['manager-bootstrap', {
+          prepare: () => ({ mode: 'read', dispatch: async () => ({ status: 'ok', current: true }) }),
+        }],
+      ]),
+      participant: {
+        create({ browserSessionId, handle }) {
+          const peer = new ManagerRendererCommandPeer({
+            scope: { homeDigest: 'a'.repeat(64), ownerAppId: 'codex', profileId: 'fixture', generation: 'generation' },
+            identity: {
+              appId: 'codex',
+              adapterId: 'manager',
+              rendererId: handle.rendererId,
+              pid: gateway.pid,
+              processStartedAt: gateway.processStartedAt,
+            },
+            sessionId: browserSessionId,
+            timeoutMs: 5_000,
+          })
+          peers.push(peer)
+          return peer
+        },
+        async attach(peer) {
+          const reply = await peer.request('synchronize', { active: 'fixture', registryEpoch: 0 })
+          if (JSON.stringify(reply) !== JSON.stringify({ active: 'fixture', registryEpoch: 0 })) {
+            throw new Error('snapshot mismatch')
+          }
+        },
+      },
+    })
+    const web = await startManagerWeb({
+      appId: 'codex',
+      profileId: 'fixture',
+      generation: 'generation',
+      isCurrent: async () => true,
+      request: async operation => await dispatchManagerRendererOperation(authority, operation),
+    }, { rendererGateway: gateway })
+    const origin = new URL(web.url).origin
+    const post = async (token: string, route: string, input: unknown) => {
+      const response = await fetch(`${origin}/api/renderer/${route}`, {
+        method: 'POST',
+        headers: { origin, authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      })
+      return { status: response.status, body: await response.json() }
+    }
+    try {
+      const sessionRes = await fetch(`${origin}/api/session`, {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ token: new URL(web.url).hash.slice(1) }),
+      })
+      expect(sessionRes.status).toBe(200)
+      const token = (await sessionRes.json() as { token: string }).token
+      expect(await post(token, 'open', {})).toMatchObject({ status: 200, body: { status: 'ok', commands: true } })
+
+      const firstPoll = post(token, 'poll', { timeoutMs: 2_000, pollSequence: 1 })
+      const admit = post(token, 'admit', {})
+      const syncCommand = (await firstPoll).body.command
+      expect(syncCommand).toMatchObject({ method: 'synchronize', sequence: 1 })
+      expect(
+        await post(token, 'acknowledge', {
+          receipt: { id: syncCommand.id, sequence: syncCommand.sequence, ok: true, value: syncCommand.payload },
+        }),
+      ).toMatchObject({ status: 200, body: { accepted: true } })
+      expect(await admit).toMatchObject({ status: 200, body: { admitted: true } })
+
+      // Burst 12 concurrent binding calls (well above the old cap of 8) while issuing a short-poll.
+      const burst = Array.from({ length: 12 }, (_, index) =>
+        post(token, 'binding', {
+          channel: 'platform-tasks',
+          payload: JSON.stringify({ requestId: `burst-${index}`, operation: 'list' }),
+        }))
+      await vi.waitFor(() => expect(dispatchedBindings).toBe(12))
+
+      // Lifecycle poll must succeed (200) with zero RENDERER_COMMANDS_UNAVAILABLE even while 12 bindings are in flight.
+      expect(await post(token, 'poll', { timeoutMs: 50, pollSequence: 2 })).toEqual({
+        status: 200,
+        body: { command: null },
+      })
+      releaseBindings()
+      const burstResults = await Promise.all(burst)
+      expect(burstResults.every(item => item.status === 200)).toBe(true)
+
+      // Saturate the 32-call binding cap: 33rd binding returns 503 RENDERER_BUSY (not RENDERER_BINDING_UNAVAILABLE),
+      // while simultaneous lifecycle poll STILL succeeds (200).
+      dispatchedBindings = 0
+      bindingGate = new Promise<void>(resolve => {
+        releaseBindings = resolve
+      })
+      const saturated = Array.from({ length: 32 }, (_, index) =>
+        post(token, 'binding', {
+          channel: 'platform-tasks',
+          payload: JSON.stringify({ requestId: `sat-${index}`, operation: 'list' }),
+        }))
+      await vi.waitFor(() => expect(dispatchedBindings).toBe(32))
+      expect(
+        await post(token, 'binding', {
+          channel: 'platform-tasks',
+          payload: JSON.stringify({ requestId: 'sat-overflow', operation: 'list' }),
+        }),
+      ).toEqual({ status: 503, body: { error: 'RENDERER_BUSY' } })
+      expect(await post(token, 'poll', { timeoutMs: 50, pollSequence: 3 })).toEqual({
+        status: 200,
+        body: { command: null },
+      })
+      releaseBindings()
+      const saturatedResults = await Promise.all(saturated)
+      expect(saturatedResults.every(item => item.status === 200)).toBe(true)
+
+      // Genuine peer closure/eviction still emits 503 RENDERER_COMMANDS_UNAVAILABLE.
+      peers[0]!.close()
+      expect(await post(token, 'poll', { timeoutMs: 50, pollSequence: 4 })).toEqual({
+        status: 503,
+        body: { error: 'RENDERER_COMMANDS_UNAVAILABLE' },
+      })
+    } finally {
+      releaseBindings()
+      authority.dispose()
+      await web.close().catch(() => undefined)
+    }
+  },
+  30_000,
+)

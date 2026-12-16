@@ -131,6 +131,10 @@ export async function handleManagerRendererLifecycleHttp(input: {
       await input.retire()
       return error(503, 'OPERATION_RESULT_UNKNOWN')
     }
+    if (result?.status === 'busy') {
+      poll?.finish('empty')
+      return error(503, 'RENDERER_BUSY')
+    }
     if (result?.status !== 'ok') return error(503, 'RENDERER_COMMANDS_UNAVAILABLE')
     if (action === 'poll') {
       const value = object(result.value)

@@ -214,9 +214,26 @@ async function authorizeViaPlatformTasks(input: {
     channel: 'platform-tasks',
     payload,
   }
-  const rpcResult = asObject(
+  let rpcResult = asObject(
     await input.owner.request(operation, { signal: input.session.controller.signal }).catch(() => undefined),
   )
+  if (rpcResult?.status === 'busy' && !input.session.controller.signal.aborted) {
+    await new Promise<void>(resolve => {
+      const onAbort = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+      const timer = setTimeout(() => {
+        input.session.controller.signal.removeEventListener('abort', onAbort)
+        resolve()
+      }, 100)
+      input.session.controller.signal.addEventListener('abort', onAbort, { once: true })
+    })
+    if (input.session.controller.signal.aborted) return false
+    rpcResult = asObject(
+      await input.owner.request(operation, { signal: input.session.controller.signal }).catch(() => undefined),
+    )
+  }
   if (rpcResult?.status !== 'ok') return false
   const envelope = asObject(rpcResult.value)
   if (!envelope || envelope.requestId !== requestId || envelope.ok !== true) return false
