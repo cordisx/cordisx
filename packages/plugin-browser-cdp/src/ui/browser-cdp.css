@@ -127,7 +127,8 @@
   height: 42px;
   min-height: 42px;
   padding: 0 8px;
-  background: var(--cxb-surface);
+  background: var(--cxb-bg);
+  border-top: none;
   border-bottom: 1px solid var(--cxb-border);
   flex-shrink: 0;
   overflow: hidden;
@@ -253,14 +254,18 @@
   line-height: 1.35;
 }
 
-/* Tab strip */
+/* Tab strip (rendered above address bar, single 1px bottom hairline) */
 .cxb-tabstrip {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 5px 10px;
-  background: var(--cxb-bg);
+  height: 36px;
+  min-height: 36px;
+  padding: 0 8px;
+  background: var(--cxb-surface);
+  border-top: none;
   border-bottom: 1px solid var(--cxb-border);
+  flex-shrink: 0;
   overflow-x: auto;
 }
 
@@ -280,12 +285,12 @@
 }
 
 .cxb-tab:hover {
-  background: var(--cxb-surface);
+  background: var(--cxb-surface-hover);
   color: var(--cxb-text);
 }
 
 .cxb-tab[data-active="true"] {
-  background: var(--cxb-surface);
+  background: var(--cxb-surface-elevated);
   border-color: var(--cxb-border);
   color: var(--cxb-text);
   font-weight: 500;

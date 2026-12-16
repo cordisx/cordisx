@@ -679,37 +679,7 @@ export function BrowserCdpPane({
       data-browser-cdp-pane="true"
       data-browser-mode={mode}
     >
-      {/* Top compact monochrome toolbar */}
-      <BrowserCdpToolbar
-        zh={zh}
-        profiles={profiles}
-        discovered={discovered}
-        selectedSource={selectedSource}
-        session={session}
-        urlInput={urlInput}
-        connecting={connecting}
-        discovering={discovering}
-        mode={mode}
-        showEffects={showEffects}
-        onSelectSource={setSelectedSource}
-        onDiscoverLocal={() => void handleDiscoverLocal()}
-        onConnect={() => void handleConnect()}
-        onDisconnect={() => void handleDisconnect()}
-        onNavigate={(action, url) => void handleNavigate(action, url)}
-        onUrlInputChange={setUrlInput}
-        onModeChange={next => {
-          if (next === 'review') {
-            setMode('review')
-          } else {
-            setMode('interact')
-            setPendingComment(undefined)
-            setHoverInspect(undefined)
-          }
-        }}
-        onToggleEffects={() => setShowEffects(prev => !prev)}
-      />
-
-      {/* CDP Tab Strip */}
+      {/* CDP Tab Strip (above address bar, matching native browser chrome) */}
       {session
         ? (
           <div className="cxb-tabstrip" role="tablist" aria-label={zh ? '浏览器标签页' : 'Browser tabs'}>
@@ -751,6 +721,36 @@ export function BrowserCdpPane({
           </div>
         )
         : null}
+
+      {/* Single-row monochrome address bar toolbar */}
+      <BrowserCdpToolbar
+        zh={zh}
+        profiles={profiles}
+        discovered={discovered}
+        selectedSource={selectedSource}
+        session={session}
+        urlInput={urlInput}
+        connecting={connecting}
+        discovering={discovering}
+        mode={mode}
+        showEffects={showEffects}
+        onSelectSource={setSelectedSource}
+        onDiscoverLocal={() => void handleDiscoverLocal()}
+        onConnect={() => void handleConnect()}
+        onDisconnect={() => void handleDisconnect()}
+        onNavigate={(action, url) => void handleNavigate(action, url)}
+        onUrlInputChange={setUrlInput}
+        onModeChange={next => {
+          if (next === 'review') {
+            setMode('review')
+          } else {
+            setMode('interact')
+            setPendingComment(undefined)
+            setHoverInspect(undefined)
+          }
+        }}
+        onToggleEffects={() => setShowEffects(prev => !prev)}
+      />
 
       {/* Screencast Canvas Viewport + DOM Highlight + Local Comment Popover */}
       <div

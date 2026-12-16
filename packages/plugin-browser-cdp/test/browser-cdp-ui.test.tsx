@@ -249,7 +249,12 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     expect(domEnv.container.querySelector('iframe')).toBeNull()
     expect(domEnv.container.querySelector('select')).toBeNull()
     expect(domEnv.container.querySelector('canvas')).not.toBeNull()
-    expect(domEnv.container.querySelector('[data-single-row-toolbar="true"]')).not.toBeNull()
+    const tabstrip = domEnv.container.querySelector('.cxb-tabstrip')!
+    const toolbar = domEnv.container.querySelector('[data-single-row-toolbar="true"]')!
+    expect(tabstrip).not.toBeNull()
+    expect(toolbar).not.toBeNull()
+    // Browser tab strip renders ABOVE the address bar toolbar
+    expect(Boolean(tabstrip.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
 
     // Default mode is operate ('interact') with Annotate toggle OFF -> shows quick text bar
     const annotateToggle = domEnv.container.querySelector('[data-action="toggle-annotate-mode"]') as HTMLButtonElement
