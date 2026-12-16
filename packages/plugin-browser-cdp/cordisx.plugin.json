@@ -23,7 +23,7 @@
     "id": "browser-cdp",
     "title": "浏览器配置",
     "titleEn": "Browser Profiles",
-    "icon": "host:globe",
+    "icon": "host:open",
     "entry": "./dist/ui/index.js"
   },
   "serverRoutes": {

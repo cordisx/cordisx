@@ -1,0 +1,25 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/plugin-package.v13.schema.json",
+  "schemaVersion": 13,
+  "id": "browser-cdp",
+  "version": "0.1.0",
+  "entry": "./dist/runtime/module.js",
+  "readme": "./README.md",
+  "canonicalSource": "https://github.com/cordisx/cordisx",
+  "distribution": {
+    "mode": "explicit-local-v1",
+    "signature": "unsupported"
+  },
+  "compatibility": {
+    "runtimeAbi": 1,
+    "protocolSchemas": [
+      "https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/plugin-manifest.v13.schema.json"
+    ]
+  },
+  "dependencies": [],
+  "runtimeManifest": {
+    "path": "./runtime-manifest.json",
+    "schema": "https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/plugin-manifest.v13.schema.json",
+    "digest": "sha256:b3a932b9ac61394b6e9b135b8fe3a89634086ee445a9a481b4cf66f16774af75"
+  }
+}

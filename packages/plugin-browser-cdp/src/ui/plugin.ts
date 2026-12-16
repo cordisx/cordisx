@@ -130,9 +130,9 @@ export function apply(
 
   track(registerBrowserCdpPaneProvider({ apiClient: options.apiClient }))
 
-  const title = { key: 'browserCdp.settings.title', fallback: '浏览器配置' }
+  const title = { key: 'browser-cdp.settings.title', fallback: '浏览器配置' }
   const description = {
-    key: 'browserCdp.settings.description',
+    key: 'browser-cdp.settings.description',
     fallback: '管理本机与远端 CDP 浏览器配置、自动发现与 Mesh 抽象设备策略。',
   }
 
@@ -145,7 +145,7 @@ export function apply(
           id: BROWSER_CDP_SETTINGS_PAGE_ID,
           title,
           description,
-          icon: 'host:globe',
+          icon: 'host:open',
           chrome: 'standard',
         },
         createSettingsPageMount(options),
