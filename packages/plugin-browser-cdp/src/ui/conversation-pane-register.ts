@@ -1,6 +1,11 @@
 import { createElement } from 'react'
-import type { ConversationPaneCommandBusV1, ConversationPaneProvider, ConversationPaneRegistryV1 } from '../types.js'
-import type { BrowserCdpApiClient } from './browser-cdp-api.js'
+import type {
+  ConversationPaneCommandBusV1,
+  ConversationPaneInstance,
+  ConversationPaneProvider,
+  ConversationPaneRegistryV1,
+} from '../types.js'
+import { type BrowserCdpApiClient, createBrowserCdpApiClient } from './browser-cdp-api.js'
 import { BrowserCdpPane } from './BrowserCdpPane.js'
 
 declare global {
@@ -10,6 +15,11 @@ declare global {
 }
 
 export const BROWSER_CDP_PANE_TYPE = 'browser-cdp'
+
+function readNonEmptyParam(pane: ConversationPaneInstance, key: string): string | undefined {
+  const value = pane.params?.[key]
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined
+}
 
 /**
  * Create the `cordisx.conversation-pane/v1` provider descriptor for `@cordisx/plugin-browser-cdp`.
@@ -27,9 +37,19 @@ export function createBrowserCdpPaneProvider(options: {
     keepAlive: true,
     supportsRemoteNode: true,
     supportsReviewComments: true,
+    supportsDetachHide: true,
     defaultScope: 'conversation',
     defaultParams: {},
     render: context => createElement(BrowserCdpPane, { context, apiClient: options.apiClient }),
+    onClosePane: async (pane, mode) => {
+      // 'hide' detaches the tab from the sidebar while leaving the real Chrome window/tab untouched.
+      if (mode !== 'close') return
+      const sessionId = readNonEmptyParam(pane, 'sessionId')
+      const targetId = readNonEmptyParam(pane, 'targetId')
+      if (!sessionId || !targetId) return
+      const client = options.apiClient ?? createBrowserCdpApiClient()
+      await client.closeTarget(sessionId, targetId).catch(() => {})
+    },
   }
 }
 

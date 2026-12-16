@@ -1,9 +1,12 @@
 import type { OverlayViewportRect } from 'cordisx/pane-effects/ui'
 import type {
   BrowserMeshNodeSummary,
+  BrowserViewportMode,
   CdpTargetInfo,
+  ConversationPaneIconLayer,
   PublicBrowserProfile,
   PublicBrowserSessionSummary,
+  PublicOpenBrowserWindow,
   ViewportBox,
 } from '../types.js'
 import type { BrowserCdpApiClient } from './browser-cdp-api.js'
@@ -114,6 +117,115 @@ export function deriveBrowserTabTitle(
   return zh ? '浏览器' : 'Browser'
 }
 
+function detectBrowserBrand(
+  browserVersion: string | undefined,
+  profileName: string | undefined,
+): { readonly icon: string; readonly label: string } {
+  const probe = `${browserVersion ?? ''} ${profileName ?? ''}`.toLowerCase()
+  if (probe.includes('firefox') || probe.includes('gecko/')) return { icon: 'firefox', label: 'Firefox' }
+  if (probe.includes('edg/') || probe.includes('edge')) return { icon: 'edge', label: 'Microsoft Edge' }
+  if (probe.includes('brave')) return { icon: 'brave', label: 'Brave' }
+  if (probe.includes('arc')) return { icon: 'arc', label: 'Arc' }
+  if (probe.includes('chromium')) return { icon: 'chromium', label: 'Chromium' }
+  if (probe.includes('safari') && !probe.includes('chrome')) return { icon: 'safari', label: 'Safari' }
+  return { icon: 'chrome', label: 'Chrome' }
+}
+
+function detectDeviceIcon(node: BrowserMeshNodeSummary | undefined): string {
+  if (!node || node.isSelf) {
+    const name = node?.displayName?.toLowerCase() ?? ''
+    if (name.includes('server') || name.includes('linux')) return 'server'
+    return 'laptop'
+  }
+  const name = node.displayName.toLowerCase()
+  if (name.includes('macbook') || name.includes('laptop')) return 'laptop'
+  if (name.includes('imac') || name.includes('studio') || name.includes('desktop')) return 'desktop'
+  return 'server'
+}
+
+function deriveInitials(label: string): string {
+  const trimmed = label.trim()
+  if (!trimmed) return 'U'
+  const words = trimmed.split(/[\s._-]+/u).filter(Boolean)
+  if (words.length >= 2) {
+    return `${words[0]![0] ?? ''}${words[1]![0] ?? ''}`.toUpperCase()
+  }
+  return trimmed.slice(0, 2).toUpperCase()
+}
+
+const ANONYMOUS_ACCOUNT_RE = /^(?:incognito|anonymous|guest|无痕|匿名|访客)$/iu
+
+/**
+ * Build the 3-to-4 layer composite tab icon stack (top-to-bottom z-index):
+ * `[favicon, account?, browser, device]`.
+ * Strictly omits the `account` layer for incognito/anonymous profiles or when no account identity exists.
+ */
+export function buildBrowserIconStack(input: {
+  readonly pageTitle?: string | undefined
+  readonly url?: string | undefined
+  readonly faviconDataUrl?: string | undefined
+  readonly profile?: PublicBrowserProfile | undefined
+  readonly session?: PublicBrowserSessionSummary | undefined
+  readonly node?: BrowserMeshNodeSummary | undefined
+  readonly zh: boolean
+}): readonly ConversationPaneIconLayer[] {
+  const { pageTitle, url, faviconDataUrl, profile, session, node, zh } = input
+  const siteLabel = deriveBrowserTabTitle(pageTitle, url, zh)
+  const layers: ConversationPaneIconLayer[] = [
+    {
+      id: 'favicon',
+      kind: 'favicon',
+      label: siteLabel,
+      ...(faviconDataUrl ? { imageUrl: faviconDataUrl } : {}),
+      icon: 'globe',
+    },
+  ]
+
+  const isIncognito = Boolean(
+    profile?.incognito
+      || profile?.launchConfig?.extraArgs?.some(arg => arg === '--incognito' || arg === '--guest'),
+  )
+  const rawAccountLabel = profile?.accountLabel?.trim()
+    || profile?.launchConfig?.profileDirectory?.trim()
+    || profile?.launchConfig?.runAsUser?.trim()
+  const hasExplicitAccount = !isIncognito
+    && Boolean(
+      profile?.accountAvatarUrl
+        || (rawAccountLabel && !ANONYMOUS_ACCOUNT_RE.test(rawAccountLabel)),
+    )
+  if (hasExplicitAccount) {
+    const accountLabel = rawAccountLabel || (zh ? '已登录账号' : 'Signed-in account')
+    layers.push({
+      id: 'account',
+      kind: 'account',
+      label: accountLabel,
+      ...(profile?.accountAvatarUrl ? { imageUrl: profile.accountAvatarUrl } : {}),
+      initials: deriveInitials(accountLabel),
+      icon: 'user',
+    })
+  }
+
+  const brand = detectBrowserBrand(session?.browserVersion, profile?.name ?? session?.profileName)
+  layers.push({
+    id: 'browser',
+    kind: 'browser',
+    label: brand.label,
+    icon: brand.icon,
+  })
+
+  const deviceLabel = node?.displayName?.trim()
+    ? (node.isSelf ? `${zh ? '本机' : 'Local'} · ${node.displayName}` : node.displayName)
+    : (zh ? '本机' : 'Local')
+  layers.push({
+    id: 'device',
+    kind: 'device',
+    label: deviceLabel,
+    icon: detectDeviceIcon(node),
+  })
+
+  return layers
+}
+
 export function buildBoundPaneUpdate(
   currentParams: Readonly<Record<string, unknown>>,
   boundSession: PublicBrowserSessionSummary,
@@ -123,20 +235,28 @@ export function buildBoundPaneUpdate(
     readonly url?: string | undefined
   } | undefined,
   zh: boolean,
+  extra?: {
+    readonly viewportMode?: BrowserViewportMode | undefined
+    readonly iconStack?: readonly ConversationPaneIconLayer[] | undefined
+  },
 ): {
   readonly syncKey: string
   readonly title: string
   readonly targetNodeId?: string | undefined
+  readonly iconStack?: readonly ConversationPaneIconLayer[] | undefined
   readonly params: Record<string, unknown>
 } {
   const resolvedTargetId = boundTarget?.targetId ?? boundSession.activeTargetId
   const resolvedUrl = boundTarget?.url ?? boundSession.activeUrl
   const resolvedTitle = boundTarget?.title ?? boundSession.activeTitle
   const title = deriveBrowserTabTitle(resolvedTitle, resolvedUrl, zh)
+  const resolvedViewportMode: BrowserViewportMode = extra?.viewportMode
+    ?? (currentParams.viewportMode === 'native' ? 'native' : boundSession.viewportMode ?? 'fit-pane')
   const params: Record<string, unknown> = {
     ...currentParams,
     sessionId: boundSession.sessionId,
     profileId: boundSession.profileId,
+    viewportMode: resolvedViewportMode,
     ...(resolvedTargetId ? { targetId: resolvedTargetId } : {}),
     ...(resolvedUrl ? { url: resolvedUrl } : {}),
   }
@@ -148,8 +268,10 @@ export function buildBoundPaneUpdate(
     profileId: boundSession.profileId,
     targetId: resolvedTargetId,
     url: resolvedUrl,
+    viewportMode: resolvedViewportMode,
+    iconStack: extra?.iconStack,
   })
-  return { syncKey, title, targetNodeId: boundSession.targetNodeId, params }
+  return { syncKey, title, targetNodeId: boundSession.targetNodeId, iconStack: extra?.iconStack, params }
 }
 
 export async function attachPersistedBrowserSession(
@@ -222,6 +344,20 @@ export function dispatchOpenBrowserTabCommand(
       sessionId: session.sessionId,
       createNewTarget: true,
     },
+  })
+  return true
+}
+
+export function dispatchOpenBrowserManageTabCommand(zh: boolean): boolean {
+  const bus = globalThis.__CORDISX_PANE_COMMAND_BUS_V1__
+  if (!bus || typeof bus.dispatch !== 'function') return false
+  const commandId = `browser-manage-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  bus.dispatch({
+    commandId,
+    action: 'open',
+    type: 'browser-cdp',
+    title: zh ? '设备与账号管理' : 'Devices & Accounts',
+    params: { view: 'manage' },
   })
   return true
 }
@@ -302,4 +438,104 @@ export function computeDragCommentTarget(
     },
     anchor: clampAnchor(localBox, stageSize.width, stageSize.height),
   }
+}
+
+export function normalizeNavigableUrl(raw: string): string | undefined {
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  if (/^(?:https?|about):/iu.test(trimmed)) return trimmed
+  return `https://${trimmed}`
+}
+
+export async function attachOpenBrowserWindow(
+  api: BrowserCdpApiClient,
+  win: PublicOpenBrowserWindow,
+): Promise<{
+  readonly session: PublicBrowserSessionSummary
+  readonly targets: readonly CdpTargetInfo[]
+  readonly activeTarget?: CdpTargetInfo | undefined
+}> {
+  if (win.sessionId) {
+    const sessions = await api.listSessions()
+    const matched = sessions.find(item => item.sessionId === win.sessionId)
+    if (matched) {
+      const nextTargets = win.targetId
+        ? await api.activateTarget(matched.sessionId, win.targetId).catch(() => api.listTargets(matched.sessionId))
+        : await api.listTargets(matched.sessionId).catch(() => [])
+      const activeTarget = (win.targetId ? nextTargets.find(t => t.targetId === win.targetId) : undefined)
+        ?? nextTargets.find(t => t.active)
+        ?? nextTargets[0]
+      return {
+        session: {
+          ...matched,
+          activeTargetId: activeTarget?.targetId ?? win.targetId ?? matched.activeTargetId,
+          activeUrl: activeTarget?.url ?? win.url ?? matched.activeUrl,
+          activeTitle: activeTarget?.title ?? win.title ?? matched.activeTitle,
+        },
+        targets: nextTargets,
+        activeTarget,
+      }
+    }
+  }
+
+  const created = win.discoveredEndpointId
+    ? await api.startSession({ discoveredEndpointId: win.discoveredEndpointId })
+    : await api.startSession({ profileId: win.profileId })
+  const nextTargets = win.targetId
+    ? await api.activateTarget(created.sessionId, win.targetId).catch(() => api.listTargets(created.sessionId))
+    : await api.listTargets(created.sessionId).catch(() => [])
+  const activeTarget = (win.targetId ? nextTargets.find(t => t.targetId === win.targetId) : undefined)
+    ?? nextTargets.find(t => t.active)
+    ?? nextTargets[0]
+  return {
+    session: {
+      ...created,
+      activeTargetId: activeTarget?.targetId ?? win.targetId ?? created.activeTargetId,
+      activeUrl: activeTarget?.url ?? win.url ?? created.activeUrl,
+      activeTitle: activeTarget?.title ?? win.title ?? created.activeTitle,
+    },
+    targets: nextTargets,
+    activeTarget,
+  }
+}
+
+export function resolveInitialViewportMode(
+  paneParams: Readonly<Record<string, unknown>>,
+  initialSession?: PublicBrowserSessionSummary,
+  initialProfiles?: readonly PublicBrowserProfile[],
+): BrowserViewportMode {
+  if (paneParams.viewportMode === 'native') return 'native'
+  if (paneParams.viewportMode === 'fit-pane') return 'fit-pane'
+  if (initialSession?.viewportMode) return initialSession.viewportMode
+  const matchedProfile = initialProfiles?.find(p => p.id === initialSession?.profileId)
+  return matchedProfile?.viewportMode ?? 'fit-pane'
+}
+
+export function sendViewportUpdateToApi(
+  api: BrowserCdpApiClient,
+  session: PublicBrowserSessionSummary,
+  mode: BrowserViewportMode,
+  stageEl: HTMLDivElement | null,
+  fallbackSize: { readonly width: number; readonly height: number },
+  sizeOverride?: { readonly width: number; readonly height: number },
+): void {
+  if (mode === 'native') {
+    void api.setViewport(session.sessionId, { mode: 'native', targetId: session.activeTargetId }).catch(() => {})
+    return
+  }
+  const rect = stageEl?.getBoundingClientRect()
+  const rawW = sizeOverride?.width ?? (rect && rect.width >= 120 ? rect.width : fallbackSize.width)
+  const rawH = sizeOverride?.height ?? (rect && rect.height >= 120 ? rect.height : fallbackSize.height)
+  const width = Math.max(320, Math.min(3840, Math.round(rawW)))
+  const height = Math.max(240, Math.min(2160, Math.round(rawH)))
+  const dpr = typeof window !== 'undefined' ? Math.max(1, Math.min(2, window.devicePixelRatio || 1)) : 1
+  void api
+    .setViewport(session.sessionId, {
+      mode: 'fit-pane',
+      width,
+      height,
+      deviceScaleFactor: dpr,
+      targetId: session.activeTargetId,
+    })
+    .catch(() => {})
 }

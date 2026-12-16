@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import useSWR from 'swr'
+import { Switch } from 'cordisx/ui'
 import { Button } from 'tdesign-react/es/button/index.js'
 import { Input } from 'tdesign-react/es/input/index.js'
 import { Select } from 'tdesign-react/es/select/index.js'
@@ -83,6 +84,38 @@ export function BrowserProfilesPage({
     [zh],
   )
 
+  const autoDiscoverProfile = useMemo(
+    () => profiles.find(p => p.id === 'local-chrome-discover') ?? profiles.find(p => p.mode === 'auto-discover'),
+    [profiles],
+  )
+
+  const handleToggleAutoDiscover = useCallback(async () => {
+    const target = autoDiscoverProfile
+    const id = target?.id ?? 'local-chrome-discover'
+    const nextEnabled = !(target?.enabled ?? true)
+    const layer = target?.layer === 'platform' && canManagePlatform ? 'platform' : 'user'
+    try {
+      await api.saveProfile({
+        id,
+        layer,
+        profile: {
+          id,
+          name: target?.name ?? (zh ? '本机 Chrome 自动发现' : 'Local Chrome Auto-discover'),
+          description: target?.description,
+          mode: 'auto-discover',
+          enabled: nextEnabled,
+          autoDiscoverPorts: target?.autoDiscoverPorts ?? [9222, 9223],
+          autoDiscoverPaths: target?.autoDiscoverPaths,
+          viewportMode: target?.viewportMode ?? 'fit-pane',
+          meshAccessLevel: target?.meshAccessLevel ?? 'comment-inspect',
+        },
+      })
+      await mutate()
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to update auto-discover setting')
+    }
+  }, [api, autoDiscoverProfile, canManagePlatform, mutate, showToast, zh])
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     return profiles.filter(profile => {
@@ -92,6 +125,10 @@ export function BrowserProfilesPage({
         profile.name.toLowerCase().includes(q)
         || profile.id.toLowerCase().includes(q)
         || (profile.description?.toLowerCase().includes(q) ?? false)
+        || (profile.targetNodeId?.toLowerCase().includes(q) ?? false)
+        || (profile.accountLabel?.toLowerCase().includes(q) ?? false)
+        || (profile.launchConfig?.profileDirectory?.toLowerCase().includes(q) ?? false)
+        || (profile.launchConfig?.runAsUser?.toLowerCase().includes(q) ?? false)
       )
     })
   }, [modeFilter, profiles, query])
@@ -181,6 +218,30 @@ export function BrowserProfilesPage({
       data-browser-profiles-page="true"
       aria-label={zh ? '浏览器配置' : 'Browser Profiles'}
     >
+      {/* Auto-discover local Chrome Switch (belongs in Settings, not in tab connection menu) */}
+      <div className="cxb-settings-toggle-card" data-auto-discover-setting="true">
+        <div className="cxb-settings-toggle-lead">
+          <RadarIcon size={16} />
+          <div className="cxb-settings-toggle-copy">
+            <span className="cxb-settings-toggle-label">
+              {zh ? '自动发现本机 Chrome' : 'Auto-discover local Chrome'}
+            </span>
+            <span className="cxb-settings-toggle-desc">
+              {zh
+                ? '自动检测本机已开启远程调试（DevToolsActivePort / 9222）的 Chrome 实例，无需手动重启。'
+                : 'Automatically detect running local Chrome instances with remote debugging enabled.'}
+            </span>
+          </div>
+        </div>
+        <Switch
+          size="small"
+          checked={Boolean(autoDiscoverProfile?.enabled ?? true)}
+          aria-label={zh ? '自动发现本机 Chrome' : 'Auto-discover local Chrome'}
+          data-action="toggle-auto-discover-setting"
+          onChange={() => void handleToggleAutoDiscover()}
+        />
+      </div>
+
       {/* Unified SearchToolbar: search + mode filter + compact 8px IconButtons (ZERO manual refresh button) */}
       <div
         className="cxb-settings-toolbar"

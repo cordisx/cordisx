@@ -1,0 +1,119 @@
+import type { CdpTargetInfo, DiscoveredChromeEndpoint, PublicOpenBrowserWindow } from './types.js'
+
+export interface OpenWindowsSessionLike {
+  readonly sessionId: string
+  readonly profileId?: string | undefined
+  readonly profileName: string
+  readonly status: 'connecting' | 'connected' | 'closed' | 'error'
+  readonly activeTargetId?: string | undefined
+  readonly targetNodeId?: string | undefined
+  readonly browserVersion?: string | undefined
+  readonly listTargets: (activeTargetId?: string) => Promise<readonly CdpTargetInfo[]>
+}
+
+export async function enumerateOpenBrowserWindows(input: {
+  readonly sessions: Iterable<OpenWindowsSessionLike>
+  readonly localNodeId: string
+  readonly allowLocalDiscovery: boolean
+  readonly discoverFn: () => Promise<readonly DiscoveredChromeEndpoint[]>
+  readonly cacheDiscovered: (ep: DiscoveredChromeEndpoint) => void
+  readonly fetchFn: (url: string, init?: RequestInit) => Promise<Response>
+}): Promise<readonly PublicOpenBrowserWindow[]> {
+  const { sessions, localNodeId, allowLocalDiscovery, discoverFn, cacheDiscovered, fetchFn } = input
+  const results: PublicOpenBrowserWindow[] = []
+  const seenKeys = new Set<string>()
+
+  // 1. Enumerate open pages from active CDP sessions
+  for (const session of sessions) {
+    if (session.status !== 'connected') continue
+    const targets = await session.listTargets(session.activeTargetId).catch(() => [])
+    const nodeId = session.targetNodeId ?? localNodeId
+    const isLocal = nodeId === localNodeId || nodeId === 'self'
+    const browserName = session.browserVersion?.split('/')[0]?.trim() || 'Chrome'
+    for (const target of targets) {
+      if (target.type !== 'page') continue
+      const key = `session:${session.sessionId}:${target.targetId}`
+      if (seenKeys.has(key)) continue
+      seenKeys.add(key)
+      results.push({
+        id: key,
+        nodeId,
+        nodeLabel: isLocal ? '本机' : nodeId,
+        isLocalNode: isLocal,
+        browserName,
+        accountLabel: session.profileName,
+        sessionId: session.sessionId,
+        profileId: session.profileId,
+        targetId: target.targetId,
+        title: target.title || target.url || 'New Tab',
+        url: target.url || 'about:blank',
+      })
+    }
+  }
+
+  // 2. Silently query local running Chrome instances unless disabled in Settings
+  if (allowLocalDiscovery) {
+    const found = await discoverFn().catch(() => [])
+    for (const ep of found) {
+      cacheDiscovered(ep)
+      let listedPages: Array<{ id?: string; type?: string; title?: string; url?: string }> = []
+      try {
+        const res = await fetchFn(`http://${ep.host}:${ep.port}/json/list`, {
+          signal: AbortSignal.timeout(800),
+        })
+        if (res.ok) {
+          const parsed = (await res.json().catch(() => [])) as unknown
+          if (Array.isArray(parsed)) {
+            listedPages = parsed.filter(
+              (item): item is { id?: string; type?: string; title?: string; url?: string } =>
+                Boolean(item && typeof item === 'object' && (item as { type?: string }).type === 'page'),
+            )
+          }
+        }
+      } catch {
+        // Non-fatal: still expose the discovered browser endpoint cleanly below.
+      }
+
+      if (listedPages.length > 0) {
+        for (const page of listedPages) {
+          const targetId = typeof page.id === 'string' ? page.id : undefined
+          const url = typeof page.url === 'string' && page.url ? page.url : 'about:blank'
+          const title = typeof page.title === 'string' && page.title ? page.title : url
+          const key = `discovered:${ep.id}:${targetId ?? url}`
+          if (seenKeys.has(key)) continue
+          seenKeys.add(key)
+          results.push({
+            id: key,
+            nodeId: localNodeId,
+            nodeLabel: '本机',
+            isLocalNode: true,
+            browserName: ep.browserName || 'Chrome',
+            accountLabel: '日常浏览器',
+            discoveredEndpointId: ep.id,
+            targetId,
+            title,
+            url,
+          })
+        }
+      } else {
+        const key = `discovered:${ep.id}`
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key)
+          results.push({
+            id: key,
+            nodeId: localNodeId,
+            nodeLabel: '本机',
+            isLocalNode: true,
+            browserName: ep.browserName || 'Chrome',
+            accountLabel: '日常浏览器',
+            discoveredEndpointId: ep.id,
+            title: ep.browserName || 'Google Chrome',
+            url: 'about:blank',
+          })
+        }
+      }
+    }
+  }
+
+  return results
+}

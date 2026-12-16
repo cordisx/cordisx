@@ -303,16 +303,23 @@ export class CdpClient extends EventEmitter {
     viewport: { readonly width: number; readonly height: number; readonly deviceScaleFactor?: number | undefined },
   ): Promise<void> {
     const cdpSessionId = await this.attachToTarget(targetId)
+    const rawDpr = Number(viewport.deviceScaleFactor ?? 1)
+    const deviceScaleFactor = Number.isFinite(rawDpr) ? Math.max(1, Math.min(3, rawDpr)) : 1
     await this.send(
       'Emulation.setDeviceMetricsOverride',
       {
         width: Math.max(320, Math.min(3840, Math.round(viewport.width))),
         height: Math.max(240, Math.min(2160, Math.round(viewport.height))),
-        deviceScaleFactor: viewport.deviceScaleFactor ?? 1,
+        deviceScaleFactor,
         mobile: false,
       },
       cdpSessionId,
     )
+  }
+
+  async clearViewport(targetId: string): Promise<void> {
+    const cdpSessionId = await this.attachToTarget(targetId)
+    await this.send('Emulation.clearDeviceMetricsOverride', {}, cdpSessionId)
   }
 
   /**

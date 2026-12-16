@@ -4,10 +4,12 @@ import type {
   BrowserMeshNodeSummary,
   BrowserProfile,
   BrowserScreenshotResult,
+  BrowserViewportMode,
   CdpTargetInfo,
   PublicBrowserProfile,
   PublicBrowserSessionSummary,
   PublicDiscoveredChromeEndpoint,
+  PublicOpenBrowserWindow,
   ViewportBox,
 } from '../types.js'
 
@@ -35,6 +37,7 @@ export interface BrowserCdpApiClient {
   deleteProfile(id: string, layer: 'user' | 'platform'): Promise<void>
   setProfileLock(id: string, locked: boolean): Promise<void>
   discoverLocal(): Promise<readonly PublicDiscoveredChromeEndpoint[]>
+  listOpenWindows?(): Promise<readonly PublicOpenBrowserWindow[]>
   listSessions(): Promise<readonly PublicBrowserSessionSummary[]>
   startSession(input: {
     readonly profileId?: string | undefined
@@ -53,7 +56,20 @@ export interface BrowserCdpApiClient {
       readonly targetId?: string | undefined
     },
   ): Promise<{ readonly activeUrl?: string | undefined }>
-  setViewport(sessionId: string, viewport: { readonly width: number; readonly height: number }): Promise<void>
+  setViewport(
+    sessionId: string,
+    viewport: {
+      readonly mode?: BrowserViewportMode | undefined
+      readonly width?: number | undefined
+      readonly height?: number | undefined
+      readonly deviceScaleFactor?: number | undefined
+      readonly targetId?: string | undefined
+    },
+  ): Promise<void>
+  getFavicon?(
+    sessionId: string,
+    targetId?: string,
+  ): Promise<{ readonly faviconDataUrl?: string | undefined; readonly sourceUrl?: string | undefined }>
   inspectPoint(sessionId: string, x: number, y: number, targetId?: string): Promise<BrowserInspectResult>
   captureScreenshot(
     sessionId: string,
@@ -64,8 +80,10 @@ export interface BrowserCdpApiClient {
     sessionId: string,
     options?: {
       readonly targetId?: string | undefined
+      readonly mode?: BrowserViewportMode | undefined
       readonly width?: number | undefined
       readonly height?: number | undefined
+      readonly dpr?: number | undefined
     },
   ): string
 }
@@ -212,6 +230,13 @@ export function createBrowserCdpApiClient(options: {
       )
       return data.endpoints
     },
+    async listOpenWindows() {
+      const data = await requestJson<{ windows: readonly PublicOpenBrowserWindow[] }>(
+        fetchFn,
+        `${base}/open-windows`,
+      )
+      return Array.isArray(data.windows) ? data.windows : []
+    },
     async listSessions() {
       const data = await requestJson<{ sessions: readonly PublicBrowserSessionSummary[] }>(fetchFn, `${base}/sessions`)
       return data.sessions
@@ -270,6 +295,13 @@ export function createBrowserCdpApiClient(options: {
         body: JSON.stringify(viewport),
       })
     },
+    async getFavicon(sessionId, targetId) {
+      const qs = targetId ? `?targetId=${encodeURIComponent(targetId)}` : ''
+      return await requestJson<{ faviconDataUrl?: string; sourceUrl?: string }>(
+        fetchFn,
+        `${base}/sessions/${encodeURIComponent(sessionId)}/favicon${qs}`,
+      )
+    },
     async inspectPoint(sessionId, x, y, targetId) {
       const data = await requestJson<{ inspected: BrowserInspectResult }>(
         fetchFn,
@@ -297,8 +329,10 @@ export function createBrowserCdpApiClient(options: {
       const host = typeof window !== 'undefined' ? window.location.host : '127.0.0.1'
       const params = new URLSearchParams({ sessionId })
       if (opts.targetId) params.set('targetId', opts.targetId)
+      if (opts.mode) params.set('mode', opts.mode)
       if (opts.width) params.set('width', String(Math.round(opts.width)))
       if (opts.height) params.set('height', String(Math.round(opts.height)))
+      if (opts.dpr) params.set('dpr', String(Math.round(opts.dpr * 100) / 100))
       return `${protocol}//${host}${base}/stream?${params.toString()}`
     },
   }

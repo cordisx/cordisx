@@ -45,6 +45,7 @@ function createMockApiClient(overrides: Partial<BrowserCdpApiClient> = {}): Brow
       enabled: true,
       hasCdpUrl: false,
       autoDiscoverPorts: [9222],
+      viewportMode: 'fit-pane',
       meshAccessLevel: 'comment-inspect',
       layer: 'default',
       locked: false,
@@ -57,6 +58,8 @@ function createMockApiClient(overrides: Partial<BrowserCdpApiClient> = {}): Brow
       mode: 'managed-launch',
       enabled: true,
       hasCdpUrl: false,
+      viewportMode: 'fit-pane',
+      accountLabel: '工作账号',
       launchConfig: {
         headless: false,
         windowSize: { width: 1280, height: 800 },
@@ -133,6 +136,10 @@ function createMockApiClient(overrides: Partial<BrowserCdpApiClient> = {}): Brow
     closeTarget: vi.fn(async () => []),
     navigate: vi.fn(async (_id, input) => ({ activeUrl: input.url ?? 'https://cordisx.dev/app' })),
     setViewport: vi.fn(async () => {}),
+    getFavicon: vi.fn(async () => ({
+      faviconDataUrl: 'data:image/png;base64,FAVICON_PNG',
+      sourceUrl: 'https://cordisx.dev/app',
+    })),
     inspectPoint: vi.fn(
       async (): Promise<BrowserInspectResult> => ({
         tagName: 'button',
@@ -277,7 +284,7 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     expect(annotateToggle.getAttribute('aria-pressed')).toBe('false')
     expect(domEnv.container.querySelector('[data-light-interact-bar="true"]')).not.toBeNull()
 
-    // Open far-left Connection popover -> contains Computer/Node Select, Account/Profile Select, Current Page Select & actions
+    // Open far-left [🌐●] menu on an opened webpage -> sleek 2-row read-only menu (Account, Device), NO header/select/discover/disconnect
     const connectionBtn = domEnv.container.querySelector('[data-action="browser-instance-menu"]') as HTMLButtonElement
     await act(async () => {
       connectionBtn.click()
@@ -285,16 +292,22 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     const connectionPopover = document.body.querySelector('[data-browser-connection-popover="true"]')
     expect(connectionPopover).not.toBeNull()
     expect(connectionPopover?.querySelector('select')).toBeNull()
-    expect(connectionPopover?.querySelector('[data-select-id="browser-node"]')).not.toBeNull()
-    expect(connectionPopover?.querySelector('[data-select-id="browser-profile"]')).not.toBeNull()
-    expect(connectionPopover?.querySelector('[data-select-id="browser-target"]')).not.toBeNull()
-    expect(connectionPopover?.querySelector('[data-action="discover-local"]')).not.toBeNull()
-    expect(connectionPopover?.querySelector('[data-action="disconnect-session"]')).not.toBeNull()
+    expect(connectionPopover?.getAttribute('data-connection-readonly')).toBe('true')
+    const rows = [...(connectionPopover?.querySelectorAll('[data-menu-row]') ?? [])]
+    expect(rows.map(r => r.getAttribute('data-menu-row'))).toEqual(['account', 'device'])
+    expect(rows.every(r => r.getAttribute('data-readonly') === 'true')).toBe(true)
+    expect(connectionPopover?.querySelector('[data-action="discover-local"]')).toBeNull()
+    expect(connectionPopover?.querySelector('[data-action="disconnect-session"]')).toBeNull()
+    await act(async () => {
+      ;(rows[0] as HTMLButtonElement).click()
+    })
+    // Clicking read-only row does NOT open cascading submenu
+    expect(document.body.querySelector('[data-browser-account-submenu="true"]')).toBeNull()
     await act(async () => {
       connectionBtn.click()
     })
 
-    // Open far-right Chrome-style vertical menu -> browser actions + inline Switch + More Settings links (no duplicate connection picker)
+    // Open far-right Chrome-style vertical menu -> browser actions + Fit Pane Switch + Action Overlay Switch + More Settings links
     const settingsBtn = domEnv.container.querySelector('[data-action="browser-settings-menu"]') as HTMLButtonElement
     await act(async () => {
       settingsBtn.click()
@@ -302,10 +315,21 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     const settingsPopover = document.body.querySelector('[data-browser-settings-popover="true"]')
     expect(settingsPopover).not.toBeNull()
     expect(settingsPopover?.querySelector('select')).toBeNull()
-    expect(settingsPopover?.querySelector('[data-select-id="browser-profile"]')).toBeNull()
     expect(settingsPopover?.querySelector('[data-action="menu-new-tab"]')).not.toBeNull()
     expect(settingsPopover?.querySelector('[data-action="menu-copy-url"]')).not.toBeNull()
     expect(settingsPopover?.querySelector('[data-action="menu-open-external"]')).not.toBeNull()
+    const viewportSwitch = settingsPopover?.querySelector('[data-action="toggle-viewport-mode"]') as HTMLButtonElement
+    expect(viewportSwitch.getAttribute('role')).toBe('switch')
+    expect(viewportSwitch.getAttribute('aria-checked')).toBe('true')
+    await act(async () => {
+      viewportSwitch.click()
+    })
+    expect(viewportSwitch.getAttribute('aria-checked')).toBe('false')
+    expect(api.setViewport).toHaveBeenCalledWith('bs-ui-1', expect.objectContaining({ mode: 'native' }))
+    await act(async () => {
+      viewportSwitch.click()
+    })
+    expect(viewportSwitch.getAttribute('aria-checked')).toBe('true')
     expect(settingsPopover?.querySelector('[data-action="open-browser-profiles-settings"]')).not.toBeNull()
     expect(settingsPopover?.querySelector('[data-action="open-nodes-settings"]')).not.toBeNull()
     expect(settingsPopover?.querySelector('[data-action="open-observability-settings"]')).not.toBeNull()
@@ -479,32 +503,41 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
       },
     })
 
-    // 3. Far-left [🌐●] Connection popover switches active page among existing Chrome tabs
+    // 3. On a blank/unopened tab, far-left [🌐●] opens cascading Account & Device submenus with sticky "管理设备与账号"
+    await act(async () => {
+      root.render(
+        React.createElement(BrowserCdpPane, {
+          key: 'blank-tab',
+          context: { ...context, pane: { ...context.pane, paneId: 'pane-blank', params: {} } },
+          apiClient: api,
+          disableWebSocket: true,
+        }),
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
     const connBtn = domEnv.container.querySelector('[data-action="browser-instance-menu"]') as HTMLButtonElement
     await act(async () => {
       connBtn.click()
     })
-    const targetTrigger = document.body.querySelector(
-      '[data-browser-connection-popover="true"] [data-select-id="browser-target"] button',
-    ) as HTMLButtonElement
-    expect(targetTrigger).not.toBeNull()
+    const accountRow = document.body.querySelector('[data-menu-row="account"]') as HTMLButtonElement
+    expect(accountRow.getAttribute('data-readonly')).toBe('false')
     await act(async () => {
-      targetTrigger.click()
+      accountRow.click()
     })
-    const firstOption = document.body.querySelector(
-      '[data-browser-connection-popover="true"] [data-select-id="browser-target"] [role="option"]',
-    ) as HTMLButtonElement
-    expect(firstOption).not.toBeNull()
+    const accountSubmenu = document.body.querySelector('[data-browser-account-submenu="true"]')
+    expect(accountSubmenu).not.toBeNull()
+    const manageBtn = accountSubmenu?.querySelector('[data-action="open-manage-devices-accounts"]') as HTMLButtonElement
+    expect(manageBtn).not.toBeNull()
     await act(async () => {
-      firstOption.click()
+      manageBtn.click()
     })
-    expect(api.activateTarget).toHaveBeenCalledWith('bs-shared-1', 't-1')
-    expect(updatePane).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        title: 'GitHub - cordisx/cordisx',
-        params: expect.objectContaining({ targetId: 't-1', url: 'https://github.com/cordisx/cordisx' }),
-      }),
-    )
+    expect(dispatched.at(-1)).toMatchObject({
+      action: 'open',
+      type: 'browser-cdp',
+      params: { view: 'manage' },
+    })
   })
 
   it('crops review comment screenshots directly from the live painted screencast canvas without calling CDP captureScreenshot', async () => {
@@ -610,11 +643,12 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
       )
     })
 
-    // Unified list standard: search + create '+' button, ZERO manual refresh button
+    // Unified list standard: Auto-discover Switch + search + create '+' button, ZERO manual refresh button
+    expect(domEnv.container.querySelector('[data-action="toggle-auto-discover-setting"]')).not.toBeNull()
     expect(domEnv.container.querySelector('[data-action="create-profile"]')).not.toBeNull()
     expect(domEnv.container.textContent).not.toContain('刷新')
 
-    // Open detail sub-page for managed-qa profile
+    // Open detail sub-page for managed-qa profile -> includes 窗口尺寸模式 (viewportMode) & 无痕模式 (incognito)
     const row = domEnv.container.querySelector('[data-profile-row="managed-qa"]') as HTMLElement
     await act(async () => {
       row.click()
@@ -622,6 +656,8 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
 
     const detail = domEnv.container.querySelector('[data-browser-profile-detail="true"]')
     expect(detail).not.toBeNull()
+    expect(detail?.querySelector('[data-schema-field="viewportMode"]')).not.toBeNull()
+    expect(detail?.querySelector('[data-schema-field="incognito"]')).not.toBeNull()
     // Zero redundant <h3> on single-form page
     expect(detail?.querySelector('h3')).toBeNull()
     // Admin sees LayeredScopeSwitch (个人偏好 | 平台默认)

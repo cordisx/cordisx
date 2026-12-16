@@ -218,3 +218,27 @@ export function ExternalLinkIcon(props: IconProps) {
     </BaseIcon>
   )
 }
+
+export function ResizeViewportIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M9.5 2.5h4v4M13.5 2.5 9.2 6.8M6.5 13.5h-4v-4M2.5 13.5l4.3-4.3" />
+    </BaseIcon>
+  )
+}
+
+export function ChevronRightIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M6 3.5 10.5 8 6 12.5" />
+    </BaseIcon>
+  )
+}
+
+export function CheckIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M3.2 8.4 6.5 11.6 12.8 4.6" />
+    </BaseIcon>
+  )
+}

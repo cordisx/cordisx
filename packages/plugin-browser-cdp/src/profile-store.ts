@@ -6,6 +6,7 @@ import type {
   BrowserMeshAccessLevel,
   BrowserProfile,
   BrowserProfileMode,
+  BrowserViewportMode,
   PublicBrowserLaunchConfig,
   PublicBrowserProfile,
 } from './types.js'
@@ -15,6 +16,8 @@ import { validateAndSanitizeLaunchConfig } from './launch-sanitizer.js'
 const PROFILE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/u
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u
 const VALID_MODES = new Set<BrowserProfileMode>(['auto-discover', 'manual-cdp', 'managed-launch'])
+const VALID_VIEWPORT_MODES = new Set<BrowserViewportMode>(['fit-pane', 'native'])
+const SAFE_AVATAR_DATA_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml);base64,/iu
 const VALID_ACCESS_LEVELS = new Set<BrowserMeshAccessLevel>([
   'disabled',
   'view-only',
@@ -86,6 +89,18 @@ function extractCdpHostLabel(cdpUrl: string | undefined): string | undefined {
   }
 }
 
+function sanitizeAvatarUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.length > 64 * 1024 || CONTROL_CHAR_PATTERN.test(trimmed)) return undefined
+  if (SAFE_AVATAR_DATA_RE.test(trimmed)) return trimmed
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol === 'https:') return trimmed
+  } catch { /* invalid */ }
+  return undefined
+}
+
 export function isValidCdpUrl(raw: string): boolean {
   try {
     const parsed = new URL(raw)
@@ -133,6 +148,12 @@ export function toPublicBrowserProfile(
     autoDiscoverPaths: profile.autoDiscoverPaths,
     autoDiscoverPorts: profile.autoDiscoverPorts,
     launchConfig: toPublicLaunchConfig(profile.launchConfig),
+    viewportMode: profile.viewportMode && VALID_VIEWPORT_MODES.has(profile.viewportMode)
+      ? profile.viewportMode
+      : 'fit-pane',
+    accountLabel: profile.accountLabel,
+    accountAvatarUrl: profile.accountAvatarUrl,
+    incognito: profile.incognito,
     meshZoneIds: profile.meshZoneIds,
     meshAccessLevel: profile.meshAccessLevel ?? 'disabled',
     layer: meta.layer,
@@ -443,6 +464,10 @@ export class BrowserProfileStore {
       ? profile.meshAccessLevel
       : 'disabled'
 
+    const viewportMode: BrowserViewportMode = profile.viewportMode && VALID_VIEWPORT_MODES.has(profile.viewportMode)
+      ? profile.viewportMode
+      : 'fit-pane'
+
     const saved: BrowserProfile = {
       id,
       name,
@@ -454,6 +479,10 @@ export class BrowserProfileStore {
       autoDiscoverPaths: sanitizePaths(profile.autoDiscoverPaths),
       autoDiscoverPorts: sanitizePorts(profile.autoDiscoverPorts),
       launchConfig: sanitizedLaunch,
+      viewportMode,
+      accountLabel: isSafeText(profile.accountLabel, 64) ? profile.accountLabel.trim() || undefined : undefined,
+      accountAvatarUrl: sanitizeAvatarUrl(profile.accountAvatarUrl),
+      incognito: typeof profile.incognito === 'boolean' ? profile.incognito : undefined,
       meshZoneIds: sanitizeZoneIds(profile.meshZoneIds),
       meshAccessLevel,
       updatedAt: new Date().toISOString(),

@@ -195,9 +195,25 @@ export function DesktopCuaPane({
       const win = patch.window ?? selectedWindow
       const nextMode = patch.mode ?? mode
       const nextTitle = win ? formatWindowLabel(win) : (zh ? '桌面应用' : 'Desktop Apps')
+      const activeNode = nodes.find(node => node.nodeId === nextNodeId) ?? selectedNode
+      const iconStack = [
+        {
+          id: 'app',
+          kind: 'app' as const,
+          label: win?.appName || (zh ? '桌面窗口' : 'Desktop Window'),
+          icon: 'window',
+        },
+        {
+          id: 'device',
+          kind: 'device' as const,
+          label: activeNode?.displayName || (zh ? '本机' : 'Local'),
+          icon: activeNode?.isSelf ? 'laptop' : 'desktop',
+        },
+      ]
       ctx.updatePane({
         title: nextTitle,
         targetNodeId: nextNodeId,
+        iconStack,
         params: {
           ...ctx.pane.params,
           ...(nextNodeId ? { targetNodeId: nextNodeId } : {}),
@@ -213,7 +229,7 @@ export function DesktopCuaPane({
         },
       })
     },
-    [mode, selectedNode?.nodeId, selectedWindow, zh],
+    [mode, nodes, selectedNode, selectedWindow, zh],
   )
 
   const emitActivity = useCallback(

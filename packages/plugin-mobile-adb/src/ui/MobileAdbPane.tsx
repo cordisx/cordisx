@@ -220,9 +220,25 @@ export function MobileAdbPane({
       const dev = patch.device ?? selectedDevice
       const nextMode = patch.mode ?? mode
       const nextTitle = dev ? formatDeviceShortTitle(dev) : (zh ? '安卓手机' : 'Android Mobile')
+      const activeNode = nodes.find(node => node.nodeId === nextNodeId) ?? selectedNode
+      const iconStack = [
+        {
+          id: 'mobile',
+          kind: 'device' as const,
+          label: dev ? formatDeviceShortTitle(dev) : (zh ? '安卓设备' : 'Android Device'),
+          icon: 'mobile',
+        },
+        {
+          id: 'host-device',
+          kind: 'device' as const,
+          label: activeNode?.displayName || (zh ? '本机' : 'Local'),
+          icon: activeNode?.isSelf ? 'laptop' : 'server',
+        },
+      ]
       ctx.updatePane({
         title: nextTitle,
         targetNodeId: nextNodeId,
+        iconStack,
         params: {
           ...ctx.pane.params,
           ...(nextNodeId ? { targetNodeId: nextNodeId } : {}),
@@ -231,7 +247,7 @@ export function MobileAdbPane({
         },
       })
     },
-    [mode, selectedDevice, selectedNode?.nodeId, zh],
+    [mode, nodes, selectedDevice, selectedNode, zh],
   )
 
   const emitActivity = useCallback(

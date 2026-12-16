@@ -188,11 +188,21 @@ export const CONVERSATION_PANE_CONTRACT_V1 = 'cordisx.conversation-pane/v1'
 export const MOBILE_ADB_PANE_TYPE = 'mobile-adb'
 export const MOBILE_ADB_CAPABILITY_ID = 'mobile-adb'
 
+export interface ConversationPaneIconLayer {
+  readonly id: string
+  readonly kind: 'favicon' | 'account' | 'browser' | 'device' | 'app' | 'custom'
+  readonly label: string
+  readonly imageUrl?: string | undefined
+  readonly icon?: string | undefined
+  readonly initials?: string | undefined
+}
+
 export interface ConversationPaneInstance {
   readonly paneId: string
   readonly type: string
   readonly title: string
   readonly targetNodeId?: string | undefined
+  readonly iconStack?: readonly ConversationPaneIconLayer[] | undefined
   readonly params: Readonly<Record<string, unknown>>
   readonly scope: 'conversation' | 'global'
 }
@@ -217,7 +227,7 @@ export interface ConversationPaneRenderContext {
   readonly activeConversationId: string | null
   readonly locale?: 'zh-CN' | 'en' | string | undefined
   readonly updatePane: (
-    patch: Partial<Pick<ConversationPaneInstance, 'title' | 'targetNodeId' | 'params' | 'scope'>>,
+    patch: Partial<Pick<ConversationPaneInstance, 'title' | 'targetNodeId' | 'iconStack' | 'params' | 'scope'>>,
   ) => void
   readonly closePane: () => void
   readonly submitReviewComment: (payload: ConversationPaneReviewComment) => Promise<void>

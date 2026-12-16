@@ -4,7 +4,13 @@ import { Input } from 'tdesign-react/es/input/index.js'
 import { Radio, RadioGroup } from 'tdesign-react/es/radio/index.js'
 import { Select } from 'tdesign-react/es/select/index.js'
 import { Switch } from 'tdesign-react/es/switch/index.js'
-import type { BrowserMeshAccessLevel, BrowserProfile, BrowserProfileMode, PublicBrowserProfile } from '../types.js'
+import type {
+  BrowserMeshAccessLevel,
+  BrowserProfile,
+  BrowserProfileMode,
+  BrowserViewportMode,
+  PublicBrowserProfile,
+} from '../types.js'
 import { ArrowLeftIcon, GlobeIcon, LockIcon, UserIcon } from './browser-cdp-icons.js'
 
 export type BrowserConfigScope = 'user' | 'platform'
@@ -41,7 +47,10 @@ interface DraftValues {
   name: string
   description: string
   mode: BrowserProfileMode
+  viewportMode: BrowserViewportMode
   enabled: boolean
+  accountLabel: string
+  incognito: boolean
   targetNodeId: string
   cdpUrl: string
   autoDiscoverPorts: string
@@ -64,7 +73,10 @@ function toDraft(profile: PublicBrowserProfile): DraftValues {
     name: profile.name,
     description: profile.description ?? '',
     mode: profile.mode,
+    viewportMode: profile.viewportMode ?? 'fit-pane',
     enabled: profile.enabled,
+    accountLabel: profile.accountLabel ?? '',
+    incognito: Boolean(profile.incognito ?? false),
     targetNodeId: profile.targetNodeId ?? '',
     cdpUrl: '',
     autoDiscoverPorts: (profile.autoDiscoverPorts ?? []).join(', '),
@@ -108,7 +120,10 @@ function draftToProfilePatch(id: string, draft: DraftValues, canLaunchPrivileged
     name: draft.name.trim() || id,
     description: draft.description.trim() || undefined,
     mode: draft.mode,
+    viewportMode: draft.viewportMode,
     enabled: draft.enabled,
+    accountLabel: draft.accountLabel.trim() || undefined,
+    incognito: draft.incognito,
     targetNodeId: draft.targetNodeId.trim() || undefined,
     cdpUrl: draft.cdpUrl.trim() || undefined,
     autoDiscoverPorts: ports.length > 0 ? ports : undefined,
@@ -170,6 +185,36 @@ export function buildBrowserProfileSchemaFields(input: {
         { value: 'manual-cdp', label: zh ? '手动 / 远端 CDP 端点' : 'Manual / Remote CDP endpoint' },
         { value: 'managed-launch', label: zh ? '托管启动隔离 Chrome' : 'Managed isolated launch' },
       ],
+    },
+    {
+      key: 'viewportMode',
+      type: 'select',
+      label: zh ? '窗口尺寸模式' : 'Viewport sizing mode',
+      description: zh
+        ? '默认自适应右侧栏宽度并跟随拖拽实时重排网页；选择保持原窗口大小则按比例缩放展示。'
+        : 'Default fits the right pane width and reflows live while dragging; Native keeps the original window size scaled.',
+      options: [
+        { value: 'fit-pane', label: zh ? '自适应窗口大小（默认）' : 'Fit pane size (default)' },
+        { value: 'native', label: zh ? '保持原窗口大小' : 'Keep original window size' },
+      ],
+    },
+    {
+      key: 'accountLabel',
+      type: 'string',
+      label: zh ? '账号名称 / 身份标签' : 'Account / Identity label',
+      description: zh
+        ? '可选：用于区分工作账号、个人账号等，将在标签组合图标中显示。'
+        : 'Optional account identity label shown in the stacked tab icon.',
+      placeholder: zh ? '例如：工作账号' : 'e.g. Work account',
+      visibleWhen: d => !d.incognito,
+    },
+    {
+      key: 'incognito',
+      type: 'boolean',
+      label: zh ? '无痕 / 匿名模式' : 'Incognito / Anonymous mode',
+      description: zh
+        ? '开启后标签组合图标将省略账号头像层，仅保留网站、浏览器与设备图标。'
+        : 'Omit the account avatar layer from the stacked tab icon.',
     },
     {
       key: 'autoDiscoverPorts',

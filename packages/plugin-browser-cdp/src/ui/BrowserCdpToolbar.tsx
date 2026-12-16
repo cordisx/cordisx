@@ -1,9 +1,8 @@
 import { useState } from 'react'
-import { Button, IconButton, Input, Popover, Select, StatusBadge, Switch } from 'cordisx/ui'
+import { Button, IconButton, Input, Popover, Switch } from 'cordisx/ui'
 import type {
   BrowserMeshNodeSummary,
-  BrowserProfileMode,
-  CdpTargetInfo,
+  BrowserViewportMode,
   PublicBrowserProfile,
   PublicBrowserSessionSummary,
   PublicDiscoveredChromeEndpoint,
@@ -12,18 +11,19 @@ import {
   ActionEffectsIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
-  CloseIcon,
+  CheckIcon,
+  ChevronRightIcon,
   CommentIcon,
   CopyIcon,
   ExternalLinkIcon,
   FilmIcon,
   GlobeIcon,
+  LockIcon,
   MonitorIcon,
   MoreVerticalIcon,
-  PlayIcon,
   PlusIcon,
-  RadarIcon,
   ReloadIcon,
+  ResizeViewportIcon,
   SettingsIcon,
   UserIcon,
 } from './browser-cdp-icons.js'
@@ -36,25 +36,22 @@ export interface BrowserCdpToolbarProps {
   readonly discovered: readonly PublicDiscoveredChromeEndpoint[]
   readonly selectedSource: string
   readonly session?: PublicBrowserSessionSummary | undefined
-  readonly targets: readonly CdpTargetInfo[]
   readonly urlInput: string
-  readonly connecting: boolean
-  readonly discovering: boolean
+  readonly connecting?: boolean | undefined
   readonly mode: 'review' | 'interact'
+  readonly viewportMode: BrowserViewportMode
   readonly showEffects: boolean
   readonly onSelectNode: (nodeId: string) => void
   readonly onSelectSource: (source: string) => void
-  readonly onSelectTarget: (targetId: string) => void
-  readonly onDiscoverLocal: () => void
-  readonly onConnect: () => void
-  readonly onDisconnect: () => void
   readonly onNavigate: (action: 'goto' | 'back' | 'forward' | 'reload', url?: string) => void
   readonly onNewTab: () => void
   readonly onCopyUrl: (url: string) => void
   readonly onOpenExternalUrl: (url: string) => void
   readonly onUrlInputChange: (value: string) => void
   readonly onModeChange: (mode: 'review' | 'interact') => void
+  readonly onToggleViewportMode: () => void
   readonly onToggleEffects: () => void
+  readonly onOpenManageTab: () => void
   readonly onNavigateToSettings: (path: string) => void
 }
 
@@ -62,37 +59,31 @@ const BROWSER_PROFILES_SETTINGS_PATH = '/manager/app/browser-profiles-nav/browse
 const MESH_NODES_SETTINGS_PATH = '/manager/mesh/nodes'
 const PANE_OBSERVABILITY_SETTINGS_PATH = '/manager/pane-observability'
 
-function formatProfileModeLabel(mode: BrowserProfileMode, zh: boolean): string {
-  switch (mode) {
-    case 'auto-discover':
-      return zh ? '自动发现' : 'Auto-discover'
-    case 'managed-launch':
-      return zh ? '托管启动' : 'Managed launch'
-    case 'manual-cdp':
-      return zh ? '远端 CDP' : 'Remote CDP'
+function formatAccountRowLabel(profile: PublicBrowserProfile): string {
+  const identity = profile.accountLabel?.trim()
+    || profile.launchConfig?.profileDirectory?.trim()
+    || profile.launchConfig?.runAsUser?.trim()
+  if (identity && identity !== profile.name) {
+    return `${profile.name} · ${identity}`
   }
+  return profile.name
 }
 
-function formatProfileOptionLabel(profile: PublicBrowserProfile, zh: boolean): string {
-  const identityParts: string[] = []
-  if (profile.launchConfig?.profileDirectory) {
-    identityParts.push(profile.launchConfig.profileDirectory)
+function formatDeviceRowLabel(node: BrowserMeshNodeSummary, zh: boolean): string {
+  if (node.isSelf) {
+    return node.displayName && node.displayName !== '本机' && node.displayName !== 'Local'
+      ? `${zh ? '本机' : 'Local'} · ${node.displayName}`
+      : (zh ? '本机' : 'Local')
   }
-  if (profile.launchConfig?.runAsUser) {
-    identityParts.push(`runAs: ${profile.launchConfig.runAsUser}`)
-  }
-  if (identityParts.length === 0) {
-    identityParts.push(formatProfileModeLabel(profile.mode, zh))
-  }
-  return `${profile.name} · ${identityParts.join(' · ')}`
+  return node.displayName
 }
 
 /**
  * Minimalist single-row monochrome toolbar for `BrowserCdpPane` built 100% with `cordisx/ui`:
- * - Far left: Connection manager button (`[🌐●]` -> Computer/Node + Account/Profile identity + Discover/Connect)
+ * - Far left: Sleek 2-row cascading Identity/Device menu (`[🌐●]` -> Account ▸, Device ▸; read-only once page loaded)
  *   followed by Back, Forward, Reload
  * - Center: Flexible URL `Input`
- * - Far right: Single Annotate mode toggle `IconButton` + Settings & Preferences `Popover` (`[⚙]`)
+ * - Far right: Single Annotate mode toggle `IconButton` + Chrome-style vertical menu (`[⋮]`)
  */
 export function BrowserCdpToolbar({
   zh,
@@ -102,49 +93,43 @@ export function BrowserCdpToolbar({
   discovered,
   selectedSource,
   session,
-  targets,
   urlInput,
-  connecting,
-  discovering,
+  connecting = false,
   mode,
+  viewportMode,
   showEffects,
   onSelectNode,
   onSelectSource,
-  onSelectTarget,
-  onDiscoverLocal,
-  onConnect,
-  onDisconnect,
   onNavigate,
   onNewTab,
   onCopyUrl,
   onOpenExternalUrl,
   onUrlInputChange,
   onModeChange,
+  onToggleViewportMode,
   onToggleEffects,
+  onOpenManageTab,
   onNavigateToSettings,
 }: BrowserCdpToolbarProps) {
   const [connectionOpen, setConnectionOpen] = useState(false)
+  const [activeSubmenu, setActiveSubmenu] = useState<'account' | 'device' | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
-
-  const nodeOptions = nodes.map(node => ({
-    value: node.nodeId,
-    label: node.isSelf
-      ? (node.displayName && node.displayName !== '本机' && node.displayName !== 'Local'
-        ? `${zh ? '本机' : 'Local'} · ${node.displayName}`
-        : (zh ? '本机' : 'Local'))
-      : `${zh ? '远端' : 'Remote'} · ${node.displayName}`,
-  }))
 
   const selectedNode = nodes.find(node => node.nodeId === selectedNodeId) ?? nodes[0]
   const isLocalNodeSelected = !selectedNode || selectedNode.isSelf
 
-  const sourceOptions = [
+  const accountItems = [
     ...(isLocalNodeSelected
-      ? discovered.map(ep => ({ value: `discovered:${ep.id}`, label: ep.label }))
+      ? discovered.map(ep => ({
+        value: `discovered:${ep.id}`,
+        label: ep.label,
+        avatarUrl: undefined as string | undefined,
+      }))
       : []),
     ...profiles.map(profile => ({
       value: `profile:${profile.id}`,
-      label: formatProfileOptionLabel(profile, zh),
+      label: formatAccountRowLabel(profile),
+      avatarUrl: profile.incognito ? undefined : profile.accountAvatarUrl,
     })),
   ]
 
@@ -152,25 +137,51 @@ export function BrowserCdpToolbar({
     ? profiles.find(profile => `profile:${profile.id}` === selectedSource)
     : undefined
 
-  const targetOptions = targets.map(target => ({
-    value: target.targetId,
-    label: target.title?.trim() || target.url?.trim() || (zh ? '新标签页' : 'New Tab'),
-  }))
+  const activeAccountLabel = selectedProfile
+    ? formatAccountRowLabel(selectedProfile)
+    : session?.profileName
+      ?? accountItems.find(item => item.value === selectedSource)?.label
+      ?? (zh ? '选择账号' : 'Select account')
+  const activeAccountAvatar = selectedProfile && !selectedProfile.incognito
+    ? selectedProfile.accountAvatarUrl
+    : undefined
 
-  const activeNodeLabel = selectedNode?.isSelf
-    ? (zh ? '本机' : 'Local')
-    : selectedNode?.displayName
-  const activeProfileLabel = session?.profileName
-    ?? selectedProfile?.name
-    ?? sourceOptions.find(option => option.value === selectedSource)?.label
-    ?? (zh ? '未选择浏览器配置' : 'No browser profile')
-  const connectionTooltip = activeNodeLabel
-    ? `${activeNodeLabel} · ${activeProfileLabel}`
-    : activeProfileLabel
+  const activeDeviceLabel = selectedNode
+    ? formatDeviceRowLabel(selectedNode, zh)
+    : (zh ? '本机' : 'Local')
 
   const isAnnotating = mode === 'review'
   const activeUrl = (urlInput || session?.activeUrl || '').trim()
   const externalUrl = /^https?:\/\//iu.test(activeUrl) ? activeUrl : undefined
+  const isPageOpened = Boolean(session && activeUrl && activeUrl.toLowerCase() !== 'about:blank')
+  const readonlyTooltip = zh
+    ? '网页已打开，账号与设备为只读；如需切换请新建标签页'
+    : 'Page loaded — account & device are read-only; open a new tab to switch'
+
+  const closeConnectionMenu = () => {
+    setConnectionOpen(false)
+    setActiveSubmenu(null)
+  }
+
+  const renderStickyManageHeader = () => (
+    <div className="cxb-submenu-sticky-head">
+      <Button
+        size="small"
+        variant="ghost"
+        className="cxb-browser-menu-item"
+        role="menuitem"
+        data-action="open-manage-devices-accounts"
+        onClick={() => {
+          closeConnectionMenu()
+          onOpenManageTab()
+        }}
+      >
+        <SettingsIcon size={16} />
+        <span>{zh ? '管理设备与账号' : 'Manage devices & accounts'}</span>
+      </Button>
+      <div className="cxb-browser-menu-divider" />
+    </div>
+  )
 
   return (
     <div
@@ -184,169 +195,164 @@ export function BrowserCdpToolbar({
           open={connectionOpen}
           onOpenChange={open => {
             setConnectionOpen(open)
+            if (!open) setActiveSubmenu(null)
             if (open) setSettingsOpen(false)
           }}
           placement="bottom"
           align="start"
-          aria-label={zh ? '浏览器连接管理' : 'Browser connection manager'}
+          aria-label={zh ? '账号与设备' : 'Account & device'}
           className="cxb-popover-panel"
           trigger={
             <IconButton
               icon={<GlobeIcon size={16} />}
-              label={zh ? '连接管理（电脑 / 账号）' : 'Connection manager (computer / account)'}
-              description={connectionTooltip}
+              label={zh ? '账号与设备' : 'Account & device'}
+              description={`${activeAccountLabel} · ${activeDeviceLabel}`}
               statusDot={session ? 'connected' : 'idle'}
-              aria-haspopup="dialog"
+              aria-haspopup="menu"
               aria-expanded={connectionOpen}
               data-action="browser-instance-menu"
-              onClick={() => setConnectionOpen(open => !open)}
+              onClick={() => {
+                setConnectionOpen(open => {
+                  const next = !open
+                  if (!next) setActiveSubmenu(null)
+                  return next
+                })
+              }}
             />
           }
           content={
             <div
-              className="cxb-menu cxb-menu--connection"
+              className="cxb-identity-menu-wrap"
               data-browser-connection-popover="true"
               data-browser-instance-popover="true"
+              data-connection-readonly={isPageOpened ? 'true' : 'false'}
             >
-              <div className="cxb-menu-header">
-                <span className="cxb-menu-title">
-                  <GlobeIcon size={14} />
-                  <span>{zh ? '浏览器连接' : 'Browser connection'}</span>
-                </span>
-                <StatusBadge tone={session ? 'success' : 'neutral'}>
-                  {session ? (zh ? '已连接' : 'Connected') : (zh ? '未连接' : 'Idle')}
-                </StatusBadge>
+              <div className="cxb-browser-menu cxb-identity-menu" role="menu">
+                {/* Row 1: Account / Profile */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="cxb-identity-menu-row"
+                  data-menu-row="account"
+                  data-readonly={isPageOpened ? 'true' : 'false'}
+                  data-active={activeSubmenu === 'account' ? 'true' : 'false'}
+                  aria-disabled={isPageOpened || undefined}
+                  aria-haspopup={!isPageOpened ? 'menu' : undefined}
+                  aria-expanded={!isPageOpened ? activeSubmenu === 'account' : undefined}
+                  title={isPageOpened ? readonlyTooltip : activeAccountLabel}
+                  onMouseEnter={() => {
+                    if (!isPageOpened) setActiveSubmenu('account')
+                  }}
+                  onClick={() => {
+                    if (isPageOpened) return
+                    setActiveSubmenu(cur => (cur === 'account' ? null : 'account'))
+                  }}
+                >
+                  {activeAccountAvatar
+                    ? <img src={activeAccountAvatar} alt="" className="cxb-menu-avatar" />
+                    : <UserIcon size={16} />}
+                  <span className="cxb-browser-menu-label">{activeAccountLabel}</span>
+                  {isPageOpened
+                    ? <LockIcon size={13} className="cxb-menu-trailing-icon" />
+                    : <ChevronRightIcon size={14} className="cxb-menu-trailing-icon" />}
+                </button>
+
+                {/* Row 2: Device / Computer */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="cxb-identity-menu-row"
+                  data-menu-row="device"
+                  data-readonly={isPageOpened ? 'true' : 'false'}
+                  data-active={activeSubmenu === 'device' ? 'true' : 'false'}
+                  aria-disabled={isPageOpened || undefined}
+                  aria-haspopup={!isPageOpened ? 'menu' : undefined}
+                  aria-expanded={!isPageOpened ? activeSubmenu === 'device' : undefined}
+                  title={isPageOpened ? readonlyTooltip : activeDeviceLabel}
+                  onMouseEnter={() => {
+                    if (!isPageOpened) setActiveSubmenu('device')
+                  }}
+                  onClick={() => {
+                    if (isPageOpened) return
+                    setActiveSubmenu(cur => (cur === 'device' ? null : 'device'))
+                  }}
+                >
+                  <MonitorIcon size={16} />
+                  <span className="cxb-browser-menu-label">{activeDeviceLabel}</span>
+                  {isPageOpened
+                    ? <LockIcon size={13} className="cxb-menu-trailing-icon" />
+                    : <ChevronRightIcon size={14} className="cxb-menu-trailing-icon" />}
+                </button>
               </div>
 
-              <div className="cxb-menu-field">
-                <span className="cxb-menu-field-label">
-                  <MonitorIcon size={13} />
-                  <span>{zh ? '设备 / 电脑' : 'Computer / Node'}</span>
-                </span>
-                <Select
-                  className="cxb-menu-select"
-                  density="compact"
-                  prefixIcon={<MonitorIcon size={14} />}
-                  aria-label={zh ? '选择设备或电脑' : 'Select computer or Mesh node'}
-                  placeholder={zh ? '选择电脑节点…' : 'Select computer…'}
-                  data-select-id="browser-node"
-                  value={selectedNode?.nodeId ?? ''}
-                  options={nodeOptions}
-                  disabled={nodeOptions.length === 0}
-                  onChange={onSelectNode}
-                />
-              </div>
-
-              <div className="cxb-menu-field">
-                <span className="cxb-menu-field-label">
-                  <UserIcon size={13} />
-                  <span>{zh ? '账号 / 浏览器配置' : 'Account / Browser profile'}</span>
-                </span>
-                <Select
-                  className="cxb-menu-select"
-                  density="compact"
-                  prefixIcon={<UserIcon size={14} />}
-                  aria-label={zh ? '选择账号或浏览器配置' : 'Select account or browser profile'}
-                  placeholder={zh ? '选择浏览器配置…' : 'Select browser profile…'}
-                  data-select-id="browser-profile"
-                  value={selectedSource}
-                  options={sourceOptions}
-                  disabled={sourceOptions.length === 0}
-                  onChange={onSelectSource}
-                />
-                {selectedProfile
-                  ? (
-                    <div className="cxb-identity-badges" data-browser-profile-identity="true">
-                      <StatusBadge tone="neutral">{formatProfileModeLabel(selectedProfile.mode, zh)}</StatusBadge>
-                      {selectedProfile.launchConfig?.profileDirectory
-                        ? (
-                          <StatusBadge tone="neutral">
-                            {selectedProfile.launchConfig.profileDirectory}
-                          </StatusBadge>
-                        )
-                        : null}
-                      {selectedProfile.launchConfig?.runAsUser
-                        ? (
-                          <StatusBadge tone="neutral">
-                            {`runAs: ${selectedProfile.launchConfig.runAsUser}`}
-                          </StatusBadge>
-                        )
-                        : null}
-                      {selectedProfile.cdpHostLabel
-                        ? <StatusBadge tone="neutral">{selectedProfile.cdpHostLabel}</StatusBadge>
-                        : null}
-                    </div>
-                  )
-                  : null}
-              </div>
-
-              {session && targetOptions.length > 0
+              {/* Cascading Submenu: Accounts under selected device */}
+              {!isPageOpened && activeSubmenu === 'account'
                 ? (
-                  <div className="cxb-menu-field">
-                    <span className="cxb-menu-field-label">
-                      <GlobeIcon size={13} />
-                      <span>{zh ? '当前页面' : 'Current page'}</span>
-                    </span>
-                    <Select
-                      className="cxb-menu-select"
-                      density="compact"
-                      prefixIcon={<GlobeIcon size={14} />}
-                      aria-label={zh ? '切换当前查看的浏览器页面' : 'Switch active browser page'}
-                      placeholder={zh ? '选择页面…' : 'Select page…'}
-                      data-select-id="browser-target"
-                      value={session.activeTargetId ?? targetOptions[0]?.value ?? ''}
-                      options={targetOptions}
-                      onChange={targetId => {
-                        onSelectTarget(targetId)
-                        setConnectionOpen(false)
-                      }}
-                    />
+                  <div className="cxb-submenu-panel" role="menu" data-browser-account-submenu="true">
+                    {renderStickyManageHeader()}
+                    <div className="cxb-submenu-scroll">
+                      {accountItems.map(item => {
+                        const selected = item.value === selectedSource
+                        return (
+                          <button
+                            key={item.value}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={selected}
+                            className="cxb-identity-menu-row"
+                            data-account-option={item.value}
+                            data-selected={selected ? 'true' : 'false'}
+                            onClick={() => {
+                              onSelectSource(item.value)
+                              closeConnectionMenu()
+                            }}
+                          >
+                            {item.avatarUrl
+                              ? <img src={item.avatarUrl} alt="" className="cxb-menu-avatar" />
+                              : <UserIcon size={16} />}
+                            <span className="cxb-browser-menu-label">{item.label}</span>
+                            {selected ? <CheckIcon size={14} className="cxb-menu-trailing-icon" /> : null}
+                          </button>
+                        )
+                      })}
+                    </div>
                   </div>
                 )
                 : null}
 
-              <div className="cxb-menu-actions">
-                <Button
-                  size="small"
-                  variant="secondary"
-                  disabled={discovering}
-                  data-action="discover-local"
-                  onClick={onDiscoverLocal}
-                >
-                  <RadarIcon size={14} />
-                  <span>{zh ? '自动发现 Chrome' : 'Auto-discover'}</span>
-                </Button>
-                {session
-                  ? (
-                    <Button
-                      size="small"
-                      variant="danger"
-                      data-action="disconnect-session"
-                      onClick={() => {
-                        onDisconnect()
-                        setConnectionOpen(false)
-                      }}
-                    >
-                      <CloseIcon size={14} />
-                      <span>{zh ? '断开会话' : 'Disconnect'}</span>
-                    </Button>
-                  )
-                  : (
-                    <Button
-                      size="small"
-                      variant="primary"
-                      disabled={connecting || !selectedSource}
-                      data-action="connect-session"
-                      onClick={() => {
-                        onConnect()
-                        setConnectionOpen(false)
-                      }}
-                    >
-                      <PlayIcon size={14} />
-                      <span>{zh ? '连接 / 启动' : 'Connect'}</span>
-                    </Button>
-                  )}
-              </div>
+              {/* Cascading Submenu: Devices / Computers */}
+              {!isPageOpened && activeSubmenu === 'device'
+                ? (
+                  <div className="cxb-submenu-panel" role="menu" data-browser-device-submenu="true">
+                    {renderStickyManageHeader()}
+                    <div className="cxb-submenu-scroll">
+                      {nodes.map(node => {
+                        const selected = node.nodeId === selectedNode?.nodeId
+                        const label = formatDeviceRowLabel(node, zh)
+                        return (
+                          <button
+                            key={node.nodeId}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={selected}
+                            className="cxb-identity-menu-row"
+                            data-device-option={node.nodeId}
+                            data-selected={selected ? 'true' : 'false'}
+                            onClick={() => {
+                              onSelectNode(node.nodeId)
+                              closeConnectionMenu()
+                            }}
+                          >
+                            <MonitorIcon size={16} />
+                            <span className="cxb-browser-menu-label">{label}</span>
+                            {selected ? <CheckIcon size={14} className="cxb-menu-trailing-icon" /> : null}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )
+                : null}
             </div>
           }
         />
@@ -386,8 +392,8 @@ export function BrowserCdpToolbar({
           type="text"
           className="cxb-url-input"
           value={urlInput}
-          disabled={!session}
-          placeholder={zh ? '输入网址并回车…' : 'Enter URL and press Enter…'}
+          disabled={connecting}
+          placeholder={zh ? '输入网址并回车打开…' : 'Enter URL and press Enter…'}
           aria-label={zh ? '页面地址' : 'Page URL'}
           onChange={onUrlInputChange}
         />
@@ -413,7 +419,7 @@ export function BrowserCdpToolbar({
           open={settingsOpen}
           onOpenChange={open => {
             setSettingsOpen(open)
-            if (open) setConnectionOpen(false)
+            if (open) closeConnectionMenu()
           }}
           placement="bottom"
           align="end"
@@ -484,6 +490,20 @@ export function BrowserCdpToolbar({
                   </>
                 )
                 : null}
+
+              <div className="cxb-browser-menu-toggle">
+                <span className="cxb-browser-menu-toggle-lead">
+                  <ResizeViewportIcon size={16} />
+                  <span>{zh ? '自适应窗口大小' : 'Fit pane size'}</span>
+                </span>
+                <Switch
+                  size="small"
+                  checked={viewportMode === 'fit-pane'}
+                  aria-label={zh ? '自适应窗口大小' : 'Fit pane size'}
+                  data-action="toggle-viewport-mode"
+                  onChange={() => onToggleViewportMode()}
+                />
+              </div>
 
               <div className="cxb-browser-menu-toggle">
                 <span className="cxb-browser-menu-toggle-lead">
