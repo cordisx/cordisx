@@ -1,0 +1,8 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/plugin-manifest.v13.schema.json",
+  "schemaVersion": 13,
+  "id": "desktop-cua",
+  "name": "桌面应用 (CUA)",
+  "capabilities": [],
+  "services": []
+}

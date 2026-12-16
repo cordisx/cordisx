@@ -15,12 +15,17 @@
       "default": "./dist/ui/index.js"
     },
     "./styles.css": "./dist/ui/desktop-cua.css",
-    "./cordisx.plugin.json": "./cordisx.plugin.json"
+    "./cordisx.plugin.json": "./cordisx.plugin.json",
+    "./cordisx-package.json": "./cordisx-package.json",
+    "./runtime-manifest.json": "./runtime-manifest.json",
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
     "assets",
     "cordisx.plugin.json",
+    "cordisx-package.json",
+    "runtime-manifest.json",
     "README.md",
     "LICENSE",
     "CORDISX-INDEPENDENT-PLUGIN-EXCEPTION.md"
@@ -36,7 +41,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/copy-styles.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/copy-styles.mjs && node ../../scripts/build-pane-plugin-v13.mjs",
     "check": "npm run typecheck && npm run check:package",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "check:package": "node scripts/check-package-contents.mjs"

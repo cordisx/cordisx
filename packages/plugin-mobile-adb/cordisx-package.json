@@ -1,0 +1,25 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/plugin-package.v13.schema.json",
+  "schemaVersion": 13,
+  "id": "mobile-adb",
+  "version": "0.1.0",
+  "entry": "./dist/runtime/module.js",
+  "readme": "./README.md",
+  "canonicalSource": "https://github.com/cordisx/cordisx",
+  "distribution": {
+    "mode": "explicit-local-v1",
+    "signature": "unsupported"
+  },
+  "compatibility": {
+    "runtimeAbi": 1,
+    "protocolSchemas": [
+      "https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/plugin-manifest.v13.schema.json"
+    ]
+  },
+  "dependencies": [],
+  "runtimeManifest": {
+    "path": "./runtime-manifest.json",
+    "schema": "https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/plugin-manifest.v13.schema.json",
+    "digest": "sha256:85167ea5c7f9d7d94fa3b297c9fbac4ea1a22275c2b88efc59dcb824f0349351"
+  }
+}

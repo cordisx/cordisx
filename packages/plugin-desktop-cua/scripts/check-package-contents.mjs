@@ -15,6 +15,8 @@ for (
   const required of [
     'package.json',
     'cordisx.plugin.json',
+    'cordisx-package.json',
+    'runtime-manifest.json',
     'README.md',
     'LICENSE',
     'CORDISX-INDEPENDENT-PLUGIN-EXCEPTION.md',
@@ -24,6 +26,9 @@ for (
     'dist/ui/index.js',
     'dist/ui/index.d.ts',
     'dist/ui/desktop-cua.css',
+    'dist/runtime/artifact.json',
+    'dist/runtime/module.js',
+    'dist/runtime/assets/styles.css',
   ]
 ) {
   if (!files.includes(required)) throw new Error(`@cordisx/plugin-desktop-cua is missing ${required}`)
@@ -31,6 +36,8 @@ for (
 const allowedTopLevel = [
   'package.json',
   'cordisx.plugin.json',
+  'cordisx-package.json',
+  'runtime-manifest.json',
   'README.md',
   'LICENSE',
   'CORDISX-INDEPENDENT-PLUGIN-EXCEPTION.md',

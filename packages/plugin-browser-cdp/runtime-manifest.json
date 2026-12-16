@@ -1,0 +1,19 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/plugin-manifest.v13.schema.json",
+  "schemaVersion": 13,
+  "id": "browser-cdp",
+  "name": "CDP 浏览器",
+  "capabilities": [
+    {
+      "name": "ui.extension-points.render",
+      "required": false,
+      "scope": {
+        "extensionPoints": [
+          "manager.content",
+          "manager.settings.navigation-items"
+        ]
+      }
+    }
+  ],
+  "services": []
+}
