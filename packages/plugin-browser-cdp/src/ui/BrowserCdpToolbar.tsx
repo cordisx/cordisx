@@ -3,6 +3,7 @@ import { Button, IconButton, Input, Popover, Select, StatusBadge, Switch } from 
 import type {
   BrowserMeshNodeSummary,
   BrowserProfileMode,
+  CdpTargetInfo,
   PublicBrowserProfile,
   PublicBrowserSessionSummary,
   PublicDiscoveredChromeEndpoint,
@@ -35,6 +36,7 @@ export interface BrowserCdpToolbarProps {
   readonly discovered: readonly PublicDiscoveredChromeEndpoint[]
   readonly selectedSource: string
   readonly session?: PublicBrowserSessionSummary | undefined
+  readonly targets: readonly CdpTargetInfo[]
   readonly urlInput: string
   readonly connecting: boolean
   readonly discovering: boolean
@@ -42,6 +44,7 @@ export interface BrowserCdpToolbarProps {
   readonly showEffects: boolean
   readonly onSelectNode: (nodeId: string) => void
   readonly onSelectSource: (source: string) => void
+  readonly onSelectTarget: (targetId: string) => void
   readonly onDiscoverLocal: () => void
   readonly onConnect: () => void
   readonly onDisconnect: () => void
@@ -99,6 +102,7 @@ export function BrowserCdpToolbar({
   discovered,
   selectedSource,
   session,
+  targets,
   urlInput,
   connecting,
   discovering,
@@ -106,6 +110,7 @@ export function BrowserCdpToolbar({
   showEffects,
   onSelectNode,
   onSelectSource,
+  onSelectTarget,
   onDiscoverLocal,
   onConnect,
   onDisconnect,
@@ -146,6 +151,11 @@ export function BrowserCdpToolbar({
   const selectedProfile = selectedSource.startsWith('profile:')
     ? profiles.find(profile => `profile:${profile.id}` === selectedSource)
     : undefined
+
+  const targetOptions = targets.map(target => ({
+    value: target.targetId,
+    label: target.title?.trim() || target.url?.trim() || (zh ? '新标签页' : 'New Tab'),
+  }))
 
   const activeNodeLabel = selectedNode?.isSelf
     ? (zh ? '本机' : 'Local')
@@ -269,6 +279,31 @@ export function BrowserCdpToolbar({
                   )
                   : null}
               </div>
+
+              {session && targetOptions.length > 0
+                ? (
+                  <div className="cxb-menu-field">
+                    <span className="cxb-menu-field-label">
+                      <GlobeIcon size={13} />
+                      <span>{zh ? '当前页面' : 'Current page'}</span>
+                    </span>
+                    <Select
+                      className="cxb-menu-select"
+                      density="compact"
+                      prefixIcon={<GlobeIcon size={14} />}
+                      aria-label={zh ? '切换当前查看的浏览器页面' : 'Switch active browser page'}
+                      placeholder={zh ? '选择页面…' : 'Select page…'}
+                      data-select-id="browser-target"
+                      value={session.activeTargetId ?? targetOptions[0]?.value ?? ''}
+                      options={targetOptions}
+                      onChange={targetId => {
+                        onSelectTarget(targetId)
+                        setConnectionOpen(false)
+                      }}
+                    />
+                  </div>
+                )
+                : null}
 
               <div className="cxb-menu-actions">
                 <Button

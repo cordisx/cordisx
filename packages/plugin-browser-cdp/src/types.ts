@@ -286,6 +286,17 @@ export interface ConversationPaneRegistryV1 {
   unregister?(type: string): void
 }
 
+export interface ConversationPaneCommandBusV1 {
+  dispatch(command: {
+    readonly commandId: string
+    readonly action: 'open' | 'focus' | 'close' | 'update'
+    readonly type?: string | undefined
+    readonly title?: string | undefined
+    readonly targetNodeId?: string | undefined
+    readonly params?: Readonly<Record<string, unknown>> | undefined
+  }): unknown
+}
+
 /**
  * Mesh node & abstract device endpoint health enum aligned 1:1 with `@cordisx/protocol/mesh/v1`.
  */

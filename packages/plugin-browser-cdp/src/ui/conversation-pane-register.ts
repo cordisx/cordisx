@@ -1,11 +1,12 @@
 import { createElement } from 'react'
-import type { ConversationPaneProvider, ConversationPaneRegistryV1 } from '../types.js'
+import type { ConversationPaneCommandBusV1, ConversationPaneProvider, ConversationPaneRegistryV1 } from '../types.js'
 import type { BrowserCdpApiClient } from './browser-cdp-api.js'
 import { BrowserCdpPane } from './BrowserCdpPane.js'
 
 declare global {
   var __CORDISX_CONVERSATION_PANE_REGISTRY_V1__: ConversationPaneRegistryV1 | undefined
   var __CORDISX_CONVERSATION_PANE_QUEUE_V1__: ConversationPaneProvider[] | undefined
+  var __CORDISX_PANE_COMMAND_BUS_V1__: ConversationPaneCommandBusV1 | undefined
 }
 
 export const BROWSER_CDP_PANE_TYPE = 'browser-cdp'
