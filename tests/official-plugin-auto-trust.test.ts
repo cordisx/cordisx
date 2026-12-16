@@ -195,9 +195,20 @@ describe('Provenance-verified official plugin auto-trust', () => {
   it('strictly validates official CordisX canonical sources and rejects lookalikes', () => {
     expect(isOfficialCordisXCanonicalSource('https://github.com/cordisx/plugin-conversations')).toBe(true)
     expect(isOfficialCordisXCanonicalSource('https://github.com/cordisx/plugin-channel')).toBe(true)
+    expect(isOfficialCordisXCanonicalSource('https://github.com/cordisx/cordisx/tree/main/packages/plugin-browser-cdp'))
+      .toBe(true)
+    expect(isOfficialCordisXCanonicalSource('https://github.com/cordisx/cordisx/tree/main/packages/plugin-desktop-cua'))
+      .toBe(true)
+    expect(isOfficialCordisXCanonicalSource('https://github.com/cordisx/cordisx/tree/main/packages/plugin-mobile-adb'))
+      .toBe(true)
     expect(isOfficialCordisXCanonicalSource('https://code.byted.org/fe/cordisx-plugins')).toBe(true)
 
     expect(isOfficialCordisXCanonicalSource('conversations')).toBe(false)
+    expect(isOfficialCordisXCanonicalSource('https://github.com/cordisx/cordisx/tree/main/packages/..')).toBe(false)
+    expect(
+      isOfficialCordisXCanonicalSource('https://github.com/cordisx/cordisx/tree/other/packages/plugin-browser-cdp'),
+    )
+      .toBe(false)
     expect(isOfficialCordisXCanonicalSource('https://github.com/cordisx-evil/plugin-conversations')).toBe(false)
     expect(isOfficialCordisXCanonicalSource('https://github.com/evil/plugin-conversations')).toBe(false)
     expect(isOfficialCordisXCanonicalSource('https://github.com/cordisx/plugin-conversations/extra')).toBe(false)

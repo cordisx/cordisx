@@ -28,6 +28,8 @@ const RECEIPTS_CONTRACT = 'cordisx.official-plugin-trust-receipts/v1'
 const AUTHORITY_STATE_CONTRACT = 'cordisx.official-plugin-provenance-authority/v1'
 const OFFICIAL_INTERNAL_SOURCE = 'https://code.byted.org/fe/cordisx-plugins'
 const OFFICIAL_GITHUB_SOURCE = /^https:\/\/github\.com\/cordisx\/(?!\.\.?$)[A-Za-z0-9_.-]+$/u
+const OFFICIAL_MONOREPO_PACKAGE_SOURCE =
+  /^https:\/\/github\.com\/cordisx\/cordisx\/tree\/main\/packages\/(?!\.\.?$)[A-Za-z0-9_.-]+$/u
 const PROFILE_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/u
 const PLUGIN_ID = /^[a-z0-9][a-z0-9._-]{0,95}$/u
 const SEMVER =
@@ -112,7 +114,7 @@ function projectionDigest(projections: readonly CordisXCertifiedPermissionProjec
 export function isOfficialCordisXCanonicalSource(value: unknown): value is string {
   if (typeof value !== 'string' || value.length === 0 || value.length > 2_048) return false
   if (value === OFFICIAL_INTERNAL_SOURCE) return true
-  if (!OFFICIAL_GITHUB_SOURCE.test(value)) return false
+  if (!OFFICIAL_GITHUB_SOURCE.test(value) && !OFFICIAL_MONOREPO_PACKAGE_SOURCE.test(value)) return false
   try {
     const parsed = new URL(value)
     return parsed.protocol === 'https:' && parsed.username === '' && parsed.password === ''

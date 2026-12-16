@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "entry": "./dist/runtime/module.js",
   "readme": "./README.md",
-  "canonicalSource": "https://github.com/cordisx/cordisx",
+  "canonicalSource": "https://github.com/cordisx/cordisx/tree/main/packages/plugin-mobile-adb",
   "distribution": {
     "mode": "explicit-local-v1",
     "signature": "unsupported"
