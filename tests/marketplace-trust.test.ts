@@ -9,6 +9,7 @@ import {
   evaluateMarketplaceTrust,
   type MarketplaceTrustPlugin,
 } from '../packages/cli/src/renderer/marketplace-trust.js'
+import { createOfficialProvenancePermissionProjection } from '../packages/cli/src/launcher/official-plugin-provenance.js'
 import { normalizeCertifiedPermissionProjectionV1 } from '../packages/cli/src/permission-model-v4.js'
 
 const ROOT = 'https://raw.githubusercontent.com/cordisx/marketplace/main/marketplace.json'
@@ -632,6 +633,51 @@ describe('marketplace trust evaluator', () => {
       { ...invalid, fingerprint: `sha256:${createHash('sha256').update(JSON.stringify(payload)).digest('hex')}` },
       { source: SOURCE, pluginId: 'example' },
       { version: '1.2.3', integrity: DIGEST },
+      new Date('2026-08-24T01:00:00Z'),
+    )).toBeUndefined()
+  })
+
+  it('accepts official monorepo package canonicalSource for cordisx.host.official-provenance/v1 projections', () => {
+    const monorepoSource = 'https://github.com/cordisx/cordisx/tree/main/packages/plugin-browser-cdp'
+    const projection = createOfficialProvenancePermissionProjection({
+      source: monorepoSource,
+      pluginId: 'browser-cdp',
+      version: '0.1.0',
+      integrity: DIGEST,
+      provenanceKind: 'owner-cli-archive',
+      reviewedAt: '2026-08-20T00:00:00.000Z',
+      expiresAt: '2027-08-20T00:00:00.000Z',
+    })
+
+    const accepted = normalizeCertifiedPermissionProjectionV1(
+      projection,
+      { source: monorepoSource, pluginId: 'browser-cdp' },
+      { version: '0.1.0', integrity: DIGEST },
+      new Date('2026-08-24T01:00:00Z'),
+    )
+    expect(accepted).toEqual(projection)
+
+    const traversalSource = 'https://github.com/cordisx/cordisx/tree/main/packages/..'
+    const { fingerprint: _fp, ...rest } = projection
+    const forgedPayload = {
+      source: traversalSource,
+      pluginId: rest.pluginId,
+      version: rest.version,
+      integrity: rest.integrity,
+      reviewPolicy: rest.reviewPolicy,
+      reviewedAt: rest.reviewedAt,
+      expiresAt: rest.expiresAt,
+      evidence: rest.evidence,
+      feed: rest.feed,
+    }
+    expect(normalizeCertifiedPermissionProjectionV1(
+      {
+        ...rest,
+        source: traversalSource,
+        fingerprint: `sha256:${createHash('sha256').update(JSON.stringify(forgedPayload)).digest('hex')}`,
+      },
+      { source: traversalSource, pluginId: 'browser-cdp' },
+      { version: '0.1.0', integrity: DIGEST },
       new Date('2026-08-24T01:00:00Z'),
     )).toBeUndefined()
   })

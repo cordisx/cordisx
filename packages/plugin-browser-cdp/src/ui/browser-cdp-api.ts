@@ -42,6 +42,8 @@ export interface BrowserCdpApiClient {
   startSession(input: {
     readonly profileId?: string | undefined
     readonly discoveredEndpointId?: string | undefined
+    readonly passive?: boolean | undefined
+    readonly forceRetry?: boolean | undefined
   }): Promise<PublicBrowserSessionSummary>
   stopSession(sessionId: string): Promise<void>
   listTargets(sessionId: string): Promise<readonly CdpTargetInfo[]>

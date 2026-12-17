@@ -361,7 +361,7 @@ export function BrowserProfilesPage({
                     >
                       <ActionGroup label={zh ? `${profile.name} 操作` : `${profile.name} actions`}>
                         <IconButton
-                          size="medium"
+                          size="small"
                           icon={<EditIcon size={15} />}
                           label={zh ? `编辑 ${profile.name}` : `Edit ${profile.name}`}
                           onClick={() => setSelectedProfileId(profile.id)}
@@ -369,7 +369,7 @@ export function BrowserProfilesPage({
                         {canManageProfiles && profile.layer !== 'default' && (!profile.locked || canManagePlatform)
                           ? (
                             <IconButton
-                              size="medium"
+                              size="small"
                               tone="danger"
                               icon={<TrashIcon size={15} />}
                               label={zh ? `删除 ${profile.name}` : `Delete ${profile.name}`}

@@ -43,6 +43,7 @@
   gap: 9px;
 }
 .cxr-section {
+  min-width: 0;
   padding: 13px;
   border: 1px solid var(--cx-border, #353a42);
   border-radius: 11px;
@@ -54,6 +55,11 @@
 .cxr-section p {
   margin: 5px 0 0;
   color: var(--cx-muted, #9ca5b5);
+  overflow-wrap: anywhere;
+}
+.cxr-section code {
+  overflow-wrap: anywhere;
+  word-break: break-all;
 }
 .cxr-notification-rules > .cxr-notice {
   margin-bottom: 10px;

@@ -19,6 +19,9 @@
   flex: none;
   align-items: center;
 }
+.cxh-action-slot:has(> .cxr-ui-icon-button[data-size="medium"]) {
+  --cx-action-size: var(--cx-header-control-size, 32px);
+}
 .cxh-action-slot > :not(button) {
   display: inline-flex;
   width: 100%;

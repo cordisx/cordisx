@@ -122,6 +122,7 @@ async function listBrowserLaunchTargets(
         ...(win.profileId ? { profileId: win.profileId } : {}),
         ...(win.sessionId ? { sessionId: win.sessionId } : {}),
         ...(win.discoveredEndpointId ? { discoveredEndpointId: win.discoveredEndpointId } : {}),
+        ...(win.discoveredEndpointId && !win.sessionId ? { explicitConnect: true } : {}),
         ...(win.targetId ? { targetId: win.targetId } : {}),
         ...(win.url ? { url: win.url } : {}),
         targetNodeId: win.nodeId,

@@ -28,6 +28,7 @@ export interface ScreencastOptions {
 
 export interface CdpClientOptions {
   readonly requestTimeoutMs?: number | undefined
+  readonly connectTimeoutMs?: number | undefined
   readonly webSocketFactory?: ((url: string) => WebSocket) | undefined
 }
 
@@ -59,8 +60,10 @@ interface HistoryEntryWire {
 export class CdpClient extends EventEmitter {
   private readonly wsUrl: string
   private readonly requestTimeoutMs: number
+  private readonly connectTimeoutMs: number
   private readonly webSocketFactory: (url: string) => WebSocket
   private ws?: WebSocket | undefined
+  private connectPromise?: Promise<void> | undefined
   private nextId = 1
   private readonly pending = new Map<number, CdpPendingRequest>()
   private readonly attachedSessions = new Map<string, string>() // targetId -> cdpSessionId
@@ -71,6 +74,7 @@ export class CdpClient extends EventEmitter {
     super()
     this.wsUrl = wsUrl
     this.requestTimeoutMs = options.requestTimeoutMs ?? 15_000
+    this.connectTimeoutMs = options.connectTimeoutMs ?? 30_000
     this.webSocketFactory = options.webSocketFactory ?? (url => new WebSocket(url))
   }
 
@@ -80,35 +84,77 @@ export class CdpClient extends EventEmitter {
 
   async connect(): Promise<void> {
     if (this.isConnected) return
+    if (this.connectPromise) return await this.connectPromise
     this.closed = false
-    await new Promise<void>((resolve, reject) => {
+    const promise = new Promise<void>((resolve, reject) => {
       const socket = this.webSocketFactory(this.wsUrl)
       this.ws = socket
 
       let settled = false
+      let opened = false
+      const cleanupInitialListeners = () => {
+        clearTimeout(connectTimer)
+        socket.off('open', onOpen)
+        socket.off('error', onInitialError)
+        socket.off('close', onInitialClose)
+        socket.off('unexpected-response', onUnexpectedResponse)
+      }
+      const failInitial = (err: Error) => {
+        if (settled) return
+        settled = true
+        cleanupInitialListeners()
+        if (this.ws === socket) {
+          this.ws = undefined
+        }
+        try {
+          if (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN) {
+            socket.terminate()
+          }
+        } catch { /* ignore */ }
+        reject(err)
+      }
       const onOpen = () => {
         if (settled) return
         settled = true
-        socket.off('error', onInitialError)
+        opened = true
+        cleanupInitialListeners()
         resolve()
       }
       const onInitialError = (err: Error) => {
-        if (settled) return
-        settled = true
-        socket.off('open', onOpen)
-        reject(err)
+        failInitial(err)
       }
+      const onInitialClose = (code: number) => {
+        failInitial(new Error(`CDP WebSocket handshake closed before open (code ${code})`))
+      }
+      const onUnexpectedResponse = (_req: unknown, res: { statusCode?: number }) => {
+        failInitial(new Error(`CDP WebSocket handshake rejected (HTTP ${res?.statusCode ?? 'unknown'})`))
+      }
+      const connectTimer = setTimeout(() => {
+        failInitial(new Error(`CDP WebSocket handshake timed out after ${this.connectTimeoutMs}ms`))
+      }, this.connectTimeoutMs)
 
       socket.once('open', onOpen)
       socket.once('error', onInitialError)
+      socket.once('close', onInitialClose)
+      socket.once('unexpected-response', onUnexpectedResponse)
       socket.on('message', (raw: RawData) => this.handleMessage(raw))
-      socket.on('close', () => this.handleSocketClosed())
+      socket.on('close', () => {
+        if (opened) this.handleSocketClosed()
+      })
       socket.on('error', err => {
-        if (settled) {
+        if (opened && this.listenerCount('error') > 0) {
           this.emit('error', err)
         }
       })
     })
+    this.connectPromise = promise
+    try {
+      await promise
+    } finally {
+      if (this.connectPromise === promise) {
+        this.connectPromise = undefined
+      }
+    }
   }
 
   private handleMessage(raw: RawData): void {

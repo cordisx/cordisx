@@ -262,6 +262,8 @@ export function buildBoundPaneUpdate(
     ...(resolvedUrl ? { url: resolvedUrl } : {}),
   }
   delete params.createNewTarget
+  delete params.discoveredEndpointId
+  delete params.explicitConnect
   const syncKey = JSON.stringify({
     title,
     targetNodeId: boundSession.targetNodeId,
@@ -280,6 +282,7 @@ export async function attachPersistedBrowserSession(
   input: {
     readonly sessionId?: string | undefined
     readonly discoveredEndpointId?: string | undefined
+    readonly explicitConnect?: boolean | undefined
     readonly targetId?: string | undefined
     readonly url?: string | undefined
     readonly createNewTarget?: boolean | undefined
@@ -292,7 +295,11 @@ export async function attachPersistedBrowserSession(
   } | undefined
 > {
   if (!input.sessionId && input.discoveredEndpointId) {
-    const created = await api.startSession({ discoveredEndpointId: input.discoveredEndpointId })
+    if (!input.explicitConnect) return undefined
+    const created = await api.startSession({
+      discoveredEndpointId: input.discoveredEndpointId,
+      forceRetry: true,
+    })
     const list = input.targetId
       ? await api.activateTarget(created.sessionId, input.targetId).catch(() => api.listTargets(created.sessionId))
       : await api.listTargets(created.sessionId).catch(() => [])
@@ -381,6 +388,8 @@ export function dispatchOpenBrowserManageTabCommand(zh: boolean): boolean {
     type: 'browser-cdp',
     title: zh ? '设备与账号管理' : 'Devices & Accounts',
     params: { view: 'manage', supportsDetachHide: false },
+    dedupeKey: 'browser-cdp:manage',
+    reuseExisting: true,
   })
   return true
 }
@@ -395,6 +404,8 @@ export function dispatchOpenBrowserHistoryTabCommand(zh: boolean): boolean {
     type: 'browser-cdp',
     title: zh ? '历史记录' : 'History',
     params: { view: 'history', supportsDetachHide: false },
+    dedupeKey: 'browser-cdp:history',
+    reuseExisting: true,
   })
   return true
 }
@@ -516,8 +527,8 @@ export async function attachOpenBrowserWindow(
   }
 
   const created = win.discoveredEndpointId
-    ? await api.startSession({ discoveredEndpointId: win.discoveredEndpointId })
-    : await api.startSession({ profileId: win.profileId })
+    ? await api.startSession({ discoveredEndpointId: win.discoveredEndpointId, forceRetry: true })
+    : await api.startSession({ profileId: win.profileId, forceRetry: true })
   const nextTargets = win.targetId
     ? await api.activateTarget(created.sessionId, win.targetId).catch(() => api.listTargets(created.sessionId))
     : await api.listTargets(created.sessionId).catch(() => [])

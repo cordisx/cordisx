@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Button, Input } from 'cordisx/ui'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Button, Input, SidebarSearchBar } from 'cordisx/ui'
 import type { PublicOpenBrowserWindow } from '../types.js'
 import {
   ChevronDownIcon,
@@ -7,9 +7,7 @@ import {
   GlobeIcon,
   GripVerticalIcon,
   MonitorIcon,
-  SearchIcon,
   SendIcon,
-  XIcon,
 } from './browser-cdp-icons.js'
 
 const COLLAPSED_STORAGE_KEY = 'cordisx:browser-cdp:newtab-collapsed:v1'
@@ -23,6 +21,9 @@ export interface BrowserCdpNewTabViewProps {
   readonly onAttachWindow: (win: PublicOpenBrowserWindow) => void
   readonly onLoadThumbnail?:
     | ((sessionId: string, targetId?: string) => Promise<{ readonly thumbnailDataUrl?: string | undefined }>)
+    | undefined
+  readonly onLoadFavicon?:
+    | ((sessionId: string, targetId?: string) => Promise<{ readonly faviconDataUrl?: string | undefined }>)
     | undefined
 }
 
@@ -90,6 +91,7 @@ export function BrowserCdpNewTabView({
   connecting,
   onAttachWindow,
   onLoadThumbnail,
+  onLoadFavicon,
 }: BrowserCdpNewTabViewProps) {
   const [filterQuery, setFilterQuery] = useState('')
   const [collapsedIds, setCollapsedIds] = useState<string[]>(() => readStoredStringArray(COLLAPSED_STORAGE_KEY))
@@ -97,25 +99,69 @@ export function BrowserCdpNewTabView({
   const [draggingKey, setDraggingKey] = useState<string | null>(null)
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null)
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({})
+  const [favicons, setFavicons] = useState<Record<string, string>>({})
+  const attemptedThumbnailKeysRef = useRef<Set<string>>(new Set())
+  const attemptedFaviconKeysRef = useRef<Set<string>>(new Set())
 
-  // Lazily fetch cached CDP JPEG thumbnails for session-backed windows missing a thumbnail
+  // Lazily fetch cached CDP JPEG thumbnails for session-backed windows missing a thumbnail (no retry loop on miss)
   useEffect(() => {
     if (!onLoadThumbnail) return
     let active = true
-    const pending = openWindows.filter(win => win.sessionId && !win.thumbnailDataUrl && !thumbnails[win.id])
+    const pending = openWindows.filter(win => {
+      const cacheKey = `${win.id}\u0000${win.url}`
+      return Boolean(win.sessionId && !win.thumbnailDataUrl && !attemptedThumbnailKeysRef.current.has(cacheKey))
+    })
     for (const win of pending.slice(0, 12)) {
+      const cacheKey = `${win.id}\u0000${win.url}`
+      attemptedThumbnailKeysRef.current.add(cacheKey)
       void onLoadThumbnail(win.sessionId!, win.targetId)
         .then(res => {
-          if (active && res?.thumbnailDataUrl) {
-            setThumbnails(prev => (prev[win.id] ? prev : { ...prev, [win.id]: res.thumbnailDataUrl! }))
+          if (!active) {
+            attemptedThumbnailKeysRef.current.delete(cacheKey)
+            return
+          }
+          if (res?.thumbnailDataUrl) {
+            setThumbnails(prev => (prev[cacheKey] ? prev : { ...prev, [cacheKey]: res.thumbnailDataUrl! }))
           }
         })
-        .catch(() => {})
+        .catch(() => {
+          if (!active) attemptedThumbnailKeysRef.current.delete(cacheKey)
+        })
     }
     return () => {
       active = false
     }
-  }, [onLoadThumbnail, openWindows, thumbnails])
+  }, [onLoadThumbnail, openWindows])
+
+  // Lazily fetch page favicons for session-backed windows missing a favicon (no retry loop on miss)
+  useEffect(() => {
+    if (!onLoadFavicon) return
+    let active = true
+    const pending = openWindows.filter(win => {
+      const cacheKey = `${win.id}\u0000${win.url}`
+      return Boolean(win.sessionId && !win.faviconDataUrl && !attemptedFaviconKeysRef.current.has(cacheKey))
+    })
+    for (const win of pending.slice(0, 12)) {
+      const cacheKey = `${win.id}\u0000${win.url}`
+      attemptedFaviconKeysRef.current.add(cacheKey)
+      void onLoadFavicon(win.sessionId!, win.targetId)
+        .then(res => {
+          if (!active) {
+            attemptedFaviconKeysRef.current.delete(cacheKey)
+            return
+          }
+          if (res?.faviconDataUrl) {
+            setFavicons(prev => (prev[cacheKey] ? prev : { ...prev, [cacheKey]: res.faviconDataUrl! }))
+          }
+        })
+        .catch(() => {
+          if (!active) attemptedFaviconKeysRef.current.delete(cacheKey)
+        })
+    }
+    return () => {
+      active = false
+    }
+  }, [onLoadFavicon, openWindows])
 
   const filtered = useMemo(() => {
     const q = filterQuery.trim().toLowerCase()
@@ -189,40 +235,17 @@ export function BrowserCdpNewTabView({
 
   return (
     <div className="cxb-newtab" data-browser-new-tab="true">
-      {/* Pinned/Sticky centered top search bar (NO redundant heading) */}
-      <div className="cxb-newtab-search-bar">
-        <div className="cxb-newtab-search-field">
-          <SearchIcon size={14} className="cxb-newtab-search-icon" />
-          <Input
-            size="small"
-            type="text"
-            className="cxb-newtab-search-input"
-            value={filterQuery}
-            placeholder={zh ? '搜索窗口标题、网址或设备…' : 'Search window title, URL, or device…'}
-            aria-label={zh ? '搜索窗口标题、网址或设备' : 'Search window title, URL, or device'}
-            onChange={setFilterQuery}
-            onKeyDown={event => {
-              if (event.key === 'Escape' && filterQuery) {
-                event.preventDefault()
-                setFilterQuery('')
-              }
-            }}
-          />
-          {filterQuery
-            ? (
-              <button
-                type="button"
-                className="cxb-newtab-search-clear"
-                aria-label={zh ? '清除搜索' : 'Clear search'}
-                data-action="clear-newtab-search"
-                onClick={() => setFilterQuery('')}
-              >
-                <XIcon size={13} />
-              </button>
-            )
-            : null}
-        </div>
-      </div>
+      {/* Universal flush Host SidebarSearchBar (borderless, bottom hairline, 12px inset) */}
+      <SidebarSearchBar
+        open={true}
+        autoFocus={false}
+        className="cxb-newtab-search-bar"
+        value={filterQuery}
+        onChange={setFilterQuery}
+        placeholder={zh ? '搜索窗口标题、网址或设备…' : 'Search window title, URL, or device…'}
+        aria-label={zh ? '搜索窗口标题、网址或设备' : 'Search window title, URL, or device'}
+        clearLabel={zh ? '清除搜索' : 'Clear search'}
+      />
 
       {/* Independently scrollable device-grouped window cards */}
       <div className="cxb-newtab-scroll">
@@ -295,8 +318,10 @@ export function BrowserCdpNewTabView({
                       ? (
                         <div className="cxb-newtab-cards">
                           {group.items.map(win => {
+                            const cacheKey = `${win.id}\u0000${win.url}`
                             const domain = formatCleanHost(win.url)
-                            const thumbSrc = win.thumbnailDataUrl ?? thumbnails[win.id]
+                            const thumbSrc = win.thumbnailDataUrl ?? thumbnails[cacheKey]
+                            const faviconSrc = win.faviconDataUrl ?? favicons[cacheKey]
                             const hasAccount = !win.incognito
                               && Boolean(
                                 win.accountAvatarUrl
@@ -319,8 +344,8 @@ export function BrowserCdpNewTabView({
                                     ? <img src={thumbSrc} alt="" className="cxb-newtab-thumb-img" />
                                     : (
                                       <span className="cxb-newtab-thumb-fallback">
-                                        {win.faviconDataUrl
-                                          ? <img src={win.faviconDataUrl} alt="" className="cxb-newtab-thumb-icon" />
+                                        {faviconSrc
+                                          ? <img src={faviconSrc} alt="" className="cxb-newtab-thumb-icon" />
                                           : <GlobeIcon size={16} className="cxb-newtab-row-icon" />}
                                       </span>
                                     )}
@@ -329,8 +354,8 @@ export function BrowserCdpNewTabView({
                                 {/* Center: Favicon + 1-line title + 1-line muted domain */}
                                 <span className="cxb-newtab-card-body">
                                   <span className="cxb-newtab-card-title-row">
-                                    {win.faviconDataUrl
-                                      ? <img src={win.faviconDataUrl} alt="" className="cxb-newtab-favicon" />
+                                    {faviconSrc
+                                      ? <img src={faviconSrc} alt="" className="cxb-newtab-favicon" />
                                       : <GlobeIcon size={14} className="cxb-newtab-row-icon" />}
                                     <span className="cxb-newtab-row-title">{win.title}</span>
                                   </span>

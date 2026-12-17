@@ -70,7 +70,7 @@
     "./pane-effects/styles.css": "./dist/src/pane-effects/ui/pane-action-overlay.css"
   },
   "scripts": {
-    "build": "npm run build --workspace=@cordisx/codex-adapter && npm run build --workspace=@cordisx/channel-runtime && npm run build --workspace=@cordisx/schemastery-ui && npm run build --workspace=@cordisx/plugin-auth-feishu && npm run build --workspace=@cordisx/plugin-auth-github && npm run build --workspace=@cordisx/plugin-auth-google && npm run build --workspace=@cordisx/plugin-auth-oidc && node scripts/prepare-bundled-schemastery-ui.mjs && tsc -p tsconfig.json && node scripts/copy-assets.mjs && node scripts/build-manager-styles.mjs && node scripts/build-manager-shell.mjs && node scripts/build-manager-standalone.mjs && node scripts/build-shortcut-helper.mjs",
+    "build": "npm run build --workspace=@cordisx/codex-adapter && npm run build --workspace=@cordisx/channel-runtime && npm run build --workspace=@cordisx/schemastery-ui && npm run build --workspace=@cordisx/plugin-auth-feishu && npm run build --workspace=@cordisx/plugin-auth-github && npm run build --workspace=@cordisx/plugin-auth-google && npm run build --workspace=@cordisx/plugin-auth-oidc && node scripts/prepare-bundled-schemastery-ui.mjs && tsc -p tsconfig.json && npm run build --workspace=@cordisx/plugin-browser-cdp && node scripts/copy-assets.mjs && node scripts/build-manager-styles.mjs && node scripts/build-manager-shell.mjs && node scripts/build-manager-standalone.mjs && node scripts/build-shortcut-helper.mjs",
     "check": "npm run typecheck",
     "check:package": "node scripts/check-package-contents.mjs",
     "dev": "tsx src/cli.ts",

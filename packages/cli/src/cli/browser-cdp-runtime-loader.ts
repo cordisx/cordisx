@@ -304,6 +304,7 @@ function resolveDefaultPackageCandidates(): readonly {
   const srcOrDistRoot = path.resolve(moduleDir, '../..')
   const cliRoot = path.basename(srcOrDistRoot) === 'dist' ? path.dirname(srcOrDistRoot) : srcOrDistRoot
   const candidates: { readonly dir: string; readonly source: BrowserCdpDiscoverySource }[] = [
+    { dir: path.join(cliRoot, 'dist', 'bundled-pane-runtimes', '@cordisx', 'plugin-browser-cdp'), source: 'bundled' },
     { dir: path.join(cliRoot, 'dist', 'bundled-plugins', '@cordisx', 'plugin-browser-cdp'), source: 'bundled' },
     { dir: path.resolve(cliRoot, '..', 'plugin-browser-cdp'), source: 'workspace' },
   ]

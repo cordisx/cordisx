@@ -15,11 +15,33 @@ export async function enumerateOpenBrowserWindows(input: {
   readonly sessions: Iterable<OpenWindowsSessionLike>
   readonly localNodeId: string
   readonly allowLocalDiscovery: boolean
+  readonly connectedWsUrls?: ReadonlySet<string> | undefined
+  readonly passive?: boolean | undefined
   readonly discoverFn: () => Promise<readonly DiscoveredChromeEndpoint[]>
   readonly cacheDiscovered: (ep: DiscoveredChromeEndpoint) => void
   readonly fetchFn: (url: string, init?: RequestInit) => Promise<Response>
+  readonly getCachedFavicon?: (query: {
+    readonly sessionId?: string | undefined
+    readonly targetId?: string | undefined
+    readonly url?: string | undefined
+  }) => string | undefined
+  readonly getCachedThumbnail?: (query: {
+    readonly sessionId: string
+    readonly targetId: string
+  }) => string | undefined
 }): Promise<readonly PublicOpenBrowserWindow[]> {
-  const { sessions, localNodeId, allowLocalDiscovery, discoverFn, cacheDiscovered, fetchFn } = input
+  const {
+    sessions,
+    localNodeId,
+    allowLocalDiscovery,
+    connectedWsUrls,
+    passive = true,
+    discoverFn,
+    cacheDiscovered,
+    fetchFn,
+    getCachedFavicon,
+    getCachedThumbnail,
+  } = input
   const results: PublicOpenBrowserWindow[] = []
   const seenKeys = new Set<string>()
 
@@ -35,6 +57,16 @@ export async function enumerateOpenBrowserWindows(input: {
       const key = `session:${session.sessionId}:${target.targetId}`
       if (seenKeys.has(key)) continue
       seenKeys.add(key)
+      const url = target.url || 'about:blank'
+      const faviconDataUrl = getCachedFavicon?.({
+        sessionId: session.sessionId,
+        targetId: target.targetId,
+        url,
+      })
+      const thumbnailDataUrl = getCachedThumbnail?.({
+        sessionId: session.sessionId,
+        targetId: target.targetId,
+      })
       results.push({
         id: key,
         nodeId,
@@ -46,32 +78,40 @@ export async function enumerateOpenBrowserWindows(input: {
         profileId: session.profileId,
         targetId: target.targetId,
         title: target.title || target.url || 'New Tab',
-        url: target.url || 'about:blank',
+        url,
+        ...(faviconDataUrl ? { faviconDataUrl } : {}),
+        ...(thumbnailDataUrl ? { thumbnailDataUrl } : {}),
       })
     }
   }
 
-  // 2. Silently query local running Chrome instances unless disabled in Settings
+  // 2. Expose locally discovered Chrome instances without dialing DevToolsActivePort during passive polls
   if (allowLocalDiscovery) {
     const found = await discoverFn().catch(() => [])
     for (const ep of found) {
       cacheDiscovered(ep)
+      // Already connected via a persistent shared browser-level CDP session -> tabs already listed in step 1.
+      if (connectedWsUrls?.has(ep.wsUrl)) continue
+
       let listedPages: Array<{ id?: string; type?: string; title?: string; url?: string }> = []
-      try {
-        const res = await fetchFn(`http://${ep.host}:${ep.port}/json/list`, {
-          signal: AbortSignal.timeout(800),
-        })
-        if (res.ok) {
-          const parsed = (await res.json().catch(() => [])) as unknown
-          if (Array.isArray(parsed)) {
-            listedPages = parsed.filter(
-              (item): item is { id?: string; type?: string; title?: string; url?: string } =>
-                Boolean(item && typeof item === 'object' && (item as { type?: string }).type === 'page'),
-            )
+      const shouldProbeHttpList = !(passive && ep.source === 'devtools-active-port')
+      if (shouldProbeHttpList) {
+        try {
+          const res = await fetchFn(`http://${ep.host}:${ep.port}/json/list`, {
+            signal: AbortSignal.timeout(800),
+          })
+          if (res.ok) {
+            const parsed = (await res.json().catch(() => [])) as unknown
+            if (Array.isArray(parsed)) {
+              listedPages = parsed.filter(
+                (item): item is { id?: string; type?: string; title?: string; url?: string } =>
+                  Boolean(item && typeof item === 'object' && (item as { type?: string }).type === 'page'),
+              )
+            }
           }
+        } catch {
+          // Non-fatal: still expose the discovered browser endpoint cleanly below.
         }
-      } catch {
-        // Non-fatal: still expose the discovered browser endpoint cleanly below.
       }
 
       if (listedPages.length > 0) {
@@ -82,6 +122,7 @@ export async function enumerateOpenBrowserWindows(input: {
           const key = `discovered:${ep.id}:${targetId ?? url}`
           if (seenKeys.has(key)) continue
           seenKeys.add(key)
+          const faviconDataUrl = getCachedFavicon?.({ targetId, url })
           results.push({
             id: key,
             nodeId: localNodeId,
@@ -93,6 +134,7 @@ export async function enumerateOpenBrowserWindows(input: {
             targetId,
             title,
             url,
+            ...(faviconDataUrl ? { faviconDataUrl } : {}),
           })
         }
       } else {
