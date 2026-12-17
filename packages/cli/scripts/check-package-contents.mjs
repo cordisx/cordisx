@@ -53,6 +53,8 @@ try {
   const preservedRendererStyles = [
     'renderer/host-ui/public-markdown-editor.css',
     'renderer/host-ui/search.css',
+    'renderer/host-ui/sidebar-search-bar.css',
+    'renderer/host-ui/nav-tree.css',
     'renderer/host-ui/searchable-menu.css',
     'renderer/host-ui/action-group.css',
     'renderer/host-ui/public-form-controls.css',

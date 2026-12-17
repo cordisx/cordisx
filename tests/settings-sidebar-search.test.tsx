@@ -8,6 +8,7 @@ import { evaluateEffectivePermissions } from '../packages/cli/src/rbac-evaluator
 import { StandaloneNavigation } from '../packages/cli/src/renderer/manager/components/StandaloneNavigation.js'
 import {
   matchesSettingsSearch,
+  SETTINGS_COLLAPSED_GROUPS_STORAGE_KEY,
   StandaloneSettingsNavigation,
   tokenizeSettingsSearchQuery,
 } from '../packages/cli/src/renderer/manager/components/StandaloneSettingsNavigation.js'
@@ -229,6 +230,11 @@ describe('settings sidebar search', () => {
           <StandaloneSettingsNavigation locale="zh-CN" route={{ kind: 'appearance' }} onSelect={vi.fn()} />,
         )
       })
+      const toggleBtn = dom.window.document.querySelector<HTMLButtonElement>('[data-settings-search-toggle="true"]')!
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('false')
+      await act(async () => toggleBtn.click())
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('true')
+
       const input = dom.window.document.querySelector<HTMLInputElement>('.cxr-standalone-settings-search input')!
       await setInputValue(dom, input, '不存在的配置xyz')
 
@@ -448,20 +454,34 @@ describe('settings sidebar search', () => {
       await act(async () => settingsBtn.click())
       expect(settingsBtn.getAttribute('aria-expanded')).toBe('true')
 
+      const toggleBtn = dom.window.document.querySelector<HTMLButtonElement>('[data-settings-search-toggle="true"]')!
+      await act(async () => toggleBtn.click())
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('true')
+
       const input = dom.window.document.querySelector<HTMLInputElement>('.cxr-standalone-settings-search input')!
       input.focus()
       await setInputValue(dom, input, '模型')
 
-      // First Escape clears query without closing the mobile drawer
+      // First Escape clears query without closing search bar or mobile drawer
       await act(async () => {
         input.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
       })
       expect(input.value).toBe('')
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('true')
       expect(settingsBtn.getAttribute('aria-expanded')).toBe('true')
 
-      // Second Escape (now empty) closes the mobile drawer and returns focus to Settings trigger
+      // Second Escape (query now empty) collapses the search bar without closing mobile drawer
       await act(async () => {
         input.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      })
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('false')
+      expect(settingsBtn.getAttribute('aria-expanded')).toBe('true')
+
+      // Third Escape closes the mobile drawer and returns focus to Settings trigger
+      await act(async () => {
+        toggleBtn.dispatchEvent(
+          new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+        )
       })
       expect(settingsBtn.getAttribute('aria-expanded')).toBe('false')
       expect(dom.window.document.activeElement).toBe(settingsBtn)
@@ -520,9 +540,103 @@ describe('settings sidebar search', () => {
     }
   })
 
+  it('renders collapsible directory tree with localStorage persistence, search auto-expand, and active-route auto-expand', async () => {
+    const dom = createDom()
+    const root = createRoot(dom.window.document.getElementById('root')!)
+    try {
+      await act(async () => {
+        root.render(
+          <StandaloneSettingsNavigation locale="zh-CN" route={{ kind: 'appearance' }} onSelect={vi.fn()} />,
+        )
+      })
+
+      // Search bar is collapsed by default; header toggle opens/closes it cleanly
+      const searchToggle = dom.window.document.querySelector<HTMLButtonElement>('[data-settings-search-toggle="true"]')!
+      const searchBar = dom.window.document.querySelector<HTMLElement>('.cxr-standalone-settings-search')!
+      expect(searchToggle.getAttribute('aria-expanded')).toBe('false')
+      expect(searchBar.getAttribute('data-open')).toBe('false')
+
+      // Zero numeric count badges beside category labels
+      const labels = [...dom.window.document.querySelectorAll('.cxh-nav-tree-group-label')].map(el => el.textContent)
+      expect(labels).toEqual(['界面', '模型', '会话', '账号', '连接', '插件', '通用'])
+      for (const text of labels) expect(text).not.toMatch(/\d/u)
+
+      // Collapse 'accounts' and 'general' -> persisted to localStorage
+      const accountsToggle = dom.window.document.querySelector<HTMLButtonElement>('[data-nav-tree-toggle="accounts"]')!
+      const generalToggle = dom.window.document.querySelector<HTMLButtonElement>('[data-nav-tree-toggle="general"]')!
+      await act(async () => {
+        accountsToggle.click()
+        generalToggle.click()
+      })
+      expect(accountsToggle.getAttribute('aria-expanded')).toBe('false')
+      expect(dom.window.document.querySelector('[data-settings-group="accounts"]')?.getAttribute('data-expanded')).toBe(
+        'false',
+      )
+      expect(dom.window.document.querySelector('[data-tab="api-keys"]')?.getAttribute('data-tree-collapsed')).toBe(
+        'true',
+      )
+      const persisted = JSON.parse(dom.window.localStorage.getItem(SETTINGS_COLLAPSED_GROUPS_STORAGE_KEY) ?? '[]')
+      expect(persisted).toEqual(expect.arrayContaining(['accounts', 'general']))
+
+      // Open search & type 'cxk' -> auto-expands 'accounts' WITHOUT clobbering saved collapse state!
+      await act(async () => searchToggle.click())
+      const input = dom.window.document.querySelector<HTMLInputElement>('.cxr-standalone-settings-search input')!
+      await setInputValue(dom, input, 'cxk')
+      expect(dom.window.document.querySelector('[data-settings-group="accounts"]')?.getAttribute('data-expanded')).toBe(
+        'true',
+      )
+      expect(dom.window.document.querySelector('[data-tab="api-keys"]')?.getAttribute('data-tree-collapsed')).toBeNull()
+      expect(JSON.parse(dom.window.localStorage.getItem(SETTINGS_COLLAPSED_GROUPS_STORAGE_KEY) ?? '[]')).toEqual(
+        expect.arrayContaining(['accounts', 'general']),
+      )
+
+      // Clear search -> 'accounts' and 'general' restore their exact saved collapsed state!
+      await setInputValue(dom, input, '')
+      expect(dom.window.document.querySelector('[data-settings-group="accounts"]')?.getAttribute('data-expanded')).toBe(
+        'false',
+      )
+      expect(dom.window.document.querySelector('[data-settings-group="general"]')?.getAttribute('data-expanded')).toBe(
+        'false',
+      )
+
+      // Navigating externally to a route inside a collapsed group auto-expands that group
+      await act(async () => {
+        root.render(
+          <StandaloneSettingsNavigation locale="zh-CN" route={{ kind: 'api-keys' }} onSelect={vi.fn()} />,
+        )
+      })
+      expect(dom.window.document.querySelector('[data-settings-group="accounts"]')?.getAttribute('data-expanded')).toBe(
+        'true',
+      )
+      expect(dom.window.document.querySelector('[data-settings-group="general"]')?.getAttribute('data-expanded')).toBe(
+        'false',
+      )
+
+      // Remounting preserves persisted collapsed state ('general' remains collapsed)
+      await act(async () => root.unmount())
+      const root2 = createRoot(dom.window.document.getElementById('root')!)
+      await act(async () => {
+        root2.render(
+          <StandaloneSettingsNavigation locale="zh-CN" route={{ kind: 'appearance' }} onSelect={vi.fn()} />,
+        )
+      })
+      expect(dom.window.document.querySelector('[data-settings-group="general"]')?.getAttribute('data-expanded')).toBe(
+        'false',
+      )
+      await act(async () => root2.unmount())
+    } finally {
+      await act(async () => root.unmount())
+      dom.window.close()
+    }
+  })
+
   it('keeps Settings search stylesheet monochrome, sticky-grid wired, and free of TDesign default blue', () => {
     const searchCss = readFileSync(
       new URL('../packages/cli/src/renderer/manager/manager-settings-search.css', import.meta.url),
+      'utf8',
+    )
+    const hostSearchCss = readFileSync(
+      new URL('../packages/cli/src/renderer/host-ui/search.css', import.meta.url),
       'utf8',
     )
     const stylesTs = readFileSync(
@@ -537,6 +651,9 @@ describe('settings sidebar search', () => {
     expect(searchCss).toContain('border-radius: var(--cx-action-radius, 8px);')
     expect(searchCss.toLowerCase()).not.toContain('#0052d9')
     expect(searchCss).not.toContain('#2f7cff')
+    expect(hostSearchCss.toLowerCase()).not.toContain('#0052d9')
+    expect(hostSearchCss).not.toContain('#2f7cff')
+    expect(hostSearchCss).not.toContain('border-radius: 9px')
     expect(stylesTs).toContain("import managerSettingsSearchCss from './manager-settings-search.css?inline'")
     expect(buildStyles).toContain('src/renderer/manager/manager-settings-search.css')
   })

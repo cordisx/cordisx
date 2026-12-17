@@ -17,6 +17,10 @@ interface SharedRuntime {
     readonly PanZoomCanvas?: unknown
     readonly FilterToolbar?: unknown
     readonly SearchField?: unknown
+    readonly SidebarSearchBar?: unknown
+    readonly NavTree?: unknown
+    readonly NavTreeGroup?: unknown
+    readonly NavTreeItem?: unknown
     readonly Dialog?: unknown
     readonly Disclosure?: unknown
     readonly FieldList?: unknown
@@ -83,6 +87,10 @@ describe('shared React plugin runtime', () => {
     expect(typeof window.__cordisxSharedReactRuntime?.ui.PanZoomCanvas).toBe('function')
     expect(typeof window.__cordisxSharedReactRuntime?.ui.FilterToolbar).toBe('function')
     expect(typeof window.__cordisxSharedReactRuntime?.ui.SearchField).toBe('function')
+    expect(typeof window.__cordisxSharedReactRuntime?.ui.SidebarSearchBar).toBe('function')
+    expect(typeof window.__cordisxSharedReactRuntime?.ui.NavTree).toBe('function')
+    expect(typeof window.__cordisxSharedReactRuntime?.ui.NavTreeGroup).toBe('function')
+    expect(typeof window.__cordisxSharedReactRuntime?.ui.NavTreeItem).toBe('function')
     expect(typeof window.__cordisxSharedReactRuntime?.ui.Dialog).toBe('function')
     expect(typeof window.__cordisxSharedReactRuntime?.ui.Disclosure).toBe('function')
     expect(typeof window.__cordisxSharedReactRuntime?.ui.FieldList).toBe('function')
@@ -105,7 +113,19 @@ describe('shared React plugin runtime', () => {
     expect(cordisXSharedModuleSource(CORDISX_UI_MODULE)).toContain(
       'export const SearchField = runtime.ui.SearchField;',
     )
-    for (const name of ['Dialog', 'Disclosure', 'FieldList', 'StatusBadge', 'IdentityVisual']) {
+    for (
+      const name of [
+        'Dialog',
+        'Disclosure',
+        'FieldList',
+        'StatusBadge',
+        'IdentityVisual',
+        'SidebarSearchBar',
+        'NavTree',
+        'NavTreeGroup',
+        'NavTreeItem',
+      ]
+    ) {
       expect(cordisXSharedModuleSource(CORDISX_UI_MODULE)).toContain(`export const ${name} = runtime.ui.${name};`)
     }
 

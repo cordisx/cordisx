@@ -1,86 +1,72 @@
+/* Settings sidebar header search toggle, collapsible search bar layout, and directory tree alignment. */
+
 .cxr-standalone-settings .cxr-nav:has(> .cxr-standalone-settings-search) {
   grid-template-rows: auto auto minmax(0, 1fr);
 }
 
-.cxr-standalone-settings-search {
-  flex: none;
-  padding: 8px 8px 6px;
-}
-
-.cxr-standalone-settings
-  .cxr-nav:has(> .cxr-standalone-settings-search)
-  .cxr-standalone-settings-scroll {
-  padding-top: 4px;
-}
-
-.cxr-standalone-settings-search .cxh-search-field {
-  height: 30px;
-  min-width: 0;
-  gap: 6px;
-  padding: 0 5px 0 8px;
-  border: 1px solid color-mix(in srgb, var(--cx-border) 88%, transparent);
+.cxr-settings-search-toggle {
+  position: relative;
+  width: var(--cx-header-control-size, 32px);
+  height: var(--cx-header-control-size, 32px);
+  border: 1px solid transparent;
   border-radius: var(--cx-action-radius, 8px);
-  background: color-mix(
-    in srgb,
-    var(--cx-surface) 78%,
-    var(--cx-surface-raised)
-  );
-  color: var(--cx-text);
-  font-size: 12.5px;
-  line-height: 1.35;
   transition:
-    background-color 140ms ease,
-    border-color 140ms ease,
-    box-shadow 140ms ease;
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
 }
 
-.cxr-standalone-settings-search .cxh-search-field:hover:not(:focus-within) {
-  border-color: color-mix(in srgb, var(--cx-text) 22%, var(--cx-border));
-}
-
-.cxr-standalone-settings-search .cxh-search-field:focus-within {
-  border-color: color-mix(in srgb, var(--cx-primary) 72%, var(--cx-border));
-  background: var(--cx-surface);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cx-primary) 24%, transparent);
-}
-
-.cxr-standalone-settings-search .cxh-search-icon {
-  width: 14px;
-  height: 14px;
-  color: var(--cx-muted);
-}
-
-.cxr-standalone-settings-search .cxh-search-icon svg {
-  width: 14px;
-  height: 14px;
-}
-
-.cxr-standalone-settings-search .cxh-search-field input {
+.cxr-settings-search-toggle:is([aria-expanded="true"], [aria-pressed="true"]) {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-border, currentColor) 75%,
+    transparent
+  );
+  background: var(--cx-hover, color-mix(in srgb, currentColor 9%, transparent));
   color: var(--cx-text);
-  font-size: 12.5px;
-  line-height: 1.35;
 }
 
-.cxr-standalone-settings-search .cxh-search-field input::placeholder {
-  color: var(--cx-muted);
-  opacity: 0.85;
+.cxr-settings-search-toggle[data-filter-active="true"]::after {
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-end: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cx-text);
+  pointer-events: none;
+  content: "";
 }
 
-.cxr-standalone-settings-search .cxh-search-clear {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  color: var(--cx-muted);
+.cxr-standalone-settings-scroll {
+  padding: 8px 6px 20px;
+  gap: 6px;
 }
 
-.cxr-standalone-settings-search .cxh-search-clear svg {
-  width: 13px;
-  height: 13px;
+.cxr-standalone-settings-scroll .cxh-nav-tree {
+  gap: 6px;
 }
 
-.cxr-standalone-settings-search .cxh-search-clear:focus-visible {
-  outline: 2px solid var(--cx-primary);
-  outline-offset: -1px;
+.cxr-standalone-settings-scroll .cxr-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+.cxr-standalone-settings .cxr-nav .cxh-nav-tree-item {
+  display: flex;
+  height: 32px;
+  min-height: 32px;
+  gap: 8px;
+  padding: 0 8px;
+  border-radius: var(--cx-action-radius, 8px);
+}
+
+.cxr-standalone-settings .cxh-nav-tree-item > .cxh-nav-tree-item-icon {
+  width: 16px;
+  height: 16px;
 }
 
 .cxr-standalone-settings-empty {
@@ -118,18 +104,23 @@
 }
 
 .cxr-standalone-settings-empty-clear:focus-visible {
-  outline: 2px solid var(--cx-primary);
+  outline: 2px solid color-mix(in srgb, var(--cx-text) 34%, transparent);
   outline-offset: 1px;
 }
 
 @media (max-width: 760px) {
-  .cxr-standalone-settings-search {
-    padding: 8px var(--cx-column-inset, 12px) 6px;
+  .cxr-standalone-settings-scroll {
+    padding: 8px 6px 20px;
+  }
+
+  .cxr-standalone-settings .cxr-nav .cxh-nav-tree-item {
+    display: flex;
+    padding: 0 8px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cxr-standalone-settings-search .cxh-search-field,
+  .cxr-settings-search-toggle,
   .cxr-standalone-settings-empty-clear {
     transition: none;
   }

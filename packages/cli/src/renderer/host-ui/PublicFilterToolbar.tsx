@@ -1,7 +1,11 @@
 import * as React from 'react'
 import type { FilterToolbarProps, SearchFieldProps } from '../../ui.js'
 import { ActionGroup } from './ActionGroup.js'
+import { NavTree, NavTreeGroup, NavTreeItem } from './NavTree.js'
 import { SearchField as HostSearchField } from './SearchField.js'
+import { SidebarSearchBar } from './SidebarSearchBar.js'
+
+export { NavTree, NavTreeGroup, NavTreeItem, SidebarSearchBar }
 
 const EmbeddedSearch = React.createContext(false)
 

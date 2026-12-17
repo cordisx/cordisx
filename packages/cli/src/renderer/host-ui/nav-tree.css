@@ -1,0 +1,252 @@
+/* Universal collapsible directory tree shared by Settings and plugin sidebars. */
+
+.cxh-nav-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cxh-nav-tree-group {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cxh-nav-tree-group-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: var(--cx-nav-tree-row-height, 32px);
+  min-height: var(--cx-nav-tree-row-height, 32px);
+  border-radius: var(--cx-action-radius, 8px);
+}
+
+.cxh-nav-tree-group-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--cx-action-radius, 8px);
+  background: transparent;
+  color: var(--cx-muted, #8f98a8);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.35;
+  text-align: start;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background-color 140ms ease-out, color 140ms ease-out;
+}
+
+.cxh-nav-tree-group[data-has-active="true"] .cxh-nav-tree-group-toggle {
+  color: color-mix(
+    in srgb,
+    var(--cx-text, #edf0f4) 80%,
+    var(--cx-muted, #8f98a8)
+  );
+}
+
+.cxh-nav-tree-group-header:is(:hover, :focus-within)
+  .cxh-nav-tree-group-toggle {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 7%, transparent));
+  color: var(--cx-text, #edf0f4);
+}
+
+.cxh-nav-tree-group-toggle:focus-visible {
+  outline: 2px solid
+    color-mix(in srgb, var(--cx-text, #edf0f4) 34%, transparent);
+  outline-offset: -2px;
+}
+
+.cxh-nav-tree-group-icon {
+  display: inline-grid;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  place-items: center;
+  color: currentColor;
+}
+
+.cxh-nav-tree-group-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cxh-nav-tree-group-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cxh-nav-tree-chevron {
+  display: inline-flex;
+  width: 13px;
+  height: 13px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.52;
+  transform: rotate(90deg);
+  transition:
+    transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 130ms ease;
+}
+
+.cxh-nav-tree-chevron[data-collapsed="true"] {
+  transform: rotate(0deg);
+}
+
+.cxh-nav-tree-group-header:is(:hover, :focus-within) .cxh-nav-tree-chevron {
+  opacity: 0.92;
+}
+
+.cxh-nav-tree-group-actions {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-inline: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.cxh-nav-tree-group-header:is(:hover, :focus-within)
+  .cxh-nav-tree-group-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.cxh-nav-tree-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cxh-nav-tree-group[data-expanded="false"] > .cxh-nav-tree-collapse {
+  grid-template-rows: 0fr;
+}
+
+.cxh-nav-tree-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+  visibility: visible;
+  transition: visibility 0ms linear 0ms;
+}
+
+.cxh-nav-tree-group[data-expanded="false"] .cxh-nav-tree-collapse-inner {
+  visibility: hidden;
+  pointer-events: none;
+  transition: visibility 0ms linear 180ms;
+}
+
+.cxh-nav-tree-children {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+  margin-inline-start: 16px;
+  padding-inline-start: 7px;
+  padding-bottom: 2px;
+  border-inline-start: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 55%, transparent);
+}
+
+.cxh-nav-tree-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  height: var(--cx-nav-tree-row-height, 32px);
+  min-height: var(--cx-nav-tree-row-height, 32px);
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--cx-action-radius, 8px);
+  background: transparent;
+  color: var(--cx-muted, #aab2c0);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 450;
+  line-height: 1.35;
+  text-align: start;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background-color 140ms ease-out, color 140ms ease-out;
+}
+
+.cxh-nav-tree-item:hover:not(:disabled),
+.cxh-nav-tree-item:focus-visible {
+  background: var(--cx-hover, color-mix(in srgb, currentColor 8%, transparent));
+  color: var(--cx-text, #edf0f4);
+}
+
+.cxh-nav-tree-item:is([aria-current="page"], [data-active="true"]) {
+  background: var(
+    --cx-hover,
+    color-mix(in srgb, currentColor 10%, transparent)
+  );
+  color: var(--cx-text, #edf0f4);
+  font-weight: 560;
+}
+
+.cxh-nav-tree-item:focus-visible {
+  outline: 2px solid
+    color-mix(in srgb, var(--cx-text, #edf0f4) 34%, transparent);
+  outline-offset: -2px;
+}
+
+.cxh-nav-tree-item:disabled {
+  cursor: not-allowed;
+  opacity: var(--cx-disabled, 0.45);
+}
+
+.cxh-nav-tree-item-icon {
+  display: inline-grid;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  place-items: center;
+  color: currentColor;
+}
+
+.cxh-nav-tree-item-label {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cxh-nav-tree-item-trailing {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cxh-nav-tree-group-toggle,
+  .cxh-nav-tree-chevron,
+  .cxh-nav-tree-group-actions,
+  .cxh-nav-tree-collapse,
+  .cxh-nav-tree-collapse-inner,
+  .cxh-nav-tree-item {
+    transition: none;
+  }
+}

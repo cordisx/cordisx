@@ -1,0 +1,54 @@
+/* Universal collapsible flush 44px sidebar search bar shared by Settings and plugins. */
+
+.cxh-sidebar-search-bar {
+  display: grid;
+  grid-template-rows: 0fr;
+  flex: none;
+  border-bottom: 1px solid transparent;
+  opacity: 0;
+  transition:
+    grid-template-rows 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 160ms ease,
+    opacity 150ms ease;
+}
+
+.cxh-sidebar-search-bar[data-open="true"] {
+  grid-template-rows: 1fr;
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--cx-border, currentColor) 55%,
+    transparent
+  );
+  opacity: 1;
+}
+
+.cxh-sidebar-search-bar__inner {
+  min-height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  transition: visibility 0ms linear 180ms;
+}
+
+.cxh-sidebar-search-bar[data-open="true"] > .cxh-sidebar-search-bar__inner {
+  visibility: visible;
+  pointer-events: auto;
+  transition: visibility 0ms linear 0ms;
+}
+
+.cxh-sidebar-search-bar__row {
+  display: flex;
+  align-items: center;
+  height: 44px;
+  min-height: 44px;
+  padding-inline: calc(var(--cx-column-inset, 12px) + 2px)
+    var(--cx-column-inset, 12px);
+  box-sizing: border-box;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cxh-sidebar-search-bar,
+  .cxh-sidebar-search-bar__inner {
+    transition: none;
+  }
+}

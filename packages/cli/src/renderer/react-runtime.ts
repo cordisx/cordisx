@@ -28,8 +28,17 @@ import { Popover } from './host-ui/Popover.js'
 import { PublicSearchableMenu } from './host-ui/SearchableMenu.js'
 import searchableMenuCss from './host-ui/searchable-menu.css?inline'
 import { PanZoomCanvas } from './host-ui/PanZoomCanvas.js'
-import { FilterToolbar, SearchField } from './host-ui/PublicFilterToolbar.js'
+import {
+  FilterToolbar,
+  NavTree,
+  NavTreeGroup,
+  NavTreeItem,
+  SearchField,
+  SidebarSearchBar,
+} from './host-ui/PublicFilterToolbar.js'
 import searchCss from './host-ui/search.css?inline'
+import sidebarSearchBarCss from './host-ui/sidebar-search-bar.css?inline'
+import navTreeCss from './host-ui/nav-tree.css?inline'
 import actionGroupCss from './host-ui/action-group.css?inline'
 import identityCss from './host-ui/account-identity.css?inline'
 import brandLoaderCss from './host-ui/brand-loader.css?inline'
@@ -161,6 +170,8 @@ export const SHARED_REACT_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_STYLES__
     && __CORDISX_STANDALONE_EXTERNAL_STYLES__
   ? ''
   : `${searchCss}
+${sidebarSearchBarCss}
+${navTreeCss}
 ${actionGroupCss}
 ${identityCss}
 ${brandLoaderCss}
@@ -768,6 +779,10 @@ export interface SharedReactRuntime {
     MarkdownEditor: typeof PublicMarkdownEditorComponent
     MarkdownViewer: typeof PublicMarkdownViewerComponent
     SearchField: typeof SearchField
+    SidebarSearchBar: typeof SidebarSearchBar
+    NavTree: typeof NavTree
+    NavTreeGroup: typeof NavTreeGroup
+    NavTreeItem: typeof NavTreeItem
     Select: typeof Select
     SchemaForm: typeof SchemaFormComponent
     SelectionRail: typeof PublicSelectionRail
@@ -899,6 +914,10 @@ export function installSharedReactRuntime(
       MarkdownEditor: LazyPublicMarkdownEditor,
       MarkdownViewer: LazyPublicMarkdownViewer,
       SearchField,
+      SidebarSearchBar,
+      NavTree,
+      NavTreeGroup,
+      NavTreeItem,
       Select,
       SchemaForm: LazySchemaForm,
       SelectionRail: PublicSelectionRail,
