@@ -370,7 +370,19 @@ export function channelNativeMessagePrompt(input: {
     JSON.stringify({
       operationId,
       source: message.source.event,
-      messageContext: msgContext,
+      messageContext: msgContext.coordinator?.callback?.outputExcerpt
+        ? {
+          ...msgContext,
+          coordinator: {
+            ...msgContext.coordinator,
+            callback: {
+              ...msgContext.coordinator.callback,
+              outputExcerpt: undefined,
+              hasOutputExcerpt: true,
+            },
+          },
+        }
+        : msgContext,
       receivedAt: message.receivedAt,
       reply: effectiveReply,
     }),

@@ -195,14 +195,18 @@ describe('channel policy dispatchMode & coordinator role policies', () => {
       approvalPolicy: 'on-request',
     })
     expect(validateChannelTaskRuntimeAndProject(devRole, 'codex', 'repo-1')).toEqual({ allowed: true })
-    expect(validateChannelTaskRuntimeAndProject(devRole, 'aiden')).toMatchObject({
+    const runtimeDenied = validateChannelTaskRuntimeAndProject(devRole, 'aiden')
+    expect(runtimeDenied).toMatchObject({
       allowed: false,
       code: 'TASK_RUNTIME_DENIED',
     })
-    expect(validateChannelTaskRuntimeAndProject(devRole, 'codex', 'repo-2')).toMatchObject({
+    if (!runtimeDenied.allowed) expect(runtimeDenied.message).toContain('Allowed runtimes: codex, claude-code')
+    const projectDenied = validateChannelTaskRuntimeAndProject(devRole, 'codex', 'repo-2')
+    expect(projectDenied).toMatchObject({
       allowed: false,
       code: 'TASK_PROJECT_DENIED',
     })
+    if (!projectDenied.allowed) expect(projectDenied.message).toContain('Allowed projects: repo-1')
     expect(resolveChannelTaskRole(policy, makeEvent('ou_stranger'))).toMatchObject({
       resolvedRole: 'guest',
       executionTier: 'read-only',
@@ -289,11 +293,16 @@ describe('channel policy dispatchMode & coordinator role policies', () => {
     const adminTask = { triggeredBy: adminResolved.role }
     const memberTask = { triggeredBy: memberResolved.role }
 
-    // Lower-privileged non-admin CANNOT send/steer into admin's privileged task
-    expect(canSendToChannelCoordinatorTask(memberResolved.role, adminTask)).toMatchObject({
+    // Lower-privileged non-admin CANNOT send/steer into admin's privileged task (with recovery hints)
+    const boundaryDenied = canSendToChannelCoordinatorTask(memberResolved.role, adminTask)
+    expect(boundaryDenied).toMatchObject({
       allowed: false,
       code: 'TASK_EXECUTION_BOUNDARY_DENIED',
     })
+    if (!boundaryDenied.allowed) {
+      expect(boundaryDenied.message).toContain('channel_task_read')
+      expect(boundaryDenied.message).toContain('channel_task_create')
+    }
     // Original owner can send into own task
     expect(canSendToChannelCoordinatorTask(memberResolved.role, memberTask)).toEqual({ allowed: true })
     // Admin can send into member's task

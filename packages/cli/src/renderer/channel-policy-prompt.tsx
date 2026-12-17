@@ -15,14 +15,24 @@ export function channelPolicyFormSchema(
   section?: Exclude<ChannelSettingsFormSectionV1, 'new-chats'>,
 ): SchemaFormSourceV1 {
   const label = (en: string, cn: string) => ({ label: zh ? cn : en })
-  const text = (en: string, cn: string) => Schema.string().extra('extra', label(en, cn))
+  const text = (en: string, cn: string, placeholderEn?: string, placeholderCn?: string) =>
+    Schema.string().extra('extra', {
+      ...label(en, cn),
+      ...(placeholderEn !== undefined || placeholderCn !== undefined
+        ? { placeholder: zh ? (placeholderCn ?? placeholderEn) : (placeholderEn ?? placeholderCn) }
+        : {}),
+    })
   const scope = () => ({
-    adapterId: text('Platform ID', '平台 ID'),
-    accountId: text('Account ID', '账号 ID'),
-    tenantId: text('Tenant ID', '租户 ID'),
-    conversationId: text('Conversation ID', '频道会话 ID'),
+    adapterId: text('Platform ID', '平台 ID', 'feishu / lark', '如 feishu、lark'),
+    accountId: text('Account ID', '账号 ID', 'cli_xxx', '如 cli_xxx'),
+    tenantId: text('Tenant ID', '租户 ID', 'tenant_xxx', '如 tenant_xxx'),
+    conversationId: text('Conversation ID', '频道会话 ID', 'oc_xxx', '如 oc_xxx'),
   })
-  const userIds = () => Schema.array(Schema.string()).extra('extra', label('User IDs', '用户 ID'))
+  const userIds = () =>
+    Schema.array(Schema.string()).extra('extra', {
+      ...label('User IDs', '用户 ID'),
+      placeholder: zh ? '输入后回车添加，如 ou_xxx' : 'Press Enter to add, e.g. ou_xxx',
+    })
   const conversationKinds = () =>
     Schema.array(
       Schema.union([
@@ -179,6 +189,7 @@ export function channelPolicyFormSchema(
             )
             .extra('extra', {
               ...label('Default provider ID', '默认服务商 ID'),
+              placeholder: zh ? '如 openai、anthropic' : 'e.g. openai, anthropic',
               cordisxForm: { group: coordinatorGroup },
             }),
           defaultModel: Schema.string()
@@ -189,12 +200,17 @@ export function channelPolicyFormSchema(
             )
             .extra('extra', {
               ...label('Default model', '默认模型'),
+              placeholder: zh ? '如 gpt-5.4、claude-sonnet-4' : 'e.g. gpt-5.4, claude-sonnet-4',
               cordisxForm: { group: coordinatorGroup },
             }),
           rolePolicies: Schema.array(Schema.object({
-            roleName: text('Role name', '角色名称').required(),
-            id: text('Policy ID (optional)', '策略 ID（可选）'),
-            userGroupIds: Schema.array(Schema.string()).extra('extra', label('User group IDs', '用户组 ID')),
+            roleName: text('Role name', '角色名称', 'e.g. admin, engineer, member', '如 admin、engineer、member')
+              .required(),
+            id: text('Policy ID (optional)', '策略 ID（可选）', 'e.g. role-admin', '如 role-admin'),
+            userGroupIds: Schema.array(Schema.string()).extra('extra', {
+              ...label('User group IDs', '用户组 ID'),
+              placeholder: zh ? '输入已配置的用户组 ID 后回车' : 'Enter configured user group IDs',
+            }),
             userIds: userIds(),
             default: Schema.boolean().role('switch').default(false).description(
               zh
@@ -216,7 +232,10 @@ export function channelPolicyFormSchema(
               .extra('extra', label('Allowed runtimes', '允许的运行时')),
             allowedProjectIds: Schema.array(Schema.string())
               .description(zh ? '留空表示不限制项目范围。' : 'Leave empty to allow any project.')
-              .extra('extra', label('Allowed project IDs', '允许的项目 ID')),
+              .extra('extra', {
+                ...label('Allowed project IDs', '允许的项目 ID'),
+                placeholder: zh ? '输入项目 ID 后回车' : 'Enter project IDs',
+              }),
           }))
             .description(
               zh
@@ -258,17 +277,40 @@ export function channelPolicyFormSchema(
           if (coordinator && typeof coordinator === 'object' && !Array.isArray(coordinator)) {
             const rolePolicies = (coordinator as Record<string, unknown>).rolePolicies
             if (Array.isArray(rolePolicies)) {
+              const hasNonEmptyEntry = (list: unknown) =>
+                Array.isArray(list) && list.some(item => typeof item === 'string' && item.trim() !== '')
+              let defaultCount = 0
               for (let index = 0; index < rolePolicies.length; index += 1) {
                 const entry = rolePolicies[index]
-                if (
-                  entry && typeof entry === 'object' && !Array.isArray(entry)
-                  && (typeof (entry as Record<string, unknown>).roleName !== 'string'
-                    || !String((entry as Record<string, unknown>).roleName).trim())
-                ) {
+                if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+                const row = entry as Record<string, unknown>
+                if (typeof row.roleName !== 'string' || !row.roleName.trim()) {
                   return {
                     issues: [{
                       path: ['coordinator', 'rolePolicies', String(index), 'roleName'],
                       message: zh ? '请填写角色名称' : 'Enter a role name',
+                    }],
+                  }
+                }
+                if (row.default === true) {
+                  defaultCount += 1
+                  if (defaultCount > 1) {
+                    return {
+                      issues: [{
+                        path: ['coordinator', 'rolePolicies', String(index), 'default'],
+                        message: zh
+                          ? '最多只能设置一个默认兜底角色策略'
+                          : 'Only one role policy can be marked as the default fallback',
+                      }],
+                    }
+                  }
+                } else if (!hasNonEmptyEntry(row.userIds) && !hasNonEmptyEntry(row.userGroupIds)) {
+                  return {
+                    issues: [{
+                      path: ['coordinator', 'rolePolicies', String(index), 'userGroupIds'],
+                      message: zh
+                        ? '非默认角色策略必须指定至少一个用户 ID 或用户组 ID'
+                        : 'Non-default role policies must specify at least one user ID or user group ID',
                     }],
                   }
                 }

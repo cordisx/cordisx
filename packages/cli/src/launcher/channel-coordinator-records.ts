@@ -47,7 +47,7 @@ export interface ChannelCoordinatorTaskRecord {
   readonly bindingId: string
   readonly originChannel: ChannelThreadRef
   readonly sourceRecordId: string
-  readonly replyToMessageId?: string
+  replyToMessageId?: string
   readonly triggeredBy: ChannelCoordinatorTaskTrigger
   readonly sessionRef: ChannelCoordinatorTaskSessionRef
   title: string

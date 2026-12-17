@@ -16,6 +16,7 @@ const RUNTIME_NAMES: Readonly<Record<string, string>> = {
   agy: 'Antigravity',
   dsh: 'DeepSeek Harness',
   'claude-code': 'Claude Code',
+  aiden: 'Aiden',
 }
 
 const ADAPTER_LABELS_ZH: Readonly<Record<string, string>> = {
@@ -107,12 +108,12 @@ function asQualifiedModels(value: unknown): readonly string[] {
   })
 }
 
-function humanizeAdapter(adapterId: string, zh: boolean): string {
+export function humanizeAdapter(adapterId: string, zh: boolean): string {
   const key = adapterId.toLowerCase()
   return (zh ? ADAPTER_LABELS_ZH[key] : ADAPTER_LABELS_EN[key]) ?? adapterId
 }
 
-function humanizeKind(kind: string, zh: boolean): string {
+export function humanizeKind(kind: string, zh: boolean): string {
   if (kind === 'direct') return zh ? '私聊' : 'Direct'
   if (kind === 'group') return zh ? '群聊' : 'Group'
   return kind
@@ -126,7 +127,7 @@ function humanizeField(field: string, zh: boolean): string {
   return (zh ? FIELD_LABELS_ZH[field] : FIELD_LABELS_EN[field]) ?? field
 }
 
-function humanizeRuntime(runtimeId: string): string {
+export function humanizeRuntime(runtimeId: string): string {
   return RUNTIME_NAMES[runtimeId] ?? runtimeId
 }
 
@@ -138,25 +139,25 @@ function projectLabel(projectId: string, projects?: readonly RuleCardProjectLook
   return projects?.find(project => project.projectId === projectId)?.name ?? projectId
 }
 
-function formatPreviewList(values: readonly string[], max = 2, separator = ', '): string {
+export function formatPreviewList(values: readonly string[], max = 2, separator = ', '): string {
   if (values.length <= max) return values.join(separator)
   return `${values.slice(0, max).join(separator)} +${values.length - max}`
 }
 
-interface RuleChip {
+export interface RuleChip {
   readonly key: string
   readonly label: string
   readonly tone?: 'neutral' | 'accent' | 'muted'
 }
 
-interface RuleDetailEntry {
+export interface RuleDetailEntry {
   readonly key: string
   readonly label: string
   readonly value: string
   readonly mono?: boolean
 }
 
-function CollapsibleRuleCard({
+export function CollapsibleRuleCard({
   kind,
   effect,
   badgeLabel,

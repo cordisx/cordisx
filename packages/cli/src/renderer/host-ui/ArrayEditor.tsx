@@ -32,6 +32,7 @@ export interface ArrayEditorProps {
   readonly renderFieldRow: (props: ArrayEditorFieldRowRenderProps) => ReactElement
   readonly renderItemCard?: (props: ArrayEditorItemCardRenderProps) => ReactElement
   readonly renderEmptyState?: () => ReactNode
+  readonly choiceLabels?: Readonly<Record<string, Readonly<Record<string, string>>>>
   readonly renderItemSupplement?: (props: {
     readonly value: Readonly<Record<string, unknown>>
     readonly onChange: (value: Record<string, unknown>) => void
@@ -76,15 +77,57 @@ function schemaContainsSensitiveField(schema: CordisXConfigFormSchemaNode): bool
     || schema.item !== undefined && schemaContainsSensitiveField(schema.item)
 }
 
-function summary(
+function formatSummaryScalar(
+  raw: unknown,
+  fieldSchema: CordisXConfigFormSchemaNode,
+  locale: string,
+  overrideLabels?: Readonly<Record<string, string>>,
+): string {
+  if (typeof raw === 'string' && overrideLabels?.[raw] !== undefined) return overrideLabels[raw]
+  const matchedChoice = fieldSchema.choices?.find(choice => Object.is(choice.value, raw))
+  if (matchedChoice !== undefined) return matchedChoice.label
+  if (typeof raw === 'boolean') {
+    const zh = locale.toLowerCase().startsWith('zh')
+    return zh ? (raw ? '是' : '否') : (raw ? 'Yes' : 'No')
+  }
+  return String(raw)
+}
+
+export function formatArrayItemSummary(
   value: Record<string, unknown>,
   schema: CordisXConfigFormSchemaNode | undefined,
   locale: string,
+  choiceLabels?: Readonly<Record<string, Readonly<Record<string, string>>>>,
+  parentPath: readonly string[] = [],
 ): string {
-  return schema?.fields
-    ?.filter(field => !schemaContainsSensitiveField(field.schema))
-    .map(field => `${field.schema.label ?? field.key}: ${String(value[field.key] ?? '')}`).join(' · ')
-    || managerCopy(locale, 'form.array-item')
+  const parts: string[] = []
+  for (const field of schema?.fields ?? []) {
+    if (schemaContainsSensitiveField(field.schema)) continue
+    const raw = value[field.key]
+    if (raw === undefined || raw === null || raw === false) continue
+    if (typeof raw === 'string' && raw.trim() === '') continue
+    const labelPath = [...parentPath, field.key].join('.')
+    const overrides = choiceLabels?.[labelPath]
+    let formatted: string | undefined
+    if (Array.isArray(raw)) {
+      const items = raw
+        .filter(item => item !== undefined && item !== null && (typeof item !== 'string' || item.trim() !== ''))
+        .map(item => formatSummaryScalar(item, field.schema, locale, overrides))
+      if (items.length === 0) continue
+      formatted = items.join(', ')
+    } else if (typeof raw === 'object') {
+      const entries = Object.entries(raw as Record<string, unknown>).filter(([, item]) =>
+        item !== undefined && item !== null && item !== '' && (!Array.isArray(item) || item.length > 0)
+      )
+      if (entries.length === 0) continue
+      formatted = JSON.stringify(Object.fromEntries(entries))
+    } else {
+      formatted = formatSummaryScalar(raw, field.schema, locale, overrides)
+    }
+    if (!formatted) continue
+    parts.push(`${field.schema.label ?? field.key}: ${formatted}`)
+  }
+  return parts.join(' · ') || managerCopy(locale, 'form.array-item')
 }
 
 function childField(
@@ -105,6 +148,7 @@ function childField(
     ...(schema.role === undefined ? {} : { role: schema.role }),
     ...(schema.label === undefined ? {} : { label: schema.label }),
     ...(schema.description === undefined ? {} : { description: schema.description }),
+    ...(schema.placeholder === undefined ? {} : { placeholder: schema.placeholder }),
     value,
     disabled: parent.disabled || schema.disabled,
     required: schema.required,
@@ -265,6 +309,7 @@ export function ArrayEditor({
   renderFieldRow,
   renderItemCard,
   renderEmptyState,
+  choiceLabels,
   renderItemSupplement,
 }: ArrayEditorProps) {
   const [ids, setIds] = useState(() => value.map(stableId))
@@ -460,7 +505,9 @@ export function ArrayEditor({
               : (
                 <>
                   {dragHandle}
-                  <span className="cxf-array-row-summary">{summary(item, field.arrayItemSchema, locale)}</span>
+                  <span className="cxf-array-row-summary">
+                    {formatArrayItemSummary(item, field.arrayItemSchema, locale, choiceLabels, field.path)}
+                  </span>
                   {actions}
                 </>
               )}

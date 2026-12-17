@@ -75,7 +75,6 @@ export interface ChannelTaskCreateArgs {
   readonly cwd?: string
   readonly effort?: ControlPlaneReasoningEffortV1
   readonly projectId?: string
-  readonly directReply?: boolean
 }
 
 export interface ChannelTaskSendArgs {
@@ -290,6 +289,7 @@ export class ChannelTaskOrchestrator {
     await this.recordTaskTransition(task.taskId, {
       kind: event.type,
       ...(event.turnId ? { turnId: event.turnId } : {}),
+      ...(event.approval?.approvalId ? { approvalId: event.approval.approvalId } : {}),
       ...(outputExcerpt ? { outputExcerpt } : {}),
       ...(errorMessage ? { errorMessage } : {}),
       ...(approvalSummary ? { approvalSummary } : {}),
@@ -301,6 +301,7 @@ export class ChannelTaskOrchestrator {
     transition: {
       readonly kind: ChannelCoordinatorCallbackKind
       readonly turnId?: string
+      readonly approvalId?: string
       readonly outputExcerpt?: string
       readonly errorMessage?: string
       readonly approvalSummary?: string
@@ -320,7 +321,9 @@ export class ChannelTaskOrchestrator {
       const current = state.coordinatorTasks?.[taskId]
       if (!current || current.archived) return { enqueued: false as const }
       const effectiveTurnId = transition.turnId ?? current.lastTurnId ?? 'none'
-      const callbackId = `${current.taskId}:${effectiveTurnId}:${transition.kind}`
+      const callbackId = transition.kind === 'approval.required' && transition.approvalId
+        ? `${current.taskId}:${effectiveTurnId}:${transition.kind}:${transition.approvalId}`
+        : `${current.taskId}:${effectiveTurnId}:${transition.kind}`
 
       current.status = nextStatus
       current.updatedAt = now
@@ -518,7 +521,6 @@ export class ChannelTaskOrchestrator {
         const errSummary = truncate(created.initialTurnError?.message, 400)
         return errSummary ? { summary: errSummary } : {}
       })(),
-      ...(args.directReply !== undefined ? { directReply: args.directReply } : {}),
       createdAt: now,
       updatedAt: now,
       ...(initialStatus === 'failed' ? { completedAt: now } : {}),
@@ -696,6 +698,7 @@ export class ChannelTaskOrchestrator {
       if (!current) return undefined
       current.status = 'running'
       current.lastTurnId = result.turnId
+      if (sender.event.messageId) current.replyToMessageId = sender.event.messageId
       current.updatedAt = now
       delete current.completedAt
       return current
@@ -720,15 +723,20 @@ export class ChannelTaskOrchestrator {
       return { status: 'rejected', code: 'TASK_NOT_FOUND', message: `Channel task "${args.taskId}" was not found` }
     }
     const sourceRecordId = args.sourceRecordId ?? caller.currentRecordId
-    if (sourceRecordId) {
-      const sender = resolveChannelTaskSender(state, sourceRecordId, caller.originChannel)
-      if (!sender.ok) {
-        return { status: 'rejected', code: sender.code, message: sender.message }
+    if (!sourceRecordId) {
+      return {
+        status: 'rejected',
+        code: 'SOURCE_RECORD_REQUIRED',
+        message: 'sourceRecordId is required to authorize cancelling an existing task',
       }
-      const boundary = canSendToChannelCoordinatorTask(sender.role, task)
-      if (!boundary.allowed) {
-        return { status: 'rejected', code: boundary.code, message: boundary.message }
-      }
+    }
+    const sender = resolveChannelTaskSender(state, sourceRecordId, caller.originChannel)
+    if (!sender.ok) {
+      return { status: 'rejected', code: sender.code, message: sender.message }
+    }
+    const boundary = canSendToChannelCoordinatorTask(sender.role, task)
+    if (!boundary.allowed) {
+      return { status: 'rejected', code: boundary.code, message: boundary.message }
     }
 
     const cp = this.cp()

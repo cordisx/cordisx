@@ -78,9 +78,30 @@ function resolveCoordinatorScope(
   }
 }
 
-function optionalText(value: unknown, max = 512): string | undefined {
-  if (value === undefined) return undefined
-  return text(value, max)
+class InvalidCoordinatorToolFieldError extends Error {
+  constructor(message: string) {
+    super(message)
+  }
+}
+
+function rejectUnknownFields(input: Record<string, unknown>, allowed: readonly string[]): void {
+  const unknown = Object.keys(input).find(key => !allowed.includes(key))
+  if (unknown !== undefined) {
+    throw new InvalidCoordinatorToolFieldError(`Unknown field "${unknown}"`)
+  }
+}
+
+function requiredText(input: Record<string, unknown>, field: string, max = 512): string {
+  try {
+    return text(input[field], max)
+  } catch {
+    throw new InvalidCoordinatorToolFieldError(`Invalid or missing field "${field}"`)
+  }
+}
+
+function optionalText(input: Record<string, unknown>, field: string, max = 512): string | undefined {
+  if (input[field] === undefined) return undefined
+  return requiredText(input, field, max)
 }
 
 export async function handleChannelCoordinatorTaskTool(
@@ -96,111 +117,100 @@ export async function handleChannelCoordinatorTaskTool(
   if (!resolved.ok) return resolved.response
   const scope = resolved.scope
 
-  switch (operation) {
-    case 'task-create': {
-      const allowed = [
-        'operationId',
-        'sourceRecordId',
-        'title',
-        'prompt',
-        'runtime',
-        'providerId',
-        'model',
-        'cwd',
-        'effort',
-        'projectId',
-        'directReply',
-      ]
-      if (Object.keys(input).some(key => !allowed.includes(key))) {
-        throw new Error('INVALID_REQUEST')
+  try {
+    switch (operation) {
+      case 'task-create': {
+        rejectUnknownFields(input, [
+          'operationId',
+          'sourceRecordId',
+          'title',
+          'prompt',
+          'runtime',
+          'providerId',
+          'model',
+          'cwd',
+          'effort',
+          'projectId',
+        ])
+        const sourceRecordId = optionalText(input, 'sourceRecordId', 256)
+        const runtime = optionalText(input, 'runtime', 64) as ControlPlaneRuntimeIdV1 | undefined
+        const providerId = optionalText(input, 'providerId', 128)
+        const model = optionalText(input, 'model', 256)
+        const cwd = optionalText(input, 'cwd', 1024)
+        const effort = optionalText(input, 'effort', 32) as ControlPlaneReasoningEffortV1 | undefined
+        const projectId = optionalText(input, 'projectId', 256)
+        return await consumer.coordinatorTasks.createTask(scope, {
+          operationId: requiredText(input, 'operationId', 256),
+          ...(sourceRecordId ? { sourceRecordId } : {}),
+          title: requiredText(input, 'title', 200),
+          prompt: requiredText(input, 'prompt', 32_000),
+          ...(runtime ? { runtime } : {}),
+          ...(providerId ? { providerId } : {}),
+          ...(model ? { model } : {}),
+          ...(cwd ? { cwd } : {}),
+          ...(effort ? { effort } : {}),
+          ...(projectId ? { projectId } : {}),
+        })
       }
-      if (input.directReply !== undefined && typeof input.directReply !== 'boolean') {
-        throw new Error('INVALID_REQUEST')
+      case 'task-list': {
+        rejectUnknownFields(input, ['status', 'limit'])
+        const status = optionalText(input, 'status', 32) as CordisXChannelTaskStatus | undefined
+        if (status !== undefined && !COORDINATOR_TASK_STATUSES.includes(status)) {
+          throw new InvalidCoordinatorToolFieldError('Invalid field "status"')
+        }
+        const limit = input.limit === undefined ? undefined : Number(input.limit)
+        if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 50)) {
+          throw new InvalidCoordinatorToolFieldError('Invalid field "limit"')
+        }
+        return consumer.coordinatorTasks.listTasks(scope, {
+          ...(status ? { status } : {}),
+          ...(limit !== undefined ? { limit } : {}),
+        })
       }
-      const sourceRecordId = optionalText(input.sourceRecordId, 256)
-      const runtime = optionalText(input.runtime, 64) as ControlPlaneRuntimeIdV1 | undefined
-      const providerId = optionalText(input.providerId, 128)
-      const model = optionalText(input.model, 256)
-      const cwd = optionalText(input.cwd, 1024)
-      const effort = optionalText(input.effort, 32) as ControlPlaneReasoningEffortV1 | undefined
-      const projectId = optionalText(input.projectId, 256)
-      return await consumer.coordinatorTasks.createTask(scope, {
-        operationId: text(input.operationId, 256),
-        ...(sourceRecordId ? { sourceRecordId } : {}),
-        title: text(input.title, 200),
-        prompt: text(input.prompt, 32_000),
-        ...(runtime ? { runtime } : {}),
-        ...(providerId ? { providerId } : {}),
-        ...(model ? { model } : {}),
-        ...(cwd ? { cwd } : {}),
-        ...(effort ? { effort } : {}),
-        ...(projectId ? { projectId } : {}),
-        ...(input.directReply !== undefined ? { directReply: input.directReply } : {}),
-      })
+      case 'task-status': {
+        rejectUnknownFields(input, ['taskId'])
+        return await consumer.coordinatorTasks.getTaskStatus(scope, requiredText(input, 'taskId', 256))
+      }
+      case 'task-read': {
+        rejectUnknownFields(input, ['taskId', 'tailTurns'])
+        const tailTurns = input.tailTurns === undefined ? undefined : Number(input.tailTurns)
+        if (tailTurns !== undefined && (!Number.isInteger(tailTurns) || tailTurns < 1 || tailTurns > 20)) {
+          throw new InvalidCoordinatorToolFieldError('Invalid field "tailTurns"')
+        }
+        return await consumer.coordinatorTasks.readTask(scope, requiredText(input, 'taskId', 256), tailTurns)
+      }
+      case 'task-send': {
+        rejectUnknownFields(input, ['operationId', 'taskId', 'sourceRecordId', 'message', 'mode'])
+        const mode = optionalText(input, 'mode', 16)
+        if (mode !== undefined && mode !== 'send' && mode !== 'steer') {
+          throw new InvalidCoordinatorToolFieldError('Invalid field "mode"')
+        }
+        const sourceRecordId = optionalText(input, 'sourceRecordId', 256)
+        return await consumer.coordinatorTasks.sendToTask(scope, {
+          operationId: requiredText(input, 'operationId', 256),
+          taskId: requiredText(input, 'taskId', 256),
+          ...(sourceRecordId ? { sourceRecordId } : {}),
+          message: requiredText(input, 'message', 32_000),
+          ...(mode ? { mode } : {}),
+        })
+      }
+      case 'task-cancel': {
+        rejectUnknownFields(input, ['operationId', 'taskId', 'sourceRecordId'])
+        const operationId = optionalText(input, 'operationId', 256)
+        const sourceRecordId = optionalText(input, 'sourceRecordId', 256)
+        return await consumer.coordinatorTasks.cancelTask(scope, {
+          ...(operationId ? { operationId } : {}),
+          taskId: requiredText(input, 'taskId', 256),
+          ...(sourceRecordId ? { sourceRecordId } : {}),
+        })
+      }
+      default:
+        throw new InvalidCoordinatorToolFieldError(`Unsupported operation "${operation}"`)
     }
-    case 'task-list': {
-      if (Object.keys(input).some(key => !['status', 'limit'].includes(key))) {
-        throw new Error('INVALID_REQUEST')
-      }
-      const status = optionalText(input.status, 32) as CordisXChannelTaskStatus | undefined
-      if (status !== undefined && !COORDINATOR_TASK_STATUSES.includes(status)) {
-        throw new Error('INVALID_REQUEST')
-      }
-      const limit = input.limit === undefined ? undefined : Number(input.limit)
-      if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 50)) {
-        throw new Error('INVALID_REQUEST')
-      }
-      return consumer.coordinatorTasks.listTasks(scope, {
-        ...(status ? { status } : {}),
-        ...(limit !== undefined ? { limit } : {}),
-      })
+  } catch (error) {
+    if (error instanceof InvalidCoordinatorToolFieldError) {
+      return { status: 'rejected', code: 'INVALID_REQUEST', message: error.message }
     }
-    case 'task-status': {
-      if (Object.keys(input).some(key => key !== 'taskId')) throw new Error('INVALID_REQUEST')
-      return await consumer.coordinatorTasks.getTaskStatus(scope, text(input.taskId, 256))
-    }
-    case 'task-read': {
-      if (Object.keys(input).some(key => !['taskId', 'tailTurns'].includes(key))) {
-        throw new Error('INVALID_REQUEST')
-      }
-      const tailTurns = input.tailTurns === undefined ? undefined : Number(input.tailTurns)
-      if (tailTurns !== undefined && (!Number.isInteger(tailTurns) || tailTurns < 1 || tailTurns > 20)) {
-        throw new Error('INVALID_REQUEST')
-      }
-      return await consumer.coordinatorTasks.readTask(scope, text(input.taskId, 256), tailTurns)
-    }
-    case 'task-send': {
-      if (
-        Object.keys(input).some(key => !['operationId', 'taskId', 'sourceRecordId', 'message', 'mode'].includes(key))
-      ) {
-        throw new Error('INVALID_REQUEST')
-      }
-      const mode = optionalText(input.mode, 16)
-      if (mode !== undefined && mode !== 'send' && mode !== 'steer') {
-        throw new Error('INVALID_REQUEST')
-      }
-      const sourceRecordId = optionalText(input.sourceRecordId, 256)
-      return await consumer.coordinatorTasks.sendToTask(scope, {
-        operationId: text(input.operationId, 256),
-        taskId: text(input.taskId, 256),
-        ...(sourceRecordId ? { sourceRecordId } : {}),
-        message: text(input.message, 32_000),
-        ...(mode ? { mode } : {}),
-      })
-    }
-    case 'task-cancel': {
-      if (Object.keys(input).some(key => !['operationId', 'taskId', 'sourceRecordId'].includes(key))) {
-        throw new Error('INVALID_REQUEST')
-      }
-      const operationId = optionalText(input.operationId, 256)
-      const sourceRecordId = optionalText(input.sourceRecordId, 256)
-      return await consumer.coordinatorTasks.cancelTask(scope, {
-        ...(operationId ? { operationId } : {}),
-        taskId: text(input.taskId, 256),
-        ...(sourceRecordId ? { sourceRecordId } : {}),
-      })
-    }
-    default:
-      throw new Error('INVALID_REQUEST')
+    throw error
   }
 }

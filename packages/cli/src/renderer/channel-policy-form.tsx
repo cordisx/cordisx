@@ -3,6 +3,7 @@ import { Button } from 'tdesign-react/es/button/index.js'
 import type { ChannelManagerFormOutcomeV1 } from '@cordisx/protocol/channel-manager/v7'
 import { HostSchemaFormPage } from './host-ui/SchemaForm.js'
 import { HostIcon } from './host-ui/HostIcon.js'
+import { hasExternalHostStyles } from './host-ui/tdesign-styles.js'
 import { channelPolicyFormSchema, normalizeChannelPolicyForm } from './channel-policy-prompt.js'
 import type { ChannelSettingsFormSectionV1 } from '@cordisx/protocol/channel-manager/v11'
 import { ChannelSettingsDraft } from './channel-settings-draft.js'
@@ -16,6 +17,15 @@ import {
   channelPolicySectionFields,
   channelPolicyVisibleFieldPaths,
 } from './channel-policy-form-model.js'
+import { CoordinatorRolePolicyCard, DispatchModeRuleCard } from './channel-policy-rule-cards.js'
+import chatExecutionCss from './manager/manager-chat-execution.css?inline'
+
+declare const __CORDISX_STANDALONE_EXTERNAL_STYLES__: boolean | undefined
+
+const INLINE_CHAT_EXECUTION_CSS = typeof __CORDISX_STANDALONE_EXTERNAL_STYLES__ !== 'undefined'
+    && __CORDISX_STANDALONE_EXTERNAL_STYLES__
+  ? ''
+  : chatExecutionCss
 
 /** The same schema and normalization as the modal, with a persistent page draft. */
 export function ChannelPolicyForm(props: {
@@ -99,6 +109,9 @@ export function ChannelPolicyForm(props: {
         void save()
       }}
     >
+      {!INLINE_CHAT_EXECUTION_CSS || hasExternalHostStyles(typeof document === 'undefined' ? undefined : document)
+        ? null
+        : <style>{INLINE_CHAT_EXECUTION_CSS}</style>}
       <HostSchemaFormPage
         form={{
           identity: `channel-conversation-policy-${formRevision}`,
@@ -107,6 +120,26 @@ export function ChannelPolicyForm(props: {
           fieldIcons: channelPolicyFieldIcons,
           choiceIcons: channelPolicyChoiceIcons,
           ...(zh ? { choiceLabels: channelPolicyChoiceLabels } : {}),
+          renderArrayItemCards: {
+            dispatchModes: cardProps => <DispatchModeRuleCard {...cardProps} locale={props.locale} />,
+            'coordinator.rolePolicies': cardProps => <CoordinatorRolePolicyCard {...cardProps} locale={props.locale} />,
+          },
+          renderArrayEmptyStates: {
+            dispatchModes: () => (
+              <p className="cxce-rules-empty">
+                {zh
+                  ? '暂无分范围调度覆盖规则，默认沿用上方消息调度模式；点击右上角添加。'
+                  : 'No scoped dispatch overrides yet. Click + to add one.'}
+              </p>
+            ),
+            'coordinator.rolePolicies': () => (
+              <p className="cxce-rules-empty">
+                {zh
+                  ? '暂无自定义角色执行策略（默认：管理员工作区可写，普通成员只读）；点击右上角添加。'
+                  : 'No custom role policies yet (defaults: admin workspace-write, member read-only). Click + to add one.'}
+              </p>
+            ),
+          },
           ...(props.section === undefined
             ? {}
             : {

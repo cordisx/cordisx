@@ -202,7 +202,7 @@ export function canSendToChannelCoordinatorTask(
     allowed: false,
     code: 'TASK_EXECUTION_BOUNDARY_DENIED',
     message:
-      `Sender role "${sender.resolvedRole}" (${sender.executionTier}) cannot send or steer into a task running with higher privilege "${task.triggeredBy.resolvedRole}" (${task.triggeredBy.executionTier}).`,
+      `Sender role "${sender.resolvedRole}" (${sender.executionTier}) cannot send or steer into a task running with higher privilege "${task.triggeredBy.resolvedRole}" (${task.triggeredBy.executionTier}). To share findings, read the task with channel_task_read; to perform work for this sender, spawn a new task with channel_task_create using the current sender's sourceRecordId.`,
   }
 }
 
@@ -219,7 +219,9 @@ export function validateChannelTaskRuntimeAndProject(
     return {
       allowed: false,
       code: 'TASK_RUNTIME_DENIED',
-      message: `Role "${role.resolvedRole}" is not allowed to use runtime "${runtimeId}"`,
+      message: `Role "${role.resolvedRole}" is not allowed to use runtime "${runtimeId}". Allowed runtimes: ${
+        role.allowedRuntimes.join(', ')
+      }.`,
     }
   }
   if (
@@ -231,7 +233,9 @@ export function validateChannelTaskRuntimeAndProject(
     return {
       allowed: false,
       code: 'TASK_PROJECT_DENIED',
-      message: `Role "${role.resolvedRole}" is not allowed to use project "${projectId}"`,
+      message: `Role "${role.resolvedRole}" is not allowed to use project "${projectId}". Allowed projects: ${
+        role.allowedProjectIds.join(', ')
+      }.`,
     }
   }
   return { allowed: true }

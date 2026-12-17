@@ -133,8 +133,16 @@ export const channelAgentTools = [
     'task-create',
     'Coordinator mode only: spawn a first-class independent task session via the Host Control Plane (supports codex, claude-code, agy, dsh, aiden). The Host binds execution permissions strictly to the verified sender of sourceRecordId; you may freely share relevant group context in prompt.',
     {
-      operationId: string,
-      sourceRecordId: string,
+      operationId: {
+        ...string,
+        description:
+          'Idempotency key unique to this task creation request; reuse the exact same ID only when retrying after an uncertain outcome.',
+      },
+      sourceRecordId: {
+        ...string,
+        description:
+          'Host-verified channel message recordId from the current turn context; binds task permissions and reply target to that sender.',
+      },
       title: { type: 'string', minLength: 1, maxLength: 200 },
       prompt: { type: 'string', minLength: 1, maxLength: 32000 },
       runtime: { enum: ['codex', 'claude-code', 'agy', 'dsh', 'aiden'] },
@@ -143,7 +151,6 @@ export const channelAgentTools = [
       cwd: { type: 'string', minLength: 1, maxLength: 1024 },
       effort: { enum: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] },
       projectId: string,
-      directReply: { type: 'boolean' },
     },
     ['operationId', 'title', 'prompt'],
   ),
@@ -172,23 +179,41 @@ export const channelAgentTools = [
   ),
   tool(
     'task-send',
-    'Coordinator mode only: send a follow-up message or steer an existing spawned task. The Host enforces execution-tier ownership against sourceRecordId so lower-privileged users cannot steer higher-privileged tasks.',
+    'Coordinator mode only: send a follow-up message (mode="send", default) or steer an in-progress turn (mode="steer") of an existing spawned task. The Host enforces execution-tier ownership against sourceRecordId so lower-privileged users cannot steer higher-privileged tasks.',
     {
-      operationId: string,
+      operationId: {
+        ...string,
+        description:
+          'Idempotency key unique to this follow-up/steer request; reuse only when retrying the exact same message.',
+      },
       taskId: string,
-      sourceRecordId: string,
+      sourceRecordId: {
+        ...string,
+        description:
+          'Host-verified channel message recordId authorizing the follow-up and updating the task reply target.',
+      },
       message: { type: 'string', minLength: 1, maxLength: 32000 },
-      mode: { enum: ['send', 'steer'] },
+      mode: {
+        enum: ['send', 'steer'],
+        description:
+          '"send" (default) starts a follow-up turn when idle; "steer" injects guidance into a currently running turn.',
+      },
     },
     ['operationId', 'taskId', 'message'],
   ),
   tool(
     'task-cancel',
-    'Coordinator mode only: cancel/interrupt a running spawned task.',
+    'Coordinator mode only: cancel/interrupt a running spawned task. Requires Host-verified sourceRecordId (or active turn recordId) so lower-privileged users cannot cancel higher-privileged tasks.',
     {
-      operationId: string,
+      operationId: {
+        ...string,
+        description: 'Optional idempotency key for this cancellation request.',
+      },
       taskId: string,
-      sourceRecordId: string,
+      sourceRecordId: {
+        ...string,
+        description: 'Host-verified channel message recordId authorizing task cancellation.',
+      },
     },
     ['taskId'],
   ),

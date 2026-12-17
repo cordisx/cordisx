@@ -125,6 +125,7 @@ export interface CordisXConfigFormSchemaNode {
   readonly role?: string
   readonly label?: string
   readonly description?: string
+  readonly placeholder?: string
   /** Whether this nested schema node declares a safe explicit default. */
   readonly hasDefault?: boolean
   /** Renderer-safe nested default; omitted for sensitive roles. */

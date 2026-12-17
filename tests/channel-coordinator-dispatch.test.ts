@@ -215,6 +215,10 @@ describe('Channel Coordinator dispatch integration', () => {
     expect(renderedPrompt).toContain('[CordisX Channel Coordinator Mode]')
     expect(renderedPrompt).toContain('Context sharing is OPEN and flexible')
     expect(renderedPrompt).toContain('sourceRecordId="rec-admin-1"')
+    expect(renderedPrompt).toContain('channel_task_cancel')
+    expect(renderedPrompt).toContain('Current triggering sender (Host-verified):')
+    expect(renderedPrompt).toContain('"resolvedRole":"admin"')
+    expect(renderedPrompt).toContain('"executionTier":"workspace-write"')
 
     // 2. Non-admin sends concurrent group message
     const memberMsg = groupMessage('rec-member-1', 'ou_member', 'Research competitor pricing')
@@ -269,6 +273,33 @@ describe('Channel Coordinator dispatch integration', () => {
     )
     expect(deniedSteer).toMatchObject({ status: 'rejected', code: 'TASK_EXECUTION_BOUNDARY_DENIED' })
 
+    // Unknown/no-op fields and invalid fields report exact field names in RPC validation errors
+    const badFieldRes = await tools.call(
+      'task-create',
+      {
+        operationId: 'bad-field',
+        title: 'Bad',
+        prompt: 'Bad',
+        directReply: true,
+      },
+      { 'cordisx/channelContext': 'coord-token' },
+    )
+    expect(badFieldRes).toMatchObject({
+      status: 'rejected',
+      code: 'INVALID_REQUEST',
+      message: expect.stringContaining('"directReply"'),
+    })
+    const badTailRes = await tools.call(
+      'task-read',
+      { taskId: adminTaskRes.task.taskId, tailTurns: 99 },
+      { 'cordisx/channelContext': 'coord-token' },
+    )
+    expect(badTailRes).toMatchObject({
+      status: 'rejected',
+      code: 'INVALID_REQUEST',
+      message: expect.stringContaining('"tailTurns"'),
+    })
+
     // Open context read within group -> allowed
     const readAdminFromMember = await tools.call(
       'task-read',
@@ -286,7 +317,8 @@ describe('Channel Coordinator dispatch integration', () => {
     const adminCpKey = formatTaskId(adminSessionRef.providerId, adminSessionRef.remoteSessionId)
     const taskState = cpTasks.get(adminCpKey)!
     taskState.state = 'completed'
-    taskState.outputText = 'Auth middleware refactored cleanly.'
+    const outputTailMarker = 'UNIQUE_LONG_EXCERPT_TAIL_ONLY_IN_BODY'
+    taskState.outputText = `Auth middleware refactored cleanly. ${'x'.repeat(420)} ${outputTailMarker}`
     const event: ControlPlaneTaskEventEnvelopeV1 = {
       contract: 'cordisx.control-plane.task-event/v1',
       schemaVersion: 1,
@@ -318,6 +350,30 @@ describe('Channel Coordinator dispatch integration', () => {
     expect(cbCtx.replyToMessageId).toBe('om_rec-admin-1')
     expect(cbCtx.outputExcerpt).toContain('Auth middleware refactored cleanly.')
     expect(cbCtx.triggeredByRole).toBe('admin')
+
+    // Callback prompt deduplicates outputExcerpt (appears once in message body, not duplicated in developer instructions)
+    // and explicitly clarifies autoReply / channel_send / channel_reply_mode mechanics.
+    const callbackPrompt = channelNativeMessagePrompt({
+      operationId: 'op-cb-prompt',
+      message: callbackCall![1] as ChannelUserInput,
+      context: callbackCall![5] as never,
+      reply: { enabled: false, mode: 'agent', fallbackMode: 'conversation' },
+      cli: undefined,
+      contextToken: 'coord-token',
+      capsule: undefined,
+      brief: undefined,
+      handoffMarker: undefined,
+      logicalHandoff: undefined,
+      logicalHistory: false,
+    })
+    expect(callbackPrompt).toContain('channel_send')
+    expect(callbackPrompt).toContain('channel_reply_mode')
+    expect(callbackPrompt).toContain('"hasOutputExcerpt":true')
+    expect(callbackPrompt).not.toContain('"outputExcerpt"')
+    const cbMessageBody = ((callbackCall![1] as ChannelUserInput).content[0] as { text: string }).text
+    expect(cbMessageBody).toContain('Auth middleware refactored cleanly.')
+    expect(cbMessageBody).toContain(outputTailMarker)
+    expect(callbackPrompt.split(outputTailMarker).length - 1).toBe(1)
 
     // Feedback active flag cleared for rec-admin-1 once its task completed
     expect(channelCoordinatorTasksActiveForRecord(f.consumer.profileLogicalOwner().store.snapshot(), 'rec-admin-1'))
