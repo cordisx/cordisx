@@ -4,6 +4,7 @@ import type { ManagerPrincipal } from '../cli/manager-auth-principal.js'
 import type { UsageOverviewService } from '../local-history/usage-overview-service.js'
 import type { MeshTasksModelsWireResponse } from '../providers/mesh-peer-provider.js'
 import { handleMeshCapabilityPeerRoutes } from './http-routes-capabilities.js'
+import { handleMeshChannelPeerRoutes } from './http-routes-channels.js'
 import { handleMeshUsagePeerRoutes } from './http-routes-usage.js'
 import {
   handleMeshPhase2PeerRoutes,
@@ -106,7 +107,7 @@ export async function handleMeshPeerHttpRoutes(input: {
     return true
   }
 
-  const parsedBodyForZone = method === 'POST' ? parseJsonObject(rawBody) : null
+  const parsedBodyForZone = method === 'POST' || method === 'PATCH' ? parseJsonObject(rawBody) : null
   const headerAssertionForZone = extractHeaderAssertion(request)
   const zoneHint = extractZoneHint(url, parsedBodyForZone, headerAssertionForZone)
 
@@ -175,6 +176,18 @@ export async function handleMeshPeerHttpRoutes(input: {
 
   if (
     await handleMeshCapabilityPeerRoutes({
+      request,
+      response,
+      url,
+      method,
+      parsedBody: parsedBodyForZone,
+      verified,
+      service,
+    })
+  ) return true
+
+  if (
+    await handleMeshChannelPeerRoutes({
       request,
       response,
       url,
@@ -890,6 +903,7 @@ export async function handleMeshLocalManagerHttpRequest(input: {
   readonly response: ServerResponse
   readonly url: URL
   readonly principal: ManagerPrincipal
+  readonly canManageChannels?: boolean
   readonly canManageMesh?: boolean
   readonly service: MeshNodeService
 }): Promise<boolean> {
@@ -903,6 +917,7 @@ export async function handleMeshLocalManagerHttpRequest(input: {
     ...(parsed.rawBody ? { rawBody: parsed.rawBody } : {}),
     ...(parsed.contentType ? { contentType: parsed.contentType } : {}),
     principal: input.principal,
+    ...(input.canManageChannels !== undefined ? { canManageChannels: input.canManageChannels } : {}),
     ...(input.canManageMesh !== undefined ? { canManageMesh: input.canManageMesh } : {}),
     response: input.response,
     service: input.service,

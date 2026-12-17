@@ -8,10 +8,16 @@ import type { PluginManagementService } from '../management/service.js'
 import { startServiceManager } from './manager-supervisor.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import type { LocalMultiRuntimeHistoryCatalog } from '../local-history/index.js'
+import type { ManagedServicePluginLifecycleRuntime } from '../launcher/managed-service-plugin-lifecycle.js'
+import type { LocalChannelService } from '../launcher/channel-service.js'
+import type { CordisXConfigPlugin } from '../launcher/config.js'
+import type { createConfiguredChannelOwner } from './configured-channel-owner.js'
+import type { MeshLocalChannelBridge } from '../mesh/channel-proxy-types.js'
 import type { MeshLocalTaskBridge } from '../mesh/http-routes.js'
 import { MeshNodeService } from '../mesh/node-service.js'
 import type { MeshEndpoint } from '../mesh/protocol-v1.js'
 import type { ProviderFleet } from '../providers/fleet.js'
+import { createLocalMeshChannelBridge, type CreateLocalMeshChannelBridgeInput } from './local-mesh-channel-bridge.js'
 import { createManagerRendererModelServicesChannel } from './manager-renderer-model-services.js'
 import { createManagerRendererNativeCatalogChannel } from './manager-renderer-native-catalog.js'
 import { detectLocalMeshInstalledRuntimes } from './service-codex-platform-providers.js'
@@ -131,6 +137,19 @@ export function createOwnerModelChannels(input: {
 export async function startOwnerWebManager(
   input: Parameters<typeof startServiceManager>[0] & {
     readonly enabled: boolean
+    readonly channelBridge?: Omit<CreateLocalMeshChannelBridgeInput, 'homeDir' | 'profileId' | 'generation'> | undefined
+    readonly channelOwner?: {
+      readonly configPath: string
+      readonly configuredOwner?: ReturnType<typeof createConfiguredChannelOwner> | undefined
+      readonly lifecycle?: ManagedServicePluginLifecycleRuntime | undefined
+      readonly channel?: {
+        readonly managerChannelOwner?:
+          | { readonly plugin: CordisXConfigPlugin; readonly service: LocalChannelService }
+          | undefined
+        readonly channelLifecycle?: { currentPlugin(): CordisXConfigPlugin } | undefined
+      } | undefined
+    } | undefined
+    readonly getLocalChannelBridge?: (() => MeshLocalChannelBridge | undefined) | undefined
     readonly platform?: () =>
       | (ControlPlanePlatformSource & {
         getFleet?(): ProviderFleet | undefined
@@ -151,6 +170,32 @@ export async function startOwnerWebManager(
   let activePublicOrigin: string | undefined
   const cordisxVersion = await resolveOwningPackageVersion(import.meta.url, 'cordisx').catch(() => undefined)
   const localHistory = input.localHistory ?? input.platform?.()?.localHistory
+  const resolvedChannelBridgeInput = input.channelBridge
+    ?? (input.channelOwner?.channel?.managerChannelOwner
+      ? {
+        configPath: input.channelOwner.configPath,
+        configuredOwner: input.channelOwner.configuredOwner,
+        lifecycle: input.channelOwner.lifecycle,
+        getOwner: () => {
+          const ch = input.channelOwner?.channel
+          if (!ch?.managerChannelOwner) return undefined
+          return {
+            plugin: ch.channelLifecycle?.currentPlugin() ?? ch.managerChannelOwner.plugin,
+            service: ch.managerChannelOwner.service,
+          }
+        },
+      }
+      : undefined)
+  const localChannelBridge = resolvedChannelBridgeInput
+    ? createLocalMeshChannelBridge({
+      homeDir: input.homeDir,
+      profileId: input.profileId,
+      generation: input.generation,
+      ...resolvedChannelBridgeInput,
+    })
+    : undefined
+  const getLocalChannelBridge = input.getLocalChannelBridge
+    ?? (localChannelBridge ? () => localChannelBridge : undefined)
   const meshService = new MeshNodeService({
     homeDir: input.homeDir,
     ...(cordisxVersion ? { cordisxVersion } : {}),
@@ -182,6 +227,7 @@ export async function startOwnerWebManager(
       return endpoints
     },
     getLocalTaskBridge: () => input.platform?.() as unknown as MeshLocalTaskBridge | undefined,
+    ...(getLocalChannelBridge ? { getLocalChannelBridge } : {}),
     getFleet: () => input.platform?.()?.getFleet?.(),
     getRealtimeHub: () => input.realtimeHub ?? input.platform?.()?.realtimeHub,
   })

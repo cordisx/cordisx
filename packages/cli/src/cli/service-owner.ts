@@ -923,6 +923,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           generation,
           environment,
           development: ownerWebDevelopmentSource(webDevelopmentOwner),
+          channelOwner: { channel, configPath, configuredOwner: configuredServiceOwner, lifecycle: services },
           ...(channel?.platform
             ? { platform: () => channel?.platform, realtimeHub: channel.platform.realtimeHub }
             : {}),
