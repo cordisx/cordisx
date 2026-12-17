@@ -373,8 +373,29 @@ describe('BrowserCdpPane composite iconStack, fit-pane ResizeObserver & 2-path N
     const managePane = {
       paneId: 'pane-manage',
       type: 'browser-cdp',
-      title: '设备与账号管理',
+      title: '账号管理',
       params: { view: 'manage', supportsDetachHide: false },
+      scope: 'conversation' as const,
+    }
+    const managePagesPane = {
+      paneId: 'pane-manage-pages',
+      type: 'browser-cdp',
+      title: '页面管理',
+      params: { view: 'manage-pages', supportsDetachHide: false },
+      scope: 'conversation' as const,
+    }
+    const manageAccountsPane = {
+      paneId: 'pane-manage-accounts',
+      type: 'browser-cdp',
+      title: '账号管理',
+      params: { view: 'manage-accounts', supportsDetachHide: false },
+      scope: 'conversation' as const,
+    }
+    const manageDevicesPane = {
+      paneId: 'pane-manage-devices',
+      type: 'browser-cdp',
+      title: '设备管理',
+      params: { view: 'manage-devices', supportsDetachHide: false },
       scope: 'conversation' as const,
     }
     const historyPane = {
@@ -392,9 +413,12 @@ describe('BrowserCdpPane composite iconStack, fit-pane ResizeObserver & 2-path N
       scope: 'conversation' as const,
     }
 
-    // Only actively connected browser pages are hideable; manage, history, and unconnected New Tab are NEVER hideable
+    // Only actively connected browser pages are hideable; manage views, history, and unconnected New Tab are NEVER hideable
     expect(provider.canDetachHide?.(livePane)).toBe(true)
     expect(provider.canDetachHide?.(managePane)).toBe(false)
+    expect(provider.canDetachHide?.(managePagesPane)).toBe(false)
+    expect(provider.canDetachHide?.(manageAccountsPane)).toBe(false)
+    expect(provider.canDetachHide?.(manageDevicesPane)).toBe(false)
     expect(provider.canDetachHide?.(historyPane)).toBe(false)
     expect(provider.canDetachHide?.(blankPane)).toBe(false)
 

@@ -144,7 +144,7 @@ export function classifyBrowserOpenError(
   return {
     kind: 'connect-error',
     title: zh ? '无法连接浏览器' : 'Unable to connect browser',
-    detail: message || (zh ? '连接浏览器失败，请重试或管理设备与账号。' : 'Failed to connect browser.'),
+    detail: message || (zh ? '连接浏览器失败，请重试或前往管理账号。' : 'Failed to connect browser.'),
     pendingUrl,
     canRetry: true,
     canUseManagedFallback,
@@ -322,8 +322,8 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
             kind: 'connect-error',
             title: zh ? '尚未配置可用的浏览器实例' : 'No browser profile available',
             detail: zh
-              ? '请前往「管理设备与账号」启用或添加浏览器配置，然后再重试连接。'
-              : 'Open "Manage devices & accounts" to enable or add a browser profile first.',
+              ? '请前往「管理账号」启用或添加浏览器配置，然后再重试连接。'
+              : 'Open "Manage accounts" to enable or add a browser profile first.',
             pendingUrl: targetUrl,
             canRetry: true,
             canUseManagedFallback: Boolean(managedFallback),
@@ -346,8 +346,8 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
             kind: 'connect-error',
             title: zh ? `「${targetProfile.name}」当前未启用` : `"${targetProfile.name}" is disabled`,
             detail: zh
-              ? '你可以在「管理设备与账号」中启用该配置，或直接使用隔离托管 Chrome。'
-              : 'Enable this profile in "Manage devices & accounts", or use managed Chrome instead.',
+              ? '你可以在「管理账号」中启用该配置，或直接使用隔离托管 Chrome。'
+              : 'Enable this profile in "Manage accounts", or use managed Chrome instead.',
             pendingUrl: targetUrl,
             canRetry: false,
             canUseManagedFallback: Boolean(managedFallback && managedFallback.id !== targetProfile.id),
@@ -519,7 +519,11 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
   // - Only fires when a local Chrome instance is discovered and no session/explicit-attach is active.
   // - Uses `forceRetry: false` so CdpConnectionPool's 60s decline cooldown blocks any popup storm.
   // - Never loops on failure or React re-renders (`autoConnectAttemptedRef`).
-  const isSpecialView = paneParams.view === 'manage' || paneParams.view === 'history'
+  const isSpecialView = paneParams.view === 'manage'
+    || paneParams.view === 'manage-pages'
+    || paneParams.view === 'manage-accounts'
+    || paneParams.view === 'manage-devices'
+    || paneParams.view === 'history'
   const hasAttachParam = typeof paneParams.sessionId === 'string'
     || typeof paneParams.discoveredEndpointId === 'string'
   const isLocalNodeSelected = !selectedNode || selectedNode.isSelf

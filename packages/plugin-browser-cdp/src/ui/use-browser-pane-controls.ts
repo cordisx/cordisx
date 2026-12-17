@@ -357,6 +357,95 @@ export function useBrowserViewportResizeSync(options: {
 }
 
 /**
+ * Registers a non-passive (`{ passive: false }`) wheel listener on the browser stage so scrolling
+ * the remote page calls `preventDefault()` without fighting outer scroll containers, and smoothly
+ * coalesces/batches rapid trackpad deltas (~40ms, non-overlapping) without flooding HTTP requests
+ * or emitting noisy visual overlay effects.
+ */
+export function useBrowserStageWheel(options: {
+  readonly api: BrowserCdpApiClient
+  readonly stageRef: RefObject<HTMLDivElement | null>
+  readonly session?: PublicBrowserSessionSummary | undefined
+  readonly mode: 'review' | 'interact'
+  readonly frameDimensions: { readonly width: number; readonly height: number }
+  readonly mapPointerToViewport: (
+    clientX: number,
+    clientY: number,
+  ) => { readonly x: number; readonly y: number; readonly localX: number; readonly localY: number }
+}): void {
+  const { api, stageRef, session, mode, frameDimensions, mapPointerToViewport } = options
+  const mapRef = useRef(mapPointerToViewport)
+  mapRef.current = mapPointerToViewport
+  const frameHeightRef = useRef(frameDimensions.height)
+  frameHeightRef.current = frameDimensions.height
+
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el || !session || mode !== 'interact') return
+
+    let disposed = false
+    let inFlight = false
+    let flushTimer: number | undefined
+    let pending: { x: number; y: number; deltaX: number; deltaY: number } | undefined
+
+    const flush = () => {
+      flushTimer = undefined
+      if (disposed || inFlight || !pending) return
+      const batch = pending
+      pending = undefined
+      if (batch.deltaX === 0 && batch.deltaY === 0) return
+      inFlight = true
+      void api
+        .interact(
+          session.sessionId,
+          {
+            kind: 'scroll',
+            x: batch.x,
+            y: batch.y,
+            deltaX: Math.round(batch.deltaX),
+            deltaY: Math.round(batch.deltaY),
+          },
+          session.activeTargetId,
+        )
+        .catch(() => {})
+        .finally(() => {
+          inFlight = false
+          if (!disposed && pending && flushTimer === undefined) {
+            flushTimer = window.setTimeout(flush, 40)
+          }
+        })
+    }
+
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault()
+      const coords = mapRef.current(event.clientX, event.clientY)
+      const factor = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? Math.max(240, frameHeightRef.current) : 1
+      const dx = event.deltaX * factor
+      const dy = event.deltaY * factor
+      if (dx === 0 && dy === 0) return
+      if (pending) {
+        pending.x = coords.x
+        pending.y = coords.y
+        pending.deltaX += dx
+        pending.deltaY += dy
+      } else {
+        pending = { x: coords.x, y: coords.y, deltaX: dx, deltaY: dy }
+      }
+      if (!inFlight && flushTimer === undefined) {
+        flushTimer = window.setTimeout(flush, 40)
+      }
+    }
+
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => {
+      disposed = true
+      if (flushTimer !== undefined) window.clearTimeout(flushTimer)
+      el.removeEventListener('wheel', onWheel)
+    }
+  }, [api, mode, session?.sessionId, session?.activeTargetId, stageRef])
+}
+
+/**
  * One-shot mount attach for persisted sessionId or explicit launcher-click discoveredEndpointId.
  * Uses stable refs + `attemptedKeyRef` so React re-renders (profiles/nodes/context updates) or
  * Chrome 144+ user declines NEVER trigger repeated `startSession` / WebSocket connection loops.

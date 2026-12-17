@@ -802,20 +802,23 @@ export class BrowserCdpSessionService {
       },
       input.context,
     )
-    const label = result.tagName ? `<${result.tagName}>` : undefined
-    this.emitVisualEffect({
-      ...(session.targetNodeId ? { nodeId: session.targetNodeId } : {}),
-      paneType: 'browser-cdp',
-      targetKey: session.sessionId,
-      actor: input.actor ?? input.context?.actor ?? 'user',
-      action: 'highlight',
-      x: input.x,
-      y: input.y,
-      ...(session.viewportWidth ? { viewportWidth: session.viewportWidth } : {}),
-      ...(session.viewportHeight ? { viewportHeight: session.viewportHeight } : {}),
-      ...(result.box.width > 0 && result.box.height > 0 ? { box: result.box } : {}),
-      ...(label ? { label } : {}),
-    })
+    const inspectActor = input.actor ?? input.context?.actor ?? 'user'
+    if (inspectActor === 'ai') {
+      const label = result.tagName ? `<${result.tagName}>` : undefined
+      this.emitVisualEffect({
+        ...(session.targetNodeId ? { nodeId: session.targetNodeId } : {}),
+        paneType: 'browser-cdp',
+        targetKey: session.sessionId,
+        actor: 'ai',
+        action: 'highlight',
+        x: input.x,
+        y: input.y,
+        ...(session.viewportWidth ? { viewportWidth: session.viewportWidth } : {}),
+        ...(session.viewportHeight ? { viewportHeight: session.viewportHeight } : {}),
+        ...(result.box.width > 0 && result.box.height > 0 ? { box: result.box } : {}),
+        ...(label ? { label } : {}),
+      })
+    }
     return result
   }
 

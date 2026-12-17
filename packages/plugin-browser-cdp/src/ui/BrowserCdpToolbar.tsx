@@ -11,6 +11,7 @@ import type {
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  BrowserPageIcon,
   CheckIcon,
   ChevronRightIcon,
   CommentIcon,
@@ -33,6 +34,7 @@ import {
   ZoomIcon,
 } from './browser-cdp-icons.js'
 import { BROWSER_ZOOM_STEPS, formatHistoryRelativeTime, stepBrowserZoom } from './browser-history-store.js'
+import type { BrowserScopedPageItem } from './BrowserManageSubViews.js'
 
 export interface BrowserCdpToolbarProps {
   readonly zh: boolean
@@ -41,6 +43,9 @@ export interface BrowserCdpToolbarProps {
   readonly profiles: readonly PublicBrowserProfile[]
   readonly discovered: readonly PublicDiscoveredChromeEndpoint[]
   readonly selectedSource: string
+  readonly pages?: readonly BrowserScopedPageItem[] | undefined
+  readonly activePageId?: string | undefined
+  readonly activePageFavicon?: string | undefined
   readonly session?: PublicBrowserSessionSummary | undefined
   readonly urlInput: string
   readonly connecting?: boolean | undefined
@@ -52,6 +57,8 @@ export interface BrowserCdpToolbarProps {
   readonly historyEntries: readonly BrowserHistoryEntry[]
   readonly onSelectNode: (nodeId: string) => void
   readonly onSelectSource: (source: string) => void
+  readonly onSelectPage?: ((page: BrowserScopedPageItem) => void) | undefined
+  readonly onNewPage?: (() => void) | undefined
   readonly onNavigate: (action: 'goto' | 'back' | 'forward' | 'reload', url?: string) => void
   readonly onCopyUrl: (url: string) => void
   readonly onOpenExternalUrl: (url: string) => void
@@ -63,7 +70,11 @@ export interface BrowserCdpToolbarProps {
   readonly onModeChange: (mode: 'review' | 'interact') => void
   readonly onToggleViewportMode: () => void
   readonly onToggleAutoConnectDefault?: (() => void) | undefined
-  readonly onOpenManageTab: () => void
+  readonly onOpenManagePages?: (() => void) | undefined
+  readonly onOpenManageAccounts?: (() => void) | undefined
+  readonly onOpenManageDevices?: (() => void) | undefined
+  /** @deprecated Prefer `onOpenManageAccounts`. */
+  readonly onOpenManageTab?: (() => void) | undefined
   readonly onNavigateToSettings: (path: string) => void
 }
 
@@ -90,7 +101,7 @@ function formatDeviceRowLabel(node: BrowserMeshNodeSummary, zh: boolean): string
 
 /**
  * Minimalist single-row monochrome toolbar for `BrowserCdpPane` built 100% with `cordisx/ui`:
- * - Far left: Sleek 2-row cascading Identity/Device menu (`[🌐●]` -> Account ▸, Device ▸; read-only once page loaded)
+ * - Far left: Sleek 3-row cascading menu (`[🌐●]` -> 页面 ▸, 账号 ▸, 设备 ▸; 账号/设备 read-only once page loaded)
  *   followed by Back, Forward, Reload
  * - Center: Flexible URL `Input`
  * - Far right: Single Annotate mode toggle `IconButton` + Chrome-style vertical menu (`[⋮]`)
@@ -102,6 +113,9 @@ export function BrowserCdpToolbar({
   profiles,
   discovered,
   selectedSource,
+  pages = [],
+  activePageId,
+  activePageFavicon,
   session,
   urlInput,
   connecting = false,
@@ -113,6 +127,8 @@ export function BrowserCdpToolbar({
   historyEntries,
   onSelectNode,
   onSelectSource,
+  onSelectPage,
+  onNewPage,
   onNavigate,
   onCopyUrl,
   onOpenExternalUrl,
@@ -124,11 +140,14 @@ export function BrowserCdpToolbar({
   onModeChange,
   onToggleViewportMode,
   onToggleAutoConnectDefault,
+  onOpenManagePages,
+  onOpenManageAccounts,
+  onOpenManageDevices,
   onOpenManageTab,
   onNavigateToSettings,
 }: BrowserCdpToolbarProps) {
   const [connectionOpen, setConnectionOpen] = useState(false)
-  const [activeSubmenu, setActiveSubmenu] = useState<'account' | 'device' | null>(null)
+  const [activeSubmenu, setActiveSubmenu] = useState<'page' | 'account' | 'device' | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [historySubmenuOpen, setHistorySubmenuOpen] = useState(false)
 
@@ -156,9 +175,10 @@ export function BrowserCdpToolbar({
 
   const activeAccountLabel = selectedProfile
     ? formatAccountRowLabel(selectedProfile)
-    : session?.profileName
+    : session?.accountLabel
+      ?? session?.profileName
       ?? accountItems.find(item => item.value === selectedSource)?.label
-      ?? (zh ? '选择账号' : 'Select account')
+      ?? (zh ? '账号' : 'Account')
   const activeAccountAvatar = (selectedProfile && !selectedProfile.incognito
     ? selectedProfile.accountAvatarUrl
     : undefined)
@@ -167,38 +187,52 @@ export function BrowserCdpToolbar({
 
   const activeDeviceLabel = selectedNode
     ? formatDeviceRowLabel(selectedNode, zh)
-    : (zh ? '本机' : 'Local')
+    : (zh ? '设备' : 'Device')
 
   const isAnnotating = mode === 'review'
   const activeUrl = (urlInput || session?.activeUrl || '').trim()
   const externalUrl = /^https?:\/\//iu.test(activeUrl) ? activeUrl : undefined
   const isPageOpened = Boolean(session && activeUrl && activeUrl.toLowerCase() !== 'about:blank')
+  const activePageEntry = pages.find(p => (activePageId ? p.id === activePageId : p.active))
+  const activePageLabel = isPageOpened
+    ? (activePageEntry?.title?.trim() || session?.activeTitle?.trim() || (zh ? '页面' : 'Pages'))
+    : (zh ? '页面' : 'Pages')
+  const activePageIcon = activePageFavicon ?? activePageEntry?.faviconDataUrl
   const readonlyTooltip = zh
-    ? '网页已打开，账号与设备为只读；如需切换请新建标签页'
-    : 'Page loaded — account & device are read-only; open a new tab to switch'
+    ? '网页已打开，账号与设备为只读；如需切换请新建页面'
+    : 'Page loaded — account & device are read-only; open a new page to switch'
 
   const closeConnectionMenu = () => {
     setConnectionOpen(false)
     setActiveSubmenu(null)
   }
 
-  const renderStickyManageHeader = (hasItems: boolean) => (
+  const handleOpenAccounts = onOpenManageAccounts ?? onOpenManageTab ?? (() => {})
+  const handleOpenDevices = onOpenManageDevices ?? onOpenManageTab ?? (() => {})
+  const handleOpenPages = onOpenManagePages ?? (() => {})
+
+  const renderStickyManageHeader = (input: {
+    readonly label: string
+    readonly action: string
+    readonly hasItems: boolean
+    readonly onClick: () => void
+  }) => (
     <div className="cxb-submenu-sticky-head">
       <Button
         size="small"
         variant="ghost"
         className="cxb-browser-menu-item"
         role="menuitem"
-        data-action="open-manage-devices-accounts"
+        data-action={input.action}
         onClick={() => {
           closeConnectionMenu()
-          onOpenManageTab()
+          input.onClick()
         }}
       >
         <SettingsIcon size={16} />
-        <span>{zh ? '管理设备与账号' : 'Manage devices & accounts'}</span>
+        <span>{input.label}</span>
       </Button>
-      {hasItems ? <div className="cxb-browser-menu-divider" /> : null}
+      {input.hasItems ? <div className="cxb-browser-menu-divider" /> : null}
     </div>
   )
 
@@ -219,14 +253,14 @@ export function BrowserCdpToolbar({
           }}
           placement="bottom"
           align="start"
-          aria-label={zh ? '账号与设备' : 'Account & device'}
+          aria-label={zh ? '页面、账号与设备' : 'Pages, account & device'}
           className="cxb-popover-panel"
           style={{ padding: 0, overflow: 'visible' }}
           trigger={
             <IconButton
               size="medium"
               icon={<GlobeIcon size={16} />}
-              label={zh ? '账号与设备' : 'Account & device'}
+              label={zh ? '页面、账号与设备' : 'Pages, account & device'}
               description={`${activeAccountLabel} · ${activeDeviceLabel}`}
               statusDot={session ? 'connected' : 'idle'}
               aria-haspopup="menu"
@@ -249,7 +283,28 @@ export function BrowserCdpToolbar({
               data-connection-readonly={isPageOpened ? 'true' : 'false'}
             >
               <div className="cxb-browser-menu cxb-identity-menu" role="menu">
-                {/* Row 1: Account / Profile */}
+                {/* Row 1: Pages (always interactive) */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="cxb-identity-menu-row"
+                  data-menu-row="page"
+                  data-readonly="false"
+                  data-active={activeSubmenu === 'page' ? 'true' : 'false'}
+                  aria-haspopup="menu"
+                  aria-expanded={activeSubmenu === 'page'}
+                  title={activePageLabel}
+                  onMouseEnter={() => setActiveSubmenu('page')}
+                  onClick={() => setActiveSubmenu(cur => (cur === 'page' ? null : 'page'))}
+                >
+                  {activePageIcon
+                    ? <img src={activePageIcon} alt="" className="cxb-menu-avatar" />
+                    : <BrowserPageIcon size={16} />}
+                  <span className="cxb-browser-menu-label">{activePageLabel}</span>
+                  <ChevronRightIcon size={14} className="cxb-menu-trailing-icon" />
+                </button>
+
+                {/* Row 2: Account / Profile */}
                 <button
                   type="button"
                   role="menuitem"
@@ -278,7 +333,7 @@ export function BrowserCdpToolbar({
                     : <ChevronRightIcon size={14} className="cxb-menu-trailing-icon" />}
                 </button>
 
-                {/* Row 2: Device / Computer */}
+                {/* Row 3: Device / Computer */}
                 <button
                   type="button"
                   role="menuitem"
@@ -306,11 +361,86 @@ export function BrowserCdpToolbar({
                 </button>
               </div>
 
+              {/* Cascading Submenu: Pages for current account & device */}
+              {activeSubmenu === 'page'
+                ? (
+                  <div className="cxb-submenu-panel" role="menu" data-browser-page-submenu="true">
+                    <div className="cxb-submenu-sticky-head">
+                      <Button
+                        size="small"
+                        variant="ghost"
+                        className="cxb-browser-menu-item"
+                        role="menuitem"
+                        data-action="menu-new-page"
+                        onClick={() => {
+                          closeConnectionMenu()
+                          onNewPage?.()
+                        }}
+                      >
+                        <PlusIcon size={16} />
+                        <span>{zh ? '新建页面' : 'New page'}</span>
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="ghost"
+                        className="cxb-browser-menu-item"
+                        role="menuitem"
+                        data-action="open-manage-pages"
+                        onClick={() => {
+                          closeConnectionMenu()
+                          handleOpenPages()
+                        }}
+                      >
+                        <SettingsIcon size={16} />
+                        <span>{zh ? '管理页面' : 'Manage pages'}</span>
+                      </Button>
+                      {pages.length > 0 ? <div className="cxb-browser-menu-divider" /> : null}
+                    </div>
+                    {pages.length > 0
+                      ? (
+                        <div className="cxb-submenu-scroll">
+                          {pages.map(page => {
+                            const selected = activePageId ? page.id === activePageId : Boolean(page.active)
+                            return (
+                              <button
+                                key={page.id}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={selected}
+                                className="cxb-identity-menu-row"
+                                data-page-option={page.id}
+                                data-selected={selected ? 'true' : 'false'}
+                                title={page.url || page.title}
+                                onClick={() => {
+                                  onSelectPage?.(page)
+                                  closeConnectionMenu()
+                                }}
+                              >
+                                {page.faviconDataUrl
+                                  ? <img src={page.faviconDataUrl} alt="" className="cxb-menu-avatar" />
+                                  : <GlobeIcon size={15} className="cxb-menu-trailing-icon" />}
+                                <span className="cxb-browser-menu-label">{page.title}</span>
+                                {selected ? <CheckIcon size={14} className="cxb-menu-trailing-icon" /> : null}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )
+                      : null}
+                  </div>
+                )
+                : null}
+
               {/* Cascading Submenu: Accounts under selected device */}
               {!isPageOpened && activeSubmenu === 'account'
                 ? (
                   <div className="cxb-submenu-panel" role="menu" data-browser-account-submenu="true">
-                    {renderStickyManageHeader(accountItems.length > 0)}
+                    {renderStickyManageHeader({
+                      label: zh ? '管理账号' : 'Manage accounts',
+                      action: 'open-manage-accounts',
+                      hasItems: accountItems.length > 0,
+                      onClick: handleOpenAccounts,
+                    })}
                     {accountItems.length > 0
                       ? (
                         <div className="cxb-submenu-scroll">
@@ -349,7 +479,12 @@ export function BrowserCdpToolbar({
               {!isPageOpened && activeSubmenu === 'device'
                 ? (
                   <div className="cxb-submenu-panel" role="menu" data-browser-device-submenu="true">
-                    {renderStickyManageHeader(nodes.length > 0)}
+                    {renderStickyManageHeader({
+                      label: zh ? '管理设备' : 'Manage devices',
+                      action: 'open-manage-devices',
+                      hasItems: nodes.length > 0,
+                      onClick: handleOpenDevices,
+                    })}
                     {nodes.length > 0
                       ? (
                         <div className="cxb-submenu-scroll">

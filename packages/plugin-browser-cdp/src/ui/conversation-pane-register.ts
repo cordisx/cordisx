@@ -152,7 +152,15 @@ export function createBrowserCdpPaneProvider(options: {
     supportsReviewComments: true,
     canDetachHide: pane => {
       const view = readNonEmptyParam(pane, 'view')
-      if (view === 'manage' || view === 'history') return false
+      if (
+        view === 'manage'
+        || view === 'manage-pages'
+        || view === 'manage-accounts'
+        || view === 'manage-devices'
+        || view === 'history'
+      ) {
+        return false
+      }
       if (typeof pane.params?.supportsDetachHide === 'boolean') return pane.params.supportsDetachHide
       return Boolean(readNonEmptyParam(pane, 'sessionId') && readNonEmptyParam(pane, 'targetId'))
     },

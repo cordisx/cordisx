@@ -15,7 +15,6 @@ import type {
 } from '../types.js'
 import { type BrowserCdpApiClient, createBrowserCdpApiClient } from './browser-cdp-api.js'
 import { BrowserAddressBanner, BrowserStreamStatusOverlay } from './BrowserAddressBanner.js'
-import { BrowserCdpHistoryView } from './BrowserCdpHistoryView.js'
 import { BrowserCdpInteractBar, BrowserCdpNewTabView } from './BrowserCdpInteractBar.js'
 import {
   attachOpenBrowserWindow,
@@ -28,7 +27,6 @@ import {
   computeDragSelectionStyle,
   cropRegionFromCanvas,
   dispatchOpenBrowserHistoryTabCommand,
-  dispatchOpenBrowserManageTabCommand,
   filterProfilesForNode,
   mapStagePointerToViewport,
   resolveInitialViewportMode,
@@ -37,12 +35,14 @@ import {
 import { BrowserCdpToolbar } from './BrowserCdpToolbar.js'
 import { BrowserCommentPopover } from './BrowserCommentPopover.js'
 import { clampBrowserZoom } from './browser-history-store.js'
-import { BrowserProfilesPage } from './BrowserProfilesPage.js'
+import { BrowserSpecialPaneView } from './BrowserManageSubViews.js'
 import { useBrowserAddressOpen } from './use-browser-address-open.js'
+import { useBrowserManageAndPages } from './use-browser-manage-actions.js'
 import {
   useBrowserInitialAttach,
   useBrowserPaneHistoryAndFullscreen,
   useBrowserScreencastCanvas,
+  useBrowserStageWheel,
   useBrowserViewportResizeSync,
 } from './use-browser-pane-controls.js'
 
@@ -198,7 +198,7 @@ export function BrowserCdpPane({
     }, 3200)
   }, [])
 
-  const { effects: visualEffects, pushLocalEffect } = usePaneVisualEffects({
+  const { effects: rawVisualEffects } = usePaneVisualEffects({
     enabled: showEffects,
     paneType: 'browser-cdp',
     nodeId: session?.targetNodeId ?? context.pane.targetNodeId,
@@ -206,18 +206,21 @@ export function BrowserCdpPane({
     disableStream: disableEffectsStream || Boolean(initialVisualEffects),
     initialEffects: initialVisualEffects,
   })
+  // Reserve visible overlay animations for discrete AI/agent actions (never scroll/move or manual user clicks/scrolls).
+  const visualEffects = useMemo(
+    () => rawVisualEffects.filter(e => e.actor === 'ai' && e.action !== 'scroll' && e.action !== 'move'),
+    [rawVisualEffects],
+  )
 
   const viewportRect = useMemo(
     () =>
-      viewportMode === 'fit-pane'
-        ? { offsetX: 0, offsetY: 0, renderWidth: stageSize.width, renderHeight: stageSize.height }
-        : computeAspectFitViewportRect(
-          stageSize.width,
-          stageSize.height,
-          frameDimensions.width,
-          frameDimensions.height,
-        ),
-    [frameDimensions.height, frameDimensions.width, stageSize.height, stageSize.width, viewportMode],
+      computeAspectFitViewportRect(
+        stageSize.width,
+        stageSize.height,
+        frameDimensions.width,
+        frameDimensions.height,
+      ),
+    [frameDimensions.height, frameDimensions.width, stageSize.height, stageSize.width],
   )
 
   useEffect(() => {
@@ -598,14 +601,6 @@ export function BrowserCdpPane({
         })
       } else {
         const isDouble = event.detail >= 2
-        pushLocalEffect({
-          actor: 'user',
-          action: isDouble ? 'double-click' : 'click',
-          x: coords.x,
-          y: coords.y,
-          viewportWidth: frameDimensions.width,
-          viewportHeight: frameDimensions.height,
-        })
         void api
           .interact(
             session.sessionId,
@@ -615,16 +610,7 @@ export function BrowserCdpPane({
           .catch(err => showToast(err instanceof Error ? err.message : 'Click failed'))
       }
     },
-    [
-      api,
-      frameDimensions.height,
-      frameDimensions.width,
-      mapPointerToViewport,
-      mode,
-      pushLocalEffect,
-      session,
-      showToast,
-    ],
+    [api, mapPointerToViewport, mode, session, showToast],
   )
 
   const handleStagePointerUp = useCallback(
@@ -665,30 +651,7 @@ export function BrowserCdpPane({
     [api, dragSelection, frameDimensions, mapPointerToViewport, mode, session, showToast],
   )
 
-  const handleStageWheel = useCallback(
-    (event: React.WheelEvent<HTMLDivElement>) => {
-      if (!session || mode !== 'interact') return
-      const coords = mapPointerToViewport(event.clientX, event.clientY)
-      pushLocalEffect({
-        actor: 'user',
-        action: 'scroll',
-        x: coords.x,
-        y: coords.y,
-        deltaX: event.deltaX,
-        deltaY: event.deltaY,
-        viewportWidth: frameDimensions.width,
-        viewportHeight: frameDimensions.height,
-      })
-      void api
-        .interact(
-          session.sessionId,
-          { kind: 'scroll', x: coords.x, y: coords.y, deltaX: event.deltaX, deltaY: event.deltaY },
-          session.activeTargetId,
-        )
-        .catch(() => {})
-    },
-    [api, frameDimensions.height, frameDimensions.width, mapPointerToViewport, mode, pushLocalEffect, session],
-  )
+  useBrowserStageWheel({ api, stageRef, session, mode, frameDimensions, mapPointerToViewport })
 
   const handleSubmitComment = useCallback(
     async (commentText: string, submitMode: 'draft' | 'send') => {
@@ -735,15 +698,13 @@ export function BrowserCdpPane({
 
   const handleSendQuickText = useCallback(async () => {
     if (!session || !quickText) return
-    const textLength = quickText.length
     try {
       await api.interact(session.sessionId, { kind: 'insertText', text: quickText }, session.activeTargetId)
       setQuickText('')
-      pushLocalEffect({ actor: 'user', action: 'type', textLength })
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Text input failed')
     }
-  }, [api, pushLocalEffect, quickText, session, showToast])
+  }, [api, quickText, session, showToast])
 
   const highlightStyle = useMemo(
     () =>
@@ -766,36 +727,69 @@ export function BrowserCdpPane({
     [api],
   )
 
-  const handleOpenManageTab = useCallback(() => {
-    if (dispatchOpenBrowserManageTabCommand(zh)) return
-    handleNavigateToSettings('/manager/app/browser-profiles-nav/browser-profiles')
-  }, [handleNavigateToSettings, zh])
+  const {
+    scopedPages,
+    handleOpenManagePages,
+    handleOpenManageAccounts,
+    handleOpenManageDevices,
+    handleNewPage,
+    handleSelectPage,
+    handleCloseManagedPage,
+  } = useBrowserManageAndPages({
+    api,
+    context,
+    zh,
+    session,
+    targets,
+    openWindows,
+    selectedSource,
+    selectedNode,
+    localNodeId,
+    faviconDataUrl,
+    setTargets,
+    setSession,
+    setUrlInput,
+    setOpenWindows,
+    syncBoundPane,
+    handleAttachOpenWindow,
+    handleNavigateToSettings,
+    reportAttachError,
+  })
 
-  if (context.pane.params.view === 'manage') {
+  const specialView = context.pane.params.view
+  if (
+    specialView === 'manage-pages'
+    || specialView === 'manage-devices'
+    || specialView === 'manage-accounts'
+    || specialView === 'manage'
+    || specialView === 'history'
+  ) {
     return (
-      <div className="cxb-root cxb-pane cxb-manage-pane" data-theme={theme} data-browser-manage-pane="true">
-        <BrowserProfilesPage locale={locale} apiClient={api} theme={theme} />
-      </div>
-    )
-  }
-
-  if (context.pane.params.view === 'history') {
-    return (
-      <div className="cxb-root cxb-pane cxb-manage-pane" data-theme={theme} data-browser-history-pane="true">
-        <BrowserCdpHistoryView
-          zh={zh}
-          entries={historyEntries}
-          onOpenUrl={url => {
-            const nextParams = { ...context.pane.params }
-            delete nextParams.view
-            context.updatePane({ params: nextParams })
-            setUrlInput(url)
-            void handleNavigate('goto', url)
-          }}
-          onRemoveEntry={handleRemoveHistoryEntry}
-          onClearAll={handleClearHistory}
-        />
-      </div>
+      <BrowserSpecialPaneView
+        view={specialView}
+        zh={zh}
+        locale={locale}
+        theme={theme}
+        api={api}
+        pages={scopedPages}
+        nodes={nodes}
+        selectedNodeId={selectedNode?.nodeId ?? selectedNodeId}
+        historyEntries={historyEntries}
+        onNewPage={handleNewPage}
+        onSelectPage={handleSelectPage}
+        onClosePage={handleCloseManagedPage}
+        onSelectNode={handleSelectNode}
+        onNavigateToSettings={handleNavigateToSettings}
+        onOpenHistoryUrl={url => {
+          const nextParams = { ...context.pane.params }
+          delete nextParams.view
+          context.updatePane({ params: nextParams })
+          setUrlInput(url)
+          void handleNavigate('goto', url)
+        }}
+        onRemoveHistoryEntry={handleRemoveHistoryEntry}
+        onClearHistory={handleClearHistory}
+      />
     )
   }
 
@@ -817,6 +811,9 @@ export function BrowserCdpPane({
         profiles={nodeFilteredProfiles}
         discovered={discovered}
         selectedSource={selectedSource}
+        pages={scopedPages}
+        activePageId={session && session.activeTargetId ? `${session.sessionId}:${session.activeTargetId}` : undefined}
+        activePageFavicon={faviconDataUrl}
         session={session}
         urlInput={urlInput}
         connecting={connecting}
@@ -828,6 +825,8 @@ export function BrowserCdpPane({
         historyEntries={historyEntries}
         onSelectNode={handleSelectNode}
         onSelectSource={setSelectedSource}
+        onSelectPage={handleSelectPage}
+        onNewPage={handleNewPage}
         onNavigate={(action, url) => void handleNavigate(action, url)}
         onCopyUrl={url => void handleCopyUrl(url)}
         onOpenExternalUrl={handleOpenExternalUrl}
@@ -859,7 +858,9 @@ export function BrowserCdpPane({
           }
         }}
         onToggleAutoConnectDefault={handleToggleAutoConnectDefault}
-        onOpenManageTab={handleOpenManageTab}
+        onOpenManagePages={handleOpenManagePages}
+        onOpenManageAccounts={handleOpenManageAccounts}
+        onOpenManageDevices={handleOpenManageDevices}
         onNavigateToSettings={handleNavigateToSettings}
       />
 
@@ -873,7 +874,6 @@ export function BrowserCdpPane({
         onPointerMove={handleStagePointerMove}
         onPointerDown={handleStagePointerDown}
         onPointerUp={event => void handleStagePointerUp(event)}
-        onWheel={handleStageWheel}
       >
         {session
           ? (
@@ -886,7 +886,7 @@ export function BrowserCdpPane({
                     layout="overlay"
                     onUseManagedFallback={handleUseManagedFallback}
                     onRetry={handleRetryAddressOpen}
-                    onOpenManage={handleOpenManageTab}
+                    onOpenManage={handleOpenManageAccounts}
                     onDismiss={handleDismissAddressBanner}
                   />
                 )
@@ -952,7 +952,7 @@ export function BrowserCdpPane({
               layout="full-pane"
               onUseManagedFallback={handleUseManagedFallback}
               onRetry={handleRetryAddressOpen}
-              onOpenManage={handleOpenManageTab}
+              onOpenManage={handleOpenManageAccounts}
               onDismiss={handleDismissAddressBanner}
             />
           )
@@ -977,7 +977,6 @@ export function BrowserCdpPane({
             onQuickTextChange={setQuickText}
             onSendQuickText={() => void handleSendQuickText()}
             onPressKey={key => {
-              pushLocalEffect({ actor: 'user', action: 'key', label: key === 'Escape' ? 'Esc' : 'Enter' })
               void api.interact(session.sessionId, { kind: 'pressKey', key }, session.activeTargetId).catch(() => {})
             }}
           />

@@ -123,7 +123,7 @@ export function BrowserAddressBanner({
                       onClick={onOpenManage}
                     >
                       <SettingsIcon size={14} />
-                      <span>{zh ? '管理设备与账号' : 'Manage devices & accounts'}</span>
+                      <span>{zh ? '管理账号' : 'Manage accounts'}</span>
                     </Button>
                   )
                   : null}
@@ -223,7 +223,7 @@ export function BrowserAddressBanner({
                   onClick={onOpenManage}
                 >
                   <SettingsIcon size={14} />
-                  <span>{zh ? '管理设备与账号' : 'Manage devices & accounts'}</span>
+                  <span>{zh ? '管理账号' : 'Manage accounts'}</span>
                 </Button>
               )
               : null}

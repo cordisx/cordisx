@@ -380,20 +380,90 @@ export function dispatchOpenBrowserTabCommand(
   return true
 }
 
-export function dispatchOpenBrowserManageTabCommand(zh: boolean): boolean {
+export function dispatchOpenBlankBrowserTabCommand(
+  zh: boolean,
+  options?: { readonly targetNodeId?: string | undefined; readonly profileId?: string | undefined },
+): boolean {
   const bus = globalThis.__CORDISX_PANE_COMMAND_BUS_V1__
   if (!bus || typeof bus.dispatch !== 'function') return false
-  const commandId = `browser-manage-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const commandId = `browser-newtab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   bus.dispatch({
     commandId,
     action: 'open',
     type: 'browser-cdp',
-    title: zh ? '设备与账号管理' : 'Devices & Accounts',
-    params: { view: 'manage', supportsDetachHide: false },
-    dedupeKey: 'browser-cdp:manage',
+    title: zh ? '新标签页' : 'New Tab',
+    ...(options?.targetNodeId ? { targetNodeId: options.targetNodeId } : {}),
+    params: {
+      ...(options?.profileId ? { profileId: options.profileId } : {}),
+    },
+  })
+  return true
+}
+
+export function dispatchOpenBrowserManagePagesTabCommand(
+  zh: boolean,
+  scope?: {
+    readonly sessionId?: string | undefined
+    readonly profileId?: string | undefined
+    readonly targetNodeId?: string | undefined
+  },
+): boolean {
+  const bus = globalThis.__CORDISX_PANE_COMMAND_BUS_V1__
+  if (!bus || typeof bus.dispatch !== 'function') return false
+  const commandId = `browser-manage-pages-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  bus.dispatch({
+    commandId,
+    action: 'open',
+    type: 'browser-cdp',
+    title: zh ? '页面管理' : 'Pages',
+    ...(scope?.targetNodeId ? { targetNodeId: scope.targetNodeId } : {}),
+    params: {
+      view: 'manage-pages',
+      supportsDetachHide: false,
+      ...(scope?.sessionId ? { sessionId: scope.sessionId } : {}),
+      ...(scope?.profileId ? { profileId: scope.profileId } : {}),
+    },
+    dedupeKey: 'browser-cdp:manage-pages',
     reuseExisting: true,
   })
   return true
+}
+
+export function dispatchOpenBrowserManageAccountsTabCommand(zh: boolean): boolean {
+  const bus = globalThis.__CORDISX_PANE_COMMAND_BUS_V1__
+  if (!bus || typeof bus.dispatch !== 'function') return false
+  const commandId = `browser-manage-accounts-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  bus.dispatch({
+    commandId,
+    action: 'open',
+    type: 'browser-cdp',
+    title: zh ? '账号管理' : 'Accounts',
+    params: { view: 'manage-accounts', supportsDetachHide: false },
+    dedupeKey: 'browser-cdp:manage-accounts',
+    reuseExisting: true,
+  })
+  return true
+}
+
+export function dispatchOpenBrowserManageDevicesTabCommand(zh: boolean): boolean {
+  const bus = globalThis.__CORDISX_PANE_COMMAND_BUS_V1__
+  if (!bus || typeof bus.dispatch !== 'function') return false
+  const commandId = `browser-manage-devices-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  bus.dispatch({
+    commandId,
+    action: 'open',
+    type: 'browser-cdp',
+    title: zh ? '设备管理' : 'Devices',
+    params: { view: 'manage-devices', supportsDetachHide: false },
+    dedupeKey: 'browser-cdp:manage-devices',
+    reuseExisting: true,
+  })
+  return true
+}
+
+/** @deprecated Prefer `dispatchOpenBrowserManageAccountsTabCommand`. */
+export function dispatchOpenBrowserManageTabCommand(zh: boolean): boolean {
+  return dispatchOpenBrowserManageAccountsTabCommand(zh)
 }
 
 export function dispatchOpenBrowserHistoryTabCommand(zh: boolean): boolean {
@@ -421,13 +491,18 @@ export function mapStagePointerToViewport(
 ): { readonly x: number; readonly y: number; readonly localX: number; readonly localY: number } {
   if (!stage) return { x: 0, y: 0, localX: 0, localY: 0 }
   const rect = stage.getBoundingClientRect()
-  const localX = Math.max(0, Math.min(rect.width, clientX - rect.left))
-  const localY = Math.max(0, Math.min(rect.height, clientY - rect.top))
-  const scaleX = rect.width > 0 ? frameWidth / rect.width : 1
-  const scaleY = rect.height > 0 ? frameHeight / rect.height : 1
+  const rawLocalX = clientX - rect.left
+  const rawLocalY = clientY - rect.top
+  const localX = Math.max(0, Math.min(rect.width, rawLocalX))
+  const localY = Math.max(0, Math.min(rect.height, rawLocalY))
+  const painted = computeAspectFitViewportRect(rect.width, rect.height, frameWidth, frameHeight)
+  const contentX = Math.max(0, Math.min(painted.renderWidth, rawLocalX - painted.offsetX))
+  const contentY = Math.max(0, Math.min(painted.renderHeight, rawLocalY - painted.offsetY))
+  const scaleX = painted.renderWidth > 0 ? frameWidth / painted.renderWidth : 1
+  const scaleY = painted.renderHeight > 0 ? frameHeight / painted.renderHeight : 1
   return {
-    x: Math.round(localX * scaleX),
-    y: Math.round(localY * scaleY),
+    x: Math.round(contentX * scaleX),
+    y: Math.round(contentY * scaleY),
     localX: Math.round(localX),
     localY: Math.round(localY),
   }
@@ -441,11 +516,12 @@ export function computeDomHighlightStyle(
 ): { readonly left: string; readonly top: string; readonly width: string; readonly height: string } {
   const width = stage?.clientWidth || frameWidth
   const height = stage?.clientHeight || frameHeight
-  const sx = frameWidth > 0 ? width / frameWidth : 1
-  const sy = frameHeight > 0 ? height / frameHeight : 1
+  const painted = computeAspectFitViewportRect(width, height, frameWidth, frameHeight)
+  const sx = frameWidth > 0 ? painted.renderWidth / frameWidth : 1
+  const sy = frameHeight > 0 ? painted.renderHeight / frameHeight : 1
   return {
-    left: `${Math.round(box.x * sx)}px`,
-    top: `${Math.round(box.y * sy)}px`,
+    left: `${Math.round(painted.offsetX + box.x * sx)}px`,
+    top: `${Math.round(painted.offsetY + box.y * sy)}px`,
     width: `${Math.max(8, Math.round(box.width * sx))}px`,
     height: `${Math.max(8, Math.round(box.height * sy))}px`,
   }
@@ -471,18 +547,21 @@ export function computeDragCommentTarget(
   const dx = Math.abs(localEnd.localX - dragStart.startX)
   const dy = Math.abs(localEnd.localY - dragStart.startY)
   if (dx < 12 || dy < 12) return undefined
-  const scaleX = stageSize.width > 0 ? frameSize.width / stageSize.width : 1
-  const scaleY = stageSize.height > 0 ? frameSize.height / stageSize.height : 1
+  const painted = computeAspectFitViewportRect(stageSize.width, stageSize.height, frameSize.width, frameSize.height)
+  const scaleX = painted.renderWidth > 0 ? frameSize.width / painted.renderWidth : 1
+  const scaleY = painted.renderHeight > 0 ? frameSize.height / painted.renderHeight : 1
   const localBox: ViewportBox = {
     x: Math.min(dragStart.startX, localEnd.localX),
     y: Math.min(dragStart.startY, localEnd.localY),
     width: dx,
     height: dy,
   }
+  const contentX = Math.max(0, localBox.x - painted.offsetX)
+  const contentY = Math.max(0, localBox.y - painted.offsetY)
   return {
     box: {
-      x: Math.round(localBox.x * scaleX),
-      y: Math.round(localBox.y * scaleY),
+      x: Math.round(contentX * scaleX),
+      y: Math.round(contentY * scaleY),
       width: Math.round(localBox.width * scaleX),
       height: Math.round(localBox.height * scaleY),
     },

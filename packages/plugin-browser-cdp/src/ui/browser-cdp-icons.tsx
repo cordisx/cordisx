@@ -354,3 +354,12 @@ export function AlertCircleIcon(props: IconProps) {
     </BaseIcon>
   )
 }
+
+export function BrowserPageIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect width="18" height="16" x="3" y="4" rx="2" />
+      <path d="M3 9h18" />
+    </BaseIcon>
+  )
+}

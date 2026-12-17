@@ -9,6 +9,9 @@ import { installSharedReactRuntime, type SharedReactRuntime } from '../../cli/sr
 import type { BrowserMeshNodeSummary, ConversationPaneRenderContext, PublicBrowserProfile } from '../src/types.js'
 import {
   dispatchOpenBrowserHistoryTabCommand,
+  dispatchOpenBrowserManageAccountsTabCommand,
+  dispatchOpenBrowserManageDevicesTabCommand,
+  dispatchOpenBrowserManagePagesTabCommand,
   dispatchOpenBrowserManageTabCommand,
 } from '../src/ui/browser-cdp-pane-utils.js'
 import { BrowserCdpToolbar, type BrowserCdpToolbarProps } from '../src/ui/BrowserCdpToolbar.js'
@@ -47,7 +50,11 @@ function createBaseToolbarProps(overrides: Partial<BrowserCdpToolbarProps> = {})
     onUrlInputChange: vi.fn(),
     onModeChange: vi.fn(),
     onToggleViewportMode: vi.fn(),
-    onOpenManageTab: vi.fn(),
+    onNewPage: vi.fn(),
+    onSelectPage: vi.fn(),
+    onOpenManagePages: vi.fn(),
+    onOpenManageAccounts: vi.fn(),
+    onOpenManageDevices: vi.fn(),
     onNavigateToSettings: vi.fn(),
     ...overrides,
   }
@@ -106,7 +113,87 @@ describe('BrowserCdpToolbar divider restraint, singleton pane commands, and Brow
     delete globalThis.__CORDISX_PANE_COMMAND_BUS_V1__
   })
 
-  it('omits the divider under 管理设备与账号 when account submenu list is empty and renders it when non-empty', async () => {
+  it('renders 3 top-level menu rows (页面 / 账号 / 设备) with concise labels and clean Pages submenu divider restraint', async () => {
+    const onNewPage = vi.fn()
+    const onSelectPage = vi.fn()
+    const onOpenManagePages = vi.fn()
+
+    await act(async () => {
+      root.render(
+        React.createElement(
+          BrowserCdpToolbar,
+          createBaseToolbarProps({
+            nodes: [],
+            profiles: [],
+            discovered: [],
+            pages: [],
+            onNewPage,
+            onSelectPage,
+            onOpenManagePages,
+          }),
+        ),
+      )
+    })
+
+    const trigger = container.querySelector('[data-action="browser-instance-menu"]') as HTMLButtonElement
+    await act(async () => {
+      trigger.click()
+    })
+
+    const popover = document.body.querySelector('[data-browser-connection-popover="true"]') as HTMLElement
+    expect(popover).not.toBeNull()
+    const rows = [...popover.querySelectorAll('[data-menu-row]')]
+    expect(rows.map(r => r.getAttribute('data-menu-row'))).toEqual(['page', 'account', 'device'])
+    expect(rows.map(r => r.textContent?.trim())).toEqual(['页面', '账号', '设备'])
+    // Concise terminology: NEVER "选择账号", "切换页面", or "管理设备与账号"
+    expect(popover.textContent).not.toContain('选择账号')
+    expect(popover.textContent).not.toContain('切换页面')
+    expect(popover.textContent).not.toContain('管理设备与账号')
+
+    // Click 页面 -> submenu with 新建页面 + 管理页面 and NO divider when pages list is empty
+    await act(async () => {
+      ;(rows[0] as HTMLButtonElement).click()
+    })
+    const emptyPageSubmenu = document.body.querySelector('[data-browser-page-submenu="true"]') as HTMLElement
+    expect(emptyPageSubmenu).not.toBeNull()
+    expect(emptyPageSubmenu.querySelector('[data-action="menu-new-page"]')?.textContent?.trim()).toBe('新建页面')
+    expect(emptyPageSubmenu.querySelector('[data-action="open-manage-pages"]')?.textContent?.trim()).toBe('管理页面')
+    expect(emptyPageSubmenu.querySelector('.cxb-browser-menu-divider')).toBeNull()
+    expect(emptyPageSubmenu.querySelector('.cxb-submenu-scroll')).toBeNull()
+
+    // Populate pages -> divider + selectable pages appear
+    const samplePages = [
+      { id: 't-1', title: 'GitHub', url: 'https://github.com/', sessionId: 'bs-1', targetId: 't-1', active: true },
+      { id: 't-2', title: 'MDN Docs', url: 'https://developer.mozilla.org/', sessionId: 'bs-1', targetId: 't-2' },
+    ]
+    await act(async () => {
+      root.render(
+        React.createElement(
+          BrowserCdpToolbar,
+          createBaseToolbarProps({
+            pages: samplePages,
+            activePageId: 't-1',
+            onNewPage,
+            onSelectPage,
+            onOpenManagePages,
+          }),
+        ),
+      )
+    })
+
+    const populatedPageSubmenu = document.body.querySelector('[data-browser-page-submenu="true"]') as HTMLElement
+    expect(populatedPageSubmenu).not.toBeNull()
+    expect(populatedPageSubmenu.querySelector('.cxb-browser-menu-divider')).not.toBeNull()
+    const pageOptions = populatedPageSubmenu.querySelectorAll('[data-page-option]')
+    expect(pageOptions).toHaveLength(2)
+
+    await act(async () => {
+      ;(pageOptions[1] as HTMLButtonElement).click()
+    })
+    expect(onSelectPage).toHaveBeenCalledWith(samplePages[1])
+  })
+
+  it('omits the divider under 管理账号 when account submenu list is empty and renders it when non-empty', async () => {
     await act(async () => {
       root.render(React.createElement(BrowserCdpToolbar, createBaseToolbarProps({ profiles: [], discovered: [] })))
     })
@@ -122,7 +209,9 @@ describe('BrowserCdpToolbar divider restraint, singleton pane commands, and Brow
 
     const emptySubmenu = document.body.querySelector('[data-browser-account-submenu="true"]') as HTMLElement
     expect(emptySubmenu).not.toBeNull()
-    expect(emptySubmenu.querySelector('[data-action="open-manage-devices-accounts"]')).not.toBeNull()
+    const manageAccountsBtn = emptySubmenu.querySelector('[data-action="open-manage-accounts"]')
+    expect(manageAccountsBtn?.textContent?.trim()).toBe('管理账号')
+    expect(emptySubmenu.textContent).not.toContain('管理设备与账号')
     expect(emptySubmenu.querySelector('.cxb-browser-menu-divider')).toBeNull()
     expect(emptySubmenu.querySelector('.cxb-submenu-scroll')).toBeNull()
 
@@ -138,7 +227,7 @@ describe('BrowserCdpToolbar divider restraint, singleton pane commands, and Brow
     expect(populatedSubmenu.querySelectorAll('[data-account-option]')).toHaveLength(2)
   })
 
-  it('omits the divider under 管理设备与账号 when device submenu list is empty and renders it when nodes exist', async () => {
+  it('omits the divider under 管理设备 when device submenu list is empty and renders it when nodes exist', async () => {
     await act(async () => {
       root.render(React.createElement(BrowserCdpToolbar, createBaseToolbarProps({ nodes: [] })))
     })
@@ -154,7 +243,9 @@ describe('BrowserCdpToolbar divider restraint, singleton pane commands, and Brow
 
     const emptyDeviceSubmenu = document.body.querySelector('[data-browser-device-submenu="true"]') as HTMLElement
     expect(emptyDeviceSubmenu).not.toBeNull()
-    expect(emptyDeviceSubmenu.querySelector('[data-action="open-manage-devices-accounts"]')).not.toBeNull()
+    const manageDevicesBtn = emptyDeviceSubmenu.querySelector('[data-action="open-manage-devices"]')
+    expect(manageDevicesBtn?.textContent?.trim()).toBe('管理设备')
+    expect(emptyDeviceSubmenu.textContent).not.toContain('管理设备与账号')
     expect(emptyDeviceSubmenu.querySelector('.cxb-browser-menu-divider')).toBeNull()
     expect(emptyDeviceSubmenu.querySelector('.cxb-submenu-scroll')).toBeNull()
 
@@ -172,7 +263,7 @@ describe('BrowserCdpToolbar divider restraint, singleton pane commands, and Brow
     expect(populatedDeviceSubmenu.querySelectorAll('[data-device-option]')).toHaveLength(2)
   })
 
-  it('dispatches stable dedupeKey and reuseExisting on manage and history tab open commands', () => {
+  it('dispatches distinct dedupeKey and reuseExisting for manage-pages, manage-accounts, manage-devices, legacy manage, and history tabs', () => {
     const dispatched: unknown[] = []
     globalThis.__CORDISX_PANE_COMMAND_BUS_V1__ = {
       dispatch: cmd => {
@@ -180,6 +271,9 @@ describe('BrowserCdpToolbar divider restraint, singleton pane commands, and Brow
       },
     }
 
+    expect(dispatchOpenBrowserManagePagesTabCommand(true)).toBe(true)
+    expect(dispatchOpenBrowserManageAccountsTabCommand(true)).toBe(true)
+    expect(dispatchOpenBrowserManageDevicesTabCommand(true)).toBe(true)
     expect(dispatchOpenBrowserManageTabCommand(true)).toBe(true)
     expect(dispatchOpenBrowserHistoryTabCommand(true)).toBe(true)
 
@@ -187,9 +281,33 @@ describe('BrowserCdpToolbar divider restraint, singleton pane commands, and Brow
       expect.objectContaining({
         action: 'open',
         type: 'browser-cdp',
-        title: '设备与账号管理',
-        params: { view: 'manage', supportsDetachHide: false },
-        dedupeKey: 'browser-cdp:manage',
+        title: '页面管理',
+        params: { view: 'manage-pages', supportsDetachHide: false },
+        dedupeKey: 'browser-cdp:manage-pages',
+        reuseExisting: true,
+      }),
+      expect.objectContaining({
+        action: 'open',
+        type: 'browser-cdp',
+        title: '账号管理',
+        params: { view: 'manage-accounts', supportsDetachHide: false },
+        dedupeKey: 'browser-cdp:manage-accounts',
+        reuseExisting: true,
+      }),
+      expect.objectContaining({
+        action: 'open',
+        type: 'browser-cdp',
+        title: '设备管理',
+        params: { view: 'manage-devices', supportsDetachHide: false },
+        dedupeKey: 'browser-cdp:manage-devices',
+        reuseExisting: true,
+      }),
+      expect.objectContaining({
+        action: 'open',
+        type: 'browser-cdp',
+        title: '账号管理',
+        params: { view: 'manage-accounts', supportsDetachHide: false },
+        dedupeKey: 'browser-cdp:manage-accounts',
         reuseExisting: true,
       }),
       expect.objectContaining({
@@ -201,6 +319,100 @@ describe('BrowserCdpToolbar divider restraint, singleton pane commands, and Brow
         reuseExisting: true,
       }),
     ])
+  })
+
+  it('renders dedicated manage-pages and manage-devices views and keeps legacy view="manage" backward-compatible', async () => {
+    const initialProfilesData: BrowserProfilesResponse = {
+      profiles: SAMPLE_PROFILES,
+      lockedIds: [],
+      canManagePlatform: true,
+      canLaunchPrivileged: true,
+      canManageProfiles: true,
+      canComment: true,
+      canInteract: true,
+      meshAttached: true,
+      localNodeId: 'self',
+    }
+    const api = {
+      listProfiles: vi.fn(async () => initialProfilesData),
+      listMeshNodes: vi.fn(async () => [
+        { nodeId: 'self', displayName: 'MacBook Pro', isSelf: true, health: 'healthy' as const },
+        { nodeId: 'node-studio', displayName: 'Mac Studio', isSelf: false, health: 'healthy' as const },
+      ]),
+      listOpenWindows: vi.fn(async () => [
+        {
+          id: 'win-1',
+          sessionId: 'bs-1',
+          targetId: 't-1',
+          title: 'CordisX Docs',
+          url: 'https://cordisx.dev/docs',
+          profileId: 'local-chrome-discover',
+          browserName: 'Google Chrome',
+        },
+      ]),
+      listSessions: vi.fn(async () => []),
+      startSession: vi.fn(),
+    } as unknown as BrowserCdpApiClient
+
+    const baseCtx: ConversationPaneRenderContext = {
+      pane: {
+        paneId: 'pane-view',
+        type: 'browser-cdp',
+        title: '页面管理',
+        params: { view: 'manage-pages' },
+        scope: 'conversation',
+      },
+      activeConversationId: 'conv-1',
+      locale: 'zh-CN',
+      updatePane: vi.fn(),
+      closePane: vi.fn(),
+      submitReviewComment: vi.fn(async () => {}),
+    }
+
+    // 1. manage-pages view
+    await act(async () => {
+      root.render(
+        React.createElement(BrowserCdpPane, { key: 'mp', context: baseCtx, apiClient: api, disableWebSocket: true }),
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(container.querySelector('[data-browser-manage-pages-view="true"]')).not.toBeNull()
+    expect(container.textContent).toContain('页面管理')
+    expect(container.textContent).toContain('CordisX Docs')
+
+    // 2. manage-devices view
+    await act(async () => {
+      root.render(
+        React.createElement(BrowserCdpPane, {
+          key: 'md',
+          context: { ...baseCtx, pane: { ...baseCtx.pane, params: { view: 'manage-devices' } } },
+          apiClient: api,
+          disableWebSocket: true,
+        }),
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(container.querySelector('[data-browser-manage-devices-view="true"]')).not.toBeNull()
+    expect(container.textContent).toContain('设备管理')
+    expect(container.textContent).toContain('Mac Studio')
+
+    // 3. legacy view="manage" still renders BrowserProfilesPage cleanly
+    await act(async () => {
+      root.render(
+        React.createElement(BrowserCdpPane, {
+          key: 'legacy-m',
+          context: { ...baseCtx, pane: { ...baseCtx.pane, params: { view: 'manage' } } },
+          apiClient: api,
+          disableWebSocket: true,
+        }),
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(container.querySelector('[data-browser-manage-pane="true"]')).not.toBeNull()
+    expect(container.querySelector('button[aria-label="新建浏览器配置"]')).not.toBeNull()
   })
 
   it('uses medium (32px) FilterToolbar IconButtons on BrowserProfilesPage and small (28px) row actions', async () => {

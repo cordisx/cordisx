@@ -20,7 +20,8 @@ import {
   type ScreencastHandle,
   toPublicDiscoveredEndpoint,
 } from '../src/index.js'
-import { buildBrowserIconStack } from '../src/ui/browser-cdp-pane-utils.js'
+import { buildBrowserIconStack, mapStagePointerToViewport } from '../src/ui/browser-cdp-pane-utils.js'
+import { emitBrowserInteractionVisualEffect } from '../src/session-visual-effects.js'
 import { type BrowserCdpApiClient, BrowserCdpPane } from '../src/ui/index.js'
 
 const VALID_PNG_BYTES = Buffer.from([
@@ -572,5 +573,168 @@ describe('Screencast bootstrap/fallback poll, WS startStream serialization, Reti
     const fakeImgResult = await readChromeProfileAvatar(fakeImgDir)
     expect(fakeImgResult.accountLabel).toBe('FakeImgUser')
     expect(fakeImgResult.accountAvatarUrl).toBeUndefined()
+  })
+
+  it('maps letterboxed/pillarboxed clicks against the painted image rect, coalesces passive:false wheel events, and emits ZERO overlay effects for scroll/hover/user actions', async () => {
+    vi.useFakeTimers()
+    cleanups.push(async () => {
+      vi.useRealTimers()
+    })
+
+    // 1. Direct painted-rect coordinate mapping on letterboxed 800x600 stage showing 1280x800 frame (offsetY=50, renderHeight=500)
+    const mockStage = {
+      getBoundingClientRect: () => ({
+        left: 0,
+        top: 0,
+        width: 800,
+        height: 600,
+        right: 800,
+        bottom: 600,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }),
+    } as unknown as HTMLDivElement
+    expect(mapStagePointerToViewport(mockStage, 400, 300, 1280, 800)).toMatchObject({ x: 640, y: 400 })
+    expect(mapStagePointerToViewport(mockStage, 0, 50, 1280, 800)).toMatchObject({ x: 0, y: 0 })
+    expect(mapStagePointerToViewport(mockStage, 800, 550, 1280, 800)).toMatchObject({ x: 1280, y: 800 })
+    expect(mapStagePointerToViewport(mockStage, 400, 10, 1280, 800)).toMatchObject({ x: 640, y: 0 })
+
+    // 2. Server-side visual effect policy: ZERO effects for user actions or scroll/hover; discrete AI actions preserved
+    const emitted: unknown[] = []
+    const emit = (input: unknown) => emitted.push(input)
+    const fakeSess = { sessionId: 'bs-eff', viewportWidth: 1280, viewportHeight: 800 }
+    emitBrowserInteractionVisualEffect(emit, fakeSess, { kind: 'scroll', x: 10, y: 10, deltaX: 0, deltaY: 120 }, 'ai')
+    emitBrowserInteractionVisualEffect(emit, fakeSess, { kind: 'hover', x: 10, y: 10 }, 'ai')
+    emitBrowserInteractionVisualEffect(emit, fakeSess, { kind: 'click', x: 10, y: 10 }, 'user')
+    emitBrowserInteractionVisualEffect(emit, fakeSess, { kind: 'scroll', x: 10, y: 10, deltaX: 0, deltaY: 120 }, 'user')
+    expect(emitted).toHaveLength(0)
+    emitBrowserInteractionVisualEffect(emit, fakeSess, { kind: 'click', x: 50, y: 60 }, 'ai')
+    expect(emitted).toHaveLength(1)
+
+    // 3. Mounted BrowserCdpPane: non-passive wheel prevents default, coalesces rapid deltas, and renders ZERO scroll overlay effects
+    document.body.innerHTML = '<div id="root"></div>'
+    ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+    const container = document.getElementById('root')!
+    const sharedRuntime = installSharedReactRuntime(document)
+    const root: Root = createRoot(container)
+    cleanups.push(async () => {
+      await act(async () => root.unmount())
+      sharedRuntime.dispose()
+      document.body.innerHTML = ''
+    })
+
+    const interact = vi.fn(async () => {})
+    const api = {
+      listProfiles: vi.fn(async () => ({
+        profiles: [],
+        lockedIds: [],
+        canManagePlatform: true,
+        canLaunchPrivileged: true,
+        canManageProfiles: true,
+        canComment: true,
+        canInteract: true,
+        meshAttached: false,
+      })),
+      listMeshNodes: vi.fn(async () => [{ nodeId: 'self', displayName: '本机', isSelf: true }]),
+      listSessions: vi.fn(async () => []),
+      listTargets: vi.fn(async () => []),
+      setViewport: vi.fn(async () => {}),
+      getFavicon: vi.fn(async () => ({})),
+      interact,
+      buildStreamWsUrl: () => 'ws://127.0.0.1/api/browser-cdp/stream?sessionId=bs-wheel',
+    } as unknown as BrowserCdpApiClient
+
+    await act(async () => {
+      root.render(
+        React.createElement(BrowserCdpPane, {
+          context: {
+            pane: { paneId: 'pane-wheel', type: 'browser-cdp', title: 'Wheel', params: {}, scope: 'conversation' },
+            activeConversationId: 'conv-1',
+            locale: 'zh-CN',
+            updatePane: vi.fn(),
+            closePane: vi.fn(),
+            submitReviewComment: vi.fn(async () => {}),
+          },
+          apiClient: api,
+          disableWebSocket: true,
+          disableEffectsStream: true,
+          initialSession: {
+            sessionId: 'bs-wheel',
+            profileName: 'Chrome',
+            mode: 'auto-discover',
+            status: 'connected',
+            activeTargetId: 't-1',
+            activeUrl: 'https://example.com/',
+            activeTitle: 'Example',
+            createdAt: new Date().toISOString(),
+          },
+          initialVisualEffects: [
+            {
+              id: 'scroll-noise',
+              ts: 1000,
+              paneType: 'browser-cdp',
+              actor: 'ai',
+              action: 'scroll',
+              x: 400,
+              y: 300,
+              deltaY: 180,
+              viewportWidth: 1280,
+              viewportHeight: 800,
+            },
+          ],
+          persistentVisualEffects: true,
+        }),
+      )
+    })
+
+    const stage = container.querySelector('[data-browser-viewport="true"]') as HTMLDivElement
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 600,
+      right: 800,
+      bottom: 600,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+
+    const wheel1 = new WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 400,
+      clientY: 300,
+      deltaX: 5,
+      deltaY: 40,
+    })
+    const wheel2 = new WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 400,
+      clientY: 300,
+      deltaX: 10,
+      deltaY: 60,
+    })
+    await act(async () => {
+      stage.dispatchEvent(wheel1)
+      stage.dispatchEvent(wheel2)
+      vi.advanceTimersByTime(50)
+      await Promise.resolve()
+    })
+
+    expect(wheel1.defaultPrevented).toBe(true)
+    expect(wheel2.defaultPrevented).toBe(true)
+    // Both rapid wheel ticks coalesced into ONE batched scroll interact call at painted-rect CSS midpoint (640, 400)
+    expect(interact).toHaveBeenCalledTimes(1)
+    expect(interact).toHaveBeenCalledWith(
+      'bs-wheel',
+      { kind: 'scroll', x: 640, y: 400, deltaX: 15, deltaY: 100 },
+      't-1',
+    )
+    // ZERO scroll overlay elements rendered (even if a scroll effect arrived on stream or user scrolled!)
+    expect(container.querySelector('[data-effect-kind="scroll"]')).toBeNull()
+    expect(container.textContent).not.toContain('滚动')
   })
 })

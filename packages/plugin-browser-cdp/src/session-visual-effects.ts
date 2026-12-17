@@ -1,5 +1,9 @@
 import type { BrowserLightInteractAction, BrowserVisualEffectEmitter } from './types.js'
 
+/**
+ * Emit visual overlay cues strictly for AI/agent-driven discrete actions (click, pressKey, insertText).
+ * Never emit noisy overlay animations for manual user interactions, scroll/wheel, or hover/move events.
+ */
 export function emitBrowserInteractionVisualEffect(
   emitVisualEffect: BrowserVisualEffectEmitter,
   session: {
@@ -11,6 +15,9 @@ export function emitBrowserInteractionVisualEffect(
   action: BrowserLightInteractAction,
   actor: 'ai' | 'user',
 ): void {
+  if (actor !== 'ai') return
+  if (action.kind === 'scroll' || action.kind === 'hover') return
+
   const base = {
     ...(session.targetNodeId ? { nodeId: session.targetNodeId } : {}),
     paneType: 'browser-cdp' as const,
@@ -30,19 +37,6 @@ export function emitBrowserInteractionVisualEffect(
       emitVisualEffect({ ...base, action: mapped, x: action.x, y: action.y })
       break
     }
-    case 'hover':
-      emitVisualEffect({ ...base, action: 'move', x: action.x, y: action.y })
-      break
-    case 'scroll':
-      emitVisualEffect({
-        ...base,
-        action: 'scroll',
-        x: action.x,
-        y: action.y,
-        deltaX: action.deltaX,
-        deltaY: action.deltaY,
-      })
-      break
     case 'pressKey':
       emitVisualEffect({
         ...base,

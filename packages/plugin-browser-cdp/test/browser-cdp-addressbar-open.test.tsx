@@ -489,7 +489,7 @@ describe('BrowserCdpPane address bar URL normalization, auto-connect default bro
     expect(container.textContent).not.toContain('在上方地址栏输入网址并回车即可')
     expect(api.startSession).not.toHaveBeenCalled()
 
-    // Buttons prioritized: primary 重试连接, secondary 管理设备与账号, subtle fallback 使用隔离托管 Chrome, 返回
+    // Buttons prioritized: primary 重试连接, secondary 管理账号, subtle fallback 使用隔离托管 Chrome, 返回
     expect(fullPane!.querySelector('[data-action="retry-address-open"]')).not.toBeNull()
     expect(fullPane!.querySelector('[data-action="banner-manage-devices-accounts"]')).not.toBeNull()
     const fallbackBtn = fullPane!.querySelector('[data-action="fallback-managed-chrome"]') as HTMLButtonElement

@@ -284,7 +284,7 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     expect(annotateToggle.getAttribute('aria-pressed')).toBe('false')
     expect(domEnv.container.querySelector('[data-light-interact-bar="true"]')).not.toBeNull()
 
-    // Open far-left [🌐●] menu on an opened webpage -> sleek 2-row read-only menu (Account, Device), NO header/select/discover/disconnect
+    // Open far-left [🌐●] menu on an opened webpage -> 3-row menu (Page interactive, Account & Device read-only)
     const connectionBtn = domEnv.container.querySelector('[data-action="browser-instance-menu"]') as HTMLButtonElement
     await act(async () => {
       connectionBtn.click()
@@ -294,15 +294,25 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     expect(connectionPopover?.querySelector('select')).toBeNull()
     expect(connectionPopover?.getAttribute('data-connection-readonly')).toBe('true')
     const rows = [...(connectionPopover?.querySelectorAll('[data-menu-row]') ?? [])]
-    expect(rows.map(r => r.getAttribute('data-menu-row'))).toEqual(['account', 'device'])
-    expect(rows.every(r => r.getAttribute('data-readonly') === 'true')).toBe(true)
+    expect(rows.map(r => r.getAttribute('data-menu-row'))).toEqual(['page', 'account', 'device'])
+    expect(rows[0]?.getAttribute('data-readonly')).toBe('false')
+    expect(rows[1]?.getAttribute('data-readonly')).toBe('true')
+    expect(rows[2]?.getAttribute('data-readonly')).toBe('true')
     expect(connectionPopover?.querySelector('[data-action="discover-local"]')).toBeNull()
     expect(connectionPopover?.querySelector('[data-action="disconnect-session"]')).toBeNull()
     await act(async () => {
+      ;(rows[1] as HTMLButtonElement).click()
+    })
+    // Clicking read-only Account row does NOT open cascading submenu
+    expect(document.body.querySelector('[data-browser-account-submenu="true"]')).toBeNull()
+    // Clicking Page row ALWAYS opens cascading Pages submenu with 新建页面 + 管理页面
+    await act(async () => {
       ;(rows[0] as HTMLButtonElement).click()
     })
-    // Clicking read-only row does NOT open cascading submenu
-    expect(document.body.querySelector('[data-browser-account-submenu="true"]')).toBeNull()
+    const pageSubmenu = document.body.querySelector('[data-browser-page-submenu="true"]')
+    expect(pageSubmenu).not.toBeNull()
+    expect(pageSubmenu?.querySelector('[data-action="menu-new-page"]')).not.toBeNull()
+    expect(pageSubmenu?.querySelector('[data-action="open-manage-pages"]')).not.toBeNull()
     await act(async () => {
       connectionBtn.click()
     })
@@ -501,7 +511,7 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
       params: { view: 'history' },
     })
 
-    // 3. On a blank/unopened tab, far-left [🌐●] opens cascading Account & Device submenus with sticky "管理设备与账号"
+    // 3. On a blank/unopened tab, far-left [🌐●] opens cascading Page, Account & Device submenus with separate 管理页面 / 管理账号 / 管理设备
     await act(async () => {
       root.render(
         React.createElement(BrowserCdpPane, {
@@ -526,7 +536,7 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     })
     const accountSubmenu = document.body.querySelector('[data-browser-account-submenu="true"]')
     expect(accountSubmenu).not.toBeNull()
-    const manageBtn = accountSubmenu?.querySelector('[data-action="open-manage-devices-accounts"]') as HTMLButtonElement
+    const manageBtn = accountSubmenu?.querySelector('[data-action="open-manage-accounts"]') as HTMLButtonElement
     expect(manageBtn).not.toBeNull()
     await act(async () => {
       manageBtn.click()
@@ -534,7 +544,9 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     expect(dispatched.at(-1)).toMatchObject({
       action: 'open',
       type: 'browser-cdp',
-      params: { view: 'manage' },
+      params: { view: 'manage-accounts', supportsDetachHide: false },
+      dedupeKey: 'browser-cdp:manage-accounts',
+      reuseExisting: true,
     })
   })
 
