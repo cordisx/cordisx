@@ -397,4 +397,239 @@ describe('MeshAddNodePage routes, breadcrumbs, SSH discovery, and manual SchemaF
       await act(async () => root.unmount())
     }
   })
+
+  it('supports multi-port probe chip bar, renders multiple instances per SSH host, and switches HTTP-only candidates to Manual pairing with endpoint hint', async () => {
+    let savedPorts: number[] = [19646, 25978]
+    const connectedIds = new Set<string>(['dev:19646'])
+    const multiInstanceFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const u = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url
+      if (u === '/api/mesh/discovery/ssh/settings' && init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body ?? '{}')) as { probePorts?: number[] }
+        savedPorts = Array.isArray(body.probePorts) ? [...body.probePorts] : []
+        return new Response(
+          JSON.stringify({ schemaVersion: 'mesh/v1', ok: true, probePorts: savedPorts }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (u === '/api/mesh/discovery/ssh/enable' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as { hostAlias?: string; servicePort?: number }
+        const cid = `${body.hostAlias}:${body.servicePort}`
+        connectedIds.add(cid)
+        return new Response(
+          JSON.stringify({
+            schemaVersion: 'mesh/v1',
+            ok: true,
+            carrier: 'ssh',
+            pairingMethod: 'http-invite',
+            sshHostAlias: body.hostAlias,
+            servicePort: body.servicePort,
+            zoneId: 'zone:work',
+            node: { nodeId: 'node_222222222222222222222222', displayName: 'cordisx-work' },
+            topology: MOCK_TOPOLOGY,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (u.startsWith('/api/mesh/discovery/ssh')) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: 'mesh/v1',
+            ok: true,
+            sshConfigPath: '/Users/alice/.ssh/config',
+            configExists: true,
+            discoveredAt: '2026-12-18T06:00:00.000Z',
+            cached: false,
+            probePorts: savedPorts,
+            candidates: [
+              {
+                candidateId: 'dev:19646',
+                hostAlias: 'dev',
+                hostName: '10.37.51.228',
+                user: 'feng',
+                port: 22,
+                servicePort: 19646,
+                endpointUrl: 'http://10.37.51.228:19646',
+                instanceLabel: 'cordisx-miniapp-dev',
+                carrier: 'ssh',
+                discoverySource: 'ssh-process',
+                pairingMode: 'ssh-auto',
+                enableable: !connectedIds.has('dev:19646'),
+                alreadyConnected: connectedIds.has('dev:19646'),
+                connectedNodeId: 'node_111111111111111111111111',
+                probe: {
+                  hostAlias: 'dev',
+                  reachable: true,
+                  verified: true,
+                  probeState: 'ready',
+                  reasonCode: 'ok',
+                  reason: 'CordisX service is running',
+                  version: '1.3.2',
+                  nodeId: 'node_111111111111111111111111',
+                  nodeName: 'gear-dev',
+                  webPort: 19646,
+                  cordisxHome: '/home/feng/.cordisx-miniapp-dev',
+                  instanceLabel: 'cordisx-miniapp-dev',
+                  platform: 'linux',
+                  arch: 'x64',
+                  probeDurationMs: 45,
+                },
+              },
+              {
+                candidateId: 'dev:25978',
+                hostAlias: 'dev',
+                hostName: '10.37.51.228',
+                user: 'feng',
+                port: 22,
+                servicePort: 25978,
+                endpointUrl: 'http://10.37.51.228:25978',
+                instanceLabel: 'cordisx-work',
+                carrier: 'ssh',
+                discoverySource: 'ssh-process',
+                pairingMode: 'ssh-auto',
+                enableable: !connectedIds.has('dev:25978'),
+                alreadyConnected: connectedIds.has('dev:25978'),
+                probe: {
+                  hostAlias: 'dev',
+                  reachable: true,
+                  verified: true,
+                  probeState: 'ready',
+                  reasonCode: 'ok',
+                  reason: 'CordisX service is running',
+                  version: '1.3.2',
+                  nodeId: 'node_222222222222222222222222',
+                  nodeName: 'work-agent',
+                  webPort: 25978,
+                  cordisxHome: '/home/feng/.cordisx-work',
+                  instanceLabel: 'cordisx-work',
+                  platform: 'linux',
+                  arch: 'x64',
+                  probeDurationMs: 48,
+                },
+              },
+              {
+                candidateId: 'dev:33210',
+                hostAlias: 'dev',
+                hostName: '10.37.51.228',
+                user: 'feng',
+                port: 22,
+                servicePort: 33210,
+                endpointUrl: 'http://10.37.51.228:33210',
+                carrier: 'ssh',
+                discoverySource: 'http-probe',
+                pairingMode: 'invite-required',
+                enableable: false,
+                alreadyConnected: false,
+                probe: {
+                  hostAlias: 'dev',
+                  reachable: true,
+                  verified: true,
+                  probeState: 'ready',
+                  reasonCode: 'ok',
+                  reason: 'CordisX Mesh HTTP service detected on custom port',
+                  webPort: 33210,
+                  endpointUrl: 'http://10.37.51.228:33210',
+                  discoverySource: 'http-probe',
+                  probeDurationMs: 12,
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (u === '/api/mesh/topology') {
+        return new Response(JSON.stringify(MOCK_TOPOLOGY), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response(JSON.stringify({ ok: false }), { status: 404 })
+    })
+    vi.stubGlobal('fetch', multiInstanceFetch)
+
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    try {
+      await act(async () => {
+        root.render(<MeshAddNodePage locale="zh-CN" from="mesh-topology" />)
+      })
+      await act(async () => {
+        await Promise.resolve()
+      })
+
+      // Multi-port bar shows saved chips
+      expect(container.querySelector('[data-mesh-probe-port-chip="19646"]')).not.toBeNull()
+      expect(container.querySelector('[data-mesh-probe-port-chip="25978"]')).not.toBeNull()
+
+      // All 3 instances on `dev` render distinctly
+      expect(container.querySelector('[data-mesh-ssh-connected-badge="dev:19646"]')?.textContent).toContain('已连接')
+      expect(container.querySelector('[data-mesh-ssh-enable-switch="dev:25978"]')).not.toBeNull()
+      expect(container.querySelector('[data-mesh-ssh-invite-badge="dev:33210"]')?.textContent).toContain('需邀请码')
+
+      // Adding multiple ports via input saves settings and triggers refresh
+      const portInput = container.querySelector<HTMLInputElement>('[data-mesh-probe-ports-input="true"] input')
+        ?? container.querySelector<HTMLInputElement>('input[placeholder*="19646"]')!
+      expect(portInput).not.toBeNull()
+      const nativeValueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      await act(async () => {
+        nativeValueSetter?.call(portInput, '36568, 33210')
+        portInput.dispatchEvent(new Event('input', { bubbles: true }))
+        await Promise.resolve()
+      })
+      const addBtn = container.querySelector<HTMLButtonElement>('[data-mesh-probe-ports-add="true"]')!
+      await act(async () => {
+        addBtn.click()
+        await Promise.resolve()
+      })
+      const putCall = multiInstanceFetch.mock.calls.find(
+        ([u, init]) => String(u) === '/api/mesh/discovery/ssh/settings' && init?.method === 'PUT',
+      )
+      expect(putCall).toBeDefined()
+      expect(JSON.parse(String(putCall![1]?.body))).toEqual({ probePorts: [19646, 25978, 36568, 33210] })
+      expect(container.querySelector('[data-mesh-probe-port-chip="33210"]')).not.toBeNull()
+
+      // Removing a port chip persists updated list
+      const removeBtn = container.querySelector<HTMLButtonElement>('[data-mesh-probe-port-remove="19646"]')!
+      await act(async () => {
+        removeBtn.click()
+        await Promise.resolve()
+      })
+      const putCalls = multiInstanceFetch.mock.calls.filter(
+        ([u, init]) => String(u) === '/api/mesh/discovery/ssh/settings' && init?.method === 'PUT',
+      )
+      expect(JSON.parse(String(putCalls[putCalls.length - 1]![1]?.body))).toEqual({
+        probePorts: [25978, 36568, 33210],
+      })
+
+      // Enabling dev:25978 sends instance-specific servicePort + cordisxHome + remoteNodeId
+      const enableSwitch = container.querySelector<HTMLElement>('[data-mesh-ssh-enable-switch="dev:25978"]')!
+      await act(async () => {
+        enableSwitch.click()
+        await Promise.resolve()
+      })
+      const enableCall = multiInstanceFetch.mock.calls.find(
+        ([u, init]) => String(u) === '/api/mesh/discovery/ssh/enable' && init?.method === 'POST',
+      )
+      expect(JSON.parse(String(enableCall![1]?.body))).toMatchObject({
+        hostAlias: 'dev',
+        servicePort: 25978,
+        remoteNodeId: 'node_222222222222222222222222',
+        cordisxHome: '/home/feng/.cordisx-work',
+      })
+      expect(container.querySelector('[data-mesh-ssh-connected-badge="dev:25978"]')?.textContent).toContain('已连接')
+
+      // Clicking "使用邀请码配对" on HTTP-only dev:33210 switches to Manual pairing with endpoint pre-populated
+      const inviteActionBtn = container.querySelector<HTMLButtonElement>('[data-mesh-ssh-invite-action="dev:33210"]')!
+      await act(async () => {
+        inviteActionBtn.click()
+        await Promise.resolve()
+      })
+      expect(container.querySelector('[data-mesh-manual-pairing-panel="true"]')).not.toBeNull()
+      const endpointInput = container.querySelector<HTMLInputElement>('[data-config-path="endpoint"] input')
+      expect(endpointInput?.value).toBe('http://10.37.51.228:33210')
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
 })

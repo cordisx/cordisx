@@ -8,7 +8,7 @@ import {
   type MeshRemoteProviderCatalogEntry,
   type MeshTasksModelsWireResponse,
 } from '../providers/mesh-peer-provider.js'
-import type { MeshAuth, MeshAuthVerifyRequestResult } from './auth.js'
+import { decodeMeshInviteToken, type MeshAuth, type MeshAuthVerifyRequestResult } from './auth.js'
 import {
   type MeshCapabilityHandler,
   MeshCapabilityManager,
@@ -19,14 +19,19 @@ import { createDesktopCuaCapabilityAdapter, type DesktopCuaAdapterOptions } from
 import type { MeshGossipEngine } from './gossip-engine.js'
 import type { FetchLike, MeshPeerHttpClient } from './http-client.js'
 import type { MeshLocalTaskBridge } from './http-routes.js'
+import type { LoadedMeshIdentity } from './identity-store.js'
 import type { MeshModelProxyUpstreamAuthResolver } from './model-proxy.js'
-import type { MeshPeerRegistry } from './peer-registry.js'
+import { MeshPeerRegistry } from './peer-registry.js'
 import {
+  isValidMeshPeerLinkPolicy,
   isValidMeshZoneId,
+  MESH_DEFAULT_ZONE_ID,
   type MeshEndpoint,
+  type MeshInvitePayload,
   type MeshNodeCapabilities,
   type MeshNodeDescriptor,
   type MeshNodeHealth,
+  type MeshPeerLinkPolicy,
   type MeshZoneId,
 } from './protocol-v1.js'
 
@@ -412,4 +417,120 @@ export class MeshPeerFleetCoordinator {
     }
     this.publishedByPeer.clear()
   }
+}
+
+function isLoopbackHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl)
+    const host = parsed.hostname.toLowerCase()
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]' || host === '0.0.0.0'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Decode and validate invite token, requested zoneId, and optional linkPolicy,
+ * then guard `joinWithInviteToken` against silently wiping existing paired peers
+ * when joining a DIFFERENT `meshId` into an already-occupied zone.
+ */
+export async function prepareSafeZoneMeshJoin(input: {
+  readonly token: string
+  readonly zoneId?: MeshZoneId
+  readonly linkPolicy?: MeshPeerLinkPolicy
+  readonly allowMeshReset?: boolean
+  readonly homeDir: string
+  readonly existingIdentity: LoadedMeshIdentity | undefined
+  readonly existingZoneRuntime: (zoneId: MeshZoneId) => MeshZoneRuntime | undefined
+  readonly defaultRegistry: MeshPeerRegistry
+}): Promise<{
+  readonly invite: MeshInvitePayload
+  readonly effectiveZoneId: MeshZoneId | undefined
+  readonly shouldResetRegistry: boolean
+}> {
+  const invite = decodeMeshInviteToken(input.token)
+  if (!invite) throw new Error('Malformed Mesh invite token')
+  const effectiveZoneId = input.zoneId ?? invite.zoneId
+  if (effectiveZoneId !== undefined && !isValidMeshZoneId(effectiveZoneId)) {
+    throw new Error(`Invalid zoneId "${String(effectiveZoneId)}"`)
+  }
+  if (input.zoneId !== undefined && invite.zoneId !== undefined && input.zoneId !== invite.zoneId) {
+    throw new Error(`Invite zone "${invite.zoneId}" does not match requested zone "${input.zoneId}"`)
+  }
+  if (input.linkPolicy !== undefined) {
+    if (!isValidMeshPeerLinkPolicy(input.linkPolicy)) throw new Error('Invalid MeshPeerLinkPolicy')
+    if (effectiveZoneId !== undefined && input.linkPolicy.zoneId !== effectiveZoneId) {
+      throw new Error('Join linkPolicy.zoneId does not match zoneId')
+    }
+  }
+
+  const targetZone = effectiveZoneId ?? MESH_DEFAULT_ZONE_ID
+  const existingIdentityMeshId = input.existingIdentity?.zones[targetZone]?.meshId
+    ?? (targetZone === MESH_DEFAULT_ZONE_ID ? input.existingIdentity?.meshId : undefined)
+  const registryToInspect = input.existingZoneRuntime(targetZone)?.registry
+    ?? (targetZone === MESH_DEFAULT_ZONE_ID
+      ? input.defaultRegistry
+      : new MeshPeerRegistry(input.homeDir, { zoneId: targetZone }))
+  const existingPeers = await registryToInspect.listPeers(
+    input.existingIdentity ? { excludeNodeId: input.existingIdentity.nodeId } : {},
+  )
+  const existingMeshId = registryToInspect.getMeshIdSync() ?? existingIdentityMeshId
+  if (
+    existingPeers.length > 0
+    && existingMeshId
+    && existingMeshId !== invite.meshId
+    && !input.allowMeshReset
+  ) {
+    throw new Error(
+      `Cannot join mesh "${invite.meshId}" in zone "${targetZone}": this zone already has ${existingPeers.length} paired peer(s) in mesh "${existingMeshId}". Use a separate isolation zone (e.g. zone:<name>) to connect an independent CordisX cluster without disconnecting existing peers.`,
+    )
+  }
+  return {
+    invite,
+    effectiveZoneId,
+    shouldResetRegistry: Boolean(existingMeshId !== invite.meshId),
+  }
+}
+
+/**
+ * Merge reachable HTTP/HTTPS invite endpoints into the inviter's peer descriptor
+ * so subsequent Mesh RPCs/heartbeats reach the remote host even when its own
+ * self-descriptor advertised a loopback (`127.0.0.1`) or empty endpoint list.
+ */
+export function mergeInviterReachableEndpoints(
+  peer: MeshNodeDescriptor,
+  inviterEndpoints: readonly MeshEndpoint[],
+): MeshNodeDescriptor {
+  const httpInviteEndpoints = inviterEndpoints.filter(
+    ep => ep.url.startsWith('http://') || ep.url.startsWith('https://'),
+  )
+  if (httpInviteEndpoints.length === 0) return peer
+
+  const merged: MeshEndpoint[] = []
+  const seen = new Set<string>()
+  const pushUnique = (ep: MeshEndpoint, priorityOverride?: number) => {
+    const normalized = ep.url.replace(/\/+$/u, '')
+    if (!normalized || seen.has(normalized)) return
+    seen.add(normalized)
+    merged.push({
+      transport: ep.transport,
+      url: normalized,
+      priority: priorityOverride ?? ep.priority,
+    })
+  }
+
+  for (const ep of httpInviteEndpoints) {
+    if (!isLoopbackHttpUrl(ep.url)) pushUnique(ep, Math.min(ep.priority, 5))
+  }
+  for (const ep of peer.endpoints) {
+    pushUnique(ep)
+  }
+  for (const ep of httpInviteEndpoints) {
+    pushUnique(ep)
+  }
+
+  return merged.length === peer.endpoints.length
+      && merged.every((ep, idx) => ep.url === peer.endpoints[idx]?.url.replace(/\/+$/u, ''))
+    ? peer
+    : { ...peer, endpoints: merged }
 }
