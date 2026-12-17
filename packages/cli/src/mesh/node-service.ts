@@ -12,7 +12,6 @@ import { type MeshHttpResponse, MeshPeerHttpClient } from './http-client.js'
 import type { MeshLocalTaskBridge } from './http-routes.js'
 import {
   buildMeshNodeDescriptor,
-  detectLocalMeshCapabilities,
   type LoadedMeshIdentity,
   MeshIdentityStore,
   type MeshInitOptions,
@@ -47,7 +46,6 @@ import {
 } from './protocol-v1.js'
 import {
   createNodeCapabilityManager,
-  enrichNodeCapabilitiesWithDevices,
   mergeInviterReachableEndpoints,
   MeshInboundSseTracker,
   type MeshNodeServiceOptions,
@@ -55,6 +53,7 @@ import {
   MeshSessionZoneIndex,
   type MeshZoneRuntime,
   prepareSafeZoneMeshJoin,
+  resolveNodeCapabilitiesWithRuntimes,
   type VerifiedInboundMeshRequest,
 } from './node-service-fleet.js'
 
@@ -123,6 +122,13 @@ export class MeshNodeService {
       getFleet: () => this.options.getFleet?.(),
       getRealtimeHub: () => this.getRealtimeHub(),
       isClosed: () => this.closed,
+      now: this.now,
+      ...(options.peerDiscoveryBaseBackoffMs !== undefined
+        ? { discoveryBaseBackoffMs: options.peerDiscoveryBaseBackoffMs }
+        : {}),
+      ...(options.peerDiscoveryMaxBackoffMs !== undefined
+        ? { discoveryMaxBackoffMs: options.peerDiscoveryMaxBackoffMs }
+        : {}),
     })
     this.gossip = new MeshGossipEngine({
       ...(options.heartbeatIntervalMs !== undefined ? { heartbeatIntervalMs: options.heartbeatIntervalMs } : {}),
@@ -337,10 +343,13 @@ export class MeshNodeService {
       await this.openAllZoneRegistries()
     }
     const zoneRuntime = zoneId ? this.zoneRuntimes.get(zoneId) : undefined
-    const enrichedCaps = await enrichNodeCapabilitiesWithDevices(
-      this.options.capabilities ?? detectLocalMeshCapabilities(),
-      this.capabilities,
-    )
+    const enrichedCaps = await resolveNodeCapabilitiesWithRuntimes({
+      ...(this.options.capabilities ? { baseCapabilities: this.options.capabilities } : {}),
+      ...(this.options.getInstalledRuntimes ? { getInstalledRuntimes: this.options.getInstalledRuntimes } : {}),
+      ...(this.getLocalTaskBridge() ? { taskBridge: this.getLocalTaskBridge()! } : {}),
+      ...(this.options.cordisxVersion ? { cordisxVersion: this.options.cordisxVersion } : {}),
+      manager: this.capabilities,
+    })
     return buildMeshNodeDescriptor({
       identity: loaded,
       ...(zoneRuntime ? { meshIdOverride: zoneRuntime.meshId } : {}),

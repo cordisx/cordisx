@@ -48,6 +48,7 @@ export interface MeshLocalTaskBridge {
     readonly displayName: string
     readonly state: string
   }[]
+  ensureReady?(): Promise<void>
   listRuntimeTargets?(): Promise<
     CordisXPlatformResult<{
       readonly targets: readonly {

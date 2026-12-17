@@ -418,11 +418,15 @@ export class LocalMultiRuntimeHistoryCatalog {
     }
   }
 
-  async knownProviderIds(): Promise<readonly string[]> {
-    await this.ensureFresh()
+  knownProviderIdsSync(): readonly string[] {
     const ids = new Set<string>()
     for (const s of this.sessions) ids.add(s.providerId)
     return [...ids].sort()
+  }
+
+  async knownProviderIds(): Promise<readonly string[]> {
+    await this.ensureFresh()
+    return this.knownProviderIdsSync()
   }
 
   async listIndexedSessions(): Promise<readonly LocalIndexedSession[]> {

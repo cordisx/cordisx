@@ -3,6 +3,7 @@ import path from 'node:path'
 import { startControlPlaneHttpServer } from '../control-plane/http-server.js'
 import { type ControlPlanePlatformSource, ControlPlaneService } from '../control-plane/service.js'
 import type { NativeModelProviderCatalogEntry } from '../launcher/native-model-provider-catalog.js'
+import { resolveOwningPackageVersion } from '../launcher/package-version.js'
 import type { PluginManagementService } from '../management/service.js'
 import { startServiceManager } from './manager-supervisor.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
@@ -13,6 +14,7 @@ import type { MeshEndpoint } from '../mesh/protocol-v1.js'
 import type { ProviderFleet } from '../providers/fleet.js'
 import { createManagerRendererModelServicesChannel } from './manager-renderer-model-services.js'
 import { createManagerRendererNativeCatalogChannel } from './manager-renderer-native-catalog.js'
+import { detectLocalMeshInstalledRuntimes } from './service-codex-platform-providers.js'
 import type { createSupervisorRuntime } from './supervisor-runtime.js'
 
 export interface RunningOwnerControlPlane {
@@ -132,6 +134,12 @@ export async function startOwnerWebManager(
     readonly platform?: () =>
       | (ControlPlanePlatformSource & {
         getFleet?(): ProviderFleet | undefined
+        providerStatuses?(): readonly {
+          readonly providerId: string
+          readonly displayName: string
+          readonly state: string
+        }[]
+        subscribeFleetReady?(listener: (fleet: ProviderFleet) => Promise<void> | void): () => void
         readonly realtimeHub?: SessionRealtimeHub
         readonly localHistory?: LocalMultiRuntimeHistoryCatalog
       })
@@ -141,8 +149,20 @@ export async function startOwnerWebManager(
   if (!input.enabled || process.platform === 'win32') return undefined
   let activeOrigin: string | undefined
   let activePublicOrigin: string | undefined
+  const cordisxVersion = await resolveOwningPackageVersion(import.meta.url, 'cordisx').catch(() => undefined)
+  const localHistory = input.localHistory ?? input.platform?.()?.localHistory
   const meshService = new MeshNodeService({
     homeDir: input.homeDir,
+    ...(cordisxVersion ? { cordisxVersion } : {}),
+    getInstalledRuntimes: () => {
+      const providerStatuses = input.platform?.()?.providerStatuses?.()
+      return detectLocalMeshInstalledRuntimes({
+        ...(providerStatuses ? { providerStatuses } : {}),
+        localHistory: input.localHistory ?? input.platform?.()?.localHistory,
+        env: input.environment,
+        ...(cordisxVersion ? { cordisxVersion } : {}),
+      })
+    },
     getEndpoints: (): readonly MeshEndpoint[] => {
       const endpoints: MeshEndpoint[] = []
       if (activePublicOrigin) {
@@ -177,7 +197,6 @@ export async function startOwnerWebManager(
       return await platform.readTask({ session: target })
     }
     : undefined
-  const localHistory = input.localHistory ?? input.platform?.()?.localHistory
   const manager = await startServiceManager({
     ...input,
     meshService,
@@ -186,11 +205,15 @@ export async function startOwnerWebManager(
   })
   activeOrigin = manager.origin
   activePublicOrigin = manager.publicListenerOrigin
+  const unsubscribeFleetReady = input.platform?.()?.subscribeFleetReady?.(async fleet => {
+    await meshService.syncFleetProviders(fleet)
+  })
   await meshService.start().catch(() => undefined)
   return {
     ...manager,
     meshService,
     async close() {
+      unsubscribeFleetReady?.()
       try {
         await meshService.close()
       } finally {

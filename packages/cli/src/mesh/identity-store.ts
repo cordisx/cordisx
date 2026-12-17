@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { chmod, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   canonicalJson,
   type GeneratedMeshKeypair,
@@ -31,6 +33,34 @@ import {
 } from './protocol-v1.js'
 
 const GROUP_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/u
+
+let cachedDefaultCordisxVersion: string | undefined
+
+export function resolveDefaultCordisxVersion(): string {
+  if (cachedDefaultCordisxVersion) return cachedDefaultCordisxVersion
+  try {
+    let dir = path.dirname(fileURLToPath(import.meta.url))
+    while (true) {
+      const pkgPath = path.join(dir, 'package.json')
+      try {
+        const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as { name?: unknown; version?: unknown }
+        if (parsed.name === 'cordisx' && typeof parsed.version === 'string' && parsed.version.trim()) {
+          cachedDefaultCordisxVersion = parsed.version.trim()
+          return cachedDefaultCordisxVersion
+        }
+      } catch {
+        // Keep walking up until the owning cordisx package manifest is found.
+      }
+      const parent = path.dirname(dir)
+      if (parent === dir) break
+      dir = parent
+    }
+  } catch {
+    // Fall through to safe version placeholder.
+  }
+  cachedDefaultCordisxVersion = '0.0.0'
+  return cachedDefaultCordisxVersion
+}
 
 interface StoredIdentityKeyDocument {
   readonly version: 1
@@ -449,6 +479,7 @@ export function buildMeshNodeDescriptor(input: {
   const lastSeenHlc = input.lastSeenHlc
     ?? input.hlcClock?.now()
     ?? new MeshHlcClock(input.identity.nodeId).now()
+  const effectiveCordisxVersion = input.cordisxVersion?.trim() || resolveDefaultCordisxVersion()
   const observedStateHash = input.observedStateHash
     ?? sha256Hex(
       canonicalJson({
@@ -457,7 +488,7 @@ export function buildMeshNodeDescriptor(input: {
         groups: input.identity.groups,
         tags: input.identity.tags,
         ...(input.zoneId ? { zoneId: input.zoneId } : {}),
-        cordisxVersion: input.cordisxVersion ?? '1.1.1',
+        cordisxVersion: effectiveCordisxVersion,
         capabilities,
       }),
     )
@@ -467,7 +498,7 @@ export function buildMeshNodeDescriptor(input: {
     nodeId: input.identity.nodeId,
     displayName: input.identity.displayName,
     publicKey: input.identity.publicKey,
-    cordisxVersion: input.cordisxVersion ?? '1.1.1',
+    cordisxVersion: effectiveCordisxVersion,
     groups: [...input.identity.groups],
     tags: { ...input.identity.tags },
     capabilities,

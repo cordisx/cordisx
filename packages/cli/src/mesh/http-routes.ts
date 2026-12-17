@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { CordisXModelDescriptor, CordisXSessionSummary, CordisXTaskCreateInput } from '../contracts.js'
 import type { ManagerPrincipal } from '../cli/manager-auth-principal.js'
 import type { UsageOverviewService } from '../local-history/usage-overview-service.js'
-import type { MeshRemoteProviderCatalogEntry, MeshTasksModelsWireResponse } from '../providers/mesh-peer-provider.js'
+import type { MeshTasksModelsWireResponse } from '../providers/mesh-peer-provider.js'
 import { handleMeshCapabilityPeerRoutes } from './http-routes-capabilities.js'
 import { handleMeshUsagePeerRoutes } from './http-routes-usage.js'
 import {
@@ -16,7 +16,6 @@ import {
   extractMeshHeaderAssertion as extractHeaderAssertion,
   extractZoneHint,
   handleMeshLocalManagerApiRoutes,
-  inferLocalProviderRuntimeId,
   mapMeshDiagnosticStatus as mapDiagnosticStatus,
   maybeForwardDelegatedRequest,
   parseDurationToMs,
@@ -25,6 +24,7 @@ import {
   verifyTaskPrincipalAndDelegation,
   writeMeshJson as writeJson,
 } from './http-routes-support.js'
+import { listMeshLocalTasks, resolveMeshLocalModelsCatalog } from './http-routes-task-catalog.js'
 import type { MeshNodeService } from './node-service.js'
 import {
   canMeshEdgeExportScope,
@@ -276,42 +276,10 @@ export async function handleMeshPeerHttpRoutes(input: {
       return true
     }
 
-    const localStatuses = (taskBridge.providerStatuses?.() ?? [])
-      .filter(s => s.state === 'ready' && parseMeshProviderId(s.providerId) === null)
-      .filter(s => !requestedProvider || s.providerId === requestedProvider)
-
-    const localProviderIds = localStatuses.map(s => s.providerId)
-    const modelsResult = requestedProvider
-      ? await taskBridge.listModels({ providerIds: [requestedProvider] })
-      : localProviderIds.length > 0
-      ? await taskBridge.listModels({ providerIds: localProviderIds })
-      : { ok: true as const, value: { models: [] as readonly CordisXModelDescriptor[] } }
-
-    const models = modelsResult.ok
-      ? modelsResult.value.models.filter(m => parseMeshProviderId(m.ref.providerId) === null)
-      : []
-
-    const providerEntryMap = new Map<string, MeshRemoteProviderCatalogEntry>()
-    for (const st of localStatuses) {
-      providerEntryMap.set(st.providerId, {
-        providerId: st.providerId,
-        displayName: st.displayName,
-        runtimeId: inferLocalProviderRuntimeId(st.providerId),
-        serviceId: st.providerId,
-        serviceLabel: st.displayName,
-      })
-    }
-    for (const model of models) {
-      if (!providerEntryMap.has(model.ref.providerId)) {
-        providerEntryMap.set(model.ref.providerId, {
-          providerId: model.ref.providerId,
-          displayName: model.ref.providerId,
-          runtimeId: inferLocalProviderRuntimeId(model.ref.providerId),
-          serviceId: model.ref.providerId,
-          serviceLabel: model.ref.providerId,
-        })
-      }
-    }
+    const catalog = await resolveMeshLocalModelsCatalog({
+      taskBridge,
+      ...(requestedProvider ? { requestedProvider } : {}),
+    })
 
     const self = await service.getSelfDescriptor()
     const payload: MeshTasksModelsWireResponse = {
@@ -319,8 +287,8 @@ export async function handleMeshPeerHttpRoutes(input: {
       ok: true,
       nodeId: self.nodeId,
       displayName: self.displayName,
-      providers: [...providerEntryMap.values()],
-      models: models.map(m => ({ ...m, hostId: self.nodeId })),
+      providers: catalog.providers,
+      models: catalog.models.map(m => ({ ...m, hostId: self.nodeId })),
     }
     writeJson(response, 200, payload)
     return true
@@ -504,24 +472,7 @@ export async function handleMeshPeerHttpRoutes(input: {
       return true
     }
 
-    const localReadyProviders = (taskBridge.providerStatuses?.() ?? [])
-      .filter(s => s.state === 'ready' && parseMeshProviderId(s.providerId) === null)
-      .map(s => s.providerId)
-
-    const providerIds = reqBody.providerId
-      ? [reqBody.providerId]
-      : localReadyProviders.length > 0
-      ? localReadyProviders
-      : undefined
-
-    const listed = await taskBridge.listTasks({
-      ...(providerIds ? { providerIds } : {}),
-      ...(reqBody.cursor ? { cursor: reqBody.cursor } : {}),
-      ...(reqBody.limit !== undefined ? { limit: reqBody.limit } : {}),
-      ...(reqBody.cwd ? { cwd: reqBody.cwd } : {}),
-      ...(reqBody.searchTerm ? { searchTerm: reqBody.searchTerm } : {}),
-      ...(reqBody.includeArchived !== undefined ? { includeArchived: reqBody.includeArchived } : {}),
-    })
+    const listed = await listMeshLocalTasks({ taskBridge, reqBody })
     if (!listed.ok) {
       writeJson(response, mapDiagnosticStatus(listed.error.code), {
         ok: false,
