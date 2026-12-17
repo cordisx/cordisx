@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import type {
   BrowserMeshNodeSummary,
   CdpTargetInfo,
@@ -10,12 +10,14 @@ import type { BrowserCdpApiClient } from './browser-cdp-api.js'
 import {
   deriveBrowserTabTitle,
   dispatchOpenBlankBrowserTabCommand,
+  dispatchOpenBrowserHistoryTabCommand,
   dispatchOpenBrowserManageAccountsTabCommand,
   dispatchOpenBrowserManageDevicesTabCommand,
   dispatchOpenBrowserManagePagesTabCommand,
   dispatchOpenBrowserTabCommand,
 } from './browser-cdp-pane-utils.js'
 import type { BrowserScopedPageItem } from './BrowserManageSubViews.js'
+import { type BrowserPagesSidebarMode, loadPagesSidebarMode, savePagesSidebarMode } from './BrowserPagesSidebar.js'
 
 export function useBrowserManageAndPages(options: {
   readonly api: BrowserCdpApiClient
@@ -43,6 +45,7 @@ export function useBrowserManageAndPages(options: {
   readonly handleAttachOpenWindow: (win: PublicOpenBrowserWindow) => Promise<void>
   readonly handleNavigateToSettings: (path: string) => void
   readonly reportAttachError: (err: unknown, fallbackUrl?: string) => void
+  readonly showToast: (message: string) => void
 }) {
   const {
     api,
@@ -63,6 +66,7 @@ export function useBrowserManageAndPages(options: {
     handleAttachOpenWindow,
     handleNavigateToSettings,
     reportAttachError,
+    showToast,
   } = options
 
   const handleOpenManageAccounts = useCallback(() => {
@@ -97,16 +101,22 @@ export function useBrowserManageAndPages(options: {
     if (session) {
       return targets
         .filter(t => t.type === 'page')
-        .map(t => ({
-          id: `${session.sessionId}:${t.targetId}`,
-          title: deriveBrowserTabTitle(t.title, t.url, zh),
-          url: t.url,
-          sessionId: session.sessionId,
-          targetId: t.targetId,
-          profileId: session.profileId,
-          faviconDataUrl: t.targetId === session.activeTargetId ? faviconDataUrl : undefined,
-          active: t.targetId === session.activeTargetId || Boolean(t.active),
-        }))
+        .map(t => {
+          const cachedFavicon = t.targetId === session.activeTargetId
+            ? faviconDataUrl
+            : openWindows.find(w => w.sessionId === session.sessionId && w.targetId === t.targetId)?.faviconDataUrl
+          return {
+            id: `${session.sessionId}:${t.targetId}`,
+            title: deriveBrowserTabTitle(t.title, t.url, zh),
+            url: t.url,
+            sessionId: session.sessionId,
+            targetId: t.targetId,
+            browserWindowId: t.browserWindowId,
+            profileId: session.profileId,
+            faviconDataUrl: cachedFavicon,
+            active: t.targetId === session.activeTargetId || Boolean(t.active),
+          }
+        })
     }
     const selProfileId = selectedSource.startsWith('profile:') ? selectedSource.slice('profile:'.length) : undefined
     const selEndpointId = selectedSource.startsWith('discovered:')
@@ -130,6 +140,7 @@ export function useBrowserManageAndPages(options: {
         url: win.url,
         sessionId: win.sessionId,
         targetId: win.targetId,
+        browserWindowId: win.browserWindowId,
         discoveredEndpointId: win.discoveredEndpointId,
         profileId: win.profileId,
         faviconDataUrl: win.faviconDataUrl,
@@ -139,7 +150,6 @@ export function useBrowserManageAndPages(options: {
 
   const handleNewPage = useCallback(() => {
     if (session) {
-      if (dispatchOpenBrowserTabCommand(session, selectedNode?.nodeId, zh)) return
       void api.createTarget(session.sessionId, 'about:blank').then(nextTargets => {
         const createdTarget = nextTargets.find(t => t.active) ?? nextTargets[nextTargets.length - 1]
         setTargets(nextTargets)
@@ -151,15 +161,30 @@ export function useBrowserManageAndPages(options: {
             activeTitle: createdTarget.title,
           }
           setSession(nextSession)
-          setUrlInput(createdTarget.url ?? '')
+          setUrlInput(createdTarget.url === 'about:blank' ? '' : (createdTarget.url ?? ''))
           syncBoundPane(nextSession, createdTarget)
         }
-      }).catch(() => {})
+      }).catch(err => {
+        if (!dispatchOpenBrowserTabCommand(session, selectedNode?.nodeId, zh)) {
+          reportAttachError(err)
+        }
+      })
       return
     }
     const profileId = selectedSource.startsWith('profile:') ? selectedSource.slice('profile:'.length) : undefined
     dispatchOpenBlankBrowserTabCommand(zh, { targetNodeId: selectedNode?.nodeId, profileId })
-  }, [api, selectedNode?.nodeId, selectedSource, session, setSession, setTargets, setUrlInput, syncBoundPane, zh])
+  }, [
+    api,
+    reportAttachError,
+    selectedNode?.nodeId,
+    selectedSource,
+    session,
+    setSession,
+    setTargets,
+    setUrlInput,
+    syncBoundPane,
+    zh,
+  ])
 
   const handleSelectPage = useCallback(
     (page: BrowserScopedPageItem) => {
@@ -214,6 +239,8 @@ export function useBrowserManageAndPages(options: {
     [api, session, setOpenWindows, setTargets],
   )
 
+  const [pagesSidebarMode, setPagesSidebarMode] = useState<BrowserPagesSidebarMode>(() => loadPagesSidebarMode())
+
   const handleRefreshPages = useCallback(() => {
     if (session) {
       void api.listTargets(session.sessionId).then(setTargets).catch(() => {})
@@ -224,11 +251,59 @@ export function useBrowserManageAndPages(options: {
     }
   }, [api, session, setOpenWindows, setTargets])
 
+  const handlePagesSidebarModeChange = useCallback(
+    (next: BrowserPagesSidebarMode) => {
+      setPagesSidebarMode(next)
+      savePagesSidebarMode(next)
+      if (next !== 'hidden') {
+        handleRefreshPages()
+      }
+    },
+    [handleRefreshPages],
+  )
+
+  const newTabMediaLoaders = useMemo(
+    () => ({
+      onLoadThumbnail: api.getThumbnail ? (sid: string, tid?: string) => api.getThumbnail!(sid, tid) : undefined,
+      onLoadFavicon: api.getFavicon ? (sid: string, tid?: string) => api.getFavicon!(sid, tid) : undefined,
+    }),
+    [api],
+  )
+
+  const handleOpenAllHistory = useCallback(() => {
+    if (dispatchOpenBrowserHistoryTabCommand(zh)) return
+    context.updatePane({ title: zh ? '历史记录' : 'History', params: { ...context.pane.params, view: 'history' } })
+  }, [context, zh])
+
+  const handleCopyUrl = useCallback(
+    async (url: string) => {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(url)
+          showToast(zh ? '已复制当前链接' : 'URL copied')
+        }
+      } catch {
+        showToast(zh ? '复制链接失败' : 'Failed to copy URL')
+      }
+    },
+    [showToast, zh],
+  )
+
+  const handleOpenExternalUrl = useCallback((url: string) => {
+    if (typeof window !== 'undefined') window.open(url, '_blank', 'noopener,noreferrer')
+  }, [])
+
   return {
     scopedPages,
+    pagesSidebarMode,
+    handlePagesSidebarModeChange,
+    newTabMediaLoaders,
     handleOpenManagePages,
     handleOpenManageAccounts,
     handleOpenManageDevices,
+    handleOpenAllHistory,
+    handleCopyUrl,
+    handleOpenExternalUrl,
     handleNewPage,
     handleSelectPage,
     handleCloseManagedPage,

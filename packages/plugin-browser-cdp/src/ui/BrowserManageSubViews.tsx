@@ -20,13 +20,14 @@ export interface BrowserScopedPageItem {
   readonly url: string
   readonly sessionId?: string | undefined
   readonly targetId?: string | undefined
+  readonly browserWindowId?: number | undefined
   readonly discoveredEndpointId?: string | undefined
   readonly profileId?: string | undefined
   readonly faviconDataUrl?: string | undefined
   readonly active?: boolean | undefined
 }
 
-const NODES_SETTINGS_PATH = '/manager/app/nodes'
+const NODES_SETTINGS_PATH = '/manager/mesh/nodes'
 
 export function BrowserManagePagesView(props: {
   readonly zh: boolean

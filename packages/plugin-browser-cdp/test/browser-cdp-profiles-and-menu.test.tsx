@@ -50,9 +50,8 @@ function createBaseToolbarProps(overrides: Partial<BrowserCdpToolbarProps> = {})
     onUrlInputChange: vi.fn(),
     onModeChange: vi.fn(),
     onToggleViewportMode: vi.fn(),
-    onNewPage: vi.fn(),
-    onSelectPage: vi.fn(),
-    onOpenManagePages: vi.fn(),
+    pagesSidebarMode: 'compact',
+    onPagesSidebarModeChange: vi.fn(),
     onOpenManageAccounts: vi.fn(),
     onOpenManageDevices: vi.fn(),
     onNavigateToSettings: vi.fn(),
@@ -113,11 +112,7 @@ describe('BrowserCdpToolbar divider restraint, singleton pane commands, and Brow
     delete globalThis.__CORDISX_PANE_COMMAND_BUS_V1__
   })
 
-  it('renders 3 top-level menu rows (页面 / 账号 / 设备) with concise labels and clean Pages submenu divider restraint', async () => {
-    const onNewPage = vi.fn()
-    const onSelectPage = vi.fn()
-    const onOpenManagePages = vi.fn()
-
+  it('renders strictly 2 top-level menu rows (账号 / 设备) inside [🌐●] with concise labels and NO 页面 row', async () => {
     await act(async () => {
       root.render(
         React.createElement(
@@ -126,10 +121,6 @@ describe('BrowserCdpToolbar divider restraint, singleton pane commands, and Brow
             nodes: [],
             profiles: [],
             discovered: [],
-            pages: [],
-            onNewPage,
-            onSelectPage,
-            onOpenManagePages,
           }),
         ),
       )
@@ -143,54 +134,13 @@ describe('BrowserCdpToolbar divider restraint, singleton pane commands, and Brow
     const popover = document.body.querySelector('[data-browser-connection-popover="true"]') as HTMLElement
     expect(popover).not.toBeNull()
     const rows = [...popover.querySelectorAll('[data-menu-row]')]
-    expect(rows.map(r => r.getAttribute('data-menu-row'))).toEqual(['page', 'account', 'device'])
-    expect(rows.map(r => r.textContent?.trim())).toEqual(['页面', '账号', '设备'])
-    // Concise terminology: NEVER "选择账号", "切换页面", or "管理设备与账号"
+    expect(rows.map(r => r.getAttribute('data-menu-row'))).toEqual(['account', 'device'])
+    expect(rows.map(r => r.textContent?.trim())).toEqual(['账号', '设备'])
+    // Concise terminology: NEVER "选择账号", "切换页面", "页面", or "管理设备与账号" inside [🌐●]
     expect(popover.textContent).not.toContain('选择账号')
     expect(popover.textContent).not.toContain('切换页面')
     expect(popover.textContent).not.toContain('管理设备与账号')
-
-    // Click 页面 -> submenu with 新建页面 + 管理页面 and NO divider when pages list is empty
-    await act(async () => {
-      ;(rows[0] as HTMLButtonElement).click()
-    })
-    const emptyPageSubmenu = document.body.querySelector('[data-browser-page-submenu="true"]') as HTMLElement
-    expect(emptyPageSubmenu).not.toBeNull()
-    expect(emptyPageSubmenu.querySelector('[data-action="menu-new-page"]')?.textContent?.trim()).toBe('新建页面')
-    expect(emptyPageSubmenu.querySelector('[data-action="open-manage-pages"]')?.textContent?.trim()).toBe('管理页面')
-    expect(emptyPageSubmenu.querySelector('.cxb-browser-menu-divider')).toBeNull()
-    expect(emptyPageSubmenu.querySelector('.cxb-submenu-scroll')).toBeNull()
-
-    // Populate pages -> divider + selectable pages appear
-    const samplePages = [
-      { id: 't-1', title: 'GitHub', url: 'https://github.com/', sessionId: 'bs-1', targetId: 't-1', active: true },
-      { id: 't-2', title: 'MDN Docs', url: 'https://developer.mozilla.org/', sessionId: 'bs-1', targetId: 't-2' },
-    ]
-    await act(async () => {
-      root.render(
-        React.createElement(
-          BrowserCdpToolbar,
-          createBaseToolbarProps({
-            pages: samplePages,
-            activePageId: 't-1',
-            onNewPage,
-            onSelectPage,
-            onOpenManagePages,
-          }),
-        ),
-      )
-    })
-
-    const populatedPageSubmenu = document.body.querySelector('[data-browser-page-submenu="true"]') as HTMLElement
-    expect(populatedPageSubmenu).not.toBeNull()
-    expect(populatedPageSubmenu.querySelector('.cxb-browser-menu-divider')).not.toBeNull()
-    const pageOptions = populatedPageSubmenu.querySelectorAll('[data-page-option]')
-    expect(pageOptions).toHaveLength(2)
-
-    await act(async () => {
-      ;(pageOptions[1] as HTMLButtonElement).click()
-    })
-    expect(onSelectPage).toHaveBeenCalledWith(samplePages[1])
+    expect(popover.querySelector('[data-menu-row="page"]')).toBeNull()
   })
 
   it('omits the divider under 管理账号 when account submenu list is empty and renders it when non-empty', async () => {

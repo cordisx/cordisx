@@ -284,7 +284,7 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     expect(annotateToggle.getAttribute('aria-pressed')).toBe('false')
     expect(domEnv.container.querySelector('[data-light-interact-bar="true"]')).not.toBeNull()
 
-    // Open far-left [🌐●] menu on an opened webpage -> 3-row menu (Page interactive, Account & Device read-only)
+    // Open far-left [🌐●] menu on an opened webpage -> sleek 2-row read-only menu (Account, Device), NO Page row / header / select
     const connectionBtn = domEnv.container.querySelector('[data-action="browser-instance-menu"]') as HTMLButtonElement
     await act(async () => {
       connectionBtn.click()
@@ -294,25 +294,15 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     expect(connectionPopover?.querySelector('select')).toBeNull()
     expect(connectionPopover?.getAttribute('data-connection-readonly')).toBe('true')
     const rows = [...(connectionPopover?.querySelectorAll('[data-menu-row]') ?? [])]
-    expect(rows.map(r => r.getAttribute('data-menu-row'))).toEqual(['page', 'account', 'device'])
-    expect(rows[0]?.getAttribute('data-readonly')).toBe('false')
-    expect(rows[1]?.getAttribute('data-readonly')).toBe('true')
-    expect(rows[2]?.getAttribute('data-readonly')).toBe('true')
+    expect(rows.map(r => r.getAttribute('data-menu-row'))).toEqual(['account', 'device'])
+    expect(rows.every(r => r.getAttribute('data-readonly') === 'true')).toBe(true)
     expect(connectionPopover?.querySelector('[data-action="discover-local"]')).toBeNull()
     expect(connectionPopover?.querySelector('[data-action="disconnect-session"]')).toBeNull()
     await act(async () => {
-      ;(rows[1] as HTMLButtonElement).click()
+      ;(rows[0] as HTMLButtonElement).click()
     })
     // Clicking read-only Account row does NOT open cascading submenu
     expect(document.body.querySelector('[data-browser-account-submenu="true"]')).toBeNull()
-    // Clicking Page row ALWAYS opens cascading Pages submenu with 新建页面 + 管理页面
-    await act(async () => {
-      ;(rows[0] as HTMLButtonElement).click()
-    })
-    const pageSubmenu = document.body.querySelector('[data-browser-page-submenu="true"]')
-    expect(pageSubmenu).not.toBeNull()
-    expect(pageSubmenu?.querySelector('[data-action="menu-new-page"]')).not.toBeNull()
-    expect(pageSubmenu?.querySelector('[data-action="open-manage-pages"]')).not.toBeNull()
     await act(async () => {
       connectionBtn.click()
     })
@@ -488,20 +478,10 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     const lastPatch = updatePane.mock.calls.at(-1)?.[0] as { params?: Record<string, unknown> }
     expect(lastPatch?.params?.createNewTarget).toBeUndefined()
 
-    // 1.5. On an ALREADY-BOUND page, clicking far-left [🌐●] -> 页面 MUST stay switchable (NOT locked)
-    //      and clicking another page switches the current pane cleanly via activateTarget + updatePane
-    const boundConnBtn = domEnv.container.querySelector('[data-action="browser-instance-menu"]') as HTMLButtonElement
-    await act(async () => {
-      boundConnBtn.click()
-    })
-    const boundPageRow = document.body.querySelector('[data-menu-row="page"]') as HTMLButtonElement
-    expect(boundPageRow.getAttribute('data-readonly')).toBe('false')
-    await act(async () => {
-      boundPageRow.click()
-    })
-    const boundPageSubmenu = document.body.querySelector('[data-browser-page-submenu="true"]') as HTMLElement
-    expect(boundPageSubmenu).not.toBeNull()
-    const switchToGitHub = boundPageSubmenu.querySelector('[data-page-option="bs-shared-1:t-1"]') as HTMLButtonElement
+    // 1.5. On an ALREADY-BOUND page, clicking another page in the left BrowserPagesSidebar switches the active target cleanly
+    const sidebar = domEnv.container.querySelector('[data-browser-pages-sidebar="true"]') as HTMLElement
+    expect(sidebar).not.toBeNull()
+    const switchToGitHub = sidebar.querySelector('[data-page-option="bs-shared-1:t-1"]') as HTMLButtonElement
     expect(switchToGitHub).not.toBeNull()
     await act(async () => {
       switchToGitHub.click()

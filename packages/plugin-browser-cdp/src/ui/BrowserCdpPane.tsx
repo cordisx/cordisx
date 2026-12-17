@@ -26,7 +26,6 @@ import {
   computeDragCommentTarget,
   computeDragSelectionStyle,
   cropRegionFromCanvas,
-  dispatchOpenBrowserHistoryTabCommand,
   filterProfilesForNode,
   mapStagePointerToViewport,
   resolveInitialViewportMode,
@@ -36,6 +35,7 @@ import { BrowserCdpToolbar } from './BrowserCdpToolbar.js'
 import { BrowserCommentPopover } from './BrowserCommentPopover.js'
 import { clampBrowserZoom } from './browser-history-store.js'
 import { BrowserSpecialPaneView } from './BrowserManageSubViews.js'
+import { BrowserPagesSidebar } from './BrowserPagesSidebar.js'
 import { useBrowserAddressOpen } from './use-browser-address-open.js'
 import { useBrowserManageAndPages } from './use-browser-manage-actions.js'
 import {
@@ -316,26 +316,6 @@ export function BrowserCdpPane({
     [onNavigateToSettings],
   )
 
-  const handleCopyUrl = useCallback(
-    async (url: string) => {
-      try {
-        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(url)
-          showToast(zh ? '已复制当前链接' : 'URL copied')
-        }
-      } catch {
-        showToast(zh ? '复制链接失败' : 'Failed to copy URL')
-      }
-    },
-    [showToast, zh],
-  )
-
-  const handleOpenExternalUrl = useCallback((url: string) => {
-    if (typeof window !== 'undefined') {
-      window.open(url, '_blank', 'noopener,noreferrer')
-    }
-  }, [])
-
   const activeProfile = useMemo(() => {
     const profileId = session?.profileId
       ?? (selectedSource.startsWith('profile:') ? selectedSource.slice('profile:'.length) : undefined)
@@ -556,11 +536,6 @@ export function BrowserCdpPane({
     [context, sendViewportToSession, session, viewportMode],
   )
 
-  const handleOpenAllHistory = useCallback(() => {
-    if (dispatchOpenBrowserHistoryTabCommand(zh)) return
-    context.updatePane({ title: zh ? '历史记录' : 'History', params: { ...context.pane.params, view: 'history' } })
-  }, [context, zh])
-
   const handleStagePointerMove = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
       if (!session) return
@@ -719,23 +694,19 @@ export function BrowserCdpPane({
     [dragSelection],
   )
 
-  const newTabMediaLoaders = useMemo(
-    () => ({
-      onLoadThumbnail: api.getThumbnail ? (sid: string, tid?: string) => api.getThumbnail!(sid, tid) : undefined,
-      onLoadFavicon: api.getFavicon ? (sid: string, tid?: string) => api.getFavicon!(sid, tid) : undefined,
-    }),
-    [api],
-  )
-
   const {
     scopedPages,
-    handleOpenManagePages,
+    pagesSidebarMode,
+    handlePagesSidebarModeChange,
+    newTabMediaLoaders,
     handleOpenManageAccounts,
     handleOpenManageDevices,
+    handleOpenAllHistory,
+    handleCopyUrl,
+    handleOpenExternalUrl,
     handleNewPage,
     handleSelectPage,
     handleCloseManagedPage,
-    handleRefreshPages,
   } = useBrowserManageAndPages({
     api,
     context,
@@ -755,6 +726,7 @@ export function BrowserCdpPane({
     handleAttachOpenWindow,
     handleNavigateToSettings,
     reportAttachError,
+    showToast,
   })
 
   const specialView = context.pane.params.view
@@ -812,9 +784,7 @@ export function BrowserCdpPane({
         profiles={nodeFilteredProfiles}
         discovered={discovered}
         selectedSource={selectedSource}
-        pages={scopedPages}
-        activePageId={session && session.activeTargetId ? `${session.sessionId}:${session.activeTargetId}` : undefined}
-        activePageFavicon={faviconDataUrl}
+        pagesSidebarMode={pagesSidebarMode}
         session={session}
         urlInput={urlInput}
         connecting={connecting}
@@ -826,9 +796,7 @@ export function BrowserCdpPane({
         historyEntries={historyEntries}
         onSelectNode={handleSelectNode}
         onSelectSource={setSelectedSource}
-        onSelectPage={handleSelectPage}
-        onNewPage={handleNewPage}
-        onRefreshPages={handleRefreshPages}
+        onPagesSidebarModeChange={handlePagesSidebarModeChange}
         onNavigate={(action, url) => void handleNavigate(action, url)}
         onCopyUrl={url => void handleCopyUrl(url)}
         onOpenExternalUrl={handleOpenExternalUrl}
@@ -860,130 +828,150 @@ export function BrowserCdpPane({
           }
         }}
         onToggleAutoConnectDefault={handleToggleAutoConnectDefault}
-        onOpenManagePages={handleOpenManagePages}
         onOpenManageAccounts={handleOpenManageAccounts}
         onOpenManageDevices={handleOpenManageDevices}
         onNavigateToSettings={handleNavigateToSettings}
       />
 
-      {/* Screencast Canvas Viewport + DOM Highlight + Local Comment Popover */}
-      <div
-        ref={stageRef}
-        className="cxb-stage"
-        data-mode={mode}
-        data-viewport-mode={viewportMode}
-        data-browser-viewport="true"
-        onPointerMove={handleStagePointerMove}
-        onPointerDown={handleStagePointerDown}
-        onPointerUp={event => void handleStagePointerUp(event)}
-      >
-        {session
+      <div className="cxb-pane-body">
+        {session && pagesSidebarMode !== 'hidden'
           ? (
-            <>
-              {addressBanner
-                ? (
-                  <BrowserAddressBanner
-                    zh={zh}
-                    banner={addressBanner}
-                    layout="overlay"
-                    onUseManagedFallback={handleUseManagedFallback}
-                    onRetry={handleRetryAddressOpen}
-                    onOpenManage={handleOpenManageAccounts}
-                    onDismiss={handleDismissAddressBanner}
-                  />
-                )
-                : null}
-              <canvas
-                ref={canvasRef}
-                className="cxb-canvas"
-                aria-label={zh ? '浏览器实时画面' : 'Live browser viewport'}
-              />
-              {!hasPaintedFrame && !disableWebSocket
-                  && (streamState === 'connecting' || streamState === 'reconnecting' || streamState === 'error')
-                ? (
-                  <BrowserStreamStatusOverlay
-                    zh={zh}
-                    streamState={streamState}
-                    streamError={streamError}
-                    onRetry={retryStream}
-                  />
-                )
-                : null}
-              <PaneActionOverlay
-                enabled={showEffects}
-                effects={visualEffects}
-                viewportRect={viewportRect}
-                contentWidth={frameDimensions.width}
-                contentHeight={frameDimensions.height}
-                locale={locale}
-                theme={theme}
-                persistent={persistentVisualEffects}
-              />
-              {highlightStyle && hoverInspect
-                ? (
-                  <div className="cxb-highlight-box" data-dom-highlight="true" style={highlightStyle}>
-                    <span className="cxb-highlight-tag">
-                      {hoverInspect.selector} · {hoverInspect.box.width}×{hoverInspect.box.height}
-                    </span>
-                  </div>
-                )
-                : null}
-              {dragBoxStyle
-                ? <div className="cxb-selection-box" data-drag-selection="true" style={dragBoxStyle} />
-                : null}
-              {pendingComment
-                ? (
-                  <BrowserCommentPopover
-                    locale={locale}
-                    inspected={pendingComment.inspected}
-                    regionBox={pendingComment.box}
-                    anchor={pendingComment.anchor}
-                    submitting={submittingComment}
-                    onSubmit={handleSubmitComment}
-                    onCancel={() => setPendingComment(undefined)}
-                  />
-                )
-                : null}
-            </>
-          )
-          : addressBanner
-          ? (
-            <BrowserAddressBanner
+            <BrowserPagesSidebar
               zh={zh}
-              banner={addressBanner}
-              layout="full-pane"
-              onUseManagedFallback={handleUseManagedFallback}
-              onRetry={handleRetryAddressOpen}
-              onOpenManage={handleOpenManageAccounts}
-              onDismiss={handleDismissAddressBanner}
+              mode={pagesSidebarMode}
+              pages={scopedPages}
+              activePageId={session.activeTargetId ? `${session.sessionId}:${session.activeTargetId}` : undefined}
+              onModeChange={handlePagesSidebarModeChange}
+              onSelectPage={handleSelectPage}
+              onClosePage={handleCloseManagedPage}
+              onNewPage={handleNewPage}
             />
           )
-          : (
-            <BrowserCdpNewTabView
-              zh={zh}
-              openWindows={openWindows}
-              connecting={connecting}
-              onAttachWindow={win => void handleAttachOpenWindow(win)}
-              onLoadThumbnail={newTabMediaLoaders.onLoadThumbnail}
-              onLoadFavicon={newTabMediaLoaders.onLoadFavicon}
-            />
-          )}
-      </div>
+          : null}
 
-      {/* Light Interaction Simple Text Bar */}
-      {session && mode === 'interact'
-        ? (
-          <BrowserCdpInteractBar
-            zh={zh}
-            quickText={quickText}
-            onQuickTextChange={setQuickText}
-            onSendQuickText={() => void handleSendQuickText()}
-            onPressKey={key => {
-              void api.interact(session.sessionId, { kind: 'pressKey', key }, session.activeTargetId).catch(() => {})
-            }}
-          />
-        )
-        : null}
+        <div className="cxb-pane-main">
+          {/* Screencast Canvas Viewport + DOM Highlight + Local Comment Popover */}
+          <div
+            ref={stageRef}
+            className="cxb-stage"
+            data-mode={mode}
+            data-viewport-mode={viewportMode}
+            data-browser-viewport="true"
+            onPointerMove={handleStagePointerMove}
+            onPointerDown={handleStagePointerDown}
+            onPointerUp={event => void handleStagePointerUp(event)}
+          >
+            {session
+              ? (
+                <>
+                  {addressBanner
+                    ? (
+                      <BrowserAddressBanner
+                        zh={zh}
+                        banner={addressBanner}
+                        layout="overlay"
+                        onUseManagedFallback={handleUseManagedFallback}
+                        onRetry={handleRetryAddressOpen}
+                        onOpenManage={handleOpenManageAccounts}
+                        onDismiss={handleDismissAddressBanner}
+                      />
+                    )
+                    : null}
+                  <canvas
+                    ref={canvasRef}
+                    className="cxb-canvas"
+                    aria-label={zh ? '浏览器实时画面' : 'Live browser viewport'}
+                  />
+                  {!hasPaintedFrame && !disableWebSocket
+                      && (streamState === 'connecting' || streamState === 'reconnecting' || streamState === 'error')
+                    ? (
+                      <BrowserStreamStatusOverlay
+                        zh={zh}
+                        streamState={streamState}
+                        streamError={streamError}
+                        onRetry={retryStream}
+                      />
+                    )
+                    : null}
+                  <PaneActionOverlay
+                    enabled={showEffects}
+                    effects={visualEffects}
+                    viewportRect={viewportRect}
+                    contentWidth={frameDimensions.width}
+                    contentHeight={frameDimensions.height}
+                    locale={locale}
+                    theme={theme}
+                    persistent={persistentVisualEffects}
+                  />
+                  {highlightStyle && hoverInspect
+                    ? (
+                      <div className="cxb-highlight-box" data-dom-highlight="true" style={highlightStyle}>
+                        <span className="cxb-highlight-tag">
+                          {hoverInspect.selector} · {hoverInspect.box.width}×{hoverInspect.box.height}
+                        </span>
+                      </div>
+                    )
+                    : null}
+                  {dragBoxStyle
+                    ? <div className="cxb-selection-box" data-drag-selection="true" style={dragBoxStyle} />
+                    : null}
+                  {pendingComment
+                    ? (
+                      <BrowserCommentPopover
+                        locale={locale}
+                        inspected={pendingComment.inspected}
+                        regionBox={pendingComment.box}
+                        anchor={pendingComment.anchor}
+                        submitting={submittingComment}
+                        onSubmit={handleSubmitComment}
+                        onCancel={() => setPendingComment(undefined)}
+                      />
+                    )
+                    : null}
+                </>
+              )
+              : addressBanner
+              ? (
+                <BrowserAddressBanner
+                  zh={zh}
+                  banner={addressBanner}
+                  layout="full-pane"
+                  onUseManagedFallback={handleUseManagedFallback}
+                  onRetry={handleRetryAddressOpen}
+                  onOpenManage={handleOpenManageAccounts}
+                  onDismiss={handleDismissAddressBanner}
+                />
+              )
+              : (
+                <BrowserCdpNewTabView
+                  zh={zh}
+                  openWindows={openWindows}
+                  connecting={connecting}
+                  onAttachWindow={win => void handleAttachOpenWindow(win)}
+                  onLoadThumbnail={newTabMediaLoaders.onLoadThumbnail}
+                  onLoadFavicon={newTabMediaLoaders.onLoadFavicon}
+                />
+              )}
+          </div>
+
+          {/* Light Interaction Simple Text Bar */}
+          {session && mode === 'interact'
+            ? (
+              <BrowserCdpInteractBar
+                zh={zh}
+                quickText={quickText}
+                onQuickTextChange={setQuickText}
+                onSendQuickText={() => void handleSendQuickText()}
+                onPressKey={key => {
+                  void api.interact(session.sessionId, { kind: 'pressKey', key }, session.activeTargetId).catch(
+                    () => {},
+                  )
+                }}
+              />
+            )
+            : null}
+        </div>
+      </div>
 
       {toast ? <div className="cxb-toast" role="status">{toast}</div> : null}
     </div>

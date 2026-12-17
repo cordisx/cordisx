@@ -80,6 +80,7 @@ export async function enumerateOpenBrowserWindows(input: {
         sessionId: session.sessionId,
         profileId: session.profileId,
         targetId: target.targetId,
+        ...(typeof target.browserWindowId === 'number' ? { browserWindowId: target.browserWindowId } : {}),
         title: target.title || target.url || 'New Tab',
         url,
         ...(faviconDataUrl ? { faviconDataUrl } : {}),

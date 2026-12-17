@@ -267,19 +267,36 @@ export class CdpClient extends EventEmitter {
     return { product: result.product, protocolVersion: result.protocolVersion }
   }
 
+  async getWindowForTarget(targetId: string): Promise<number | undefined> {
+    try {
+      const result = await this.send<{ windowId?: unknown }>('Browser.getWindowForTarget', { targetId })
+      return typeof result.windowId === 'number' && Number.isFinite(result.windowId)
+        ? result.windowId
+        : undefined
+    } catch {
+      return undefined
+    }
+  }
+
   async listTargets(activeTargetId?: string): Promise<readonly CdpTargetInfo[]> {
     const result = await this.send<{ targetInfos?: readonly TargetInfoWire[] }>('Target.getTargets')
     const infos = Array.isArray(result.targetInfos) ? result.targetInfos : []
-    return infos
-      .filter(info => info.type === 'page' && typeof info.targetId === 'string')
-      .map(info => ({
+    const pages = infos.filter(info => info.type === 'page' && typeof info.targetId === 'string')
+    const windowIds = await Promise.all(
+      pages.map(info => this.getWindowForTarget(info.targetId!).catch(() => undefined)),
+    )
+    return pages.map((info, index) => {
+      const browserWindowId = windowIds[index]
+      return {
         targetId: info.targetId!,
         type: info.type ?? 'page',
         title: info.title ?? '',
         url: info.url ?? 'about:blank',
         attached: info.attached ?? this.attachedSessions.has(info.targetId!),
         active: activeTargetId !== undefined && info.targetId === activeTargetId,
-      }))
+        ...(browserWindowId !== undefined ? { browserWindowId } : {}),
+      }
+    })
   }
 
   async createTarget(url = 'about:blank'): Promise<string> {
