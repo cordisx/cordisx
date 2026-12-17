@@ -511,43 +511,70 @@ export function attachBrowserCdpWebSocket(
       activeSockets.add(ws)
       let screencast: ScreencastHandle | undefined
       let currentTargetId = targetId
+      let closed = false
+      let streamGeneration = 0
+      let streamQueue: Promise<void> = Promise.resolve()
+      let unregisterRebinder = () => {}
 
-      const startStream = async (opts: {
+      const enqueueStreamOp = (op: () => Promise<void>): Promise<void> => {
+        const next = streamQueue.then(op, op)
+        streamQueue = next.catch(() => {})
+        return next
+      }
+
+      const startStream = (opts: {
         readonly targetId?: string | undefined
         readonly maxWidth?: number | undefined
         readonly maxHeight?: number | undefined
-      }) => {
-        currentTargetId = opts.targetId ?? currentTargetId
-        await screencast?.stop().catch(() => {})
-        screencast = await options.service.startScreencast(
-          sessionId,
-          async frame => {
-            if (ws.readyState !== WebSocket.OPEN) return
-            await new Promise<void>(resolve => {
-              ws.send(JSON.stringify({ type: 'frame', frame }), () => resolve())
-            })
-          },
-          {
-            targetId: currentTargetId,
-            format: 'jpeg',
-            quality: 72,
-            ...(opts.maxWidth ? { maxWidth: opts.maxWidth } : {}),
-            ...(opts.maxHeight ? { maxHeight: opts.maxHeight } : {}),
-          },
-        )
+        readonly viewportWidth?: number | undefined
+        readonly viewportHeight?: number | undefined
+        readonly immediateCapture?: boolean | undefined
+        readonly resetMetrics?: boolean | undefined
+      }): Promise<void> => {
+        const myGen = ++streamGeneration
+        return enqueueStreamOp(async () => {
+          if (closed || myGen !== streamGeneration) return
+          currentTargetId = opts.targetId ?? currentTargetId
+          const previous = screencast
+          screencast = undefined
+          if (previous) {
+            await previous.stop().catch(() => {})
+          }
+          if (closed || myGen !== streamGeneration) return
+          const handle = await options.service.startScreencast(
+            sessionId,
+            async frame => {
+              if (closed || ws.readyState !== WebSocket.OPEN) return
+              await new Promise<void>(resolve => {
+                ws.send(JSON.stringify({ type: 'frame', frame }), () => resolve())
+              })
+            },
+            {
+              targetId: currentTargetId,
+              format: 'jpeg',
+              quality: 72,
+              ...(opts.maxWidth ? { maxWidth: opts.maxWidth } : {}),
+              ...(opts.maxHeight ? { maxHeight: opts.maxHeight } : {}),
+              ...(opts.viewportWidth ? { viewportWidth: opts.viewportWidth } : {}),
+              ...(opts.viewportHeight ? { viewportHeight: opts.viewportHeight } : {}),
+            },
+          )
+          if (closed || myGen !== streamGeneration) {
+            await handle.stop().catch(() => {})
+            return
+          }
+          screencast = handle
+          if (opts.immediateCapture) {
+            void handle
+              .captureNow({
+                viewportWidth: opts.viewportWidth,
+                viewportHeight: opts.viewportHeight,
+                resetMetrics: opts.resetMetrics,
+              })
+              .catch(() => {})
+          }
+        })
       }
-
-      const unregisterRebinder = options.service.registerViewportRebinder(sessionId, async update => {
-        if (currentTargetId && update.targetId !== currentTargetId) return
-        if (update.mode === 'native') {
-          await startStream({ targetId: update.targetId })
-          return
-        }
-        const dpr = update.deviceScaleFactor ?? 1
-        const nextMaxW = update.width ? Math.round(update.width * dpr) : undefined
-        const nextMaxH = update.height ? Math.round(update.height * dpr) : undefined
-        await startStream({ targetId: update.targetId, maxWidth: nextMaxW, maxHeight: nextMaxH })
-      })
 
       void (async () => {
         if (initialMode === 'fit-pane' && initialWidth >= 320 && initialHeight >= 240) {
@@ -560,22 +587,50 @@ export function attachBrowserCdpWebSocket(
               targetId,
             })
             .catch(() => {})
+        }
+        if (closed) return
+
+        // Register rebinder AFTER initial setViewport so connecting runs ONE clean startStream (no double stop/start).
+        unregisterRebinder = options.service.registerViewportRebinder(sessionId, async update => {
+          if (closed) return
+          if (currentTargetId && update.targetId !== currentTargetId) return
+          if (update.mode === 'native') {
+            await startStream({ targetId: update.targetId, immediateCapture: true, resetMetrics: true })
+            return
+          }
+          const dpr = update.deviceScaleFactor ?? 1
+          const nextMaxW = update.width ? Math.round(update.width * dpr) : undefined
+          const nextMaxH = update.height ? Math.round(update.height * dpr) : undefined
+          await startStream({
+            targetId: update.targetId,
+            maxWidth: nextMaxW,
+            maxHeight: nextMaxH,
+            viewportWidth: update.width,
+            viewportHeight: update.height,
+            immediateCapture: true,
+          })
+        })
+
+        if (initialMode === 'fit-pane' && initialWidth >= 320 && initialHeight >= 240) {
           await startStream({
             targetId,
             maxWidth: Math.round(initialWidth * initialDpr),
             maxHeight: Math.round(initialHeight * initialDpr),
+            viewportWidth: initialWidth,
+            viewportHeight: initialHeight,
           })
         } else {
           await startStream({ targetId })
         }
       })().catch(err => {
-        if (ws.readyState === WebSocket.OPEN) {
+        if (!closed && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'error', message: err instanceof Error ? err.message : 'Screencast error' }))
           ws.close(1011, 'screencast-failed')
         }
       })
 
       ws.on('message', (raw: RawData) => {
+        if (closed) return
         try {
           const text = typeof raw === 'string' ? raw : Buffer.from(raw as Buffer).toString('utf8')
           const msg = JSON.parse(text) as {
@@ -597,15 +652,21 @@ export function attachBrowserCdpWebSocket(
               })
               .catch(() => {})
           } else if (msg.type === 'switchTarget' && typeof msg.targetId === 'string') {
-            void startStream({ targetId: msg.targetId }).catch(() => {})
+            void startStream({ targetId: msg.targetId, immediateCapture: true }).catch(() => {})
           }
         } catch { /* ignore malformed client messages */ }
       })
 
       ws.once('close', () => {
+        closed = true
+        streamGeneration += 1
         unregisterRebinder()
         activeSockets.delete(ws)
-        void screencast?.stop().catch(() => {})
+        void enqueueStreamOp(async () => {
+          const active = screencast
+          screencast = undefined
+          if (active) await active.stop().catch(() => {})
+        })
       })
     })
   }

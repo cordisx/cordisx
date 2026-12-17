@@ -114,6 +114,8 @@ export interface DiscoveredChromeEndpoint {
   readonly wsPath: string
   readonly wsUrl: string
   readonly targetCount: number
+  readonly accountLabel?: string | undefined
+  readonly accountAvatarUrl?: string | undefined
   readonly discoveredAt: string
 }
 
@@ -133,6 +135,8 @@ export interface PublicDiscoveredChromeEndpoint {
   readonly source: 'devtools-active-port' | 'port-probe'
   readonly label: string
   readonly targetCount: number
+  readonly accountLabel?: string | undefined
+  readonly accountAvatarUrl?: string | undefined
   readonly discoveredAt: string
 }
 
@@ -260,6 +264,8 @@ export interface PublicBrowserSessionSummary {
   readonly activeTargetId?: string | undefined
   readonly activeUrl?: string | undefined
   readonly activeTitle?: string | undefined
+  readonly accountLabel?: string | undefined
+  readonly accountAvatarUrl?: string | undefined
   readonly viewportMode?: BrowserViewportMode | undefined
   readonly targetNodeId?: string | undefined
   readonly meshDeviceId?: string | undefined

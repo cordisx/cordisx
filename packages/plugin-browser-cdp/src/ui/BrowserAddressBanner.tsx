@@ -246,3 +246,30 @@ export function BrowserAddressBanner({
     </div>
   )
 }
+
+export function BrowserStreamStatusOverlay(props: {
+  readonly zh: boolean
+  readonly streamState: 'connecting' | 'reconnecting' | 'error'
+  readonly streamError?: string | undefined
+  readonly onRetry: () => void
+}) {
+  const { zh, streamState, streamError, onRetry } = props
+  return (
+    <div className="cxb-stream-status" role="status" data-browser-stream-state={streamState}>
+      <span className="cxb-stream-status-text">
+        {streamState === 'error'
+          ? (streamError || (zh ? '浏览器画面流连接失败' : 'Browser stream disconnected'))
+          : streamState === 'reconnecting'
+          ? (zh ? '画面连接中断，正在重连…' : 'Reconnecting browser viewport…')
+          : (zh ? '正在加载浏览器画面…' : 'Loading browser viewport…')}
+      </span>
+      {streamState === 'error'
+        ? (
+          <Button size="small" variant="secondary" data-action="retry-stream" onClick={onRetry}>
+            {zh ? '重试' : 'Retry'}
+          </Button>
+        )
+        : null}
+    </div>
+  )
+}

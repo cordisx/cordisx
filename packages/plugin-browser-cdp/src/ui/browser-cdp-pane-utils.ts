@@ -188,9 +188,11 @@ export function buildBrowserIconStack(input: {
   const rawAccountLabel = profile?.accountLabel?.trim()
     || profile?.launchConfig?.profileDirectory?.trim()
     || profile?.launchConfig?.runAsUser?.trim()
+    || session?.accountLabel?.trim()
+  const resolvedAvatarUrl = profile?.accountAvatarUrl ?? session?.accountAvatarUrl
   const hasExplicitAccount = !isIncognito
     && Boolean(
-      profile?.accountAvatarUrl
+      resolvedAvatarUrl
         || (rawAccountLabel && !ANONYMOUS_ACCOUNT_RE.test(rawAccountLabel)),
     )
   if (hasExplicitAccount) {
@@ -199,7 +201,7 @@ export function buildBrowserIconStack(input: {
       id: 'account',
       kind: 'account',
       label: accountLabel,
-      ...(profile?.accountAvatarUrl ? { imageUrl: profile.accountAvatarUrl } : {}),
+      ...(resolvedAvatarUrl ? { imageUrl: resolvedAvatarUrl } : {}),
       initials: deriveInitials(accountLabel),
       icon: 'user',
     })

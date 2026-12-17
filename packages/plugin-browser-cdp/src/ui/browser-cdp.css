@@ -460,6 +460,32 @@
   object-fit: contain;
 }
 
+.cxb-stream-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.cxb-stream-status button {
+  pointer-events: auto;
+}
+
+.cxb-stream-status-text {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--cxb-border);
+  background: var(--cxb-surface-elevated);
+  color: var(--cxb-text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 /* DOM Hover & Drag Selection Overlay */
 .cxb-highlight-box {
   position: absolute;

@@ -118,6 +118,10 @@ export function useBrowserPaneHistoryAndFullscreen(options: {
   }
 }
 
+export type BrowserStreamConnectionState = 'idle' | 'connecting' | 'streaming' | 'reconnecting' | 'error'
+
+const RECONNECT_DELAYS_MS = [600, 1200, 2400, 4000] as const
+
 export function useBrowserScreencastCanvas(options: {
   readonly api: BrowserCdpApiClient
   readonly disableWebSocket: boolean
@@ -145,65 +149,211 @@ export function useBrowserScreencastCanvas(options: {
     width: 1280,
     height: 800,
   })
+  const [hasPaintedFrame, setHasPaintedFrame] = useState(Boolean(initialFrameDataUrl))
+  const [streamState, setStreamState] = useState<BrowserStreamConnectionState>(
+    initialFrameDataUrl ? 'streaming' : 'idle',
+  )
+  const [streamError, setStreamError] = useState<string | undefined>(undefined)
+  const [reconnectToken, setReconnectToken] = useState(0)
+  const hasMetadataDimensionsRef = useRef(false)
+  const frameDimensionsRef = useRef(frameDimensions)
+  frameDimensionsRef.current = frameDimensions
+  const viewportModeRef = useRef(viewportMode)
+  viewportModeRef.current = viewportMode
 
   useEffect(() => {
-    hasPaintedFrameRef.current = false
-  }, [hasPaintedFrameRef, session?.sessionId, session?.activeTargetId])
+    hasPaintedFrameRef.current = Boolean(initialFrameDataUrl)
+    setHasPaintedFrame(Boolean(initialFrameDataUrl))
+    hasMetadataDimensionsRef.current = false
+  }, [hasPaintedFrameRef, initialFrameDataUrl, session?.sessionId, session?.activeTargetId])
 
+  // Paint decoded frame onto canvas at full physical resolution WITHOUT clobbering CSS `frameDimensions`.
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas || !frameSrc) return
     const ctx2d = canvas.getContext('2d')
     if (!ctx2d) return
+    let cancelled = false
     const img = new Image()
     img.onload = () => {
-      const nextWidth = img.naturalWidth || frameDimensions.width
-      const nextHeight = img.naturalHeight || frameDimensions.height
-      canvas.width = nextWidth
-      canvas.height = nextHeight
+      if (cancelled) return
+      const drawWidth = img.naturalWidth || frameDimensionsRef.current.width
+      const drawHeight = img.naturalHeight || frameDimensionsRef.current.height
+      canvas.width = drawWidth
+      canvas.height = drawHeight
       ctx2d.drawImage(img, 0, 0, canvas.width, canvas.height)
       hasPaintedFrameRef.current = true
-      if (nextWidth !== frameDimensions.width || nextHeight !== frameDimensions.height) {
-        setFrameDimensions({ width: nextWidth, height: nextHeight })
+      setHasPaintedFrame(true)
+      // Only seed CSS dimensions from image natural size for static fixtures with zero WS metadata.
+      if (!hasMetadataDimensionsRef.current && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        setFrameDimensions(prev =>
+          prev.width === img.naturalWidth && prev.height === img.naturalHeight
+            ? prev
+            : { width: img.naturalWidth, height: img.naturalHeight }
+        )
       }
     }
     img.src = frameSrc
-  }, [canvasRef, frameSrc, frameDimensions.height, frameDimensions.width, hasPaintedFrameRef])
+    return () => {
+      cancelled = true
+    }
+  }, [canvasRef, frameSrc, hasPaintedFrameRef])
 
   useEffect(() => {
-    if (disableWebSocket || !session || typeof WebSocket === 'undefined') return
-    const rect = stageRef.current?.getBoundingClientRect()
-    const dpr = typeof window !== 'undefined' ? Math.max(1, Math.min(2, window.devicePixelRatio || 1)) : 1
-    const wsUrl = api.buildStreamWsUrl(session.sessionId, {
-      targetId: session.activeTargetId,
-      mode: viewportMode,
-      width: rect && rect.width > 120 ? Math.round(rect.width) : 1280,
-      height: rect && rect.height > 120 ? Math.round(rect.height) : 800,
-      dpr,
-    })
-    const socket = new WebSocket(wsUrl)
-    wsRef.current = socket
-    socket.onmessage = event => {
-      try {
-        const parsed = JSON.parse(String(event.data)) as { type?: string; frame?: ScreencastFramePayload }
-        if (parsed.type === 'frame' && parsed.frame) {
-          setFrameDimensions({
-            width: parsed.frame.deviceWidth || 1280,
-            height: parsed.frame.deviceHeight || 800,
-          })
-          setFrameSrc(`data:image/${parsed.frame.format};base64,${parsed.frame.data}`)
-        }
-      } catch { /* ignore malformed frame */ }
+    if (disableWebSocket || !session || typeof WebSocket === 'undefined') {
+      setStreamState(initialFrameDataUrl ? 'streaming' : 'idle')
+      setStreamError(undefined)
+      return
     }
+
+    let disposed = false
+    let retryIndex = 0
+    let reconnectTimer: number | undefined
+    let activeSocket: WebSocket | null = null
+
+    const openSocket = () => {
+      if (disposed) return
+      setStreamState(retryIndex === 0 ? 'connecting' : 'reconnecting')
+      const rect = stageRef.current?.getBoundingClientRect()
+      const dpr = typeof window !== 'undefined' ? Math.max(1, Math.min(2, window.devicePixelRatio || 1)) : 1
+      const wsUrl = api.buildStreamWsUrl(session.sessionId, {
+        targetId: session.activeTargetId,
+        mode: viewportModeRef.current,
+        width: rect && rect.width > 120 ? Math.round(rect.width) : 1280,
+        height: rect && rect.height > 120 ? Math.round(rect.height) : 800,
+        dpr,
+      })
+      const socket = new WebSocket(wsUrl)
+      activeSocket = socket
+      wsRef.current = socket
+
+      let receivedFatalError = false
+
+      socket.onmessage = event => {
+        if (disposed) return
+        try {
+          const parsed = JSON.parse(String(event.data)) as {
+            type?: string
+            frame?: ScreencastFramePayload
+            message?: string
+          }
+          if (parsed.type === 'frame' && parsed.frame) {
+            retryIndex = 0
+            setStreamError(undefined)
+            setStreamState('streaming')
+            if (parsed.frame.deviceWidth > 0 && parsed.frame.deviceHeight > 0) {
+              hasMetadataDimensionsRef.current = true
+              const nextW = Math.round(parsed.frame.deviceWidth)
+              const nextH = Math.round(parsed.frame.deviceHeight)
+              setFrameDimensions(
+                prev => (prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }),
+              )
+            }
+            setFrameSrc(`data:image/${parsed.frame.format};base64,${parsed.frame.data}`)
+          } else if (parsed.type === 'error') {
+            receivedFatalError = true
+            setStreamError(parsed.message || 'Screencast error')
+            setStreamState('error')
+          }
+        } catch { /* ignore malformed frame */ }
+      }
+
+      const scheduleReconnect = () => {
+        if (disposed || activeSocket !== socket) return
+        if (receivedFatalError) return
+        if (retryIndex < RECONNECT_DELAYS_MS.length) {
+          const delay = RECONNECT_DELAYS_MS[retryIndex]!
+          retryIndex += 1
+          setStreamState('reconnecting')
+          reconnectTimer = window.setTimeout(openSocket, delay)
+        } else {
+          setStreamState('error')
+        }
+      }
+
+      socket.onerror = () => {
+        if (!disposed && !receivedFatalError) {
+          setStreamError(prev => prev ?? 'Stream connection interrupted')
+        }
+      }
+      socket.onclose = () => {
+        if (wsRef.current === socket) wsRef.current = null
+        scheduleReconnect()
+      }
+    }
+
+    openSocket()
+
     return () => {
-      wsRef.current = null
+      disposed = true
+      if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer)
+      const socket = activeSocket
+      activeSocket = null
+      if (wsRef.current === socket) wsRef.current = null
       try {
-        socket.close()
+        socket?.close()
       } catch { /* ignore */ }
     }
-  }, [api, disableWebSocket, session?.sessionId, session?.activeTargetId])
+  }, [
+    api,
+    disableWebSocket,
+    initialFrameDataUrl,
+    reconnectToken,
+    session?.sessionId,
+    session?.activeTargetId,
+    stageRef,
+    wsRef,
+  ])
 
-  return { frameDimensions }
+  const retryStream = useCallback(() => {
+    setStreamError(undefined)
+    setReconnectToken(n => n + 1)
+  }, [])
+
+  return { frameDimensions, hasPaintedFrame, streamState, streamError, retryStream }
+}
+
+export function useBrowserViewportResizeSync(options: {
+  readonly session?: PublicBrowserSessionSummary | undefined
+  readonly viewportMode: BrowserViewportMode
+  readonly disableWebSocket: boolean
+  readonly stageRef: RefObject<HTMLDivElement | null>
+  readonly sendViewportToSession: (
+    targetSession: PublicBrowserSessionSummary,
+    nextMode: BrowserViewportMode,
+    sizeOverride?: { readonly width: number; readonly height: number },
+  ) => void
+}): void {
+  const { session, viewportMode, disableWebSocket, stageRef, sendViewportToSession } = options
+  const syncedKeyRef = useRef<string | undefined>(undefined)
+
+  useEffect(() => {
+    if (!session) {
+      syncedKeyRef.current = undefined
+      return
+    }
+    const syncKey = `${session.sessionId}|${session.activeTargetId ?? ''}|${viewportMode}`
+    if (disableWebSocket || syncedKeyRef.current !== undefined) {
+      sendViewportToSession(session, viewportMode)
+    }
+    syncedKeyRef.current = syncKey
+    const el = stageRef.current
+    if (!el || viewportMode !== 'fit-pane' || typeof ResizeObserver === 'undefined') return
+    let timer: number | undefined
+    const observer = new ResizeObserver(entries => {
+      const rect = entries[0]?.contentRect
+      if (!rect || rect.width < 120 || rect.height < 120) return
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        sendViewportToSession(session, 'fit-pane', { width: rect.width, height: rect.height })
+      }, 100)
+    })
+    observer.observe(el)
+    return () => {
+      window.clearTimeout(timer)
+      observer.disconnect()
+    }
+  }, [disableWebSocket, sendViewportToSession, session, stageRef, viewportMode])
 }
 
 /**

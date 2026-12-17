@@ -14,7 +14,7 @@ import type {
   ViewportBox,
 } from '../types.js'
 import { type BrowserCdpApiClient, createBrowserCdpApiClient } from './browser-cdp-api.js'
-import { BrowserAddressBanner } from './BrowserAddressBanner.js'
+import { BrowserAddressBanner, BrowserStreamStatusOverlay } from './BrowserAddressBanner.js'
 import { BrowserCdpHistoryView } from './BrowserCdpHistoryView.js'
 import { BrowserCdpInteractBar, BrowserCdpNewTabView } from './BrowserCdpInteractBar.js'
 import {
@@ -43,6 +43,7 @@ import {
   useBrowserInitialAttach,
   useBrowserPaneHistoryAndFullscreen,
   useBrowserScreencastCanvas,
+  useBrowserViewportResizeSync,
 } from './use-browser-pane-controls.js'
 
 export type BrowserPaneInteractionMode = 'review' | 'interact'
@@ -178,7 +179,7 @@ export function BrowserCdpPane({
   const wsRef = useRef<WebSocket | null>(null)
   const hoverTimerRef = useRef<number | undefined>(undefined)
 
-  const { frameDimensions } = useBrowserScreencastCanvas({
+  const { frameDimensions, hasPaintedFrame, streamState, streamError, retryStream } = useBrowserScreencastCanvas({
     api,
     disableWebSocket,
     session,
@@ -392,27 +393,7 @@ export function BrowserCdpPane({
     }
   }, [api, session?.sessionId, session?.activeTargetId, session?.activeUrl])
 
-  // Sync stage size with CDP viewport via debounced ResizeObserver (100ms) + immediate sync on connect/mode switch
-  useEffect(() => {
-    if (!session) return
-    sendViewportToSession(session, viewportMode)
-    const el = stageRef.current
-    if (!el || viewportMode !== 'fit-pane' || typeof ResizeObserver === 'undefined') return
-    let timer: number | undefined
-    const observer = new ResizeObserver(entries => {
-      const rect = entries[0]?.contentRect
-      if (!rect || rect.width < 120 || rect.height < 120) return
-      window.clearTimeout(timer)
-      timer = window.setTimeout(() => {
-        sendViewportToSession(session, 'fit-pane', { width: rect.width, height: rect.height })
-      }, 100)
-    })
-    observer.observe(el)
-    return () => {
-      window.clearTimeout(timer)
-      observer.disconnect()
-    }
-  }, [sendViewportToSession, session, viewportMode])
+  useBrowserViewportResizeSync({ session, viewportMode, disableWebSocket, stageRef, sendViewportToSession })
 
   const mapPointerToViewport = useCallback(
     (clientX: number, clientY: number) =>
@@ -915,6 +896,17 @@ export function BrowserCdpPane({
                 className="cxb-canvas"
                 aria-label={zh ? '浏览器实时画面' : 'Live browser viewport'}
               />
+              {!hasPaintedFrame && !disableWebSocket
+                  && (streamState === 'connecting' || streamState === 'reconnecting' || streamState === 'error')
+                ? (
+                  <BrowserStreamStatusOverlay
+                    zh={zh}
+                    streamState={streamState}
+                    streamError={streamError}
+                    onRetry={retryStream}
+                  />
+                )
+                : null}
               <PaneActionOverlay
                 enabled={showEffects}
                 effects={visualEffects}

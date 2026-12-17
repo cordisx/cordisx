@@ -139,8 +139,8 @@ export function BrowserCdpToolbar({
     ...(isLocalNodeSelected
       ? discovered.map(ep => ({
         value: `discovered:${ep.id}`,
-        label: ep.label,
-        avatarUrl: undefined as string | undefined,
+        label: ep.accountLabel ? `${ep.browserName} · ${ep.accountLabel}` : ep.label,
+        avatarUrl: ep.accountAvatarUrl,
       }))
       : []),
     ...profiles.map(profile => ({
@@ -159,9 +159,11 @@ export function BrowserCdpToolbar({
     : session?.profileName
       ?? accountItems.find(item => item.value === selectedSource)?.label
       ?? (zh ? '选择账号' : 'Select account')
-  const activeAccountAvatar = selectedProfile && !selectedProfile.incognito
+  const activeAccountAvatar = (selectedProfile && !selectedProfile.incognito
     ? selectedProfile.accountAvatarUrl
-    : undefined
+    : undefined)
+    ?? session?.accountAvatarUrl
+    ?? accountItems.find(item => item.value === selectedSource)?.avatarUrl
 
   const activeDeviceLabel = selectedNode
     ? formatDeviceRowLabel(selectedNode, zh)
