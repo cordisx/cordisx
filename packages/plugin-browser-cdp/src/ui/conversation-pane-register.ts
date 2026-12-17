@@ -79,7 +79,7 @@ async function listBrowserLaunchTargets(
       readonly title: string
       readonly icon: string
       readonly order: number
-      readonly items: ConversationPaneLaunchTarget[]
+      readonly windows: PublicOpenBrowserWindow[]
     }
   >()
 
@@ -92,46 +92,76 @@ async function listBrowserLaunchTargets(
         title: win.nodeLabel?.trim() || (win.isLocalNode ? (zh ? '本机' : 'Local') : win.nodeId),
         icon: win.isLocalNode ? 'device-laptop' : 'device-desktop',
         order: win.isLocalNode ? 0 : 10,
-        items: [],
+        windows: [],
       }
       grouped.set(groupId, group)
     }
-
-    const title = deriveBrowserTabTitle(win.title, win.url, zh)
-    const subtitle = formatWindowSubtitle(win.url)
-    const brand = detectBrowserBrand(win.browserName, undefined).icon
-    const rawAccount = win.accountLabel?.trim()
-    const isAnonymous = Boolean(win.incognito) || (Boolean(rawAccount) && ANONYMOUS_ACCOUNT_RE.test(rawAccount!))
-    const accountAvatarUrl = !isAnonymous ? win.accountAvatarUrl : undefined
-    const accountInitials = !isAnonymous && !accountAvatarUrl && rawAccount ? deriveInitials(rawAccount) : undefined
-    const thumbnailDataUrl = win.thumbnailDataUrl ?? thumbnails.get(win.id)
-
-    group.items.push({
-      id: `${BROWSER_CDP_PANE_TYPE}:${win.id}`,
-      paneType: BROWSER_CDP_PANE_TYPE,
-      title,
-      ...(subtitle ? { subtitle } : {}),
-      ...(thumbnailDataUrl ? { thumbnailDataUrl } : {}),
-      ...(win.faviconDataUrl ? { faviconUrl: win.faviconDataUrl } : {}),
-      browserBrand: brand,
-      ...(accountAvatarUrl ? { accountAvatarUrl } : {}),
-      ...(accountInitials ? { accountInitials } : {}),
-      paneTitle: title,
-      targetNodeId: win.nodeId,
-      params: {
-        ...(win.profileId ? { profileId: win.profileId } : {}),
-        ...(win.sessionId ? { sessionId: win.sessionId } : {}),
-        ...(win.discoveredEndpointId ? { discoveredEndpointId: win.discoveredEndpointId } : {}),
-        ...(win.discoveredEndpointId && !win.sessionId ? { explicitConnect: true } : {}),
-        ...(win.targetId ? { targetId: win.targetId } : {}),
-        ...(win.url ? { url: win.url } : {}),
-        targetNodeId: win.nodeId,
-        supportsDetachHide: true,
-      },
-    })
+    group.windows.push(win)
   }
 
-  return [...grouped.values()].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title))
+  return [...grouped.values()]
+    .sort((a, b) => a.order - b.order || a.title.localeCompare(b.title))
+    .map(group => {
+      const windowOrdinals = new Map<number, number>()
+      for (const win of group.windows) {
+        if (typeof win.browserWindowId === 'number' && !windowOrdinals.has(win.browserWindowId)) {
+          windowOrdinals.set(win.browserWindowId, windowOrdinals.size + 1)
+        }
+      }
+      const hasMultipleWindows = windowOrdinals.size >= 2
+
+      const items: ConversationPaneLaunchTarget[] = group.windows.map(win => {
+        const title = deriveBrowserTabTitle(win.title, win.url, zh)
+        const subtitle = formatWindowSubtitle(win.url)
+        const brand = detectBrowserBrand(win.browserName, undefined).icon
+        const rawAccount = win.accountLabel?.trim()
+        const isAnonymous = Boolean(win.incognito) || (Boolean(rawAccount) && ANONYMOUS_ACCOUNT_RE.test(rawAccount!))
+        const accountAvatarUrl = !isAnonymous ? win.accountAvatarUrl : undefined
+        const accountInitials = !isAnonymous && !accountAvatarUrl && rawAccount ? deriveInitials(rawAccount) : undefined
+        const thumbnailDataUrl = win.thumbnailDataUrl ?? thumbnails.get(win.id)
+        const windowOrdinal = hasMultipleWindows && typeof win.browserWindowId === 'number'
+          ? windowOrdinals.get(win.browserWindowId)
+          : undefined
+
+        return {
+          id: `${BROWSER_CDP_PANE_TYPE}:${win.id}`,
+          paneType: BROWSER_CDP_PANE_TYPE,
+          title,
+          ...(subtitle ? { subtitle } : {}),
+          ...(thumbnailDataUrl ? { thumbnailDataUrl } : {}),
+          ...(win.faviconDataUrl ? { faviconUrl: win.faviconDataUrl } : {}),
+          browserBrand: brand,
+          ...(accountAvatarUrl ? { accountAvatarUrl } : {}),
+          ...(accountInitials ? { accountInitials } : {}),
+          paneTitle: title,
+          targetNodeId: win.nodeId,
+          ...(windowOrdinal !== undefined
+            ? {
+              subgroupId: `window:${win.browserWindowId}`,
+              subgroupTitle: zh ? `窗口 ${windowOrdinal}` : `Window ${windowOrdinal}`,
+            }
+            : {}),
+          params: {
+            ...(win.profileId ? { profileId: win.profileId } : {}),
+            ...(win.sessionId ? { sessionId: win.sessionId } : {}),
+            ...(win.discoveredEndpointId ? { discoveredEndpointId: win.discoveredEndpointId } : {}),
+            ...(win.discoveredEndpointId && !win.sessionId ? { explicitConnect: true } : {}),
+            ...(win.targetId ? { targetId: win.targetId } : {}),
+            ...(win.url ? { url: win.url } : {}),
+            targetNodeId: win.nodeId,
+            supportsDetachHide: true,
+          },
+        }
+      })
+
+      return {
+        id: group.id,
+        title: group.title,
+        icon: group.icon,
+        order: group.order,
+        items,
+      }
+    })
 }
 
 /**
@@ -152,7 +182,15 @@ export function createBrowserCdpPaneProvider(options: {
     supportsReviewComments: true,
     canDetachHide: pane => {
       const view = readNonEmptyParam(pane, 'view')
-      if (view === 'manage' || view === 'history') return false
+      if (
+        view === 'manage'
+        || view === 'manage-pages'
+        || view === 'manage-accounts'
+        || view === 'manage-devices'
+        || view === 'history'
+      ) {
+        return false
+      }
       if (typeof pane.params?.supportsDetachHide === 'boolean') return pane.params.supportsDetachHide
       return Boolean(readNonEmptyParam(pane, 'sessionId') && readNonEmptyParam(pane, 'targetId'))
     },

@@ -6,6 +6,8 @@ export interface OpenWindowsSessionLike {
   readonly profileName: string
   readonly status: 'connecting' | 'connected' | 'closed' | 'error'
   readonly activeTargetId?: string | undefined
+  readonly accountLabel?: string | undefined
+  readonly accountAvatarUrl?: string | undefined
   readonly targetNodeId?: string | undefined
   readonly browserVersion?: string | undefined
   readonly listTargets: (activeTargetId?: string) => Promise<readonly CdpTargetInfo[]>
@@ -73,10 +75,12 @@ export async function enumerateOpenBrowserWindows(input: {
         nodeLabel: isLocal ? '本机' : nodeId,
         isLocalNode: isLocal,
         browserName,
-        accountLabel: session.profileName,
+        accountLabel: session.accountLabel ?? session.profileName,
+        ...(session.accountAvatarUrl ? { accountAvatarUrl: session.accountAvatarUrl } : {}),
         sessionId: session.sessionId,
         profileId: session.profileId,
         targetId: target.targetId,
+        ...(typeof target.browserWindowId === 'number' ? { browserWindowId: target.browserWindowId } : {}),
         title: target.title || target.url || 'New Tab',
         url,
         ...(faviconDataUrl ? { faviconDataUrl } : {}),
@@ -129,7 +133,8 @@ export async function enumerateOpenBrowserWindows(input: {
             nodeLabel: '本机',
             isLocalNode: true,
             browserName: ep.browserName || 'Chrome',
-            accountLabel: '日常浏览器',
+            accountLabel: ep.accountLabel ?? '日常浏览器',
+            ...(ep.accountAvatarUrl ? { accountAvatarUrl: ep.accountAvatarUrl } : {}),
             discoveredEndpointId: ep.id,
             targetId,
             title,
@@ -147,7 +152,8 @@ export async function enumerateOpenBrowserWindows(input: {
             nodeLabel: '本机',
             isLocalNode: true,
             browserName: ep.browserName || 'Chrome',
-            accountLabel: '日常浏览器',
+            accountLabel: ep.accountLabel ?? '日常浏览器',
+            ...(ep.accountAvatarUrl ? { accountAvatarUrl: ep.accountAvatarUrl } : {}),
             discoveredEndpointId: ep.id,
             title: ep.browserName || 'Google Chrome',
             url: 'about:blank',

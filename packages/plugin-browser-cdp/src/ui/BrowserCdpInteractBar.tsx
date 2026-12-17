@@ -95,6 +95,7 @@ export function BrowserCdpNewTabView({
 }: BrowserCdpNewTabViewProps) {
   const [filterQuery, setFilterQuery] = useState('')
   const [collapsedIds, setCollapsedIds] = useState<string[]>(() => readStoredStringArray(COLLAPSED_STORAGE_KEY))
+  const [collapsedWindowSubgroups, setCollapsedWindowSubgroups] = useState<string[]>([])
   const [groupOrder, setGroupOrder] = useState<string[]>(() => readStoredStringArray(GROUP_ORDER_STORAGE_KEY))
   const [draggingKey, setDraggingKey] = useState<string | null>(null)
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null)
@@ -315,78 +316,140 @@ export function BrowserCdpNewTabView({
                     </div>
 
                     {!collapsed
-                      ? (
-                        <div className="cxb-newtab-cards">
-                          {group.items.map(win => {
-                            const cacheKey = `${win.id}\u0000${win.url}`
-                            const domain = formatCleanHost(win.url)
-                            const thumbSrc = win.thumbnailDataUrl ?? thumbnails[cacheKey]
-                            const faviconSrc = win.faviconDataUrl ?? favicons[cacheKey]
-                            const hasAccount = !win.incognito
-                              && Boolean(
-                                win.accountAvatarUrl
-                                  || (win.accountLabel && !ANON_LABEL_RE.test(win.accountLabel.trim())),
-                              )
-                            const avatarTitle = win.accountLabel?.trim() || (zh ? '已登录账号' : 'Account')
-                            const monogram = hasAccount && !win.accountAvatarUrl ? deriveMonogram(avatarTitle) : ''
-                            return (
-                              <button
-                                key={win.id}
-                                type="button"
-                                className="cxb-newtab-card"
-                                disabled={connecting}
-                                data-open-window-item={win.id}
-                                onClick={() => onAttachWindow(win)}
-                              >
-                                {/* Left: 16:10 (84×54) CDP screenshot thumbnail or subtle skeleton fallback */}
-                                <span className="cxb-newtab-thumb" data-has-thumb={thumbSrc ? 'true' : 'false'}>
-                                  {thumbSrc
-                                    ? <img src={thumbSrc} alt="" className="cxb-newtab-thumb-img" />
-                                    : (
-                                      <span className="cxb-newtab-thumb-fallback">
-                                        {faviconSrc
-                                          ? <img src={faviconSrc} alt="" className="cxb-newtab-thumb-icon" />
-                                          : <GlobeIcon size={16} className="cxb-newtab-row-icon" />}
-                                      </span>
-                                    )}
-                                </span>
-
-                                {/* Center: Favicon + 1-line title + 1-line muted domain */}
-                                <span className="cxb-newtab-card-body">
-                                  <span className="cxb-newtab-card-title-row">
-                                    {faviconSrc
-                                      ? <img src={faviconSrc} alt="" className="cxb-newtab-favicon" />
-                                      : <GlobeIcon size={14} className="cxb-newtab-row-icon" />}
-                                    <span className="cxb-newtab-row-title">{win.title}</span>
-                                  </span>
-                                  {domain ? <span className="cxb-newtab-row-url">{domain}</span> : null}
-                                </span>
-
-                                {/* Right: Circular Account Avatar ONLY (omitted for incognito/anonymous) */}
-                                {hasAccount
-                                  ? (
-                                    <span
-                                      className="cxb-newtab-avatar"
-                                      title={avatarTitle}
-                                      data-account-avatar="true"
-                                    >
-                                      {win.accountAvatarUrl
-                                        ? (
-                                          <img
-                                            src={win.accountAvatarUrl}
-                                            alt={avatarTitle}
-                                            className="cxb-newtab-avatar-img"
-                                          />
-                                        )
-                                        : <span>{monogram}</span>}
-                                    </span>
-                                  )
-                                  : null}
-                              </button>
+                      ? (() => {
+                        const renderWindowCard = (win: PublicOpenBrowserWindow) => {
+                          const cacheKey = `${win.id}\u0000${win.url}`
+                          const domain = formatCleanHost(win.url)
+                          const thumbSrc = win.thumbnailDataUrl ?? thumbnails[cacheKey]
+                          const faviconSrc = win.faviconDataUrl ?? favicons[cacheKey]
+                          const hasAccount = !win.incognito
+                            && Boolean(
+                              win.accountAvatarUrl
+                                || (win.accountLabel && !ANON_LABEL_RE.test(win.accountLabel.trim())),
                             )
-                          })}
-                        </div>
-                      )
+                          const avatarTitle = win.accountLabel?.trim() || (zh ? '已登录账号' : 'Account')
+                          const monogram = hasAccount && !win.accountAvatarUrl ? deriveMonogram(avatarTitle) : ''
+                          return (
+                            <button
+                              key={win.id}
+                              type="button"
+                              className="cxb-newtab-card"
+                              disabled={connecting}
+                              data-open-window-item={win.id}
+                              onClick={() => onAttachWindow(win)}
+                            >
+                              {/* Left: 16:10 (84×54) CDP screenshot thumbnail or subtle skeleton fallback */}
+                              <span className="cxb-newtab-thumb" data-has-thumb={thumbSrc ? 'true' : 'false'}>
+                                {thumbSrc
+                                  ? <img src={thumbSrc} alt="" className="cxb-newtab-thumb-img" />
+                                  : (
+                                    <span className="cxb-newtab-thumb-fallback">
+                                      {faviconSrc
+                                        ? <img src={faviconSrc} alt="" className="cxb-newtab-thumb-icon" />
+                                        : <GlobeIcon size={16} className="cxb-newtab-row-icon" />}
+                                    </span>
+                                  )}
+                              </span>
+
+                              {/* Center: Favicon + 1-line title + 1-line muted domain */}
+                              <span className="cxb-newtab-card-body">
+                                <span className="cxb-newtab-card-title-row">
+                                  {faviconSrc
+                                    ? <img src={faviconSrc} alt="" className="cxb-newtab-favicon" />
+                                    : <GlobeIcon size={14} className="cxb-newtab-row-icon" />}
+                                  <span className="cxb-newtab-row-title">{win.title}</span>
+                                </span>
+                                {domain ? <span className="cxb-newtab-row-url">{domain}</span> : null}
+                              </span>
+
+                              {/* Right: Circular Account Avatar ONLY (omitted for incognito/anonymous) */}
+                              {hasAccount
+                                ? (
+                                  <span
+                                    className="cxb-newtab-avatar"
+                                    title={avatarTitle}
+                                    data-account-avatar="true"
+                                  >
+                                    {win.accountAvatarUrl
+                                      ? (
+                                        <img
+                                          src={win.accountAvatarUrl}
+                                          alt={avatarTitle}
+                                          className="cxb-newtab-avatar-img"
+                                        />
+                                      )
+                                      : <span>{monogram}</span>}
+                                  </span>
+                                )
+                                : null}
+                            </button>
+                          )
+                        }
+
+                        const winOrdinals = new Map<number, number>()
+                        for (const win of group.items) {
+                          if (typeof win.browserWindowId === 'number' && !winOrdinals.has(win.browserWindowId)) {
+                            winOrdinals.set(win.browserWindowId, winOrdinals.size + 1)
+                          }
+                        }
+
+                        if (winOrdinals.size < 2) {
+                          return <div className="cxb-newtab-cards">{group.items.map(renderWindowCard)}</div>
+                        }
+
+                        const byWindow = new Map<number, PublicOpenBrowserWindow[]>()
+                        const ungrouped: PublicOpenBrowserWindow[] = []
+                        for (const win of group.items) {
+                          if (typeof win.browserWindowId === 'number') {
+                            const list = byWindow.get(win.browserWindowId)
+                            if (list) list.push(win)
+                            else byWindow.set(win.browserWindowId, [win])
+                          } else {
+                            ungrouped.push(win)
+                          }
+                        }
+
+                        return (
+                          <div className="cxb-newtab-window-groups">
+                            {[...winOrdinals.entries()].map(([windowId, ordinal]) => {
+                              const items = byWindow.get(windowId) ?? []
+                              const subKey = `${group.key}:window:${windowId}`
+                              const subCollapsed = collapsedWindowSubgroups.includes(subKey)
+                              const label = zh ? `窗口 ${ordinal}` : `Window ${ordinal}`
+                              return (
+                                <div
+                                  key={subKey}
+                                  className="cxb-newtab-window-subgroup"
+                                  data-window-subgroup={`window:${windowId}`}
+                                  data-collapsed={subCollapsed ? 'true' : 'false'}
+                                >
+                                  <button
+                                    type="button"
+                                    className="cxb-newtab-window-subhead"
+                                    aria-expanded={!subCollapsed}
+                                    data-action="toggle-window-subgroup"
+                                    data-subgroup-key={subKey}
+                                    onClick={() =>
+                                      setCollapsedWindowSubgroups(prev =>
+                                        prev.includes(subKey) ? prev.filter(k => k !== subKey) : [...prev, subKey]
+                                      )}
+                                  >
+                                    {subCollapsed ? <ChevronRightIcon size={12} /> : <ChevronDownIcon size={12} />}
+                                    <span>{label}</span>
+                                    <span className="cxb-newtab-group-count">{items.length}</span>
+                                  </button>
+                                  {!subCollapsed
+                                    ? <div className="cxb-newtab-window-rail">{items.map(renderWindowCard)}</div>
+                                    : null}
+                                </div>
+                              )
+                            })}
+                            {ungrouped.length > 0
+                              ? <div className="cxb-newtab-cards">{ungrouped.map(renderWindowCard)}</div>
+                              : null}
+                          </div>
+                        )
+                      })()
                       : null}
                   </div>
                 )

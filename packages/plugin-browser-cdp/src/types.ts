@@ -114,6 +114,8 @@ export interface DiscoveredChromeEndpoint {
   readonly wsPath: string
   readonly wsUrl: string
   readonly targetCount: number
+  readonly accountLabel?: string | undefined
+  readonly accountAvatarUrl?: string | undefined
   readonly discoveredAt: string
 }
 
@@ -133,6 +135,8 @@ export interface PublicDiscoveredChromeEndpoint {
   readonly source: 'devtools-active-port' | 'port-probe'
   readonly label: string
   readonly targetCount: number
+  readonly accountLabel?: string | undefined
+  readonly accountAvatarUrl?: string | undefined
   readonly discoveredAt: string
 }
 
@@ -150,6 +154,7 @@ export interface PublicOpenBrowserWindow {
   readonly discoveredEndpointId?: string | undefined
   readonly profileId?: string | undefined
   readonly targetId?: string | undefined
+  readonly browserWindowId?: number | undefined
   readonly title: string
   readonly url: string
   readonly faviconDataUrl?: string | undefined
@@ -175,6 +180,7 @@ export interface CdpTargetInfo {
   readonly url: string
   readonly attached?: boolean | undefined
   readonly active?: boolean | undefined
+  readonly browserWindowId?: number | undefined
 }
 
 /** Bounding box in CSS viewport coordinates. */
@@ -260,6 +266,8 @@ export interface PublicBrowserSessionSummary {
   readonly activeTargetId?: string | undefined
   readonly activeUrl?: string | undefined
   readonly activeTitle?: string | undefined
+  readonly accountLabel?: string | undefined
+  readonly accountAvatarUrl?: string | undefined
   readonly viewportMode?: BrowserViewportMode | undefined
   readonly targetNodeId?: string | undefined
   readonly meshDeviceId?: string | undefined
@@ -331,6 +339,8 @@ export interface ConversationPaneLaunchTarget {
   readonly accountInitials?: string | undefined
   readonly paneTitle?: string | undefined
   readonly targetNodeId?: string | undefined
+  readonly subgroupId?: string | undefined
+  readonly subgroupTitle?: string | undefined
   readonly params: Readonly<Record<string, unknown>>
 }
 

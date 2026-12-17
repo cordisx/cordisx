@@ -39,6 +39,8 @@ import { BrowserProfileStore } from './profile-store.js'
 import { authorizeBrowserCapability, type BrowserPolicyLike } from './rbac.js'
 import { captureAnnotatedRegion, inspectPoint, performLightInteraction } from './review-inspector.js'
 import { dispatchBrowserCdpMeshAction } from './session-mesh-actions.js'
+import { emitBrowserInteractionVisualEffect } from './session-visual-effects.js'
+import { parseNavigableUrl, urlsEffectivelyMatch } from './url-utils.js'
 
 interface ActiveBrowserSession {
   readonly sessionId: string
@@ -53,6 +55,8 @@ interface ActiveBrowserSession {
   activeTargetId?: string | undefined
   activeUrl?: string | undefined
   activeTitle?: string | undefined
+  readonly accountLabel?: string | undefined
+  readonly accountAvatarUrl?: string | undefined
   readonly targetNodeId?: string | undefined
   readonly meshDeviceId?: string | undefined
   readonly meshZoneIds?: readonly string[] | undefined
@@ -63,6 +67,8 @@ interface ActiveBrowserSession {
   viewportWidth?: number | undefined
   viewportHeight?: number | undefined
   viewportMode: BrowserViewportMode
+  lastViewportKey?: string | undefined
+  readonly activeScreencasts: Set<ScreencastHandle>
   readonly viewportRebinders: Set<
     (opts: {
       readonly mode: BrowserViewportMode
@@ -128,6 +134,8 @@ function toPublicSession(session: ActiveBrowserSession): PublicBrowserSessionSum
     activeTargetId: session.activeTargetId,
     activeUrl: session.activeUrl,
     activeTitle: session.activeTitle,
+    ...(session.accountLabel ? { accountLabel: session.accountLabel } : {}),
+    ...(session.accountAvatarUrl ? { accountAvatarUrl: session.accountAvatarUrl } : {}),
     viewportMode: session.viewportMode,
     targetNodeId: session.targetNodeId,
     meshDeviceId: session.meshDeviceId,
@@ -275,6 +283,7 @@ export class BrowserCdpSessionService {
     readonly policy: BrowserPolicyLike
     readonly profileId?: string | undefined
     readonly discoveredEndpointId?: string | undefined
+    readonly initialUrl?: string | undefined
     readonly conversationId?: string | undefined
     readonly paneId?: string | undefined
     readonly passive?: boolean | undefined
@@ -283,6 +292,22 @@ export class BrowserCdpSessionService {
     const viewDecision = authorizeBrowserCapability(input.policy, 'view')
     if (!viewDecision.allowed) {
       throw makeError('FORBIDDEN', `Requires ${viewDecision.requiredScope ?? 'browser.view'}`, 403)
+    }
+
+    let normalizedInitialUrl: string | undefined
+    if (input.initialUrl !== undefined && input.initialUrl.trim() !== '') {
+      const interactDecision = authorizeBrowserCapability(input.policy, 'interact')
+      if (!interactDecision.allowed) {
+        throw makeError('FORBIDDEN', `Requires ${interactDecision.requiredScope ?? 'browser.interact'}`, 403)
+      }
+      const parsedInitial = parseNavigableUrl(input.initialUrl)
+      if (!parsedInitial.ok) {
+        if (parsedInitial.reason === 'unsupported-scheme') {
+          throw makeError('UNSUPPORTED_URL_SCHEME', 'Only http:, https:, and about: URLs are permitted.', 400)
+        }
+        throw makeError('INVALID_URL', 'Please provide a valid http(s) URL or hostname.', 400)
+      }
+      normalizedInitialUrl = parsedInitial.url
     }
 
     let profile: BrowserProfile | undefined
@@ -295,6 +320,8 @@ export class BrowserCdpSessionService {
     let meshZoneIds: readonly string[] | undefined
     let meshAccessLevel: BrowserMeshAccessLevel = 'comment-inspect'
     let targetNodeId: string | undefined
+    let accountLabel: string | undefined
+    let accountAvatarUrl: string | undefined
 
     if (input.discoveredEndpointId) {
       const endpoint = this.discoveredCache.get(input.discoveredEndpointId)
@@ -305,10 +332,26 @@ export class BrowserCdpSessionService {
           404,
         )
       }
+      if (input.profileId) {
+        const maybeProfile = await this.profileStore.getEffectiveProfile(
+          input.accountId,
+          input.profileId,
+          input.policy,
+        )
+        if (maybeProfile && maybeProfile.enabled) {
+          profile = maybeProfile
+          meshZoneIds = maybeProfile.meshZoneIds
+          meshAccessLevel = maybeProfile.meshAccessLevel ?? 'comment-inspect'
+          targetNodeId = maybeProfile.targetNodeId
+        }
+      }
       wsUrl = endpoint.wsUrl
       isDevToolsActivePort = endpoint.source === 'devtools-active-port'
       mode = 'auto-discover'
       profileName = endpoint.browserName
+      accountLabel = endpoint.accountLabel ?? (profile && !profile.incognito ? profile.accountLabel : undefined)
+      accountAvatarUrl = endpoint.accountAvatarUrl
+        ?? (profile && !profile.incognito ? profile.accountAvatarUrl : undefined)
     } else {
       if (!input.profileId) {
         throw makeError('PROFILE_OR_ENDPOINT_REQUIRED', 'Specify profileId or discoveredEndpointId.', 400)
@@ -325,6 +368,10 @@ export class BrowserCdpSessionService {
       meshZoneIds = profile.meshZoneIds
       meshAccessLevel = profile.meshAccessLevel ?? 'disabled'
       targetNodeId = profile.targetNodeId
+      if (!profile.incognito) {
+        accountLabel = profile.accountLabel
+        accountAvatarUrl = profile.accountAvatarUrl
+      }
 
       if (profile.mode === 'auto-discover') {
         const passiveFound = await this.discoverFn({
@@ -351,6 +398,8 @@ export class BrowserCdpSessionService {
         }
         wsUrl = first.wsUrl
         isDevToolsActivePort = first.source === 'devtools-active-port'
+        accountLabel = first.accountLabel ?? accountLabel
+        accountAvatarUrl = first.accountAvatarUrl ?? accountAvatarUrl
       } else if (profile.mode === 'manual-cdp') {
         if (!profile.cdpUrl) {
           throw makeError('CDP_URL_REQUIRED', `Profile "${profile.id}" has no configured cdpUrl.`, 400)
@@ -367,7 +416,7 @@ export class BrowserCdpSessionService {
       }
     }
 
-    const { session } = await this.connectionPool.acquire({
+    const { session, reused } = await this.connectionPool.acquire({
       wsUrl,
       isDevToolsActivePort,
       passive: input.passive,
@@ -387,9 +436,9 @@ export class BrowserCdpSessionService {
         const version = await client.getBrowserVersion().catch(() => ({ product: undefined }))
         let targets = await client.listTargets().catch(() => [])
         if (targets.length === 0) {
-          const createdId = await client.createTarget(profile?.launchConfig?.startUrl ?? 'about:blank').catch(() =>
-            undefined
-          )
+          const createdId = await client
+            .createTarget(normalizedInitialUrl ?? profile?.launchConfig?.startUrl ?? 'about:blank')
+            .catch(() => undefined)
           if (createdId) {
             targets = await client.listTargets(createdId).catch(() => [])
           }
@@ -412,6 +461,8 @@ export class BrowserCdpSessionService {
           activeTargetId: primary?.targetId,
           activeUrl: primary?.url,
           activeTitle: primary?.title,
+          accountLabel,
+          accountAvatarUrl,
           targetNodeId: targetNodeId ?? this.meshBridge.localNodeId,
           meshDeviceId: `browser:${sessionId}`,
           meshZoneIds,
@@ -420,6 +471,7 @@ export class BrowserCdpSessionService {
           managedInstanceId,
           managedPid,
           viewportMode: profile?.viewportMode ?? 'fit-pane',
+          activeScreencasts: new Set(),
           viewportRebinders: new Set(),
           createdAt: new Date().toISOString(),
           conversationId: input.conversationId?.trim() || undefined,
@@ -449,6 +501,30 @@ export class BrowserCdpSessionService {
         })
       },
     })
+
+    if (normalizedInitialUrl && !urlsEffectivelyMatch(session.activeUrl, normalizedInitialUrl)) {
+      const activeLower = (session.activeUrl ?? '').trim().toLowerCase()
+      const isBlankInitialTab = !reused
+        && Boolean(session.activeTargetId)
+        && (!activeLower || activeLower === 'about:blank' || activeLower.startsWith('chrome://newtab'))
+      if (isBlankInitialTab && session.activeTargetId) {
+        await session.client.navigate(session.activeTargetId, normalizedInitialUrl).catch(() => {})
+        session.activeUrl = normalizedInitialUrl
+        this.syncMeshProjection(session)
+      } else {
+        await this.createTarget(session.sessionId, normalizedInitialUrl).catch(async () => {
+          if (session.activeTargetId) {
+            await session.client.navigate(session.activeTargetId, normalizedInitialUrl)
+            session.activeUrl = normalizedInitialUrl
+            this.syncMeshProjection(session)
+          }
+        })
+        if (!session.activeUrl || session.activeUrl === 'about:blank') {
+          session.activeUrl = normalizedInitialUrl
+          this.syncMeshProjection(session)
+        }
+      }
+    }
 
     return toPublicSession(session)
   }
@@ -526,13 +602,18 @@ export class BrowserCdpSessionService {
 
     if (input.action === 'goto') {
       if (!input.url) throw makeError('URL_REQUIRED', 'url is required for goto navigation.', 400)
-      const normalized = /^[a-zA-Z][a-zA-Z0-9+.-]*:/u.test(input.url) ? input.url : `https://${input.url}`
-      const parsed = new URL(normalized)
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:' && parsed.protocol !== 'about:') {
-        throw makeError('UNSUPPORTED_URL_SCHEME', 'Only http:, https:, and about: URLs are permitted.', 400)
+      const parsed = parseNavigableUrl(input.url)
+      if (!parsed.ok) {
+        if (parsed.reason === 'empty') {
+          throw makeError('URL_REQUIRED', 'url is required for goto navigation.', 400)
+        }
+        if (parsed.reason === 'unsupported-scheme') {
+          throw makeError('UNSUPPORTED_URL_SCHEME', 'Only http:, https:, and about: URLs are permitted.', 400)
+        }
+        throw makeError('INVALID_URL', 'Please provide a valid http(s) URL or hostname.', 400)
       }
-      await session.client.navigate(targetId, parsed.toString())
-      session.activeUrl = parsed.toString()
+      await session.client.navigate(targetId, parsed.url)
+      session.activeUrl = parsed.url
       this.syncMeshProjection(session)
     } else if (input.action === 'back') {
       await session.client.goBack(targetId)
@@ -594,6 +675,9 @@ export class BrowserCdpSessionService {
     if (!targetId) return { mode }
 
     if (mode === 'native') {
+      const nextKey = `native|${targetId}|${viewport.pageScaleFactor ?? ''}`
+      if (session.lastViewportKey === nextKey) return { mode }
+      session.lastViewportKey = nextKey
       await session.client.clearViewport(targetId)
       if (typeof viewport.pageScaleFactor === 'number' && Number.isFinite(viewport.pageScaleFactor)) {
         await session.client.setPageScaleFactor(targetId, viewport.pageScaleFactor).catch(() => {})
@@ -608,6 +692,9 @@ export class BrowserCdpSessionService {
     const height = Math.max(240, Math.min(2160, Math.round(viewport.height ?? session.viewportHeight ?? 800)))
     const rawDpr = Number(viewport.deviceScaleFactor ?? 1)
     const deviceScaleFactor = Number.isFinite(rawDpr) ? Math.max(1, Math.min(3, rawDpr)) : 1
+    const nextKey = `fit-pane|${targetId}|${width}|${height}|${deviceScaleFactor}|${viewport.pageScaleFactor ?? ''}`
+    if (session.lastViewportKey === nextKey) return { mode }
+    session.lastViewportKey = nextKey
     session.viewportWidth = width
     session.viewportHeight = height
     await session.client.setViewport(targetId, { width, height, deviceScaleFactor })
@@ -667,6 +754,8 @@ export class BrowserCdpSessionService {
         profileName: s.profileName,
         status: s.status,
         activeTargetId: s.activeTargetId,
+        accountLabel: s.accountLabel,
+        accountAvatarUrl: s.accountAvatarUrl,
         targetNodeId: s.targetNodeId,
         browserVersion: s.browserVersion,
         listTargets: activeId => s.client.listTargets(activeId),
@@ -713,20 +802,23 @@ export class BrowserCdpSessionService {
       },
       input.context,
     )
-    const label = result.tagName ? `<${result.tagName}>` : undefined
-    this.emitVisualEffect({
-      ...(session.targetNodeId ? { nodeId: session.targetNodeId } : {}),
-      paneType: 'browser-cdp',
-      targetKey: session.sessionId,
-      actor: input.actor ?? input.context?.actor ?? 'user',
-      action: 'highlight',
-      x: input.x,
-      y: input.y,
-      ...(session.viewportWidth ? { viewportWidth: session.viewportWidth } : {}),
-      ...(session.viewportHeight ? { viewportHeight: session.viewportHeight } : {}),
-      ...(result.box.width > 0 && result.box.height > 0 ? { box: result.box } : {}),
-      ...(label ? { label } : {}),
-    })
+    const inspectActor = input.actor ?? input.context?.actor ?? 'user'
+    if (inspectActor === 'ai') {
+      const label = result.tagName ? `<${result.tagName}>` : undefined
+      this.emitVisualEffect({
+        ...(session.targetNodeId ? { nodeId: session.targetNodeId } : {}),
+        paneType: 'browser-cdp',
+        targetKey: session.sessionId,
+        actor: 'ai',
+        action: 'highlight',
+        x: input.x,
+        y: input.y,
+        ...(session.viewportWidth ? { viewportWidth: session.viewportWidth } : {}),
+        ...(session.viewportHeight ? { viewportHeight: session.viewportHeight } : {}),
+        ...(result.box.width > 0 && result.box.height > 0 ? { box: result.box } : {}),
+        ...(label ? { label } : {}),
+      })
+    }
     return result
   }
 
@@ -802,62 +894,10 @@ export class BrowserCdpSessionService {
       },
       context,
     )
-    this.emitInteractionVisualEffect(session, action, context?.actor ?? 'user')
-  }
-
-  private emitInteractionVisualEffect(
-    session: ActiveBrowserSession,
-    action: BrowserLightInteractAction,
-    actor: 'ai' | 'user',
-  ): void {
-    const base = {
-      ...(session.targetNodeId ? { nodeId: session.targetNodeId } : {}),
-      paneType: 'browser-cdp' as const,
-      targetKey: session.sessionId,
-      actor,
-      ...(session.viewportWidth ? { viewportWidth: session.viewportWidth } : {}),
-      ...(session.viewportHeight ? { viewportHeight: session.viewportHeight } : {}),
-    }
-
-    switch (action.kind) {
-      case 'click': {
-        const mapped = (action.clickCount ?? 1) >= 2
-          ? 'double-click'
-          : action.button === 'right'
-          ? 'right-click'
-          : 'click'
-        this.emitVisualEffect({ ...base, action: mapped, x: action.x, y: action.y })
-        break
-      }
-      case 'hover':
-        this.emitVisualEffect({ ...base, action: 'move', x: action.x, y: action.y })
-        break
-      case 'scroll':
-        this.emitVisualEffect({
-          ...base,
-          action: 'scroll',
-          x: action.x,
-          y: action.y,
-          deltaX: action.deltaX,
-          deltaY: action.deltaY,
-        })
-        break
-      case 'pressKey':
-        this.emitVisualEffect({
-          ...base,
-          action: 'key',
-          label: action.key,
-        })
-        break
-      case 'insertText': {
-        const len = action.text.length
-        this.emitVisualEffect({
-          ...base,
-          action: 'type',
-          textLength: len,
-          label: `输入 ${len} 字`,
-        })
-        break
+    emitBrowserInteractionVisualEffect(this.emitVisualEffect, session, action, context?.actor ?? 'user')
+    if (action.kind !== 'hover') {
+      for (const sc of session.activeScreencasts) {
+        if (sc.targetId === resolvedTargetId) void sc.captureNow().catch(() => {})
       }
     }
   }
@@ -887,7 +927,15 @@ export class BrowserCdpSessionService {
         })).catch(() => undefined)
       }
     }
-    return await session.client.startScreencast(targetId, sessionId, wrappedOnFrame, options)
+    const handle = await session.client.startScreencast(targetId, sessionId, wrappedOnFrame, options)
+    session.activeScreencasts.add(handle)
+    return {
+      ...handle,
+      stop: async () => {
+        session.activeScreencasts.delete(handle)
+        await handle.stop()
+      },
+    }
   }
 
   getFirstSessionId(): string | undefined {

@@ -24,7 +24,9 @@ import {
   MinusIcon,
   MonitorIcon,
   MoreVerticalIcon,
+  PanelLeftIcon,
   PlusIcon,
+  RadarIcon,
   ReloadIcon,
   ResizeViewportIcon,
   SettingsIcon,
@@ -32,6 +34,7 @@ import {
   ZoomIcon,
 } from './browser-cdp-icons.js'
 import { BROWSER_ZOOM_STEPS, formatHistoryRelativeTime, stepBrowserZoom } from './browser-history-store.js'
+import type { BrowserPagesSidebarMode } from './BrowserPagesSidebar.js'
 
 export interface BrowserCdpToolbarProps {
   readonly zh: boolean
@@ -40,16 +43,19 @@ export interface BrowserCdpToolbarProps {
   readonly profiles: readonly PublicBrowserProfile[]
   readonly discovered: readonly PublicDiscoveredChromeEndpoint[]
   readonly selectedSource: string
+  readonly pagesSidebarMode?: BrowserPagesSidebarMode | undefined
   readonly session?: PublicBrowserSessionSummary | undefined
   readonly urlInput: string
   readonly connecting?: boolean | undefined
   readonly mode: 'review' | 'interact'
   readonly viewportMode: BrowserViewportMode
+  readonly autoConnectDefault?: boolean | undefined
   readonly zoomPercent: number
   readonly isFullscreen: boolean
   readonly historyEntries: readonly BrowserHistoryEntry[]
   readonly onSelectNode: (nodeId: string) => void
   readonly onSelectSource: (source: string) => void
+  readonly onPagesSidebarModeChange?: ((next: BrowserPagesSidebarMode) => void) | undefined
   readonly onNavigate: (action: 'goto' | 'back' | 'forward' | 'reload', url?: string) => void
   readonly onCopyUrl: (url: string) => void
   readonly onOpenExternalUrl: (url: string) => void
@@ -60,7 +66,11 @@ export interface BrowserCdpToolbarProps {
   readonly onUrlInputChange: (value: string) => void
   readonly onModeChange: (mode: 'review' | 'interact') => void
   readonly onToggleViewportMode: () => void
-  readonly onOpenManageTab: () => void
+  readonly onToggleAutoConnectDefault?: (() => void) | undefined
+  readonly onOpenManageAccounts?: (() => void) | undefined
+  readonly onOpenManageDevices?: (() => void) | undefined
+  /** @deprecated Prefer `onOpenManageAccounts`. */
+  readonly onOpenManageTab?: (() => void) | undefined
   readonly onNavigateToSettings: (path: string) => void
 }
 
@@ -87,7 +97,7 @@ function formatDeviceRowLabel(node: BrowserMeshNodeSummary, zh: boolean): string
 
 /**
  * Minimalist single-row monochrome toolbar for `BrowserCdpPane` built 100% with `cordisx/ui`:
- * - Far left: Sleek 2-row cascading Identity/Device menu (`[🌐●]` -> Account ▸, Device ▸; read-only once page loaded)
+ * - Far left: 2-row identity menu (`[🌐●]` -> 账号 ▸, 设备 ▸; read-only once bound),
  *   followed by Back, Forward, Reload
  * - Center: Flexible URL `Input`
  * - Far right: Single Annotate mode toggle `IconButton` + Chrome-style vertical menu (`[⋮]`)
@@ -99,16 +109,19 @@ export function BrowserCdpToolbar({
   profiles,
   discovered,
   selectedSource,
+  pagesSidebarMode = 'compact',
   session,
   urlInput,
   connecting = false,
   mode,
   viewportMode,
+  autoConnectDefault = true,
   zoomPercent,
   isFullscreen,
   historyEntries,
   onSelectNode,
   onSelectSource,
+  onPagesSidebarModeChange,
   onNavigate,
   onCopyUrl,
   onOpenExternalUrl,
@@ -119,6 +132,9 @@ export function BrowserCdpToolbar({
   onUrlInputChange,
   onModeChange,
   onToggleViewportMode,
+  onToggleAutoConnectDefault,
+  onOpenManageAccounts,
+  onOpenManageDevices,
   onOpenManageTab,
   onNavigateToSettings,
 }: BrowserCdpToolbarProps) {
@@ -134,8 +150,8 @@ export function BrowserCdpToolbar({
     ...(isLocalNodeSelected
       ? discovered.map(ep => ({
         value: `discovered:${ep.id}`,
-        label: ep.label,
-        avatarUrl: undefined as string | undefined,
+        label: ep.accountLabel ? `${ep.browserName} · ${ep.accountLabel}` : ep.label,
+        avatarUrl: ep.accountAvatarUrl,
       }))
       : []),
     ...profiles.map(profile => ({
@@ -151,16 +167,19 @@ export function BrowserCdpToolbar({
 
   const activeAccountLabel = selectedProfile
     ? formatAccountRowLabel(selectedProfile)
-    : session?.profileName
+    : session?.accountLabel
+      ?? session?.profileName
       ?? accountItems.find(item => item.value === selectedSource)?.label
-      ?? (zh ? '选择账号' : 'Select account')
-  const activeAccountAvatar = selectedProfile && !selectedProfile.incognito
+      ?? (zh ? '账号' : 'Account')
+  const activeAccountAvatar = (selectedProfile && !selectedProfile.incognito
     ? selectedProfile.accountAvatarUrl
-    : undefined
+    : undefined)
+    ?? session?.accountAvatarUrl
+    ?? accountItems.find(item => item.value === selectedSource)?.avatarUrl
 
   const activeDeviceLabel = selectedNode
     ? formatDeviceRowLabel(selectedNode, zh)
-    : (zh ? '本机' : 'Local')
+    : (zh ? '设备' : 'Device')
 
   const isAnnotating = mode === 'review'
   const activeUrl = (urlInput || session?.activeUrl || '').trim()
@@ -175,23 +194,31 @@ export function BrowserCdpToolbar({
     setActiveSubmenu(null)
   }
 
-  const renderStickyManageHeader = (hasItems: boolean) => (
+  const handleOpenAccounts = onOpenManageAccounts ?? onOpenManageTab ?? (() => {})
+  const handleOpenDevices = onOpenManageDevices ?? onOpenManageTab ?? (() => {})
+
+  const renderStickyManageHeader = (input: {
+    readonly label: string
+    readonly action: string
+    readonly hasItems: boolean
+    readonly onClick: () => void
+  }) => (
     <div className="cxb-submenu-sticky-head">
       <Button
         size="small"
         variant="ghost"
         className="cxb-browser-menu-item"
         role="menuitem"
-        data-action="open-manage-devices-accounts"
+        data-action={input.action}
         onClick={() => {
           closeConnectionMenu()
-          onOpenManageTab()
+          input.onClick()
         }}
       >
         <SettingsIcon size={16} />
-        <span>{zh ? '管理设备与账号' : 'Manage devices & accounts'}</span>
+        <span>{input.label}</span>
       </Button>
-      {hasItems ? <div className="cxb-browser-menu-divider" /> : null}
+      {input.hasItems ? <div className="cxb-browser-menu-divider" /> : null}
     </div>
   )
 
@@ -229,6 +256,7 @@ export function BrowserCdpToolbar({
                 setConnectionOpen(open => {
                   const next = !open
                   if (!next) setActiveSubmenu(null)
+                  if (next) setSettingsOpen(false)
                   return next
                 })
               }}
@@ -303,7 +331,12 @@ export function BrowserCdpToolbar({
               {!isPageOpened && activeSubmenu === 'account'
                 ? (
                   <div className="cxb-submenu-panel" role="menu" data-browser-account-submenu="true">
-                    {renderStickyManageHeader(accountItems.length > 0)}
+                    {renderStickyManageHeader({
+                      label: zh ? '管理账号' : 'Manage accounts',
+                      action: 'open-manage-accounts',
+                      hasItems: accountItems.length > 0,
+                      onClick: handleOpenAccounts,
+                    })}
                     {accountItems.length > 0
                       ? (
                         <div className="cxb-submenu-scroll">
@@ -342,7 +375,12 @@ export function BrowserCdpToolbar({
               {!isPageOpened && activeSubmenu === 'device'
                 ? (
                   <div className="cxb-submenu-panel" role="menu" data-browser-device-submenu="true">
-                    {renderStickyManageHeader(nodes.length > 0)}
+                    {renderStickyManageHeader({
+                      label: zh ? '管理设备' : 'Manage devices',
+                      action: 'open-manage-devices',
+                      hasItems: nodes.length > 0,
+                      onClick: handleOpenDevices,
+                    })}
                     {nodes.length > 0
                       ? (
                         <div className="cxb-submenu-scroll">
@@ -421,6 +459,12 @@ export function BrowserCdpToolbar({
           placeholder={zh ? '输入网址并回车打开…' : 'Enter URL and press Enter…'}
           aria-label={zh ? '页面地址' : 'Page URL'}
           onChange={onUrlInputChange}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+              event.preventDefault()
+              onNavigate('goto', urlInput)
+            }
+          }}
         />
       </form>
 
@@ -614,6 +658,70 @@ export function BrowserCdpToolbar({
                     onChange={() => onToggleViewportMode()}
                   />
                 </div>
+
+                {onPagesSidebarModeChange
+                  ? (
+                    <div
+                      className="cxb-browser-menu-toggle cxb-sidebar-mode-row"
+                      data-browser-sidebar-mode-row="true"
+                      onMouseEnter={() => setHistorySubmenuOpen(false)}
+                    >
+                      <span className="cxb-browser-menu-toggle-lead">
+                        <PanelLeftIcon size={16} />
+                        <span>{zh ? '标签侧边栏' : 'Tabs sidebar'}</span>
+                      </span>
+                      <div
+                        className="cxb-sidebar-mode-pills"
+                        role="group"
+                        aria-label={zh ? '标签侧边栏模式' : 'Tabs sidebar layout'}
+                      >
+                        {(
+                          [
+                            ['expanded', zh ? '展开' : 'Full'],
+                            ['compact', zh ? '压缩' : 'Rail'],
+                            ['hidden', zh ? '隐藏' : 'Hide'],
+                          ] as const
+                        ).map(([modeValue, label]) => {
+                          const active = pagesSidebarMode === modeValue
+                          return (
+                            <button
+                              key={modeValue}
+                              type="button"
+                              className="cxb-sidebar-mode-pill"
+                              aria-pressed={active}
+                              data-active={active ? 'true' : 'false'}
+                              data-action={`sidebar-mode-${modeValue}`}
+                              onClick={() => onPagesSidebarModeChange(modeValue)}
+                            >
+                              {label}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )
+                  : null}
+
+                {onToggleAutoConnectDefault
+                  ? (
+                    <div
+                      className="cxb-browser-menu-toggle"
+                      onMouseEnter={() => setHistorySubmenuOpen(false)}
+                    >
+                      <span className="cxb-browser-menu-toggle-lead">
+                        <RadarIcon size={16} />
+                        <span>{zh ? '自动连接默认浏览器' : 'Auto-connect default browser'}</span>
+                      </span>
+                      <Switch
+                        size="small"
+                        checked={autoConnectDefault}
+                        aria-label={zh ? '自动连接默认浏览器' : 'Auto-connect default browser'}
+                        data-action="toggle-auto-connect-default"
+                        onChange={() => onToggleAutoConnectDefault()}
+                      />
+                    </div>
+                  )
+                  : null}
 
                 <div className="cxb-browser-menu-divider" />
 

@@ -284,7 +284,7 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     expect(annotateToggle.getAttribute('aria-pressed')).toBe('false')
     expect(domEnv.container.querySelector('[data-light-interact-bar="true"]')).not.toBeNull()
 
-    // Open far-left [🌐●] menu on an opened webpage -> sleek 2-row read-only menu (Account, Device), NO header/select/discover/disconnect
+    // Open far-left [🌐●] menu on an opened webpage -> sleek 2-row read-only menu (Account, Device), NO Page row / header / select
     const connectionBtn = domEnv.container.querySelector('[data-action="browser-instance-menu"]') as HTMLButtonElement
     await act(async () => {
       connectionBtn.click()
@@ -301,7 +301,7 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     await act(async () => {
       ;(rows[0] as HTMLButtonElement).click()
     })
-    // Clicking read-only row does NOT open cascading submenu
+    // Clicking read-only Account row does NOT open cascading submenu
     expect(document.body.querySelector('[data-browser-account-submenu="true"]')).toBeNull()
     await act(async () => {
       connectionBtn.click()
@@ -478,6 +478,27 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     const lastPatch = updatePane.mock.calls.at(-1)?.[0] as { params?: Record<string, unknown> }
     expect(lastPatch?.params?.createNewTarget).toBeUndefined()
 
+    // 1.5. On an ALREADY-BOUND page, clicking another page in the left BrowserPagesSidebar switches the active target cleanly
+    const sidebar = domEnv.container.querySelector('[data-browser-pages-sidebar="true"]') as HTMLElement
+    expect(sidebar).not.toBeNull()
+    const switchToGitHub = sidebar.querySelector('[data-page-option="bs-shared-1:t-1"]') as HTMLButtonElement
+    expect(switchToGitHub).not.toBeNull()
+    await act(async () => {
+      switchToGitHub.click()
+      await Promise.resolve()
+    })
+    expect(api.activateTarget).toHaveBeenCalledWith('bs-shared-1', 't-1')
+    expect(updatePane).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        title: 'GitHub - cordisx/cordisx',
+        params: expect.objectContaining({
+          sessionId: 'bs-shared-1',
+          targetId: 't-1',
+          url: 'https://github.com/cordisx/cordisx',
+        }),
+      }),
+    )
+
     // 2. Clicking [⋮] -> 历史记录 ▸ -> 全部历史记录 dispatches a top-level Right Dock open command for view: 'history'
     const menuBtn = domEnv.container.querySelector('[data-action="browser-settings-menu"]') as HTMLButtonElement
     await act(async () => {
@@ -501,7 +522,7 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
       params: { view: 'history' },
     })
 
-    // 3. On a blank/unopened tab, far-left [🌐●] opens cascading Account & Device submenus with sticky "管理设备与账号"
+    // 3. On a blank/unopened tab, far-left [🌐●] opens cascading Page, Account & Device submenus with separate 管理页面 / 管理账号 / 管理设备
     await act(async () => {
       root.render(
         React.createElement(BrowserCdpPane, {
@@ -526,7 +547,7 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     })
     const accountSubmenu = document.body.querySelector('[data-browser-account-submenu="true"]')
     expect(accountSubmenu).not.toBeNull()
-    const manageBtn = accountSubmenu?.querySelector('[data-action="open-manage-devices-accounts"]') as HTMLButtonElement
+    const manageBtn = accountSubmenu?.querySelector('[data-action="open-manage-accounts"]') as HTMLButtonElement
     expect(manageBtn).not.toBeNull()
     await act(async () => {
       manageBtn.click()
@@ -534,7 +555,9 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     expect(dispatched.at(-1)).toMatchObject({
       action: 'open',
       type: 'browser-cdp',
-      params: { view: 'manage' },
+      params: { view: 'manage-accounts', supportsDetachHide: false },
+      dedupeKey: 'browser-cdp:manage-accounts',
+      reuseExisting: true,
     })
   })
 

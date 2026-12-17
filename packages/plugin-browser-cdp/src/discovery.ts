@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { DiscoveredChromeEndpoint, PublicDiscoveredChromeEndpoint } from './types.js'
+import { readChromeProfileAvatar } from './chrome-profile-avatar.js'
 
 export interface CandidateBrowserDirectory {
   readonly browserName: string
@@ -205,6 +206,7 @@ export async function discoverRunningChromeEndpoints(
       }
       const parsed = parseDevToolsActivePort(content)
       if (!parsed) return
+      const avatarInfo = await readChromeProfileAvatar(candidate.userDataDir)
       if (!probeNetwork) {
         const wsUrl = `ws://${host}:${parsed.port}${parsed.wsPath}`
         const endpoint: DiscoveredChromeEndpoint = {
@@ -217,6 +219,8 @@ export async function discoverRunningChromeEndpoints(
           wsPath: parsed.wsPath,
           wsUrl,
           targetCount: 0,
+          ...(avatarInfo.accountLabel ? { accountLabel: avatarInfo.accountLabel } : {}),
+          ...(avatarInfo.accountAvatarUrl ? { accountAvatarUrl: avatarInfo.accountAvatarUrl } : {}),
           discoveredAt: new Date().toISOString(),
         }
         seenPorts.add(endpoint.port)
@@ -234,8 +238,13 @@ export async function discoverRunningChromeEndpoints(
         fetchFn,
       })
       if (endpoint) {
-        seenPorts.add(endpoint.port)
-        discovered.set(endpoint.id, endpoint)
+        const enriched: DiscoveredChromeEndpoint = {
+          ...endpoint,
+          ...(avatarInfo.accountLabel ? { accountLabel: avatarInfo.accountLabel } : {}),
+          ...(avatarInfo.accountAvatarUrl ? { accountAvatarUrl: avatarInfo.accountAvatarUrl } : {}),
+        }
+        seenPorts.add(enriched.port)
+        discovered.set(enriched.id, enriched)
       }
     }),
   )
@@ -277,6 +286,8 @@ export function toPublicDiscoveredEndpoint(endpoint: DiscoveredChromeEndpoint): 
     source: endpoint.source,
     label: `${endpoint.browserName}${versionSuffix}`,
     targetCount: endpoint.targetCount,
+    ...(endpoint.accountLabel ? { accountLabel: endpoint.accountLabel } : {}),
+    ...(endpoint.accountAvatarUrl ? { accountAvatarUrl: endpoint.accountAvatarUrl } : {}),
     discoveredAt: endpoint.discoveredAt,
   }
 }

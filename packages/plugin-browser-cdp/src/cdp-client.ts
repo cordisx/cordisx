@@ -23,7 +23,12 @@ export interface ScreencastOptions {
   readonly quality?: number | undefined
   readonly maxWidth?: number | undefined
   readonly maxHeight?: number | undefined
+  readonly viewportWidth?: number | undefined
+  readonly viewportHeight?: number | undefined
+  readonly pageScaleFactor?: number | undefined
   readonly everyNthFrame?: number | undefined
+  readonly bootstrapDelayMs?: number | undefined
+  readonly fallbackPollMs?: number | undefined
 }
 
 export interface CdpClientOptions {
@@ -32,9 +37,17 @@ export interface CdpClientOptions {
   readonly webSocketFactory?: ((url: string) => WebSocket) | undefined
 }
 
+export interface ScreencastCaptureNowOptions {
+  readonly viewportWidth?: number | undefined
+  readonly viewportHeight?: number | undefined
+  readonly pageScaleFactor?: number | undefined
+  readonly resetMetrics?: boolean | undefined
+}
+
 export interface ScreencastHandle {
   readonly targetId: string
   readonly cdpSessionId: string
+  captureNow(options?: ScreencastCaptureNowOptions): Promise<void>
   stop(): Promise<void>
 }
 
@@ -254,19 +267,36 @@ export class CdpClient extends EventEmitter {
     return { product: result.product, protocolVersion: result.protocolVersion }
   }
 
+  async getWindowForTarget(targetId: string): Promise<number | undefined> {
+    try {
+      const result = await this.send<{ windowId?: unknown }>('Browser.getWindowForTarget', { targetId })
+      return typeof result.windowId === 'number' && Number.isFinite(result.windowId)
+        ? result.windowId
+        : undefined
+    } catch {
+      return undefined
+    }
+  }
+
   async listTargets(activeTargetId?: string): Promise<readonly CdpTargetInfo[]> {
     const result = await this.send<{ targetInfos?: readonly TargetInfoWire[] }>('Target.getTargets')
     const infos = Array.isArray(result.targetInfos) ? result.targetInfos : []
-    return infos
-      .filter(info => info.type === 'page' && typeof info.targetId === 'string')
-      .map(info => ({
+    const pages = infos.filter(info => info.type === 'page' && typeof info.targetId === 'string')
+    const windowIds = await Promise.all(
+      pages.map(info => this.getWindowForTarget(info.targetId!).catch(() => undefined)),
+    )
+    return pages.map((info, index) => {
+      const browserWindowId = windowIds[index]
+      return {
         targetId: info.targetId!,
         type: info.type ?? 'page',
         title: info.title ?? '',
         url: info.url ?? 'about:blank',
         attached: info.attached ?? this.attachedSessions.has(info.targetId!),
         active: activeTargetId !== undefined && info.targetId === activeTargetId,
-      }))
+        ...(browserWindowId !== undefined ? { browserWindowId } : {}),
+      }
+    })
   }
 
   async createTarget(url = 'about:blank'): Promise<string> {
@@ -375,8 +405,10 @@ export class CdpClient extends EventEmitter {
   }
 
   /**
-   * Start live `Page.startScreencast` with explicit `Page.screencastFrameAck` backpressure.
-   * Each frame is acknowledged ONLY after `onFrame` completes so slow clients never cause frame pileup.
+   * Start live `Page.startScreencast` with explicit `Page.screencastFrameAck` backpressure,
+   * an initial `Page.captureScreenshot` bootstrap frame, and a backpressured fallback poll
+   * while live `Page.screencastFrame` frames are silent (e.g. occluded macOS Chrome windows
+   * or static/background tabs).
    */
   async startScreencast(
     targetId: string,
@@ -387,7 +419,116 @@ export class CdpClient extends EventEmitter {
     const cdpSessionId = await this.attachToTarget(targetId)
     const format = options.format ?? 'jpeg'
     const quality = options.quality ?? 72
+    const bootstrapDelayMs = options.bootstrapDelayMs ?? 35
+    const fallbackPollMs = options.fallbackPollMs ?? 550
+
     let stopped = false
+    let liveFlowActive = false
+    let lastLiveFrameAt = 0
+    let captureInFlight = false
+    let captureAgainRequested = false
+    let bootstrapTimer: NodeJS.Timeout | undefined
+    let fallbackTimer: NodeJS.Timeout | undefined
+    let cssWidth = typeof options.viewportWidth === 'number' && options.viewportWidth > 0
+      ? Math.round(options.viewportWidth)
+      : undefined
+    let cssHeight = typeof options.viewportHeight === 'number' && options.viewportHeight > 0
+      ? Math.round(options.viewportHeight)
+      : undefined
+    let pageScaleFactor = typeof options.pageScaleFactor === 'number' && Number.isFinite(options.pageScaleFactor)
+      ? options.pageScaleFactor
+      : 1
+    let queriedLayoutMetrics = false
+
+    const resolveCssViewport = async (): Promise<{ width: number; height: number; scale: number }> => {
+      if (cssWidth && cssHeight) {
+        return { width: cssWidth, height: cssHeight, scale: pageScaleFactor }
+      }
+      if (!queriedLayoutMetrics && this.isConnected) {
+        queriedLayoutMetrics = true
+        try {
+          const metrics = await this.send<{
+            cssVisualViewport?: { clientWidth?: number; clientHeight?: number; scale?: number }
+            cssLayoutViewport?: { clientWidth?: number; clientHeight?: number }
+            visualViewport?: { clientWidth?: number; clientHeight?: number; scale?: number }
+          }>('Page.getLayoutMetrics', {}, cdpSessionId)
+          const vp = metrics.cssVisualViewport ?? metrics.cssLayoutViewport ?? metrics.visualViewport
+          if (vp && typeof vp.clientWidth === 'number' && vp.clientWidth > 0) {
+            cssWidth = Math.round(vp.clientWidth)
+          }
+          if (vp && typeof vp.clientHeight === 'number' && vp.clientHeight > 0) {
+            cssHeight = Math.round(vp.clientHeight)
+          }
+          const scale = metrics.cssVisualViewport?.scale ?? metrics.visualViewport?.scale
+          if (typeof scale === 'number' && Number.isFinite(scale) && scale > 0) {
+            pageScaleFactor = scale
+          }
+        } catch {
+          // Ignore layout metrics failures on restricted/transitional targets.
+        }
+      }
+      return { width: cssWidth ?? 1280, height: cssHeight ?? 800, scale: pageScaleFactor }
+    }
+
+    const captureScreenshotFrame = async (force: boolean): Promise<void> => {
+      if (stopped || !this.isConnected) return
+      if (!force && liveFlowActive) return
+      if (captureInFlight) {
+        if (force) captureAgainRequested = true
+        return
+      }
+      captureInFlight = true
+      try {
+        const res = await this.send<{ data?: string }>(
+          'Page.captureScreenshot',
+          {
+            format,
+            ...(format === 'png' ? {} : { quality }),
+            fromSurface: true,
+          },
+          cdpSessionId,
+        )
+        if (stopped || !res.data) return
+        if (!force && liveFlowActive) return
+        const dims = await resolveCssViewport()
+        if (stopped) return
+        await onFrame({
+          sessionId: sessionPublicId,
+          targetId,
+          data: res.data,
+          format,
+          deviceWidth: dims.width,
+          deviceHeight: dims.height,
+          pageScaleFactor: dims.scale,
+          timestamp: Date.now() / 1000,
+          seq: ++this.screencastSeq,
+        })
+      } catch {
+        // Non-fatal: next poll or live screencast frame will recover.
+      } finally {
+        captureInFlight = false
+        if (captureAgainRequested && !stopped) {
+          captureAgainRequested = false
+          void captureScreenshotFrame(true)
+        }
+      }
+    }
+
+    const scheduleFallbackPoll = () => {
+      if (stopped || fallbackPollMs <= 0) return
+      if (fallbackTimer) clearTimeout(fallbackTimer)
+      fallbackTimer = setTimeout(() => {
+        fallbackTimer = undefined
+        if (stopped) return
+        if (liveFlowActive) {
+          scheduleFallbackPoll()
+          return
+        }
+        void captureScreenshotFrame(false).finally(() => {
+          if (!stopped) scheduleFallbackPoll()
+        })
+      }, fallbackPollMs)
+    }
 
     const listener = async (params: Record<string, unknown>, eventSessionId?: string) => {
       if (stopped) return
@@ -400,14 +541,33 @@ export class CdpClient extends EventEmitter {
 
       if (!data || frameSessionId === undefined) return
 
+      liveFlowActive = true
+      lastLiveFrameAt = Date.now()
+      if (bootstrapTimer) {
+        clearTimeout(bootstrapTimer)
+        bootstrapTimer = undefined
+      }
+
+      const deviceWidth = typeof metadata.deviceWidth === 'number' && metadata.deviceWidth > 0
+        ? Math.round(metadata.deviceWidth)
+        : (cssWidth ?? 1280)
+      const deviceHeight = typeof metadata.deviceHeight === 'number' && metadata.deviceHeight > 0
+        ? Math.round(metadata.deviceHeight)
+        : (cssHeight ?? 800)
+      cssWidth = deviceWidth
+      cssHeight = deviceHeight
+      const frameScale = typeof metadata.pageScaleFactor === 'number' && Number.isFinite(metadata.pageScaleFactor)
+        ? metadata.pageScaleFactor
+        : pageScaleFactor
+
       const payload: ScreencastFramePayload = {
         sessionId: sessionPublicId,
         targetId,
         data,
         format,
-        deviceWidth: typeof metadata.deviceWidth === 'number' ? metadata.deviceWidth : options.maxWidth ?? 1280,
-        deviceHeight: typeof metadata.deviceHeight === 'number' ? metadata.deviceHeight : options.maxHeight ?? 800,
-        pageScaleFactor: typeof metadata.pageScaleFactor === 'number' ? metadata.pageScaleFactor : 1,
+        deviceWidth,
+        deviceHeight,
+        pageScaleFactor: frameScale,
         timestamp: typeof metadata.timestamp === 'number' ? metadata.timestamp : undefined,
         seq: ++this.screencastSeq,
       }
@@ -435,12 +595,55 @@ export class CdpClient extends EventEmitter {
       cdpSessionId,
     )
 
+    if (!stopped && !liveFlowActive) {
+      if (bootstrapDelayMs <= 0) {
+        void captureScreenshotFrame(false)
+      } else {
+        bootstrapTimer = setTimeout(() => {
+          bootstrapTimer = undefined
+          if (!stopped && !liveFlowActive) {
+            void captureScreenshotFrame(false)
+          }
+        }, bootstrapDelayMs)
+      }
+    }
+    scheduleFallbackPoll()
+
     return {
       targetId,
       cdpSessionId,
+      captureNow: async captureOpts => {
+        if (stopped) return
+        if (captureOpts?.resetMetrics) {
+          cssWidth = undefined
+          cssHeight = undefined
+          queriedLayoutMetrics = false
+        }
+        if (typeof captureOpts?.viewportWidth === 'number' && captureOpts.viewportWidth > 0) {
+          cssWidth = Math.round(captureOpts.viewportWidth)
+        }
+        if (typeof captureOpts?.viewportHeight === 'number' && captureOpts.viewportHeight > 0) {
+          cssHeight = Math.round(captureOpts.viewportHeight)
+        }
+        if (typeof captureOpts?.pageScaleFactor === 'number' && Number.isFinite(captureOpts.pageScaleFactor)) {
+          pageScaleFactor = captureOpts.pageScaleFactor
+        }
+        if (Date.now() - lastLiveFrameAt > 300) {
+          liveFlowActive = false
+        }
+        await captureScreenshotFrame(true)
+      },
       stop: async () => {
         if (stopped) return
         stopped = true
+        if (bootstrapTimer) {
+          clearTimeout(bootstrapTimer)
+          bootstrapTimer = undefined
+        }
+        if (fallbackTimer) {
+          clearTimeout(fallbackTimer)
+          fallbackTimer = undefined
+        }
         this.off('event:Page.screencastFrame', listener)
         if (this.isConnected) {
           await this.send('Page.stopScreencast', {}, cdpSessionId).catch(() => {})

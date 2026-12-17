@@ -454,16 +454,19 @@ describe('PaneEffectsHub, SSE routes, secret redaction & capability emission hoo
       undefined,
       { actor: 'ai' },
     )
+    await service.interact(session.sessionId, { kind: 'click', x: 100, y: 120 }, undefined, { actor: 'user' })
     await service.interact(session.sessionId, { kind: 'pressKey', key: 'Enter' }, undefined, { actor: 'ai' })
     await service.interact(session.sessionId, { kind: 'insertText', text: 's3cr3t-p@ss' }, undefined, { actor: 'ai' })
     await service.inspect(session.sessionId, { x: 450, y: 195, actor: 'ai' })
 
-    expect(emitted.map(e => e.action)).toEqual(['double-click', 'move', 'scroll', 'key', 'type', 'highlight'])
+    // Hover/scroll and manual user clicks intentionally do NOT emit visual overlay spam;
+    // discrete AI actions (click/double-click, key, masked type, inspect highlight) do.
+    expect(emitted.map(e => e.action)).toEqual(['double-click', 'key', 'type', 'highlight'])
     expect(emitted[0]).toMatchObject({ paneType: 'browser-cdp', viewportWidth: 1280, viewportHeight: 800 })
-    expect(emitted[3]?.label).toBe('Enter')
-    expect(emitted[4]?.label).toBe('输入 11 字')
-    expect(JSON.stringify(emitted[4])).not.toContain('s3cr3t-p@ss')
-    expect(emitted[5]?.box).toEqual({ x: 420, y: 180, width: 120, height: 36 })
+    expect(emitted[1]?.label).toBe('Enter')
+    expect(emitted[2]?.label).toBe('输入 11 字')
+    expect(JSON.stringify(emitted[2])).not.toContain('s3cr3t-p@ss')
+    expect(emitted[3]?.box).toEqual({ x: 420, y: 180, width: 120, height: 36 })
 
     // Shared mobile-adb contract via emitPaneVisualEffect / remote helper
     const swipe = emitPaneVisualEffect({
