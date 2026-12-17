@@ -1,4 +1,5 @@
 import { extractScreenshotDataUrl, parseCuaWindowState, parseRawBounds } from './ax-hit-test.js'
+import { type FilterableCuaWindowEntry, filterUserDesktopWindows } from './window-filter.js'
 import {
   canInteractDesktopCua,
   type CuaAppInfo,
@@ -66,7 +67,11 @@ export interface DesktopCuaPaneClient {
   listApps(nodeId: string, options?: DesktopCuaInvokeOptions): Promise<readonly CuaAppInfo[]>
   listWindows(
     nodeId: string,
-    input?: { readonly pid?: number | undefined; readonly scope?: string | undefined },
+    input?: {
+      readonly pid?: number | undefined
+      readonly scope?: string | undefined
+      readonly includeSystemWindows?: boolean | undefined
+    },
     options?: DesktopCuaInvokeOptions,
   ): Promise<readonly CuaWindowInfo[]>
   listDisplays?(nodeId: string, options?: DesktopCuaInvokeOptions): Promise<readonly CuaDisplayInfo[]>
@@ -306,7 +311,10 @@ function parseDisplaysPayload(data: unknown): CuaDisplayInfo[] {
   return displays
 }
 
-function parseWindowsPayload(data: unknown): CuaWindowInfo[] {
+function parseWindowsPayload(
+  data: unknown,
+  options: { readonly includeSystemWindows?: boolean | undefined } = {},
+): CuaWindowInfo[] {
   const list = Array.isArray(data)
     ? data
     : isRecord(data) && Array.isArray(data.windows)
@@ -315,7 +323,7 @@ function parseWindowsPayload(data: unknown): CuaWindowInfo[] {
     ? data.structuredContent.windows
     : []
 
-  const windows: CuaWindowInfo[] = []
+  const entries: FilterableCuaWindowEntry[] = []
   for (const item of list) {
     if (!isRecord(item)) continue
     const windowId = asNumber(item.window_id ?? item.windowId ?? item.id)
@@ -324,18 +332,24 @@ function parseWindowsPayload(data: unknown): CuaWindowInfo[] {
     const appName = asString(item.app_name ?? item.appName ?? item.owner_name ?? item.app) ?? `PID ${pid}`
     const title = asString(item.title ?? item.name) ?? ''
     const bounds = parseRawBounds(item.bounds ?? item.frame)
-    windows.push({
-      windowId,
-      pid,
-      appName,
-      title,
-      ...(bounds ? { bounds } : {}),
-      ...(asNumber(item.z_index ?? item.zIndex) !== undefined ? { zIndex: asNumber(item.z_index ?? item.zIndex) } : {}),
-      ...(typeof item.is_on_screen === 'boolean' ? { isOnScreen: item.is_on_screen } : {}),
-      ...(typeof item.on_current_space === 'boolean' ? { onCurrentSpace: item.on_current_space } : {}),
+    entries.push({
+      info: {
+        windowId,
+        pid,
+        appName,
+        title,
+        ...(bounds ? { bounds } : {}),
+        ...(asNumber(item.z_index ?? item.zIndex) !== undefined
+          ? { zIndex: asNumber(item.z_index ?? item.zIndex) }
+          : {}),
+        ...(typeof item.is_on_screen === 'boolean' ? { isOnScreen: item.is_on_screen } : {}),
+        ...(typeof item.on_current_space === 'boolean' ? { onCurrentSpace: item.on_current_space } : {}),
+      },
+      layer: asNumber(item.layer ?? item.window_layer ?? item.windowLayer),
+      alpha: asNumber(item.alpha ?? item.opacity),
     })
   }
-  return windows
+  return filterUserDesktopWindows(entries, options)
 }
 
 /** Fail-closed client-side guard before invoking write/interaction `desktop-cua` actions. */
@@ -566,9 +580,10 @@ export function createDesktopCuaPaneClient(
       const params: Record<string, unknown> = {
         ...(input.pid !== undefined ? { pid: input.pid } : {}),
         ...(input.scope ? { scope: input.scope } : {}),
+        ...(input.includeSystemWindows === true ? { include_system_windows: true } : {}),
       }
       const data = await invokeCapability(nodeId, 'list_windows', params, invokeOptions)
-      return parseWindowsPayload(data)
+      return parseWindowsPayload(data, { includeSystemWindows: input.includeSystemWindows })
     },
 
     async listDisplays(nodeId, invokeOptions) {

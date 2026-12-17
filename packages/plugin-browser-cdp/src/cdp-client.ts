@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import WebSocket, { type RawData } from 'ws'
+import { buildResolveCursorExpression, type SafeBrowserCursor, sanitizeRemoteCursor } from './cursor-utils.js'
 import type { CdpTargetInfo, ScreencastFramePayload } from './types.js'
 
 interface CdpPendingRequest {
@@ -402,6 +403,29 @@ export class CdpClient extends EventEmitter {
     const cdpSessionId = await this.attachToTarget(targetId)
     const clamped = Number.isFinite(pageScaleFactor) ? Math.max(0.5, Math.min(2, pageScaleFactor)) : 1
     await this.send('Emulation.setPageScaleFactor', { pageScaleFactor: clamped }, cdpSessionId)
+  }
+
+  /**
+   * Resolve the effective CSS cursor at viewport CSS coordinates `(x, y)` on `targetId`
+   * via a tiny, fast `Runtime.evaluate` snippet, sanitized against the strict cursor allowlist.
+   */
+  async queryCursorAtPoint(targetId: string, x: number, y: number): Promise<SafeBrowserCursor> {
+    if (!this.isConnected) return 'default'
+    try {
+      const cdpSessionId = await this.attachToTarget(targetId)
+      const res = await this.send<{ result?: { value?: unknown } }>(
+        'Runtime.evaluate',
+        {
+          expression: buildResolveCursorExpression(x, y),
+          returnByValue: true,
+          awaitPromise: false,
+        },
+        cdpSessionId,
+      )
+      return sanitizeRemoteCursor(res.result?.value)
+    } catch {
+      return 'default'
+    }
   }
 
   /**

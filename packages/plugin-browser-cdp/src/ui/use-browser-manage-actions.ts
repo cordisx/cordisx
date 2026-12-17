@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import type {
   BrowserMeshNodeSummary,
   CdpTargetInfo,
@@ -6,6 +6,7 @@ import type {
   PublicBrowserSessionSummary,
   PublicOpenBrowserWindow,
 } from '../types.js'
+import { reconcileStableTargetOrder } from '../target-order.js'
 import type { BrowserCdpApiClient } from './browser-cdp-api.js'
 import {
   deriveBrowserTabTitle,
@@ -30,6 +31,12 @@ export function useBrowserManageAndPages(options: {
   readonly selectedNode: BrowserMeshNodeSummary | undefined
   readonly localNodeId: string | undefined
   readonly faviconDataUrl: string | undefined
+  readonly resolveTabFavicon?: (input: {
+    readonly sessionId?: string | undefined
+    readonly targetId?: string | undefined
+    readonly url?: string | undefined
+    readonly directFavicon?: string | undefined
+  }) => string | undefined
   readonly setTargets: (next: readonly CdpTargetInfo[]) => void
   readonly setSession: (next: PublicBrowserSessionSummary) => void
   readonly setUrlInput: (next: string) => void
@@ -58,6 +65,7 @@ export function useBrowserManageAndPages(options: {
     selectedNode,
     localNodeId,
     faviconDataUrl,
+    resolveTabFavicon,
     setTargets,
     setSession,
     setUrlInput,
@@ -97,14 +105,39 @@ export function useBrowserManageAndPages(options: {
     context.updatePane({ title: zh ? '页面管理' : 'Pages', params: { ...context.pane.params, view: 'manage-pages' } })
   }, [context, selectedNode?.nodeId, selectedSource, session?.profileId, session?.sessionId, zh])
 
+  const targetOrderBySessionRef = useRef<Map<string, string[]>>(new Map())
+
+  const applyStableTargets = useCallback(
+    (
+      sessionId: string,
+      rawTargets: readonly CdpTargetInfo[],
+      appendedTargetIds?: readonly string[],
+    ): readonly CdpTargetInfo[] => {
+      const prevOrder = targetOrderBySessionRef.current.get(sessionId) ?? []
+      const { ordered, nextOrder } = reconcileStableTargetOrder(prevOrder, rawTargets, appendedTargetIds)
+      targetOrderBySessionRef.current.set(sessionId, [...nextOrder])
+      return ordered
+    },
+    [],
+  )
+
   const scopedPages = useMemo<readonly BrowserScopedPageItem[]>(() => {
     if (session) {
-      return targets
+      const orderedTargets = applyStableTargets(session.sessionId, targets)
+      return orderedTargets
         .filter(t => t.type === 'page')
         .map(t => {
-          const cachedFavicon = t.targetId === session.activeTargetId
-            ? faviconDataUrl
-            : openWindows.find(w => w.sessionId === session.sessionId && w.targetId === t.targetId)?.faviconDataUrl
+          const openWindowFavicon = openWindows.find(
+            w => w.sessionId === session.sessionId && w.targetId === t.targetId,
+          )?.faviconDataUrl
+          const cachedFavicon = resolveTabFavicon
+            ? resolveTabFavicon({
+              sessionId: session.sessionId,
+              targetId: t.targetId,
+              url: t.url,
+              directFavicon: t.faviconDataUrl ?? openWindowFavicon,
+            })
+            : (t.faviconDataUrl ?? (t.targetId === session.activeTargetId ? faviconDataUrl : openWindowFavicon))
           return {
             id: `${session.sessionId}:${t.targetId}`,
             title: deriveBrowserTabTitle(t.title, t.url, zh),
@@ -143,16 +176,41 @@ export function useBrowserManageAndPages(options: {
         browserWindowId: win.browserWindowId,
         discoveredEndpointId: win.discoveredEndpointId,
         profileId: win.profileId,
-        faviconDataUrl: win.faviconDataUrl,
+        faviconDataUrl: resolveTabFavicon
+          ? resolveTabFavicon({
+            sessionId: win.sessionId,
+            targetId: win.targetId,
+            url: win.url,
+            directFavicon: win.faviconDataUrl,
+          })
+          : win.faviconDataUrl,
         active: false,
       }))
-  }, [faviconDataUrl, localNodeId, openWindows, selectedNode, selectedSource, session, targets, zh])
+  }, [
+    applyStableTargets,
+    faviconDataUrl,
+    localNodeId,
+    openWindows,
+    resolveTabFavicon,
+    selectedNode,
+    selectedSource,
+    session,
+    targets,
+    zh,
+  ])
 
   const handleNewPage = useCallback(() => {
     if (session) {
+      const knownIds = new Set(targets.map(t => t.targetId))
       void api.createTarget(session.sessionId, 'about:blank').then(nextTargets => {
-        const createdTarget = nextTargets.find(t => t.active) ?? nextTargets[nextTargets.length - 1]
-        setTargets(nextTargets)
+        const newlyAddedIds = nextTargets.filter(t => !knownIds.has(t.targetId)).map(t => t.targetId)
+        const orderedTargets = applyStableTargets(session.sessionId, nextTargets, newlyAddedIds)
+        const createdTarget = (newlyAddedIds[0]
+          ? orderedTargets.find(t => t.targetId === newlyAddedIds[0])
+          : undefined)
+          ?? orderedTargets.find(t => t.active)
+          ?? orderedTargets[orderedTargets.length - 1]
+        setTargets(orderedTargets)
         if (createdTarget) {
           const nextSession = {
             ...session,
@@ -175,6 +233,7 @@ export function useBrowserManageAndPages(options: {
     dispatchOpenBlankBrowserTabCommand(zh, { targetNodeId: selectedNode?.nodeId, profileId })
   }, [
     api,
+    applyStableTargets,
     reportAttachError,
     selectedNode?.nodeId,
     selectedSource,
@@ -183,6 +242,7 @@ export function useBrowserManageAndPages(options: {
     setTargets,
     setUrlInput,
     syncBoundPane,
+    targets,
     zh,
   ])
 
@@ -190,14 +250,16 @@ export function useBrowserManageAndPages(options: {
     (page: BrowserScopedPageItem) => {
       if (session && page.sessionId === session.sessionId && page.targetId) {
         void api.activateTarget(session.sessionId, page.targetId).then(nextTargets => {
-          const activeTarget = nextTargets.find(t => t.targetId === page.targetId) ?? nextTargets.find(t => t.active)
+          const orderedTargets = applyStableTargets(session.sessionId, nextTargets)
+          const activeTarget = orderedTargets.find(t => t.targetId === page.targetId)
+            ?? orderedTargets.find(t => t.active)
           const nextSession: PublicBrowserSessionSummary = {
             ...session,
             activeTargetId: activeTarget?.targetId ?? page.targetId,
             activeUrl: activeTarget?.url ?? page.url,
             activeTitle: activeTarget?.title ?? page.title,
           }
-          setTargets(nextTargets)
+          setTargets(orderedTargets)
           setSession(nextSession)
           setUrlInput(nextSession.activeUrl ?? '')
           syncBoundPane(nextSession, activeTarget)
@@ -216,6 +278,7 @@ export function useBrowserManageAndPages(options: {
     },
     [
       api,
+      applyStableTargets,
       context,
       handleAttachOpenWindow,
       openWindows,
@@ -232,24 +295,28 @@ export function useBrowserManageAndPages(options: {
     (page: BrowserScopedPageItem) => {
       if (!page.sessionId || !page.targetId) return
       void api.closeTarget(page.sessionId, page.targetId).then(nextTargets => {
-        if (session && session.sessionId === page.sessionId) setTargets(nextTargets)
+        if (session && session.sessionId === page.sessionId) {
+          setTargets(applyStableTargets(session.sessionId, nextTargets))
+        }
         setOpenWindows(prev => prev.filter(w => !(w.sessionId === page.sessionId && w.targetId === page.targetId)))
       }).catch(() => {})
     },
-    [api, session, setOpenWindows, setTargets],
+    [api, applyStableTargets, session, setOpenWindows, setTargets],
   )
 
   const [pagesSidebarMode, setPagesSidebarMode] = useState<BrowserPagesSidebarMode>(() => loadPagesSidebarMode())
 
   const handleRefreshPages = useCallback(() => {
     if (session) {
-      void api.listTargets(session.sessionId).then(setTargets).catch(() => {})
+      void api.listTargets(session.sessionId)
+        .then(nextTargets => setTargets(applyStableTargets(session.sessionId, nextTargets)))
+        .catch(() => {})
       return
     }
     if (api.listOpenWindows) {
       void api.listOpenWindows().then(setOpenWindows).catch(() => {})
     }
-  }, [api, session, setOpenWindows, setTargets])
+  }, [api, applyStableTargets, session, setOpenWindows, setTargets])
 
   const handlePagesSidebarModeChange = useCallback(
     (next: BrowserPagesSidebarMode) => {

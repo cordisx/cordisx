@@ -15,6 +15,7 @@ export {
   parseCuaWindowState,
   parseRawBounds,
 } from './ax-hit-test.js'
+export { type FilterableCuaWindowEntry, filterUserDesktopWindows, isSystemNoiseAppName } from './window-filter.js'
 export {
   type AdaptiveFramePoller,
   type AdaptiveFramePollerOptions,

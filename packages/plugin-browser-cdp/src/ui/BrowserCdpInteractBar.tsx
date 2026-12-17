@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Input, SidebarSearchBar } from 'cordisx/ui'
 import type { PublicOpenBrowserWindow } from '../types.js'
 import {
@@ -13,6 +13,70 @@ import {
 const COLLAPSED_STORAGE_KEY = 'cordisx:browser-cdp:newtab-collapsed:v1'
 const GROUP_ORDER_STORAGE_KEY = 'cordisx:browser-cdp:newtab-group-order:v1'
 const ANON_LABEL_RE = /^(?:anonymous|guest|incognito|default|游客|无痕|匿名)$/iu
+const INITIAL_VISIBLE_CARDS = 10
+const LOAD_MORE_STEP = 10
+
+interface LazyWindowGridProps {
+  readonly items: readonly PublicOpenBrowserWindow[]
+  readonly resetKey: string
+  readonly zh: boolean
+  readonly renderCard: (win: PublicOpenBrowserWindow) => ReactNode
+}
+
+function LazyWindowGrid({ items, resetKey, zh, renderCard }: LazyWindowGridProps) {
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_CARDS)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const sentinelRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_CARDS)
+  }, [resetKey])
+
+  const hasMore = visibleCount < items.length
+  const shown = Math.min(visibleCount, items.length)
+
+  useEffect(() => {
+    if (!hasMore || typeof IntersectionObserver === 'undefined') return
+    const rootEl = scrollRef.current
+    const targetEl = sentinelRef.current
+    if (!rootEl || !targetEl) return
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          setVisibleCount(prev => Math.min(items.length, prev + LOAD_MORE_STEP))
+        }
+      },
+      { root: rootEl, rootMargin: '80px' },
+    )
+    observer.observe(targetEl)
+    return () => observer.disconnect()
+  }, [hasMore, items.length])
+
+  return (
+    <div ref={scrollRef} className="cxb-newtab-cards-scroll" data-group-scroll="true">
+      <div className="cxb-newtab-cards" data-card-grid="true">
+        {items.slice(0, shown).map(renderCard)}
+      </div>
+      {hasMore
+        ? (
+          <div className="cxb-newtab-lazy-footer">
+            <div ref={sentinelRef} className="cxb-newtab-lazy-sentinel" data-lazy-sentinel="true" aria-hidden="true" />
+            <button
+              type="button"
+              className="cxb-newtab-lazy-more"
+              data-action="load-more-windows"
+              onClick={() => setVisibleCount(prev => Math.min(items.length, prev + LOAD_MORE_STEP))}
+            >
+              {zh
+                ? `显示更多（已显示 ${shown} / ${items.length}）`
+                : `Show more (${shown} / ${items.length})`}
+            </button>
+          </div>
+        )
+        : null}
+    </div>
+  )
+}
 
 export interface BrowserCdpNewTabViewProps {
   readonly zh: boolean
@@ -394,7 +458,14 @@ export function BrowserCdpNewTabView({
                         }
 
                         if (winOrdinals.size < 2) {
-                          return <div className="cxb-newtab-cards">{group.items.map(renderWindowCard)}</div>
+                          return (
+                            <LazyWindowGrid
+                              items={group.items}
+                              resetKey={`${group.key}|${filterQuery}`}
+                              zh={zh}
+                              renderCard={renderWindowCard}
+                            />
+                          )
                         }
 
                         const byWindow = new Map<number, PublicOpenBrowserWindow[]>()
@@ -439,13 +510,29 @@ export function BrowserCdpNewTabView({
                                     <span className="cxb-newtab-group-count">{items.length}</span>
                                   </button>
                                   {!subCollapsed
-                                    ? <div className="cxb-newtab-window-rail">{items.map(renderWindowCard)}</div>
+                                    ? (
+                                      <div className="cxb-newtab-window-rail">
+                                        <LazyWindowGrid
+                                          items={items}
+                                          resetKey={`${subKey}|${filterQuery}`}
+                                          zh={zh}
+                                          renderCard={renderWindowCard}
+                                        />
+                                      </div>
+                                    )
                                     : null}
                                 </div>
                               )
                             })}
                             {ungrouped.length > 0
-                              ? <div className="cxb-newtab-cards">{ungrouped.map(renderWindowCard)}</div>
+                              ? (
+                                <LazyWindowGrid
+                                  items={ungrouped}
+                                  resetKey={`${group.key}:ungrouped|${filterQuery}`}
+                                  zh={zh}
+                                  renderCard={renderWindowCard}
+                                />
+                              )
                               : null}
                           </div>
                         )

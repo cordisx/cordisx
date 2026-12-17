@@ -9,6 +9,7 @@ import type {
 import { emitCuaCapabilityVisualEffect } from '../pane-effects/cua-emitter.js'
 import type { PaneVisualEffectEvent, PaneVisualEffectInput } from '../pane-effects/types.js'
 import { CuaDesktopMediaHelper } from './cua-desktop-media.js'
+import { filterDesktopCuaWindowsPayload } from './cua-window-filter.js'
 
 export const DESKTOP_CUA_CAPABILITY_ID = 'desktop-cua' as const
 const DEFAULT_CUA_TIMEOUT_MS = 15_000
@@ -225,6 +226,10 @@ const CUA_ACTION_SPECS: Readonly<Record<string, CuaActionSpec>> = {
     validate: params => {
       const pid = optionalPositiveInt(params, 'pid')
       const scope = optionalSafeString(params, 'scope', 64)
+      const includeRaw = params.includeSystemWindows ?? params.include_system_windows
+      if (includeRaw !== undefined && typeof includeRaw !== 'boolean') {
+        throw new Error('Parameter "includeSystemWindows" must be a boolean')
+      }
       return {
         ...(pid !== undefined ? { pid } : {}),
         ...(scope ? { scope } : {}),
@@ -929,6 +934,12 @@ export class DesktopCuaCapabilityAdapter implements MeshCapabilityHandler {
       parsed = { text: trimmed, truncated: true }
     } else {
       parsed = { ok: true }
+    }
+
+    if (canonical === 'list-windows') {
+      const includeSystemWindows = context.params.includeSystemWindows === true
+        || context.params.include_system_windows === true
+      parsed = filterDesktopCuaWindowsPayload(parsed, { includeSystemWindows })
     }
 
     emitCuaCapabilityVisualEffect({

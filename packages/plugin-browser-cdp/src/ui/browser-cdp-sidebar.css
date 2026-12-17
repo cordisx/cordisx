@@ -67,8 +67,8 @@
 }
 
 .cxb-pages-rail[data-sidebar-mode="compact"] {
-  flex: 0 0 44px;
-  width: 44px;
+  flex: 0 0 56px;
+  width: 56px;
 }
 
 .cxb-pages-rail-panel {
@@ -87,7 +87,7 @@
   position: absolute;
   inset-block: 0;
   inset-inline-start: 0;
-  width: 44px;
+  width: 56px;
   z-index: 6;
   transition: width 180ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 180ms ease;
 }
@@ -101,29 +101,115 @@
   box-shadow: var(--cxb-shadow);
 }
 
+/* 2-row top header in BOTH compact and expanded modes: every icon aligns on x = 28px (12px inset + 8px pad + 8px half-icon) */
 .cxb-pages-sidebar-head {
   flex: none;
   display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px var(--cx-column-inset, 12px);
   border-bottom: 1px solid var(--cxb-border);
 }
 
-.cxb-pages-rail[data-sidebar-mode="compact"]
-  .cxb-pages-rail-panel[data-hover-expanded="false"]
-  .cxb-pages-sidebar-head {
-  flex-direction: column;
-  gap: 4px;
+.cxb-pages-sidebar-head-row {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  min-width: 0;
+}
+
+.cxb-vtab-head-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--cxb-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.cxb-vtab-head-toggle:hover {
+  background: var(--cxb-surface-hover);
+  color: var(--cxb-text);
+}
+
+.cxb-vtab-head-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cxb-pages-sidebar-search {
   flex: 1 1 auto;
   min-width: 0;
+  height: 32px;
+  padding: 0 6px 0 8px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  color: var(--cxb-text-muted);
+  box-sizing: border-box;
+  transition: background-color 0.14s ease;
 }
 
-.cxb-vtab-search-input {
-  width: 100%;
+.cxb-pages-sidebar-search:hover,
+.cxb-pages-sidebar-search:focus-within {
+  background: var(--cxb-surface-hover);
+}
+
+.cxb-vtab-search-icon {
+  flex: none;
+  color: var(--cxb-text-muted);
+}
+
+.cxb-vtab-search-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--cxb-text);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.cxb-vtab-search-field::placeholder {
+  color: var(--cxb-text-muted);
+}
+
+.cxb-vtab-search-clear {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cxb-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.cxb-vtab-search-clear:hover {
+  background: var(--cxb-surface);
+  color: var(--cxb-text);
 }
 
 .cxb-vtab-icon-btn {
@@ -153,7 +239,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 6px;
+  padding: 6px var(--cx-column-inset, 12px);
 }
 
 .cxb-vtab-empty {
@@ -325,7 +411,7 @@
 
 .cxb-pages-sidebar-foot {
   flex: none;
-  padding: 6px;
+  padding: 6px var(--cx-column-inset, 12px);
   border-top: 1px solid var(--cxb-border);
 }
 
@@ -372,6 +458,9 @@
 
 .cxb-pages-rail[data-sidebar-mode="compact"]
   .cxb-pages-rail-panel[data-hover-expanded="false"]
+  .cxb-vtab-head-label,
+.cxb-pages-rail[data-sidebar-mode="compact"]
+  .cxb-pages-rail-panel[data-hover-expanded="false"]
   .cxb-vtab-label,
 .cxb-pages-rail[data-sidebar-mode="compact"]
   .cxb-pages-rail-panel[data-hover-expanded="false"]
@@ -384,15 +473,29 @@
 
 .cxb-pages-rail[data-sidebar-mode="compact"]
   .cxb-pages-rail-panel[data-hover-expanded="false"]
+  .cxb-vtab-head-toggle,
+.cxb-pages-rail[data-sidebar-mode="compact"]
+  .cxb-pages-rail-panel[data-hover-expanded="false"]
   .cxb-pages-sidebar-new {
   justify-content: center;
   padding: 0;
+  gap: 0;
 }
 
-/* Segmented sidebar layout mode control inside top-right [⋮] menu (portaled to document.body -> use --cx-* tokens) */
+/* Circular 20x20 avatar on far-left toolbar identity button */
+.cxb-toolbar-identity-avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+  flex: none;
+}
+
+/* Segmented icon-only sidebar layout mode control inside top-right [⋮] menu (portaled to document.body -> use --cx-* tokens) */
 [data-browser-settings-popover="true"] .cxb-browser-menu {
   width: auto;
-  min-width: 258px;
+  min-width: 244px;
 }
 
 .cxb-sidebar-mode-row {
@@ -422,16 +525,16 @@
 
 .cxb-sidebar-mode-pill {
   flex: none;
-  height: 22px;
-  padding: 0 7px;
+  width: 26px;
+  height: 24px;
+  padding: 0;
   border: 0;
   border-radius: 5px;
   background: transparent;
   color: var(--cx-muted, #8e8e93);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
 }
 
@@ -442,5 +545,4 @@
 .cxb-sidebar-mode-pill[data-active="true"] {
   background: color-mix(in srgb, var(--cx-text, currentColor) 14%, transparent);
   color: var(--cx-text, currentColor);
-  font-weight: 600;
 }
