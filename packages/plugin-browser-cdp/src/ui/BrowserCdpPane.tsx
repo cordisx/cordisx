@@ -14,6 +14,7 @@ import type {
   ViewportBox,
 } from '../types.js'
 import { type BrowserCdpApiClient, createBrowserCdpApiClient } from './browser-cdp-api.js'
+import { BrowserAddressBanner } from './BrowserAddressBanner.js'
 import { BrowserCdpHistoryView } from './BrowserCdpHistoryView.js'
 import { BrowserCdpInteractBar, BrowserCdpNewTabView } from './BrowserCdpInteractBar.js'
 import {
@@ -30,7 +31,6 @@ import {
   dispatchOpenBrowserManageTabCommand,
   filterProfilesForNode,
   mapStagePointerToViewport,
-  normalizeNavigableUrl,
   resolveInitialViewportMode,
   sendViewportUpdateToApi,
 } from './browser-cdp-pane-utils.js'
@@ -38,6 +38,7 @@ import { BrowserCdpToolbar } from './BrowserCdpToolbar.js'
 import { BrowserCommentPopover } from './BrowserCommentPopover.js'
 import { clampBrowserZoom } from './browser-history-store.js'
 import { BrowserProfilesPage } from './BrowserProfilesPage.js'
+import { useBrowserAddressOpen } from './use-browser-address-open.js'
 import {
   useBrowserInitialAttach,
   useBrowserPaneHistoryAndFullscreen,
@@ -129,7 +130,7 @@ export function BrowserCdpPane({
       ?? 'self',
   )
   const [profiles, setProfiles] = useState<readonly PublicBrowserProfile[]>(initialProfiles ?? [])
-  const [discovered] = useState<readonly PublicDiscoveredChromeEndpoint[]>([])
+  const [discovered, setDiscovered] = useState<readonly PublicDiscoveredChromeEndpoint[]>([])
   const [openWindows, setOpenWindows] = useState<readonly PublicOpenBrowserWindow[]>(initialOpenWindows ?? [])
   const [selectedSource, setSelectedSource] = useState<string>(
     typeof context.pane.params.profileId === 'string'
@@ -143,8 +144,7 @@ export function BrowserCdpPane({
   const [session, setSession] = useState<PublicBrowserSessionSummary | undefined>(initialSession)
   const [targets, setTargets] = useState<readonly CdpTargetInfo[]>(initialTargets ?? [])
   const [urlInput, setUrlInput] = useState(initialSession?.activeUrl ?? '')
-  const [connecting, setConnecting] = useState(false)
-  const connectingRef = useRef(false)
+  const attachingWindowRef = useRef(false)
   const [stageSize, setStageSize] = useState<{ readonly width: number; readonly height: number }>({
     width: 720,
     height: 480,
@@ -471,6 +471,39 @@ export function BrowserCdpPane({
     [activeProfile, context, faviconDataUrl, selectedNode, viewportMode, zh],
   )
 
+  const {
+    connecting,
+    setConnecting,
+    addressBanner,
+    setAddressBanner,
+    handleNavigate,
+    handleUseManagedFallback,
+    handleRetryAddressOpen,
+    handleDismissAddressBanner,
+    handleUrlInputChange,
+    reportAttachError,
+  } = useBrowserAddressOpen({
+    api,
+    zh,
+    session,
+    targets,
+    profiles,
+    nodeFilteredProfiles,
+    nodes,
+    localNodeId,
+    selectedSource,
+    urlInput,
+    setProfiles,
+    setDiscovered,
+    setSelectedSource,
+    setSelectedNodeId,
+    setTargets,
+    setSession,
+    setViewportMode,
+    setUrlInput,
+    syncBoundPane,
+  })
+
   useBrowserInitialAttach({
     api,
     initialSession,
@@ -480,6 +513,7 @@ export function BrowserCdpPane({
       setTargets(attachedTargets)
       setSession(attachedSession)
       setUrlInput(attachedSession.activeUrl ?? '')
+      setAddressBanner(undefined)
       syncBoundPane(attachedSession, activeTarget)
     },
     onExplicitConnectFailed: message => {
@@ -487,7 +521,10 @@ export function BrowserCdpPane({
       delete cleaned.discoveredEndpointId
       delete cleaned.explicitConnect
       context.updatePane({ params: cleaned })
-      showToast(message)
+      reportAttachError(
+        new Error(message),
+        typeof context.pane.params.url === 'string' ? context.pane.params.url : undefined,
+      )
     },
   })
 
@@ -499,9 +536,10 @@ export function BrowserCdpPane({
 
   const handleAttachOpenWindow = useCallback(
     async (win: PublicOpenBrowserWindow) => {
-      if (connectingRef.current) return
-      connectingRef.current = true
+      if (attachingWindowRef.current) return
+      attachingWindowRef.current = true
       setConnecting(true)
+      setAddressBanner(undefined)
       try {
         const attached = await attachOpenBrowserWindow(api, win)
         setTargets(attached.targets)
@@ -510,84 +548,13 @@ export function BrowserCdpPane({
         setUrlInput(attached.session.activeUrl ?? '')
         syncBoundPane(attached.session, attached.activeTarget, attached.session.viewportMode)
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Failed to attach browser window')
+        reportAttachError(err, win.url && win.url !== 'about:blank' ? win.url : undefined)
       } finally {
-        connectingRef.current = false
+        attachingWindowRef.current = false
         setConnecting(false)
       }
     },
-    [api, showToast, syncBoundPane],
-  )
-
-  const handleNavigate = useCallback(
-    async (action: 'goto' | 'back' | 'forward' | 'reload', url?: string) => {
-      if (!session) {
-        if (action !== 'goto' || connectingRef.current) return
-        const targetUrl = normalizeNavigableUrl(url ?? urlInput)
-        if (!targetUrl) return
-        const targetSource = selectedSource
-          || (nodeFilteredProfiles[0] ? `profile:${nodeFilteredProfiles[0].id}` : '')
-        if (!targetSource) return
-        connectingRef.current = true
-        setConnecting(true)
-        try {
-          const created = targetSource.startsWith('discovered:')
-            ? await api.startSession({
-              discoveredEndpointId: targetSource.slice('discovered:'.length),
-              forceRetry: true,
-            })
-            : await api.startSession({ profileId: targetSource.replace(/^profile:/u, ''), forceRetry: true })
-          const nextTargets = await api.createTarget(created.sessionId, targetUrl).catch(async () => {
-            await api.navigate(created.sessionId, { action: 'goto', url: targetUrl, targetId: created.activeTargetId })
-            return await api.listTargets(created.sessionId).catch(() => [])
-          })
-          const activeTarget = nextTargets.find(t => t.active) ?? nextTargets[nextTargets.length - 1]
-          const boundSession: PublicBrowserSessionSummary = {
-            ...created,
-            activeTargetId: activeTarget?.targetId ?? created.activeTargetId,
-            activeUrl: activeTarget?.url ?? targetUrl,
-            activeTitle: activeTarget?.title ?? created.activeTitle,
-          }
-          setTargets(nextTargets)
-          setSession(boundSession)
-          if (boundSession.viewportMode) setViewportMode(boundSession.viewportMode)
-          setUrlInput(boundSession.activeUrl ?? targetUrl)
-          syncBoundPane(boundSession, activeTarget, boundSession.viewportMode)
-        } catch (err) {
-          showToast(err instanceof Error ? err.message : 'Failed to open URL')
-        } finally {
-          connectingRef.current = false
-          setConnecting(false)
-        }
-        return
-      }
-      try {
-        const normalizedUrl = action === 'goto' ? (normalizeNavigableUrl(url ?? urlInput) ?? url) : url
-        const res = await api.navigate(session.sessionId, {
-          action,
-          url: normalizedUrl,
-          targetId: session.activeTargetId,
-        })
-        const refreshed = await api.listTargets(session.sessionId).catch(() => targets)
-        setTargets(refreshed)
-        const activeTarget = refreshed.find(t => t.targetId === session.activeTargetId)
-          ?? refreshed.find(t => t.active)
-        const nextUrl = res.activeUrl ?? activeTarget?.url ?? normalizedUrl ?? session.activeUrl
-        const nextTitle = activeTarget?.title ?? session.activeTitle
-        if (nextUrl) setUrlInput(nextUrl)
-        const nextSession: PublicBrowserSessionSummary = {
-          ...session,
-          activeTargetId: activeTarget?.targetId ?? session.activeTargetId,
-          activeUrl: nextUrl,
-          activeTitle: nextTitle,
-        }
-        setSession(nextSession)
-        syncBoundPane(nextSession, { targetId: nextSession.activeTargetId, title: nextTitle, url: nextUrl })
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Navigation failed')
-      }
-    },
-    [api, nodeFilteredProfiles, selectedSource, session, showToast, syncBoundPane, targets, urlInput],
+    [api, reportAttachError, setAddressBanner, setConnecting, syncBoundPane],
   )
 
   const handleZoomChange = useCallback(
@@ -884,7 +851,7 @@ export function BrowserCdpPane({
         onOpenAllHistory={handleOpenAllHistory}
         onZoomChange={handleZoomChange}
         onToggleFullscreen={handleToggleFullscreen}
-        onUrlInputChange={setUrlInput}
+        onUrlInputChange={handleUrlInputChange}
         onModeChange={next => {
           if (next === 'review') {
             setMode('review')
@@ -923,6 +890,19 @@ export function BrowserCdpPane({
         {session
           ? (
             <>
+              {addressBanner
+                ? (
+                  <BrowserAddressBanner
+                    zh={zh}
+                    banner={addressBanner}
+                    overlay={true}
+                    onUseManagedFallback={handleUseManagedFallback}
+                    onRetry={handleRetryAddressOpen}
+                    onOpenManage={handleOpenManageTab}
+                    onDismiss={handleDismissAddressBanner}
+                  />
+                )
+                : null}
               <canvas
                 ref={canvasRef}
                 className="cxb-canvas"
@@ -970,6 +950,18 @@ export function BrowserCdpPane({
               zh={zh}
               openWindows={openWindows}
               connecting={connecting}
+              banner={addressBanner
+                ? (
+                  <BrowserAddressBanner
+                    zh={zh}
+                    banner={addressBanner}
+                    onUseManagedFallback={handleUseManagedFallback}
+                    onRetry={handleRetryAddressOpen}
+                    onOpenManage={handleOpenManageTab}
+                    onDismiss={handleDismissAddressBanner}
+                  />
+                )
+                : null}
               onAttachWindow={win => void handleAttachOpenWindow(win)}
               onLoadThumbnail={newTabMediaLoaders.onLoadThumbnail}
               onLoadFavicon={newTabMediaLoaders.onLoadFavicon}

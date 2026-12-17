@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Input, SidebarSearchBar } from 'cordisx/ui'
 import type { PublicOpenBrowserWindow } from '../types.js'
 import {
@@ -18,6 +18,7 @@ export interface BrowserCdpNewTabViewProps {
   readonly zh: boolean
   readonly openWindows: readonly PublicOpenBrowserWindow[]
   readonly connecting: boolean
+  readonly banner?: ReactNode
   readonly onAttachWindow: (win: PublicOpenBrowserWindow) => void
   readonly onLoadThumbnail?:
     | ((sessionId: string, targetId?: string) => Promise<{ readonly thumbnailDataUrl?: string | undefined }>)
@@ -89,6 +90,7 @@ export function BrowserCdpNewTabView({
   zh,
   openWindows,
   connecting,
+  banner,
   onAttachWindow,
   onLoadThumbnail,
   onLoadFavicon,
@@ -223,18 +225,22 @@ export function BrowserCdpNewTabView({
   if (openWindows.length === 0) {
     return (
       <div className="cxb-newtab cxb-newtab--empty" data-browser-new-tab="true">
-        <GlobeIcon size={24} className="cxb-newtab-empty-icon" />
-        <p className="cxb-newtab-hint">
-          {zh
-            ? '在上方地址栏输入网址并回车即可在所选设备上打开新页面；已开启远程调试的设备窗口会自动出现在这里。'
-            : 'Enter a URL in the address bar above to open a new page on the selected device; already-open browser windows with remote debugging appear here automatically.'}
-        </p>
+        {banner ? <div className="cxb-newtab-banner-slot">{banner}</div> : null}
+        <div className="cxb-newtab-empty-body">
+          <GlobeIcon size={24} className="cxb-newtab-empty-icon" />
+          <p className="cxb-newtab-hint">
+            {zh
+              ? '在上方地址栏输入网址并回车即可在所选设备上打开新页面；已开启远程调试的设备窗口会自动出现在这里。'
+              : 'Enter a URL in the address bar above to open a new page on the selected device; already-open browser windows with remote debugging appear here automatically.'}
+          </p>
+        </div>
       </div>
     )
   }
 
   return (
     <div className="cxb-newtab" data-browser-new-tab="true">
+      {banner ? <div className="cxb-newtab-banner-slot">{banner}</div> : null}
       {/* Universal flush Host SidebarSearchBar (borderless, bottom hairline, 12px inset) */}
       <SidebarSearchBar
         open={true}

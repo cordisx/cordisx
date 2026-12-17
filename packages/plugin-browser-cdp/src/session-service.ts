@@ -39,6 +39,7 @@ import { BrowserProfileStore } from './profile-store.js'
 import { authorizeBrowserCapability, type BrowserPolicyLike } from './rbac.js'
 import { captureAnnotatedRegion, inspectPoint, performLightInteraction } from './review-inspector.js'
 import { dispatchBrowserCdpMeshAction } from './session-mesh-actions.js'
+import { parseNavigableUrl, urlsEffectivelyMatch } from './url-utils.js'
 
 interface ActiveBrowserSession {
   readonly sessionId: string
@@ -275,6 +276,7 @@ export class BrowserCdpSessionService {
     readonly policy: BrowserPolicyLike
     readonly profileId?: string | undefined
     readonly discoveredEndpointId?: string | undefined
+    readonly initialUrl?: string | undefined
     readonly conversationId?: string | undefined
     readonly paneId?: string | undefined
     readonly passive?: boolean | undefined
@@ -283,6 +285,22 @@ export class BrowserCdpSessionService {
     const viewDecision = authorizeBrowserCapability(input.policy, 'view')
     if (!viewDecision.allowed) {
       throw makeError('FORBIDDEN', `Requires ${viewDecision.requiredScope ?? 'browser.view'}`, 403)
+    }
+
+    let normalizedInitialUrl: string | undefined
+    if (input.initialUrl !== undefined && input.initialUrl.trim() !== '') {
+      const interactDecision = authorizeBrowserCapability(input.policy, 'interact')
+      if (!interactDecision.allowed) {
+        throw makeError('FORBIDDEN', `Requires ${interactDecision.requiredScope ?? 'browser.interact'}`, 403)
+      }
+      const parsedInitial = parseNavigableUrl(input.initialUrl)
+      if (!parsedInitial.ok) {
+        if (parsedInitial.reason === 'unsupported-scheme') {
+          throw makeError('UNSUPPORTED_URL_SCHEME', 'Only http:, https:, and about: URLs are permitted.', 400)
+        }
+        throw makeError('INVALID_URL', 'Please provide a valid http(s) URL or hostname.', 400)
+      }
+      normalizedInitialUrl = parsedInitial.url
     }
 
     let profile: BrowserProfile | undefined
@@ -304,6 +322,19 @@ export class BrowserCdpSessionService {
           'Discovered browser endpoint not found; please re-run auto-discovery.',
           404,
         )
+      }
+      if (input.profileId) {
+        const maybeProfile = await this.profileStore.getEffectiveProfile(
+          input.accountId,
+          input.profileId,
+          input.policy,
+        )
+        if (maybeProfile && maybeProfile.enabled) {
+          profile = maybeProfile
+          meshZoneIds = maybeProfile.meshZoneIds
+          meshAccessLevel = maybeProfile.meshAccessLevel ?? 'comment-inspect'
+          targetNodeId = maybeProfile.targetNodeId
+        }
       }
       wsUrl = endpoint.wsUrl
       isDevToolsActivePort = endpoint.source === 'devtools-active-port'
@@ -367,7 +398,7 @@ export class BrowserCdpSessionService {
       }
     }
 
-    const { session } = await this.connectionPool.acquire({
+    const { session, reused } = await this.connectionPool.acquire({
       wsUrl,
       isDevToolsActivePort,
       passive: input.passive,
@@ -387,9 +418,9 @@ export class BrowserCdpSessionService {
         const version = await client.getBrowserVersion().catch(() => ({ product: undefined }))
         let targets = await client.listTargets().catch(() => [])
         if (targets.length === 0) {
-          const createdId = await client.createTarget(profile?.launchConfig?.startUrl ?? 'about:blank').catch(() =>
-            undefined
-          )
+          const createdId = await client
+            .createTarget(normalizedInitialUrl ?? profile?.launchConfig?.startUrl ?? 'about:blank')
+            .catch(() => undefined)
           if (createdId) {
             targets = await client.listTargets(createdId).catch(() => [])
           }
@@ -449,6 +480,30 @@ export class BrowserCdpSessionService {
         })
       },
     })
+
+    if (normalizedInitialUrl && !urlsEffectivelyMatch(session.activeUrl, normalizedInitialUrl)) {
+      const activeLower = (session.activeUrl ?? '').trim().toLowerCase()
+      const isBlankInitialTab = !reused
+        && Boolean(session.activeTargetId)
+        && (!activeLower || activeLower === 'about:blank' || activeLower.startsWith('chrome://newtab'))
+      if (isBlankInitialTab && session.activeTargetId) {
+        await session.client.navigate(session.activeTargetId, normalizedInitialUrl).catch(() => {})
+        session.activeUrl = normalizedInitialUrl
+        this.syncMeshProjection(session)
+      } else {
+        await this.createTarget(session.sessionId, normalizedInitialUrl).catch(async () => {
+          if (session.activeTargetId) {
+            await session.client.navigate(session.activeTargetId, normalizedInitialUrl)
+            session.activeUrl = normalizedInitialUrl
+            this.syncMeshProjection(session)
+          }
+        })
+        if (!session.activeUrl || session.activeUrl === 'about:blank') {
+          session.activeUrl = normalizedInitialUrl
+          this.syncMeshProjection(session)
+        }
+      }
+    }
 
     return toPublicSession(session)
   }
@@ -526,13 +581,18 @@ export class BrowserCdpSessionService {
 
     if (input.action === 'goto') {
       if (!input.url) throw makeError('URL_REQUIRED', 'url is required for goto navigation.', 400)
-      const normalized = /^[a-zA-Z][a-zA-Z0-9+.-]*:/u.test(input.url) ? input.url : `https://${input.url}`
-      const parsed = new URL(normalized)
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:' && parsed.protocol !== 'about:') {
-        throw makeError('UNSUPPORTED_URL_SCHEME', 'Only http:, https:, and about: URLs are permitted.', 400)
+      const parsed = parseNavigableUrl(input.url)
+      if (!parsed.ok) {
+        if (parsed.reason === 'empty') {
+          throw makeError('URL_REQUIRED', 'url is required for goto navigation.', 400)
+        }
+        if (parsed.reason === 'unsupported-scheme') {
+          throw makeError('UNSUPPORTED_URL_SCHEME', 'Only http:, https:, and about: URLs are permitted.', 400)
+        }
+        throw makeError('INVALID_URL', 'Please provide a valid http(s) URL or hostname.', 400)
       }
-      await session.client.navigate(targetId, parsed.toString())
-      session.activeUrl = parsed.toString()
+      await session.client.navigate(targetId, parsed.url)
+      session.activeUrl = parsed.url
       this.syncMeshProjection(session)
     } else if (input.action === 'back') {
       await session.client.goBack(targetId)

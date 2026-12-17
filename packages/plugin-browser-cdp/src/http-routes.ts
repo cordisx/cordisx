@@ -241,12 +241,17 @@ export async function handleBrowserCdpHttpRequest(context: BrowserCdpHttpRouteCo
     if (subPath === '/sessions' && method === 'POST') {
       if (!requireCapability(response, policy, 'view')) return true
       const body = await readJsonBody(request)
+      const initialUrl = typeof body.initialUrl === 'string' && body.initialUrl.trim()
+        ? body.initialUrl.trim()
+        : undefined
+      if (initialUrl && !requireCapability(response, policy, 'interact')) return true
       const actionCtx = extractActionContext(request, body, principal.accountId)
       const session = await service.startSession({
         accountId: principal.accountId,
         policy,
         profileId: typeof body.profileId === 'string' ? body.profileId : undefined,
         discoveredEndpointId: typeof body.discoveredEndpointId === 'string' ? body.discoveredEndpointId : undefined,
+        initialUrl,
         conversationId: actionCtx.conversationId,
         paneId: actionCtx.paneId,
         passive: body.passive === true,

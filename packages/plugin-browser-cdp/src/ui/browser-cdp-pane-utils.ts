@@ -488,12 +488,14 @@ export function computeDragCommentTarget(
   }
 }
 
-export function normalizeNavigableUrl(raw: string): string | undefined {
-  const trimmed = raw.trim()
-  if (!trimmed) return undefined
-  if (/^(?:https?|about):/iu.test(trimmed)) return trimmed
-  return `https://${trimmed}`
-}
+export {
+  isLocalOrPrivateHostname,
+  type NavigableUrlErrorReason,
+  type NavigableUrlParseResult,
+  normalizeNavigableUrl,
+  parseNavigableUrl,
+  urlsEffectivelyMatch,
+} from '../url-utils.js'
 
 export async function attachOpenBrowserWindow(
   api: BrowserCdpApiClient,

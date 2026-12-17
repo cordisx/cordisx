@@ -421,6 +421,12 @@ export function BrowserCdpToolbar({
           placeholder={zh ? '输入网址并回车打开…' : 'Enter URL and press Enter…'}
           aria-label={zh ? '页面地址' : 'Page URL'}
           onChange={onUrlInputChange}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+              event.preventDefault()
+              onNavigate('goto', urlInput)
+            }
+          }}
         />
       </form>
 

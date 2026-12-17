@@ -564,6 +564,80 @@
   border-top: 1px solid var(--cxb-border);
 }
 
+/* Inline address-bar status & actionable guidance banner (New Tab + live stage) */
+.cxb-address-banner {
+  width: 100%;
+  max-width: 640px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid var(--cxb-border-strong);
+  border-radius: 10px;
+  background: var(--cxb-surface-elevated);
+  color: var(--cxb-text);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  user-select: text;
+}
+
+.cxb-address-banner--overlay {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  right: 12px;
+  margin: 0 auto;
+  z-index: 10;
+  box-shadow: var(--cxb-shadow);
+}
+
+.cxb-address-banner-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cxb-address-banner-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  margin-top: 1px;
+  color: var(--cxb-text);
+}
+
+.cxb-address-banner-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.cxb-address-banner-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--cxb-text);
+  word-break: break-word;
+}
+
+.cxb-address-banner-detail {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--cxb-text-muted);
+  word-break: break-word;
+}
+
+.cxb-address-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-left: 24px;
+}
+
 .cxb-toast {
   position: fixed;
   right: 20px;

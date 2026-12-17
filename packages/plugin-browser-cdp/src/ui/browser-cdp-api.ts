@@ -42,6 +42,7 @@ export interface BrowserCdpApiClient {
   startSession(input: {
     readonly profileId?: string | undefined
     readonly discoveredEndpointId?: string | undefined
+    readonly initialUrl?: string | undefined
     readonly passive?: boolean | undefined
     readonly forceRetry?: boolean | undefined
   }): Promise<PublicBrowserSessionSummary>
@@ -110,7 +111,15 @@ async function requestJson<T>(
   })
   const payload = (await response.json().catch(() => ({}))) as { error?: string; message?: string }
   if (!response.ok) {
-    throw new Error(payload.message || payload.error || `Request failed (${response.status})`)
+    const err = new Error(payload.message || payload.error || `Request failed (${response.status})`) as Error & {
+      code?: string
+      status?: number
+    }
+    if (typeof payload.error === 'string' && payload.error.trim()) {
+      err.code = payload.error.trim()
+    }
+    err.status = response.status
+    throw err
   }
   return payload as T
 }
