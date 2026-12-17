@@ -2,7 +2,9 @@ import { extractScreenshotDataUrl, parseCuaWindowState, parseRawBounds } from '.
 import {
   canInteractDesktopCua,
   type CuaAppInfo,
+  type CuaBounds,
   type CuaCapabilityAccessLevel,
+  type CuaDisplayInfo,
   type CuaMeshNodeSummary,
   type CuaScrollDirection,
   type CuaWindowInfo,
@@ -20,8 +22,9 @@ export interface DesktopCuaInvokeOptions {
 }
 
 export interface DesktopCuaClickInput {
-  readonly pid: number
-  readonly windowId: number
+  readonly pid?: number | undefined
+  readonly windowId?: number | undefined
+  readonly scope?: 'window' | 'desktop' | undefined
   readonly elementIndex?: number | undefined
   readonly x?: number | undefined
   readonly y?: number | undefined
@@ -66,6 +69,28 @@ export interface DesktopCuaPaneClient {
     input?: { readonly pid?: number | undefined; readonly scope?: string | undefined },
     options?: DesktopCuaInvokeOptions,
   ): Promise<readonly CuaWindowInfo[]>
+  listDisplays?(nodeId: string, options?: DesktopCuaInvokeOptions): Promise<readonly CuaDisplayInfo[]>
+  getDesktopState?(
+    nodeId: string,
+    input?: {
+      readonly displayId?: string | undefined
+      readonly displayIndex?: number | undefined
+      readonly thumbnail?: boolean | undefined
+      readonly maxWidth?: number | undefined
+      readonly fallbackBounds?: CuaBounds | undefined
+    },
+    options?: DesktopCuaInvokeOptions,
+  ): Promise<CuaWindowSnapshot>
+  getWindowThumbnail?(
+    nodeId: string,
+    input: { readonly pid: number; readonly windowId: number; readonly maxWidth?: number | undefined },
+    options?: DesktopCuaInvokeOptions,
+  ): Promise<string | undefined>
+  getAppIcons?(
+    nodeId: string,
+    apps: readonly { readonly name: string; readonly launchPath?: string | undefined }[],
+    options?: DesktopCuaInvokeOptions,
+  ): Promise<Readonly<Record<string, string>>>
   getWindowState(
     nodeId: string,
     input: {
@@ -236,11 +261,49 @@ function parseAppsPayload(data: unknown): CuaAppInfo[] {
       pid,
       name,
       bundleId: asString(item.bundle_id ?? item.bundleId),
+      launchPath: asString(item.launch_path ?? item.launchPath),
       running: typeof item.running === 'boolean' ? item.running : pid > 0,
       active: typeof item.active === 'boolean' ? item.active : undefined,
     })
   }
   return apps
+}
+
+function parseDisplaysPayload(data: unknown): CuaDisplayInfo[] {
+  const list = Array.isArray(data)
+    ? data
+    : isRecord(data) && Array.isArray(data.displays)
+    ? data.displays
+    : []
+
+  const displays: CuaDisplayInfo[] = []
+  for (const item of list) {
+    if (!isRecord(item)) continue
+    const width = asNumber(item.width)
+    const height = asNumber(item.height)
+    if (!width || !height || width <= 0 || height <= 0) continue
+    const index = asNumber(item.index) ?? (displays.length + 1)
+    const displayId = asString(item.displayId ?? item.display_id ?? item.id) ?? String(index)
+    const name = asString(item.name) ?? (index === 1 ? 'Main Display' : `Display ${index}`)
+    const scaleFactor = asNumber(item.scaleFactor ?? item.scale_factor) ?? 1
+    displays.push({
+      displayId,
+      index,
+      name,
+      width: Math.round(width),
+      height: Math.round(height),
+      ...(asNumber(item.pixelWidth ?? item.pixel_width) !== undefined
+        ? { pixelWidth: Math.round(asNumber(item.pixelWidth ?? item.pixel_width)!) }
+        : {}),
+      ...(asNumber(item.pixelHeight ?? item.pixel_height) !== undefined
+        ? { pixelHeight: Math.round(asNumber(item.pixelHeight ?? item.pixel_height)!) }
+        : {}),
+      scaleFactor,
+      isMain: typeof item.isMain === 'boolean' ? item.isMain : index === 1,
+      ...(typeof item.isBuiltIn === 'boolean' ? { isBuiltIn: item.isBuiltIn } : {}),
+    })
+  }
+  return displays
 }
 
 function parseWindowsPayload(data: unknown): CuaWindowInfo[] {
@@ -289,15 +352,17 @@ export function assertInteractAuthorized(accessLevel: CuaCapabilityAccessLevel, 
  * Never combines `element_index` with `(x, y)`, and ALWAYS enforces `delivery_mode: 'background'`.
  */
 function buildTargetParams(input: {
-  readonly pid: number
-  readonly windowId: number
+  readonly pid?: number | undefined
+  readonly windowId?: number | undefined
+  readonly scope?: 'window' | 'desktop' | undefined
   readonly elementIndex?: number | undefined
   readonly x?: number | undefined
   readonly y?: number | undefined
 }): Record<string, unknown> {
   const base: Record<string, unknown> = {
-    pid: input.pid,
-    window_id: input.windowId,
+    ...(input.pid !== undefined ? { pid: input.pid } : {}),
+    ...(input.windowId !== undefined ? { window_id: input.windowId } : {}),
+    ...(input.scope === 'desktop' ? { scope: 'desktop' } : {}),
     delivery_mode: 'background',
   }
   if (input.elementIndex !== undefined) {
@@ -504,6 +569,63 @@ export function createDesktopCuaPaneClient(
       }
       const data = await invokeCapability(nodeId, 'list_windows', params, invokeOptions)
       return parseWindowsPayload(data)
+    },
+
+    async listDisplays(nodeId, invokeOptions) {
+      const data = await invokeCapability(nodeId, 'list-displays', {}, invokeOptions)
+      return parseDisplaysPayload(data)
+    },
+
+    async getDesktopState(nodeId, input = {}, invokeOptions) {
+      const data = await invokeCapability(
+        nodeId,
+        'desktop-snapshot',
+        {
+          ...(input.displayId ? { display_id: input.displayId } : {}),
+          ...(input.displayIndex !== undefined ? { display_index: input.displayIndex } : {}),
+          ...(input.thumbnail !== undefined ? { thumbnail: input.thumbnail } : {}),
+          ...(input.maxWidth !== undefined ? { max_width: input.maxWidth } : {}),
+        },
+        invokeOptions,
+      )
+      return parseCuaWindowState(data, {
+        pid: 0,
+        windowId: 0,
+        fallbackWindowBounds: input.fallbackBounds,
+        nowMs: now(),
+      })
+    },
+
+    async getWindowThumbnail(nodeId, input, invokeOptions) {
+      const data = await invokeCapability(
+        nodeId,
+        'window-thumbnail',
+        {
+          pid: input.pid,
+          window_id: input.windowId,
+          ...(input.maxWidth !== undefined ? { max_width: input.maxWidth } : {}),
+        },
+        invokeOptions,
+      )
+      if (
+        isRecord(data) && typeof data.thumbnailDataUrl === 'string' && data.thumbnailDataUrl.startsWith('data:image/')
+      ) {
+        return data.thumbnailDataUrl
+      }
+      return extractScreenshotDataUrl(data)
+    },
+
+    async getAppIcons(nodeId, apps, invokeOptions) {
+      if (apps.length === 0) return {}
+      const data = await invokeCapability(nodeId, 'app-icons', { apps: apps.slice(0, 32) }, invokeOptions)
+      if (!isRecord(data) || !isRecord(data.icons)) return {}
+      const icons: Record<string, string> = {}
+      for (const [key, val] of Object.entries(data.icons)) {
+        if (typeof val === 'string' && val.startsWith('data:image/')) {
+          icons[key] = val
+        }
+      }
+      return icons
     },
 
     async getWindowState(nodeId, input, invokeOptions) {

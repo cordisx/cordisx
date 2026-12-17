@@ -75,9 +75,27 @@ export interface CuaAppInfo {
   readonly pid: number
   readonly name: string
   readonly bundleId?: string | undefined
+  readonly launchPath?: string | undefined
   readonly running: boolean
   readonly active?: boolean | undefined
 }
+
+/** Physical or virtual desktop display returned by `list_displays`. */
+export interface CuaDisplayInfo {
+  readonly displayId: string
+  readonly index: number
+  readonly name: string
+  readonly width: number
+  readonly height: number
+  readonly pixelWidth?: number | undefined
+  readonly pixelHeight?: number | undefined
+  readonly scaleFactor: number
+  readonly isMain: boolean
+  readonly isBuiltIn?: boolean | undefined
+}
+
+/** Desktop target kind in `DesktopCuaPane`. */
+export type DesktopCuaTargetKind = 'window' | 'display'
 
 /** Desktop window returned by `list_windows`. */
 export interface CuaWindowInfo {
@@ -128,6 +146,10 @@ export type DesktopCuaPaneMode = 'review' | 'interact'
 /** Persisted pane parameters stored inside `ConversationPaneInstance.params`. */
 export interface DesktopCuaPaneParams {
   readonly targetNodeId?: string | undefined
+  readonly targetKind?: DesktopCuaTargetKind | undefined
+  readonly displayId?: string | undefined
+  readonly displayIndex?: number | undefined
+  readonly displayName?: string | undefined
   readonly appName?: string | undefined
   readonly windowTitle?: string | undefined
   readonly pid?: number | undefined
@@ -215,6 +237,9 @@ export interface ConversationPaneLaunchTarget {
   readonly accountInitials?: string | undefined
   readonly paneTitle?: string | undefined
   readonly targetNodeId?: string | undefined
+  readonly subgroupId?: string | undefined
+  readonly subgroupTitle?: string | undefined
+  readonly navigatePath?: string | undefined
   readonly params: Readonly<Record<string, unknown>>
 }
 

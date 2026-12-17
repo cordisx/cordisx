@@ -9,38 +9,37 @@ import {
   mapScreenshotBoxToStage,
   mapStagePointToScreenshot,
 } from '../ax-hit-test.js'
+import { createDesktopCuaPaneClient, type DesktopCuaPaneClient } from '../cua-pane-client.js'
 import {
-  type AdaptiveFramePoller,
-  createAdaptiveFramePoller,
-  createDesktopCuaPaneClient,
-  type DesktopCuaPaneClient,
-} from '../cua-pane-client.js'
-import {
-  canInteractDesktopCua,
   canObserveDesktopCua,
   type ConversationPaneRenderContext,
   type CuaAxNode,
   type CuaBounds,
+  type CuaDisplayInfo,
   type CuaMeshNodeSummary,
   type CuaScrollDirection,
   type CuaWindowInfo,
   type CuaWindowSnapshot,
   DESKTOP_CUA_PANE_TYPE,
   type DesktopCuaPaneMode,
+  type DesktopCuaTargetKind,
 } from '../types.js'
-import { ExternalLinkIcon, MonitorIcon } from './desktop-cua-icons.js'
+import { DesktopCuaEmptyState } from './DesktopCuaEmptyState.js'
 import { DesktopCuaInteractBar } from './DesktopCuaInteractBar.js'
 import {
   accessLevelLabel,
   clampAnchor,
   cropRegionFromCanvas,
+  formatDisplayKey,
+  formatDisplayLabel,
   formatWindowLabel,
+  isDisplayTargetKey,
   readPersistedParamNumber,
   readPersistedParamString,
-  selectInitialWindow,
 } from './desktop-cua-pane-utils.js'
 import { DesktopCommentPopover } from './DesktopCommentPopover.js'
 import { DesktopCuaToolbar } from './DesktopCuaToolbar.js'
+import { useDesktopCuaDiscovery } from './use-desktop-cua-discovery.js'
 
 export interface DesktopCuaPaneProps {
   readonly context: ConversationPaneRenderContext
@@ -52,6 +51,7 @@ export interface DesktopCuaPaneProps {
   readonly initialVisualEffects?: readonly PaneVisualEffectEvent[] | undefined
   readonly persistentVisualEffects?: boolean | undefined
   readonly initialNodes?: readonly CuaMeshNodeSummary[] | undefined
+  readonly initialDisplays?: readonly CuaDisplayInfo[] | undefined
   readonly initialWindows?: readonly CuaWindowInfo[] | undefined
   readonly initialSnapshot?: CuaWindowSnapshot | undefined
   readonly initialHoverAxNode?: CuaAxNode | undefined
@@ -91,6 +91,7 @@ export function DesktopCuaPane({
   initialVisualEffects,
   persistentVisualEffects = false,
   initialNodes,
+  initialDisplays,
   initialWindows,
   initialSnapshot,
   initialHoverAxNode,
@@ -105,6 +106,12 @@ export function DesktopCuaPane({
     ?? readPersistedParamString(context.pane.params, 'targetNodeId')
     ?? initialNodes?.[0]?.nodeId
     ?? ''
+  const persistedTargetKindRaw = readPersistedParamString(context.pane.params, 'targetKind')
+  const persistedTargetKind: DesktopCuaTargetKind | undefined = persistedTargetKindRaw === 'display'
+      || persistedTargetKindRaw === 'window'
+    ? persistedTargetKindRaw
+    : undefined
+  const persistedDisplayId = readPersistedParamString(context.pane.params, 'displayId')
   const persistedAppName = readPersistedParamString(context.pane.params, 'appName')
   const persistedWindowTitle = readPersistedParamString(context.pane.params, 'windowTitle')
   const persistedWindowId = readPersistedParamNumber(context.pane.params, 'windowId')
@@ -113,16 +120,7 @@ export function DesktopCuaPane({
     ? 'review'
     : 'interact'
 
-  const [nodes, setNodes] = useState<readonly CuaMeshNodeSummary[]>(initialNodes ?? [])
-  const [nodesLoaded, setNodesLoaded] = useState(Boolean(initialNodes))
-  const [selectedNodeId, setSelectedNodeId] = useState<string>(initialNodeId)
-  const [windows, setWindows] = useState<readonly CuaWindowInfo[]>(initialWindows ?? [])
-  const [selectedWindowKey, setSelectedWindowKey] = useState<string>(() => {
-    const match = selectInitialWindow(initialWindows ?? [], persistedWindowId, persistedAppName, persistedWindowTitle)
-    return match ? `${match.pid}:${match.windowId}` : ''
-  })
   const [mode, setMode] = useState<DesktopCuaPaneMode>(persistedMode)
-  const [snapshot, setSnapshot] = useState<CuaWindowSnapshot | undefined>(initialSnapshot)
   const [stageSize, setStageSize] = useState<{ readonly width: number; readonly height: number }>({
     width: 720,
     height: 480,
@@ -145,7 +143,6 @@ export function DesktopCuaPane({
 
   const stageRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const pollerRef = useRef<AdaptiveFramePoller | null>(null)
   const contextRef = useRef(context)
   contextRef.current = context
 
@@ -156,17 +153,40 @@ export function DesktopCuaPane({
     }, 3200)
   }, [])
 
-  const selectedNode = useMemo(
-    () => nodes.find(node => node.nodeId === selectedNodeId) ?? nodes[0],
-    [nodes, selectedNodeId],
-  )
-  const selectedWindow = useMemo(
-    () => windows.find(win => `${win.pid}:${win.windowId}` === selectedWindowKey),
-    [selectedWindowKey, windows],
-  )
-
-  const canObserve = Boolean(selectedNode && selectedNode.available && canObserveDesktopCua(selectedNode.accessLevel))
-  const canInteract = Boolean(selectedNode && selectedNode.available && canInteractDesktopCua(selectedNode.accessLevel))
+  const {
+    nodes,
+    nodesLoaded,
+    selectedNode,
+    setSelectedNodeId,
+    displays,
+    windows,
+    appIcons,
+    selectedTargetKey: selectedWindowKey,
+    setSelectedTargetKey: setSelectedWindowKey,
+    selectedDisplay,
+    selectedWindow,
+    snapshot,
+    canObserve,
+    canInteract,
+    refreshingDiscovery,
+    triggerDiscoveryRefresh,
+    pollerRef,
+  } = useDesktopCuaDiscovery({
+    client,
+    active,
+    disablePolling,
+    initialNodeId,
+    persistedTargetKind,
+    persistedDisplayId,
+    persistedWindowId,
+    persistedAppName,
+    persistedWindowTitle,
+    initialNodes,
+    initialDisplays,
+    initialWindows,
+    initialSnapshot,
+    onError: showToast,
+  })
 
   const { effects: visualEffects, pushLocalEffect } = usePaneVisualEffects({
     enabled: showEffects && active,
@@ -177,31 +197,31 @@ export function DesktopCuaPane({
     initialEffects: initialVisualEffects,
   })
 
-  // Fail-closed: drop back to review mode once nodes are loaded if the active node does not allow interact.
-  useEffect(() => {
-    if (nodesLoaded && !canInteract && mode === 'interact') {
-      setMode('review')
-    }
-  }, [nodesLoaded, canInteract, mode])
-
   const persistPaneSelection = useCallback(
     (patch: {
       readonly targetNodeId?: string | undefined
+      readonly display?: CuaDisplayInfo | undefined
       readonly window?: CuaWindowInfo | undefined
       readonly mode?: DesktopCuaPaneMode | undefined
     }) => {
       const ctx = contextRef.current
       const nextNodeId = patch.targetNodeId ?? selectedNode?.nodeId ?? ctx.pane.targetNodeId
-      const win = patch.window ?? selectedWindow
+      const display = patch.display ?? (patch.window ? undefined : selectedDisplay)
+      const win = patch.window ?? (patch.display ? undefined : selectedWindow)
       const nextMode = patch.mode ?? mode
-      const nextTitle = win ? formatWindowLabel(win) : (zh ? '桌面应用' : 'Desktop Apps')
+      const nextTitle = display
+        ? formatDisplayLabel(display, zh)
+        : win
+        ? formatWindowLabel(win)
+        : (zh ? '桌面应用' : 'Desktop Apps')
       const activeNode = nodes.find(node => node.nodeId === nextNodeId) ?? selectedNode
       const iconStack = [
         {
           id: 'app',
           kind: 'app' as const,
-          label: win?.appName || (zh ? '桌面窗口' : 'Desktop Window'),
-          icon: 'window',
+          label: display ? display.name : (win?.appName || (zh ? '桌面窗口' : 'Desktop Window')),
+          ...(win && appIcons[win.appName] ? { imageUrl: appIcons[win.appName] } : {}),
+          icon: display ? 'desktop' : 'window',
         },
         {
           id: 'device',
@@ -217,20 +237,28 @@ export function DesktopCuaPane({
         params: {
           ...ctx.pane.params,
           ...(nextNodeId ? { targetNodeId: nextNodeId } : {}),
-          ...(win
+          ...(display
             ? {
+              targetKind: 'display',
+              displayId: display.displayId,
+              displayIndex: display.index,
+              displayName: display.name,
+            }
+            : win
+            ? {
+              targetKind: 'window',
               pid: win.pid,
               windowId: win.windowId,
               appName: win.appName,
               windowTitle: win.title,
             }
             : {}),
-          supportsDetachHide: Boolean(win),
+          supportsDetachHide: Boolean(display || win),
           mode: nextMode,
         },
       })
     },
-    [mode, nodes, selectedNode, selectedWindow, zh],
+    [appIcons, mode, nodes, selectedDisplay, selectedNode, selectedWindow, zh],
   )
 
   const emitActivity = useCallback(
@@ -258,126 +286,6 @@ export function DesktopCuaPane({
     },
     [client, selectedNode?.nodeId],
   )
-
-  // Discover Mesh nodes advertising desktop-cua
-  useEffect(() => {
-    if (initialNodes) return
-    let mounted = true
-    const controller = new AbortController()
-    void client
-      .listMeshCuaNodes(controller.signal)
-      .then(list => {
-        if (!mounted) return
-        setNodes(list)
-        setNodesLoaded(true)
-        setSelectedNodeId(prev => {
-          if (prev && list.some(node => node.nodeId === prev)) return prev
-          const firstUsable = list.find(n => n.available && canObserveDesktopCua(n.accessLevel))
-          return firstUsable?.nodeId ?? list[0]?.nodeId ?? ''
-        })
-      })
-      .catch(() => {
-        if (!mounted) return
-        setNodesLoaded(true)
-      })
-    return () => {
-      mounted = false
-      controller.abort()
-    }
-  }, [client, initialNodes])
-
-  // Load windows when selected observable Mesh node changes
-  useEffect(() => {
-    if (initialWindows) return
-    if (!selectedNode || !canObserve) {
-      setWindows([])
-      setSelectedWindowKey('')
-      setSnapshot(undefined)
-      return
-    }
-    let mounted = true
-    const controller = new AbortController()
-    void client
-      .listWindows(
-        selectedNode.nodeId,
-        {},
-        { zoneId: selectedNode.zoneId, viaNodeId: selectedNode.viaNodeId, signal: controller.signal },
-      )
-      .then(list => {
-        if (!mounted) return
-        setWindows(list)
-        const chosen = selectInitialWindow(list, persistedWindowId, persistedAppName, persistedWindowTitle)
-        if (chosen) {
-          setSelectedWindowKey(`${chosen.pid}:${chosen.windowId}`)
-        } else {
-          setSelectedWindowKey('')
-          setSnapshot(undefined)
-        }
-      })
-      .catch(err => {
-        if (!mounted || controller.signal.aborted) return
-        showToast(err instanceof Error ? err.message : 'Failed to list windows')
-      })
-    return () => {
-      mounted = false
-      controller.abort()
-    }
-  }, [
-    canObserve,
-    client,
-    initialWindows,
-    persistedAppName,
-    persistedWindowId,
-    persistedWindowTitle,
-    selectedNode,
-    showToast,
-  ])
-
-  // Adaptive frame + AX-tree polling loop
-  useEffect(() => {
-    if (disablePolling || !selectedNode || !canObserve || !selectedWindow) {
-      pollerRef.current?.stop()
-      pollerRef.current = null
-      return
-    }
-
-    let disposed = false
-    const poller = createAdaptiveFramePoller({
-      burstIntervalMs: 500,
-      idleIntervalMs: 2500,
-      burstTicks: 3,
-      onTick: async signal => {
-        const next = await client.getWindowState(
-          selectedNode.nodeId,
-          {
-            pid: selectedWindow.pid,
-            windowId: selectedWindow.windowId,
-            includeScreenshot: true,
-            fallbackWindowBounds: selectedWindow.bounds,
-          },
-          { zoneId: selectedNode.zoneId, viaNodeId: selectedNode.viaNodeId, signal },
-        )
-        if (!disposed) {
-          setSnapshot(next)
-        }
-      },
-    })
-    pollerRef.current = poller
-    poller.setActive(active)
-    poller.start()
-
-    return () => {
-      disposed = true
-      poller.stop()
-      if (pollerRef.current === poller) {
-        pollerRef.current = null
-      }
-    }
-  }, [active, canObserve, client, disablePolling, selectedNode, selectedWindow])
-
-  useEffect(() => {
-    pollerRef.current?.setActive(active)
-  }, [active])
 
   // Track stage container size via ResizeObserver for crisp aspect-fit scaling
   useEffect(() => {
@@ -451,7 +359,7 @@ export function DesktopCuaPane({
       setPendingComment(undefined)
       setDragSelection(undefined)
       const nextNode = nodes.find(n => n.nodeId === nextNodeId)
-      const nextMode: DesktopCuaPaneMode = nextNode && canInteractDesktopCua(nextNode.accessLevel) ? mode : 'review'
+      const nextMode: DesktopCuaPaneMode = nextNode && canObserveDesktopCua(nextNode.accessLevel) ? mode : 'interact'
       setMode(nextMode)
       persistPaneSelection({ targetNodeId: nextNodeId, mode: nextMode })
     },
@@ -464,24 +372,37 @@ export function DesktopCuaPane({
       setHoverAxNode(undefined)
       setPendingComment(undefined)
       setDragSelection(undefined)
-      const win = windows.find(item => `${item.pid}:${item.windowId}` === nextKey)
-      if (win) {
-        persistPaneSelection({ window: win })
-        emitActivity({
-          action: 'window.select',
-          summary: `Selected desktop window ${formatWindowLabel(win)}`,
-          targetLabel: formatWindowLabel(win),
-          metadata: { pid: win.pid, windowId: win.windowId, appName: win.appName },
-        })
+      if (isDisplayTargetKey(nextKey)) {
+        const display = displays.find(item => formatDisplayKey(item) === nextKey)
+        if (display) {
+          persistPaneSelection({ display })
+          emitActivity({
+            action: 'display.select',
+            summary: `Selected display ${formatDisplayLabel(display, zh)}`,
+            targetLabel: formatDisplayLabel(display, zh),
+            metadata: { displayId: display.displayId, index: display.index },
+          })
+        }
+      } else {
+        const win = windows.find(item => `${item.pid}:${item.windowId}` === nextKey)
+        if (win) {
+          persistPaneSelection({ window: win })
+          emitActivity({
+            action: 'window.select',
+            summary: `Selected desktop window ${formatWindowLabel(win)}`,
+            targetLabel: formatWindowLabel(win),
+            metadata: { pid: win.pid, windowId: win.windowId, appName: win.appName },
+          })
+        }
       }
       pollerRef.current?.triggerBurst(true)
     },
-    [emitActivity, persistPaneSelection, windows],
+    [displays, emitActivity, persistPaneSelection, setSelectedWindowKey, windows, zh],
   )
 
   const handleModeChange = useCallback(
     (nextMode: DesktopCuaPaneMode) => {
-      if (nextMode === 'interact' && !canInteract) return
+      if (!canObserve) return
       setMode(nextMode)
       if (nextMode === 'interact') {
         setPendingComment(undefined)
@@ -490,7 +411,7 @@ export function DesktopCuaPane({
       }
       persistPaneSelection({ mode: nextMode })
     },
-    [canInteract, persistPaneSelection],
+    [canObserve, persistPaneSelection],
   )
 
   const handleStagePointerMove = useCallback(
@@ -521,11 +442,38 @@ export function DesktopCuaPane({
         })
         return
       }
-      if (mode === 'interact' && canInteract && selectedNode && selectedWindow) {
+      if (mode === 'interact' && canInteract && selectedNode && (selectedWindow || selectedDisplay)) {
+        if (selectedDisplay) {
+          pushLocalEffect({
+            actor: 'user',
+            action: 'click',
+            x: coords.x,
+            y: coords.y,
+            viewportWidth: imageWidth,
+            viewportHeight: imageHeight,
+          })
+          void client
+            .click(
+              selectedNode.nodeId,
+              { scope: 'desktop', x: coords.x, y: coords.y },
+              selectedNode.accessLevel,
+              { zoneId: selectedNode.zoneId, viaNodeId: selectedNode.viaNodeId },
+            )
+            .then(() => {
+              pollerRef.current?.triggerBurst(true)
+              emitActivity({
+                action: 'interact.click',
+                summary: `Clicked desktop ${formatDisplayLabel(selectedDisplay, zh)} at (${coords.x}, ${coords.y})`,
+                targetLabel: formatDisplayLabel(selectedDisplay, zh),
+              })
+            })
+            .catch(err => showToast(err instanceof Error ? err.message : 'Click failed'))
+          return
+        }
         const hit = hitTestAxNodes(snapshot.nodes, coords.x, coords.y)
         const target = hit
-          ? { pid: selectedWindow.pid, windowId: selectedWindow.windowId, elementIndex: hit.elementIndex }
-          : { pid: selectedWindow.pid, windowId: selectedWindow.windowId, x: coords.x, y: coords.y }
+          ? { pid: selectedWindow!.pid, windowId: selectedWindow!.windowId, elementIndex: hit.elementIndex }
+          : { pid: selectedWindow!.pid, windowId: selectedWindow!.windowId, x: coords.x, y: coords.y }
         const isDouble = event.detail >= 2
         const invokeAction = isDouble ? client.doubleClick : client.click
         const actionName = isDouble ? 'interact.double_click' : 'interact.click'
@@ -549,7 +497,7 @@ export function DesktopCuaPane({
               summary: hit
                 ? `${isDouble ? 'Double-clicked' : 'Clicked'} ${formatAxTargetLabel(hit)}`
                 : `${isDouble ? 'Double-clicked' : 'Clicked'} window at (${coords.x}, ${coords.y})`,
-              targetLabel: hit ? formatAxTargetLabel(hit) : formatWindowLabel(selectedWindow),
+              targetLabel: hit ? formatAxTargetLabel(hit) : formatWindowLabel(selectedWindow!),
               selector: hit ? `ax:${hit.elementIndex}` : undefined,
               bounds: hit?.normalizedBounds,
             })
@@ -565,11 +513,14 @@ export function DesktopCuaPane({
       imageWidth,
       mapPointer,
       mode,
+      pollerRef,
       pushLocalEffect,
+      selectedDisplay,
       selectedNode,
       selectedWindow,
       showToast,
       snapshot,
+      zh,
     ],
   )
 
@@ -694,7 +645,11 @@ export function DesktopCuaPane({
           pendingComment.box,
           snapshot?.screenshotDataUrl,
         )
-        const paneTitle = selectedWindow ? formatWindowLabel(selectedWindow) : context.pane.title
+        const paneTitle = selectedDisplay
+          ? formatDisplayLabel(selectedDisplay, zh)
+          : selectedWindow
+          ? formatWindowLabel(selectedWindow)
+          : context.pane.title
         const selector = axNode ? `ax:${axNode.elementIndex}` : undefined
         const targetLabel = axNode ? formatAxTargetLabel(axNode) : (zh ? '桌面框选区域' : 'Desktop region')
         const domSnippet = axNode ? formatAxDomSnippet(axNode) : undefined
@@ -845,9 +800,11 @@ export function DesktopCuaPane({
         zh={zh}
         nodes={nodes}
         selectedNode={selectedNode}
+        displays={displays}
         windows={windows}
+        appIcons={appIcons}
         selectedWindowKey={selectedWindowKey}
-        mode={canInteract ? mode : 'review'}
+        mode={mode}
         canObserve={canObserve}
         canInteract={canInteract}
         showEffects={showEffects}
@@ -920,45 +877,22 @@ export function DesktopCuaPane({
             </>
           )
           : (
-            <div className="cxc-empty-stage" data-cua-empty-state="true">
-              <MonitorIcon size={28} />
-              <p className="cxc-empty-title">
-                {!nodesLoaded
-                  ? (zh ? '正在发现支持桌面应用的节点…' : 'Discovering desktop-cua nodes…')
-                  : !hasEnabledNode || !canObserve
-                  ? (zh ? '尚未启用桌面应用 (desktop-cua) 能力' : 'Desktop CUA is not enabled on this node')
-                  : (zh ? '请选择一个桌面窗口开始审查' : 'Select a desktop window to inspect')}
-              </p>
-              <p className="cxc-empty-desc">
-                {!hasEnabledNode || !canObserve
-                  ? (zh
-                    ? '请在「连接 / 节点与设备」中为目标本机或远端 Mesh 节点开启「仅查看」、「批注检查」或「轻交互」权限，即可零焦点窃取地审查与批注任意原生桌面窗口。'
-                    : 'Enable "View only", "Comment & Inspect", or "Interact" for desktop-cua under Connections / Nodes & Devices to inspect native windows without stealing focus.')
-                  : (zh
-                    ? '后台捕获窗口画面与无障碍控件树，悬停即可定位控件，点击或框选区域即可使用原生中文输入法添加批注。'
-                    : 'Captures window frames and accessibility nodes in the background. Hover to highlight controls and click or drag to annotate.')}
-              </p>
-              {(!hasEnabledNode || !canObserve) && nodesLoaded
-                ? (
-                  <div className="cxc-empty-actions">
-                    <a
-                      href={settingsHref}
-                      className="cxc-btn cxc-btn--primary"
-                      data-action="open-nodes-settings"
-                      onClick={event => {
-                        if (onNavigateToNodesSettings) {
-                          event.preventDefault()
-                          onNavigateToNodesSettings(settingsHref)
-                        }
-                      }}
-                    >
-                      <ExternalLinkIcon size={13} />
-                      <span>{zh ? '前往 连接 / 节点与设备' : 'Open Connections / Nodes & Devices'}</span>
-                    </a>
-                  </div>
-                )
-                : null}
-            </div>
+            <DesktopCuaEmptyState
+              zh={zh}
+              nodesLoaded={nodesLoaded}
+              hasEnabledNode={hasEnabledNode}
+              canObserve={canObserve}
+              selectedNode={selectedNode}
+              displays={displays}
+              windows={windows}
+              appIcons={appIcons}
+              selectedWindowKey={selectedWindowKey}
+              refreshing={refreshingDiscovery}
+              settingsHref={settingsHref}
+              onSelectWindow={handleWindowChange}
+              onRefresh={triggerDiscoveryRefresh}
+              onNavigateToNodesSettings={onNavigateToNodesSettings}
+            />
           )}
       </div>
 

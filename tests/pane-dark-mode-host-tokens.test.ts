@@ -344,12 +344,16 @@ describe('Pane plugins dark-mode inheritance & per-pane canDetachHide (#1674 + #
       '0 var(--cx-column-inset, 12px)',
     )
 
+    expect(parseDeclarations(extractRuleBlock(browserCss, '.cxb-toolbar-cluster')).gap).toBe('4px')
+    expect(parseDeclarations(extractRuleBlock(desktopCss, '.cxc-toolbar-cluster')).gap).toBe('4px')
+    expect(parseDeclarations(extractRuleBlock(mobileCss, '.cxm-toolbar-cluster')).gap).toBe('4px')
+
     expect(parseDeclarations(extractRuleBlock(browserCss, '.cxb-browser-menu')).padding).toBe('4px')
     expect(parseDeclarations(extractRuleBlock(browserCss, '.cxb-submenu-panel')).padding).toBe('4px')
     expect(parseDeclarations(extractRuleBlock(desktopCss, '.cxc-browser-menu')).padding).toBe('4px')
-    expect(parseDeclarations(extractRuleBlock(desktopCss, '.cxc-menu')).padding).toBe('8px')
+    expect(parseDeclarations(extractRuleBlock(desktopCss, '.cxc-submenu-panel')).padding).toBe('4px')
     expect(parseDeclarations(extractRuleBlock(mobileCss, '.cxm-browser-menu')).padding).toBe('4px')
-    expect(parseDeclarations(extractRuleBlock(mobileCss, '.cxm-menu')).padding).toBe('8px')
+    expect(parseDeclarations(extractRuleBlock(mobileCss, '.cxm-submenu-panel')).padding).toBe('4px')
 
     const browserToolbar = readFileSync(
       path.join(REPO_ROOT, 'packages/plugin-browser-cdp/src/ui/BrowserCdpToolbar.tsx'),
@@ -365,7 +369,7 @@ describe('Pane plugins dark-mode inheritance & per-pane canDetachHide (#1674 + #
     )
 
     expect(browserToolbar.match(/style=\{\{ padding: 0, overflow: 'visible' \}\}/gu)?.length).toBe(2)
-    expect(desktopToolbar.match(/style=\{\{ padding: 0 \}\}/gu)?.length).toBe(2)
-    expect(mobileToolbar.match(/style=\{\{ padding: 0 \}\}/gu)?.length).toBe(2)
+    expect(desktopToolbar.match(/style=\{\{ padding: 0, overflow: 'visible' \}\}/gu)?.length).toBe(2)
+    expect(mobileToolbar.match(/style=\{\{ padding: 0, overflow: 'visible' \}\}/gu)?.length).toBe(2)
   })
 })

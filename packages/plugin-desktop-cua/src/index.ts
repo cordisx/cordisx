@@ -43,6 +43,7 @@ export {
   type CuaAxNode,
   type CuaBounds,
   type CuaCapabilityAccessLevel,
+  type CuaDisplayInfo,
   type CuaMeshNodeSummary,
   type CuaScrollDirection,
   type CuaWindowInfo,
@@ -51,6 +52,7 @@ export {
   DESKTOP_CUA_PANE_TYPE,
   type DesktopCuaPaneMode,
   type DesktopCuaPaneParams,
+  type DesktopCuaTargetKind,
   normalizeCuaAccessLevel,
   type PaneActivityEventPayload,
 } from './types.js'

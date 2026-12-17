@@ -3,6 +3,7 @@ import type {
   AdbBounds,
   AdbDeviceDescriptor,
   AdbDeviceSnapshot,
+  AdbMeshNodeSummary,
   AdbUiNode,
   MobileAdbPaneMode,
   MobileVisualActionEffect,
@@ -17,9 +18,13 @@ export interface MobileAdbStageProps {
   readonly locale: string
   readonly mode: MobileAdbPaneMode
   readonly canObserve: boolean
+  readonly canFullControl?: boolean | undefined
   readonly nodesLoaded: boolean
   readonly hasEnabledNode: boolean
+  readonly selectedNode?: AdbMeshNodeSummary | undefined
+  readonly devices?: readonly AdbDeviceDescriptor[] | undefined
   readonly selectedDevice?: AdbDeviceDescriptor | undefined
+  readonly refreshing?: boolean | undefined
   readonly snapshot?: AdbDeviceSnapshot | undefined
   readonly stageRef: RefObject<HTMLDivElement | null>
   readonly canvasRef: RefObject<HTMLCanvasElement | null>
@@ -41,6 +46,9 @@ export interface MobileAdbStageProps {
   } | undefined
   readonly submittingComment: boolean
   readonly settingsHref: string
+  readonly onSelectDevice?: ((serial: string) => void) | undefined
+  readonly onRefresh?: (() => void) | undefined
+  readonly onToggleWireless?: (() => void) | undefined
   readonly onNavigateToNodesSettings?: ((path: string) => void) | undefined
   readonly onPointerMove: (event: PointerEvent<HTMLDivElement>) => void
   readonly onPointerDown: (event: PointerEvent<HTMLDivElement>) => void
@@ -59,9 +67,13 @@ export function MobileAdbStage({
   locale,
   mode,
   canObserve,
+  canFullControl = false,
   nodesLoaded,
   hasEnabledNode,
+  selectedNode,
+  devices,
   selectedDevice,
+  refreshing = false,
   snapshot,
   stageRef,
   canvasRef,
@@ -74,6 +86,9 @@ export function MobileAdbStage({
   pendingComment,
   submittingComment,
   settingsHref,
+  onSelectDevice,
+  onRefresh,
+  onToggleWireless,
   onNavigateToNodesSettings,
   onPointerMove,
   onPointerDown,
@@ -158,8 +173,15 @@ export function MobileAdbStage({
             nodesLoaded={nodesLoaded}
             hasEnabledNode={hasEnabledNode}
             canObserve={canObserve}
+            canFullControl={canFullControl}
+            selectedNode={selectedNode}
+            devices={devices}
             selectedDevice={selectedDevice}
+            refreshing={refreshing}
             settingsHref={settingsHref}
+            onSelectDevice={onSelectDevice}
+            onRefresh={onRefresh}
+            onToggleWireless={onToggleWireless}
             onNavigateToNodesSettings={onNavigateToNodesSettings}
           />
         )}
