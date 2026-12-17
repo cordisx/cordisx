@@ -4,7 +4,7 @@ import type { ManagerPrincipal } from '../cli/manager-auth-principal.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import type { ProviderFleet } from '../providers/fleet.js'
 import type { MeshPeerProviderConnection } from '../providers/mesh-peer-provider.js'
-import { decodeMeshInviteToken, MeshAuth, type MeshAuthFailure, MeshNonceReplayCache } from './auth.js'
+import { MeshAuth, type MeshAuthFailure, MeshNonceReplayCache } from './auth.js'
 import type { MeshCapabilityManager } from './capabilities.js'
 import { MeshHlcClock } from './crypto.js'
 import { MeshGossipEngine } from './gossip-engine.js'
@@ -48,11 +48,13 @@ import {
 import {
   createNodeCapabilityManager,
   enrichNodeCapabilitiesWithDevices,
+  mergeInviterReachableEndpoints,
   MeshInboundSseTracker,
   type MeshNodeServiceOptions,
   MeshPeerFleetCoordinator,
   MeshSessionZoneIndex,
   type MeshZoneRuntime,
+  prepareSafeZoneMeshJoin,
   type VerifiedInboundMeshRequest,
 } from './node-service-fleet.js'
 
@@ -682,26 +684,19 @@ export class MeshNodeService {
     readonly selfEndpointOverride?: string
     readonly zoneId?: MeshZoneId
     readonly linkPolicy?: MeshPeerLinkPolicy
+    readonly allowMeshReset?: boolean
   }): Promise<MeshPairJoinResponse> {
-    const invite = decodeMeshInviteToken(input.token)
-    if (!invite) {
-      throw new Error('Malformed Mesh invite token')
-    }
-    const effectiveZoneId = input.zoneId ?? invite.zoneId
-    if (effectiveZoneId !== undefined && !isValidMeshZoneId(effectiveZoneId)) {
-      throw new Error(`Invalid zoneId "${String(effectiveZoneId)}"`)
-    }
-    if (input.zoneId !== undefined && invite.zoneId !== undefined && input.zoneId !== invite.zoneId) {
-      throw new Error(`Invite zone "${invite.zoneId}" does not match requested zone "${input.zoneId}"`)
-    }
-    if (input.linkPolicy !== undefined) {
-      if (!isValidMeshPeerLinkPolicy(input.linkPolicy)) {
-        throw new Error('Invalid MeshPeerLinkPolicy')
-      }
-      if (effectiveZoneId !== undefined && input.linkPolicy.zoneId !== effectiveZoneId) {
-        throw new Error('Join linkPolicy.zoneId does not match zoneId')
-      }
-    }
+    const existingIdentity = this.identity ?? await this.identityStore.load()
+    const { invite, effectiveZoneId, shouldResetRegistry } = await prepareSafeZoneMeshJoin({
+      token: input.token,
+      ...(input.zoneId !== undefined ? { zoneId: input.zoneId } : {}),
+      ...(input.linkPolicy !== undefined ? { linkPolicy: input.linkPolicy } : {}),
+      ...(input.allowMeshReset !== undefined ? { allowMeshReset: input.allowMeshReset } : {}),
+      homeDir: this.options.homeDir,
+      existingIdentity,
+      existingZoneRuntime: zoneId => this.zoneRuntimes.get(zoneId),
+      defaultRegistry: this.peerRegistry,
+    })
 
     // Initialize or add zone membership without wiping other joined zones.
     const effectiveGroups = input.groups ?? (invite.defaultGroups.length > 0 ? invite.defaultGroups : undefined)
@@ -716,7 +711,11 @@ export class MeshNodeService {
     const zoneAuth = rt?.auth ?? this.auth!
     const zoneRegistry = rt?.registry ?? this.peerRegistry
     const zoneGossip = rt?.gossip ?? this.gossip
-    await zoneRegistry.resetForMesh(invite.meshId)
+    if (shouldResetRegistry) {
+      await zoneRegistry.resetForMesh(invite.meshId)
+    } else {
+      await zoneRegistry.open(invite.meshId)
+    }
 
     const verifiedInvite = zoneAuth.verifyInvite(invite, { requireLocalMeshMatch: false })
     if (!verifiedInvite.ok) {
@@ -767,7 +766,8 @@ export class MeshNodeService {
       if (peer.nodeId === identity.nodeId) continue
       const isInviter = peer.nodeId === invite.inviterNodeId
       if (!isInviter && !allowRelayFromInviter) continue
-      await zoneRegistry.upsertPeer(peer, {
+      const effectivePeer = isInviter ? mergeInviterReachableEndpoints(peer, invite.inviterEndpoints) : peer
+      await zoneRegistry.upsertPeer(effectivePeer, {
         nowMs,
         ...(peer.nodeId === res.data.membershipPatch.node.nodeId ? { membershipPatch: res.data.membershipPatch } : {}),
         ...(isInviter && joinerPolicy ? { linkPolicy: joinerPolicy } : {}),

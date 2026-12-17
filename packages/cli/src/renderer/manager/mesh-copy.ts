@@ -343,6 +343,28 @@ export const MESH_CLUSTER_COPY = Object.freeze(
       en: 'Scanning ~/.ssh/config and verifying CordisX services…',
       'zh-CN': '正在探测 ~/.ssh/config 主机与远端 CordisX 服务…',
     },
+    'mesh.add.probePortsLabel': { en: 'Custom probe ports', 'zh-CN': '自定义探测端口' },
+    'mesh.add.probePortsPlaceholder': { en: 'e.g. 19646, 25978', 'zh-CN': '例如 19646, 25978' },
+    'mesh.add.probePortsAdd': { en: 'Add', 'zh-CN': '添加' },
+    'mesh.add.probePortsRemoveLabel': { en: 'Remove port', 'zh-CN': '移除端口' },
+    'mesh.add.probePortsEmptyHint': {
+      en: 'Optional: probe extra HTTP ports (comma or space separated)',
+      'zh-CN': '可选：附加探测远端自定义 HTTP 端口（支持逗号或空格分隔多个）',
+    },
+    'mesh.add.probePortsInvalid': {
+      en: 'Enter valid TCP ports (1–65535), separated by commas or spaces.',
+      'zh-CN': '请输入有效的 TCP 端口号（1–65535），可用逗号或空格分隔多个。',
+    },
+    'mesh.add.probePortsSaveFailed': {
+      en: 'Failed to save custom probe ports.',
+      'zh-CN': '保存自定义探测端口失败。',
+    },
+    'mesh.add.sshInviteRequiredBadge': { en: 'Invite required', 'zh-CN': '需邀请码' },
+    'mesh.add.sshInviteRequiredReason': {
+      en: 'Detected via HTTP port probe; pair with an invite token from that instance.',
+      'zh-CN': '通过自定义端口探测发现（跨用户或无 SSH 读取权限），请使用该实例的邀请码配对',
+    },
+    'mesh.add.sshPairWithInvite': { en: 'Pair with invite', 'zh-CN': '使用邀请码配对' },
   } as const satisfies Record<string, ProductCopyMessages>,
 )
 

@@ -2,9 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Button } from 'tdesign-react/es/button/index.js'
 import { Radio, RadioGroup } from 'tdesign-react/es/radio/index.js'
 import { Select } from 'tdesign-react/es/select/index.js'
-import { Switch } from 'tdesign-react/es/switch/index.js'
 import type { MeshControlDirection, MeshZoneId } from '../../../mesh/protocol-v1.js'
-import type { SshDiscoveryCandidate, SshDiscoveryResponse, SshProbeReasonCode } from '../../../mesh/ssh-discovery.js'
+import type { SshDiscoveryCandidate, SshDiscoveryResponse } from '../../../mesh/ssh-discovery.js'
 import {
   MESH_BUILTIN_TRANSPORT_KINDS,
   MESH_DEVICE_KINDS,
@@ -21,7 +20,12 @@ import { IconButton } from '../../host-ui/IconButton.js'
 import { SchemaForm } from '../../host-ui/SchemaForm.js'
 import type { NotificationCenter } from '../../notifications/model.js'
 import { writeTextToClipboard } from '../clipboard.js'
-import { DeviceGlyphSvg } from '../components/MeshTopologyGraph.js'
+import {
+  MeshSshDiscoveryList,
+  resolveSshCandidateEndpoint,
+  resolveSshCandidateKey,
+} from '../components/MeshSshDiscoveryList.js'
+import { MeshSshProbePortsBar } from '../components/MeshSshProbePortsBar.js'
 import { transportKindLabel } from '../components/MeshTopologyInspector.js'
 import { meshCopy, type MeshCopyKey } from '../mesh-copy.js'
 import { meshDeviceKindCopyKey as deviceKindCopyKey } from '../model/mesh-display.js'
@@ -39,25 +43,6 @@ let sshDiscoverySwrCache: SshDiscoverySwrSnapshot | null = null
 
 export function resetMeshSshDiscoverySwrCacheForTests(): void {
   sshDiscoverySwrCache = null
-}
-
-function localizedProbeReason(reasonCode: SshProbeReasonCode, locale: string): string {
-  if (reasonCode === 'cordisx-stopped') return meshCopy(locale, 'mesh.add.sshReasonStopped')
-  if (reasonCode === 'cordisx-not-found') return meshCopy(locale, 'mesh.add.sshReasonMissing')
-  if (reasonCode === 'ssh-timeout') return meshCopy(locale, 'mesh.add.sshReasonTimeout')
-  if (reasonCode === 'ssh-auth-failed') return meshCopy(locale, 'mesh.add.sshReasonAuth')
-  return meshCopy(locale, 'mesh.add.sshReasonUnreachable')
-}
-
-function localizedUnavailableBadge(candidate: SshDiscoveryCandidate, locale: string): string {
-  if (candidate.probe.probeState === 'service-stopped') return meshCopy(locale, 'mesh.add.sshStoppedBadge')
-  if (candidate.probe.probeState === 'not-installed') return meshCopy(locale, 'mesh.add.sshMissingBadge')
-  return meshCopy(locale, 'mesh.add.sshUnreachableBadge')
-}
-
-function formatSshTarget(candidate: SshDiscoveryCandidate): string {
-  const userPart = candidate.user ? `${candidate.user}@` : ''
-  return `${userPart}${candidate.hostName}:${candidate.port}`
 }
 
 export interface MeshAddNodePageProps {
@@ -87,13 +72,17 @@ export function MeshAddNodePage({
 
   const [mode, setMode] = useState<AddNodeMode>('ssh')
   const [loading, setLoading] = useState(() => sshDiscoverySwrCache === null)
+  const [rescanning, setRescanning] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [discovery, setDiscovery] = useState<SshDiscoveryResponse | null>(() => sshDiscoverySwrCache?.response ?? null)
+  const [probePorts, setProbePorts] = useState<readonly number[]>(
+    () => sshDiscoverySwrCache?.response.probePorts ?? [],
+  )
   const [zoneIds, setZoneIds] = useState<readonly MeshZoneId[]>(() => sshDiscoverySwrCache?.zoneIds ?? ['zone:default'])
   const [targetZone, setTargetZone] = useState<MeshZoneId>(
     () => sshDiscoverySwrCache?.zoneIds[0] ?? 'zone:default',
   )
-  const [enablingAliases, setEnablingAliases] = useState<ReadonlySet<string>>(() => new Set())
+  const [enablingKeys, setEnablingKeys] = useState<ReadonlySet<string>>(() => new Set())
   const [enablingAll, setEnablingAll] = useState(false)
 
   // Manual pairing / invite SchemaForm state
@@ -157,6 +146,9 @@ export function MeshAddNodePage({
       }
       setLoadError(null)
       setDiscovery(nextDiscovery)
+      if (Array.isArray(nextDiscovery.probePorts)) {
+        setProbePorts(nextDiscovery.probePorts)
+      }
       setZoneIds(nextZoneIds)
       setTargetZone(prev => (nextZoneIds.includes(prev) ? prev : (nextZoneIds[0] ?? 'zone:default')))
       setManualDraft(prev => ({
@@ -187,6 +179,14 @@ export function MeshAddNodePage({
     }
   }, [loadDiscovery])
 
+  const hostCandidateCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const item of discovery?.candidates ?? []) {
+      counts.set(item.hostAlias, (counts.get(item.hostAlias) ?? 0) + 1)
+    }
+    return counts
+  }, [discovery])
+
   const verifiedOrConnected = useMemo(
     () => (discovery?.candidates ?? []).filter(item => item.probe.verified || item.alreadyConnected),
     [discovery],
@@ -196,14 +196,63 @@ export function MeshAddNodePage({
     [discovery],
   )
   const enableableHosts = useMemo(
-    () => verifiedOrConnected.filter(item => item.enableable && !item.alreadyConnected),
+    () =>
+      verifiedOrConnected.filter(item =>
+        item.enableable && item.pairingMode !== 'invite-required' && !item.alreadyConnected
+      ),
     [verifiedOrConnected],
   )
 
-  const handleEnableHost = useCallback(async (hostAlias: string) => {
-    setEnablingAliases(prev => {
+  const handleSaveProbePorts = useCallback(async (nextPorts: readonly number[]): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/mesh/discovery/ssh/settings', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ probePorts: nextPorts }),
+      })
+      const data = await res.json().catch(() => ({ ok: false })) as {
+        readonly ok?: boolean
+        readonly probePorts?: readonly number[]
+        readonly message?: string
+      }
+      if (!res.ok || !data.ok) {
+        notify('error', data.message ?? t('mesh.add.probePortsSaveFailed'))
+        return false
+      }
+      const savedPorts = Array.isArray(data.probePorts) ? data.probePorts : nextPorts
+      setProbePorts(savedPorts)
+      setRescanning(true)
+      try {
+        await loadDiscovery(true, true)
+      } finally {
+        setRescanning(false)
+      }
+      return true
+    } catch {
+      notify('error', t('mesh.add.probePortsSaveFailed'))
+      return false
+    }
+  }, [loadDiscovery, notify, t])
+
+  const handleSwitchToManualInvite = useCallback((candidate: SshDiscoveryCandidate) => {
+    const endpoint = resolveSshCandidateEndpoint(candidate) ?? ''
+    setGeneratedToken(null)
+    setManualDraft(prev => ({
+      ...prev,
+      manualAction: 'join' satisfies ManualActionMode,
+      endpoint,
+      transportKind: 'http' satisfies MeshTransportKind,
+    }))
+    setMode('manual')
+  }, [])
+
+  const handleEnableCandidate = useCallback(async (candidate: SshDiscoveryCandidate) => {
+    const candidateKey = resolveSshCandidateKey(candidate)
+    const servicePort = candidate.servicePort ?? candidate.probe.webPort
+    setEnablingKeys(prev => {
       const next = new Set(prev)
-      next.add(hostAlias)
+      next.add(candidateKey)
       return next
     })
     try {
@@ -211,11 +260,18 @@ export function MeshAddNodePage({
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ hostAlias, zoneId: targetZone }),
+        body: JSON.stringify({
+          hostAlias: candidate.hostAlias,
+          ...(servicePort !== undefined ? { servicePort } : {}),
+          ...(candidate.probe.nodeId ? { remoteNodeId: candidate.probe.nodeId } : {}),
+          ...(candidate.probe.cordisxHome ? { cordisxHome: candidate.probe.cordisxHome } : {}),
+          zoneId: targetZone,
+        }),
       })
       const data = await res.json().catch(() => ({ ok: false })) as {
         readonly ok?: boolean
         readonly message?: string
+        readonly zoneId?: MeshZoneId
         readonly node?: { readonly nodeId: string }
       }
       if (!res.ok || !data.ok) {
@@ -228,13 +284,13 @@ export function MeshAddNodePage({
         const updated: SshDiscoveryResponse = {
           ...prev,
           candidates: prev.candidates.map(item =>
-            item.hostAlias === hostAlias
+            resolveSshCandidateKey(item) === candidateKey
               ? {
                 ...item,
                 enableable: false,
                 alreadyConnected: true,
                 ...(data.node?.nodeId ? { connectedNodeId: data.node.nodeId } : {}),
-                connectedZoneId: targetZone,
+                connectedZoneId: data.zoneId ?? targetZone,
               }
               : item
           ),
@@ -242,29 +298,38 @@ export function MeshAddNodePage({
         sshDiscoverySwrCache = { response: updated, zoneIds }
         return updated
       })
-      notify('success', `${t('mesh.add.enableSuccess')} (${hostAlias})`)
+      const displayTarget = servicePort !== undefined ? `${candidate.hostAlias}:${servicePort}` : candidate.hostAlias
+      notify('success', `${t('mesh.add.enableSuccess')} (${displayTarget})`)
       void loadDiscovery(true, false)
     } catch {
       notify('error', t('mesh.add.enableFailed'))
     } finally {
-      setEnablingAliases(prev => {
+      setEnablingKeys(prev => {
         const next = new Set(prev)
-        next.delete(hostAlias)
+        next.delete(candidateKey)
         return next
       })
     }
   }, [loadDiscovery, notify, t, targetZone, zoneIds])
 
   const handleEnableAll = useCallback(async () => {
-    const aliases = enableableHosts.map(item => item.hostAlias)
-    if (aliases.length === 0) return
+    if (enableableHosts.length === 0) return
     setEnablingAll(true)
     try {
+      const targets = enableableHosts.map(item => {
+        const servicePort = item.servicePort ?? item.probe.webPort
+        return {
+          hostAlias: item.hostAlias,
+          ...(servicePort !== undefined ? { servicePort } : {}),
+          ...(item.probe.nodeId ? { remoteNodeId: item.probe.nodeId } : {}),
+          ...(item.probe.cordisxHome ? { cordisxHome: item.probe.cordisxHome } : {}),
+        }
+      })
       const res = await fetch('/api/mesh/discovery/ssh/enable', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ hostAliases: aliases, zoneId: targetZone }),
+        body: JSON.stringify({ targets, zoneId: targetZone }),
       })
       const data = await res.json().catch(() => ({ ok: false })) as {
         readonly ok?: boolean
@@ -512,6 +577,12 @@ export function MeshAddNodePage({
       {mode === 'ssh'
         ? (
           <div className="cxm-discovery-stack" data-mesh-ssh-discovery-panel="true">
+            <MeshSshProbePortsBar
+              locale={locale}
+              ports={probePorts}
+              busy={loading || rescanning}
+              onSavePorts={handleSaveProbePorts}
+            />
             {loading
               ? <LoadingState variant="page" delayed label={t('mesh.add.probing')} />
               : loadError
@@ -539,179 +610,17 @@ export function MeshAddNodePage({
                 />
               )
               : (
-                <>
-                  {verifiedOrConnected.length > 0
-                    ? (
-                      <div className="cxm-discovery-group" data-mesh-ssh-group="verified">
-                        <div className="cxm-discovery-group-label">
-                          <HostIcon token="host:success" surfaceToken="host:success" size={14} />
-                          <span>{t('mesh.add.sshVerifiedGroup')}</span>
-                        </div>
-                        <div className="cxm-discovery-list" role="list">
-                          {verifiedOrConnected.map(item => {
-                            const isEnabling = enablingAliases.has(item.hostAlias)
-                            const platformText = item.probe.platform && item.probe.arch
-                              ? `${item.probe.platform}/${item.probe.arch}`
-                              : item.probe.platform
-                            return (
-                              <div
-                                key={item.hostAlias}
-                                className="cxm-discovery-row"
-                                role="listitem"
-                                data-mesh-ssh-candidate={item.hostAlias}
-                                data-ssh-verified="true"
-                                data-ssh-connected={item.alreadyConnected ? 'true' : 'false'}
-                              >
-                                <div className="cxm-discovery-row-lead">
-                                  <div className="cxm-node-row-icon">
-                                    <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
-                                      <DeviceGlyphSvg
-                                        kind={item.probe.platform === 'darwin' ? 'desktop' : 'server'}
-                                      />
-                                    </svg>
-                                    <span
-                                      className="cxm-node-row-status-dot"
-                                      style={{ backgroundColor: 'var(--cx-success, #2ba471)' }}
-                                    />
-                                  </div>
-                                  <div className="cxm-node-row-main">
-                                    <div className="cxm-card-title-row">
-                                      <span className="cxm-card-title">{item.hostAlias}</span>
-                                      {item.alreadyConnected
-                                        ? (
-                                          <span
-                                            className="cxm-pill"
-                                            data-tone="success"
-                                            data-mesh-ssh-connected-badge={item.hostAlias}
-                                          >
-                                            {t('mesh.add.sshConnectedBadge')}
-                                          </span>
-                                        )
-                                        : (
-                                          <span className="cxm-pill" data-tone="success">
-                                            {item.probe.version
-                                              ? `CordisX v${item.probe.version}`
-                                              : t('mesh.add.sshReadyBadge')}
-                                          </span>
-                                        )}
-                                      <span className="cxm-tag">SSH</span>
-                                      {item.probe.nodeName && item.probe.nodeName !== item.hostAlias
-                                        ? <span className="cxm-tag">{item.probe.nodeName}</span>
-                                        : null}
-                                    </div>
-                                    <div className="cxm-node-row-sub">
-                                      <code className="cxm-code">{formatSshTarget(item)}</code>
-                                      {platformText ? <span>{platformText}</span> : null}
-                                      {item.probe.webPort !== undefined
-                                        ? <span className="cxm-tag">{`Web :${item.probe.webPort}`}</span>
-                                        : null}
-                                      {item.proxyJump
-                                        ? <span className="cxm-tag">{`via ${item.proxyJump}`}</span>
-                                        : null}
-                                    </div>
-                                  </div>
-                                </div>
-                                <div className="cxm-discovery-row-control">
-                                  {item.alreadyConnected
-                                    ? item.connectedNodeId && onOpenNode
-                                      ? (
-                                        <Button
-                                          size="small"
-                                          variant="outline"
-                                          data-mesh-ssh-open-node={item.hostAlias}
-                                          onClick={() =>
-                                            onOpenNode(
-                                              item.connectedNodeId!,
-                                              item.probe.nodeName ?? item.hostAlias,
-                                              'overview',
-                                            )}
-                                        >
-                                          {t('mesh.detail.openNode')}
-                                        </Button>
-                                      )
-                                      : null
-                                    : (
-                                      <Switch
-                                        size="small"
-                                        value={false}
-                                        loading={isEnabling}
-                                        disabled={enablingAll}
-                                        aria-label={`${t('mesh.add.enableSwitchLabel')} ${item.hostAlias}`}
-                                        data-mesh-ssh-enable-switch={item.hostAlias}
-                                        onChange={checked => {
-                                          if (checked) void handleEnableHost(item.hostAlias)
-                                        }}
-                                      />
-                                    )}
-                                </div>
-                              </div>
-                            )
-                          })}
-                        </div>
-                      </div>
-                    )
-                    : null}
-
-                  {unavailable.length > 0
-                    ? (
-                      <div className="cxm-discovery-group" data-mesh-ssh-group="unavailable">
-                        <div className="cxm-discovery-group-label">
-                          <HostIcon token="host:info" surfaceToken="host:info" size={14} />
-                          <span>{t('mesh.add.sshUnavailableGroup')}</span>
-                        </div>
-                        <div className="cxm-discovery-list" role="list">
-                          {unavailable.map(item => {
-                            const reasonText = localizedProbeReason(item.probe.reasonCode, locale)
-                            return (
-                              <div
-                                key={item.hostAlias}
-                                className="cxm-discovery-row"
-                                role="listitem"
-                                data-state="unavailable"
-                                data-mesh-ssh-candidate={item.hostAlias}
-                                data-ssh-verified="false"
-                              >
-                                <div className="cxm-discovery-row-lead">
-                                  <div className="cxm-node-row-icon">
-                                    <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
-                                      <DeviceGlyphSvg kind="server" />
-                                    </svg>
-                                    <span
-                                      className="cxm-node-row-status-dot"
-                                      style={{ backgroundColor: 'var(--cx-muted)' }}
-                                    />
-                                  </div>
-                                  <div className="cxm-node-row-main">
-                                    <div className="cxm-card-title-row">
-                                      <span className="cxm-card-title">{item.hostAlias}</span>
-                                      <span className="cxm-pill">
-                                        {localizedUnavailableBadge(item, locale)}
-                                      </span>
-                                      <span className="cxm-tag">SSH</span>
-                                    </div>
-                                    <div className="cxm-node-row-sub">
-                                      <code className="cxm-code">{formatSshTarget(item)}</code>
-                                      <span className="cxm-discovery-reason">{reasonText}</span>
-                                    </div>
-                                  </div>
-                                </div>
-                                <div className="cxm-discovery-row-control">
-                                  <Switch
-                                    size="small"
-                                    value={false}
-                                    disabled
-                                    aria-label={`${item.hostAlias}: ${reasonText}`}
-                                    data-mesh-ssh-disabled-switch={item.hostAlias}
-                                  />
-                                </div>
-                              </div>
-                            )
-                          })}
-                        </div>
-                      </div>
-                    )
-                    : null}
-                </>
+                <MeshSshDiscoveryList
+                  locale={locale}
+                  verifiedOrConnected={verifiedOrConnected}
+                  unavailable={unavailable}
+                  hostCandidateCounts={hostCandidateCounts}
+                  enablingKeys={enablingKeys}
+                  enablingAll={enablingAll}
+                  onEnableCandidate={candidate => void handleEnableCandidate(candidate)}
+                  onPairWithInvite={handleSwitchToManualInvite}
+                  {...(onOpenNode ? { onOpenNode } : {})}
+                />
               )}
           </div>
         )

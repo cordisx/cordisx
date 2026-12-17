@@ -41,7 +41,110 @@
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
+}
+
+.cxm-probe-ports-bar {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+  border: 1px solid var(--cx-border);
+  border-radius: 10px;
+  padding: 11px 14px;
+  background: var(--cx-surface-raised, var(--cx-surface));
+}
+
+.cxm-probe-ports-head {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.cxm-probe-ports-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cx-text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.cxm-probe-ports-input-row {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 220px;
+  max-width: 340px;
+  align-items: center;
+  gap: 6px;
+}
+
+.cxm-probe-ports-input {
+  min-width: 0;
+  flex: 1;
+}
+
+.cxm-probe-ports-input-row .t-button {
+  flex: none;
+  border-radius: var(--cx-action-radius, 8px);
+}
+
+.cxm-probe-ports-chips {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cxm-probe-port-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid color-mix(in srgb, var(--cx-border) 90%, transparent);
+  border-radius: 999px;
+  padding: 1px 4px 1px 9px;
+  background: color-mix(in srgb, var(--cx-text) 4.5%, var(--cx-surface));
+  color: var(--cx-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.cxm-probe-port-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.cxm-probe-port-remove.t-button {
+  width: 18px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 999px;
+  color: var(--cx-muted);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.cxm-probe-port-remove.t-button:hover {
+  background: color-mix(in srgb, var(--cx-text) 10%, transparent);
+  color: var(--cx-text);
+}
+
+.cxm-probe-ports-hint {
+  color: var(--cx-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.cxm-probe-ports-error {
+  color: var(--cx-danger, #e34d59);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .cxm-discovery-group {
