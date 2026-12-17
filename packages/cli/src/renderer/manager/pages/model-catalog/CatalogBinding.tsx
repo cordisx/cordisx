@@ -66,6 +66,7 @@ export function CatalogBinding(
     editingLocked = false,
     onEditShared,
     onDeleteShared,
+    onOpenDetail,
     locale,
     query,
     filters,
@@ -86,6 +87,7 @@ export function CatalogBinding(
     readonly editingLocked?: boolean | undefined
     readonly onEditShared?: (() => void) | undefined
     readonly onDeleteShared?: (() => void) | undefined
+    readonly onOpenDetail?: (() => void) | undefined
     readonly locale: string
     readonly query: string
     readonly filters: ReadonlySet<CatalogFilter>
@@ -284,22 +286,43 @@ export function CatalogBinding(
   const displayTitle = sharedService?.displayName ?? provider?.title ?? view.title
   const idLabel = view.scopeLabel ?? view.providerId
   const showCountBadge = view.credentialState !== 'unset' && rows.length > 0 && view.sourceCount > 0
+  const detailLabel = locale.startsWith('zh') ? `查看 ${displayTitle} 详情` : `Open ${displayTitle} details`
+  const bindingIcon = (
+    <ProviderIconBadge
+      providerId={view.providerId}
+      title={displayTitle}
+      baseUrl={sharedService?.baseUrl}
+      selectorBrand={provider?.selectorBrand}
+      icon={provider?.icon}
+      startup={provider?.startup}
+      startupState={startupState}
+      locale={locale}
+      modelCount={showCountBadge ? view.sourceCount : undefined}
+      modelCountLabel={showCountBadge
+        ? formatModelCountBadge(view.sourceCount, t('catalog.sourceCount'), locale)
+        : undefined}
+    />
+  )
+  const bindingTrailing = (
+    <span className="cxms-provider-trailing">
+      {view.credentialState === 'unset'
+        ? <span className="cxms-model-count">{t('catalog.credentialRequired')}</span>
+        : rows.length === 0
+        ? (
+          <span className="cxms-model-count">
+            <span className="cxms-model-empty">
+              <EmptyStateIllustration family="model-services" compact search={query !== ''} />
+              {emptyLabel}
+            </span>
+          </span>
+        )
+        : null}
+      {exportSelection === undefined ? <span className="cxms-disclosure-mark" aria-hidden="true" /> : null}
+    </span>
+  )
   const bindingIdentity = (
     <>
-      <ProviderIconBadge
-        providerId={view.providerId}
-        title={displayTitle}
-        baseUrl={sharedService?.baseUrl}
-        selectorBrand={provider?.selectorBrand}
-        icon={provider?.icon}
-        startup={provider?.startup}
-        startupState={startupState}
-        locale={locale}
-        modelCount={showCountBadge ? view.sourceCount : undefined}
-        modelCountLabel={showCountBadge
-          ? formatModelCountBadge(view.sourceCount, t('catalog.sourceCount'), locale)
-          : undefined}
-      />
+      {bindingIcon}
       <span className="cxms-provider-title-block">
         <span className="cxms-provider-identity">
           <strong>{displayTitle}</strong>
@@ -311,23 +334,10 @@ export function CatalogBinding(
           locale={locale}
         />
       </span>
-      <span className="cxms-provider-trailing">
-        {view.credentialState === 'unset'
-          ? <span className="cxms-model-count">{t('catalog.credentialRequired')}</span>
-          : rows.length === 0
-          ? (
-            <span className="cxms-model-count">
-              <span className="cxms-model-empty">
-                <EmptyStateIllustration family="model-services" compact search={query !== ''} />
-                {emptyLabel}
-              </span>
-            </span>
-          )
-          : null}
-        {exportSelection === undefined ? <span className="cxms-disclosure-mark" aria-hidden="true" /> : null}
-      </span>
+      {bindingTrailing}
     </>
   )
+  const bindingControlsId = `cxmc-binding-${view.bindingRef.replace(/[^a-zA-Z0-9_-]/g, '-')}`
   return (
     <section
       ref={root}
@@ -353,12 +363,64 @@ export function CatalogBinding(
               {bindingIdentity}
             </div>
           )
+          : onOpenDetail
+          ? (
+            <>
+              <button
+                type="button"
+                className="cxmc-binding-toggle cxms-provider-toggle-backdrop"
+                aria-expanded={listExpanded}
+                aria-controls={bindingControlsId}
+                aria-label={displayTitle}
+                disabled={!canExpand}
+                onClick={() => changeExpanded(!listExpanded)}
+              />
+              <div className="cxms-provider-header-content">
+                <button
+                  type="button"
+                  className="cxms-provider-detail-trigger cxms-provider-detail-avatar"
+                  data-provider-detail-trigger="avatar"
+                  aria-label={detailLabel}
+                  title={detailLabel}
+                  onClick={event => {
+                    event.stopPropagation()
+                    onOpenDetail()
+                  }}
+                >
+                  {bindingIcon}
+                </button>
+                <span className="cxms-provider-title-block">
+                  <span className="cxms-provider-identity">
+                    <button
+                      type="button"
+                      className="cxms-provider-detail-trigger cxms-provider-detail-title"
+                      data-provider-detail-trigger="title"
+                      title={detailLabel}
+                      onClick={event => {
+                        event.stopPropagation()
+                        onOpenDetail()
+                      }}
+                    >
+                      <strong>{displayTitle}</strong>
+                    </button>
+                    {displayTitle.toLocaleLowerCase() === idLabel.toLocaleLowerCase() ? null : <code>{idLabel}</code>}
+                  </span>
+                  <ProviderCapabilityPills
+                    providerId={view.providerId}
+                    sharedService={sharedService}
+                    locale={locale}
+                  />
+                </span>
+                {bindingTrailing}
+              </div>
+            </>
+          )
           : (
             <button
               type="button"
               className="cxmc-binding-toggle"
               aria-expanded={listExpanded}
-              aria-controls={`cxmc-binding-${view.bindingRef.replace(/[^a-zA-Z0-9_-]/g, '-')}`}
+              aria-controls={bindingControlsId}
               disabled={!canExpand}
               onClick={() => changeExpanded(!listExpanded)}
             >

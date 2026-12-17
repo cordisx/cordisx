@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { isValidManagedConsoleLandingPath } from './managed-console-landing-path.js'
 import type { ManagedServiceRecord } from './managed-service-runtime-record.js'
 import { readWebEntryJSON } from './managed-service-web-entry-http.js'
 import type { ManagedServiceWebEntryReader } from './managed-service-web-entry.js'
@@ -25,7 +26,7 @@ export type ManagedConsolePreparation =
   }
 
 export interface ManagedServiceConsoleBroker {
-  prepare(serviceGeneration: string, signal: AbortSignal): Promise<ManagedConsolePreparation>
+  prepare(serviceGeneration: string, signal: AbortSignal, landingPath?: string): Promise<ManagedConsolePreparation>
 }
 
 /** Never bridge this broker or its result to the renderer. */
@@ -57,7 +58,15 @@ export function createManagedServiceConsoleBroker(input: {
   ) throw new Error('Invalid managed console declaration')
 
   return Object.freeze({
-    async prepare(serviceGeneration: string, signal: AbortSignal): Promise<ManagedConsolePreparation> {
+    async prepare(
+      serviceGeneration: string,
+      signal: AbortSignal,
+      requestedLandingPath?: string,
+    ): Promise<ManagedConsolePreparation> {
+      if (requestedLandingPath !== undefined && !isValidManagedConsoleLandingPath(requestedLandingPath)) {
+        return { status: 'unavailable' }
+      }
+      const targetLandingPath = requestedLandingPath ?? landingPath
       const backend = record.origin
       const backendChild = record.child
       const brokerHandle = record.brokerHandle
@@ -137,11 +146,16 @@ export function createManagedServiceConsoleBroker(input: {
           invalidated.signal,
           AbortSignal.timeout(Math.max(0, Math.floor(expirationDate * 1000 - Date.now()))),
         ])
+        const targetUrl = new URL(targetLandingPath, origin)
+        if (targetUrl.origin !== origin || targetUrl.search !== '' || targetUrl.hash !== '') {
+          await revoke()
+          return { status: 'unavailable' }
+        }
         return {
           status: 'prepared',
           lifetime,
           origin,
-          url: new URL(landingPath, origin).href,
+          url: targetUrl.href,
           cookie: {
             name: cookie.name,
             value: cookie.value,

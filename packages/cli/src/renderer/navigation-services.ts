@@ -311,6 +311,26 @@ export class CordisXRouteService extends Service implements CordisXRoutes {
     )
   }
 
+  mountModelProviderDetailFor(
+    owner: string,
+    reference: CordisXRouteReference,
+    container: HTMLElement,
+    managerNavigation?: CordisXPageNavigation,
+    headerActions?: HTMLElement,
+    link?: (reference: CordisXRouteReference) => string | undefined,
+    expectedSource?: string,
+  ): Promise<ManagedManagerPageMount> {
+    return this.registry.mountModelProviderDetail(
+      owner,
+      reference,
+      container,
+      managerNavigation,
+      headerActions,
+      link,
+      expectedSource,
+    )
+  }
+
   closeManagerSettings(): Promise<void> {
     return this.registry.closeManagerSettings()
   }

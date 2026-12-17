@@ -13,6 +13,7 @@ export interface ManagedBrowserConsoleRequest {
   readonly action: 'issue' | 'retire'
   readonly viewId: string
   readonly serviceGeneration: string
+  readonly landingPath?: string
 }
 
 interface BrowserView {
@@ -83,7 +84,12 @@ export class ManagedServiceBrowserConsoleRPC {
     }
     let accepted = false
     try {
-      const prepared = await reader.browserConsole.read(view.generation, view.controller.signal, boundary)
+      const prepared = await reader.browserConsole.read(
+        view.generation,
+        view.controller.signal,
+        boundary,
+        request.landingPath,
+      )
       if (prepared.status === 'available') view.route = prepared.route
       if (view.controller.signal.aborted || this.owners.get(owner)?.get(service)?.get(document) !== view) {
         return unavailable('cancelled')

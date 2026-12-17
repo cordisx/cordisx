@@ -409,6 +409,21 @@ export interface ManagerModel {
       readonly headerActions?: HTMLElement
     },
   ): Promise<ManagedManagerPageMount>
+  modelProviderDetailPresentation?(
+    owner: string,
+    reference: CordisXRouteReference,
+  ): ManagerContentPresentation | undefined
+  mountModelProviderDetail?(
+    owner: string,
+    reference: CordisXRouteReference,
+    container: HTMLElement,
+    navigation: {
+      readonly navigate: (reference: CordisXRouteReference) => Promise<void>
+      readonly link?: (reference: CordisXRouteReference) => string | undefined
+      readonly back: () => Promise<void>
+      readonly headerActions?: HTMLElement
+    },
+  ): Promise<ManagedManagerPageMount>
   closeManagerContent?(): Promise<void>
   subscribe(listener: () => void): () => void
 }

@@ -39,7 +39,10 @@ export function managerHeaderBackRoute(
   if (route.kind === 'account-detail') return { kind: 'accounts' }
   if (route.kind === 'role-detail') return { kind: 'roles' }
   if (route.kind === 'api-key-detail') return { kind: 'api-keys' }
-  if (route.kind === 'model-connection-create' || route.kind === 'model-defaults') {
+  if (
+    route.kind === 'model-connection-create' || route.kind === 'model-defaults'
+    || route.kind === 'model-service-detail'
+  ) {
     return { kind: 'primary', page: 'model-services' }
   }
   if (route.kind === 'about-acknowledgements') return { kind: 'primary', page: 'about' }

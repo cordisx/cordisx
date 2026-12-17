@@ -85,6 +85,8 @@ export function managerAddress(route: ManagerRoute, snapshot: ManagerSnapshot): 
       return prefix + ['roles', normalized.roleId].map(encodeURIComponent).join('/')
     case 'model-defaults':
       return prefix + 'model-services/defaults'
+    case 'model-service-detail':
+      return prefix + 'model-services/' + encodeURIComponent(normalized.providerId)
     case 'api-key-detail':
       return prefix + ['api-keys', normalized.keyId].map(encodeURIComponent).join('/')
     case 'guest-share':

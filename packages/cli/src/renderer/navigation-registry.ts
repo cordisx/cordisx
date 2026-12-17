@@ -128,6 +128,53 @@ export class NavigationRegistry extends NavigationRegistryRouting {
     link?: (reference: CordisXRouteReference) => string | undefined,
     expectedSource?: string,
   ): Promise<ManagedManagerPageMount> {
+    return this.mountManagerContentInternal(
+      requestingOwner,
+      reference,
+      contributionId,
+      true,
+      container,
+      managerNavigation,
+      headerActions,
+      link,
+      expectedSource,
+    )
+  }
+
+  /** Mount an owner-bound manager.content detail route without requiring manager.settings.navigation-items. */
+  mountModelProviderDetail(
+    requestingOwner: string,
+    reference: CordisXRouteReference,
+    container: HTMLElement,
+    managerNavigation?: CordisXPageNavigation,
+    headerActions?: HTMLElement,
+    link?: (reference: CordisXRouteReference) => string | undefined,
+    expectedSource?: string,
+  ): Promise<ManagedManagerPageMount> {
+    return this.mountManagerContentInternal(
+      requestingOwner,
+      reference,
+      `model-provider:${requestingOwner}`,
+      false,
+      container,
+      managerNavigation,
+      headerActions,
+      link,
+      expectedSource,
+    )
+  }
+
+  private mountManagerContentInternal(
+    requestingOwner: string,
+    reference: CordisXRouteReference,
+    contributionId: string,
+    requireNavigationSurface: boolean,
+    container: HTMLElement,
+    managerNavigation?: CordisXPageNavigation,
+    headerActions?: HTMLElement,
+    link?: (reference: CordisXRouteReference) => string | undefined,
+    expectedSource?: string,
+  ): Promise<ManagedManagerPageMount> {
     let result: ManagedManagerPageMount | undefined
     return this.enqueue(async () => {
       assertKeys(reference, ['id', 'params'], 'manager content route reference')
@@ -145,14 +192,16 @@ export class NavigationRegistry extends NavigationRegistryRouting {
       }
       const managerDeclaration = this.managerContent.resolve(requestingOwner, reference, record.candidateView)
       const page = this.pages.get(record.owner, record.definition.page, record.candidateView)!
-      const surfaceAccess = this.access?.authorizeSurfaceRoute(
-        requestingOwner,
-        'manager.settings.navigation-items',
-        contributionId,
-        record.qualifiedId,
-      )
-      if (surfaceAccess !== undefined && !surfaceAccess.authorized) {
-        throw new Error(surfaceAccess.reason ?? 'manager.settings.navigation-items is denied')
+      if (requireNavigationSurface) {
+        const surfaceAccess = this.access?.authorizeSurfaceRoute(
+          requestingOwner,
+          'manager.settings.navigation-items',
+          contributionId,
+          record.qualifiedId,
+        )
+        if (surfaceAccess !== undefined && !surfaceAccess.authorized) {
+          throw new Error(surfaceAccess.reason ?? 'manager.settings.navigation-items is denied')
+        }
       }
       const routeAccess = this.access?.authorizeOutletRoute(
         requestingOwner,
@@ -316,13 +365,15 @@ export class NavigationRegistry extends NavigationRegistryRouting {
         if (pageDecision !== undefined && !pageDecision.authorized) {
           throw new Error(pageDecision.reason ?? `page ${targetResolution.resolved.page.qualifiedId} is denied`)
         }
-        const surface = this.access?.authorizeSurfaceRoute(
-          page.owner,
-          'manager.settings.navigation-items',
-          contributionId,
-          target.qualifiedId,
-        )
-        if (surface && !surface.authorized) throw new Error('route no longer available')
+        if (requireNavigationSurface) {
+          const surface = this.access?.authorizeSurfaceRoute(
+            page.owner,
+            'manager.settings.navigation-items',
+            contributionId,
+            target.qualifiedId,
+          )
+          if (surface && !surface.authorized) throw new Error('route no longer available')
+        }
         buildPath(target, next.params ?? {})
         return target
       }

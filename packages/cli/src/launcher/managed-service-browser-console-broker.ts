@@ -4,6 +4,7 @@ import type {
   ManagedServiceBrowserConsoleResultV1,
 } from '@cordisx/protocol/managed-service-console-runtime/v1'
 import { randomBytes } from 'node:crypto'
+import { isValidManagedConsoleLandingPath } from './managed-console-landing-path.js'
 import type { ManagedServiceRecord } from './managed-service-runtime-record.js'
 import { managedBindingCurrent } from './managed-service-runtime-support.js'
 import { waitForStartupOperation } from './managed-service-startup-operation.js'
@@ -39,6 +40,7 @@ export interface ManagedServiceBrowserConsoleBroker {
     serviceGeneration: string,
     signal: AbortSignal,
     boundary: ManagedBrowserConsoleBoundary,
+    landingPath?: string,
   ): Promise<
     | ManagedServiceConsoleUnavailableV1
     | { readonly status: 'available'; readonly route: ManagedBrowserConsoleRoute; readonly url: string }
@@ -78,7 +80,15 @@ export function createManagedServiceBrowserConsoleBroker(input: {
   ) throw new Error('Invalid managed browser console declaration')
 
   return Object.freeze({
-    async read(serviceGeneration: string, signal: AbortSignal, boundary: ManagedBrowserConsoleBoundary) {
+    async read(
+      serviceGeneration: string,
+      signal: AbortSignal,
+      boundary: ManagedBrowserConsoleBoundary,
+      requestedLandingPath?: string,
+    ) {
+      if (requestedLandingPath !== undefined && !isValidManagedConsoleLandingPath(requestedLandingPath)) {
+        return unavailable('failed')
+      }
       const binding = record.binding
       const backend = record.origin
       const child = record.child
@@ -120,10 +130,12 @@ export function createManagedServiceBrowserConsoleBroker(input: {
       const issueTicket = async (
         origin: `http://${string}` | `https://${string}`,
         issueSignal: AbortSignal,
+        landingPath?: string,
       ): Promise<ManagedServiceBrowserConsoleResultV1> => {
-        const payload: ManagedServiceBrowserConsoleRequestV1 = {
+        const payload: ManagedServiceBrowserConsoleRequestV1 & { readonly landingPath?: string } = {
           binding: randomBytes(32).toString('hex'),
           origin,
+          ...(landingPath === undefined ? {} : { landingPath }),
         }
         await waitForStartupOperation(record.schemas.validate(REQUEST, payload), issueSignal)
         if (invalid()) throw new Error('Managed browser console authority changed')
@@ -196,7 +208,7 @@ export function createManagedServiceBrowserConsoleBroker(input: {
         if (!route) return unavailable('unsupported')
         const url = new URL(redeemPath, route.origin)
         if (url.origin !== route.origin || url.search || url.hash) return unavailable('failed')
-        const result = await issueTicket(web.origin, active)
+        const result = await issueTicket(web.origin, active, requestedLandingPath)
         check()
         if (result.status === 'sign-in-required') return unavailable('sign-in-required')
         if (result.status !== 'issued' || !TICKET.test(result.ticket) || !route.admit(result.ticket)) {

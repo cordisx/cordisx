@@ -109,7 +109,8 @@ export function canAccessManagerRoute(
     return policy.can('host.usage.read') || policy.can('host.models.manage')
   }
   if (
-    route.kind === 'model-connection-create' || route.kind === 'chat-execution' || route.kind === 'model-usage-pricing'
+    route.kind === 'model-connection-create' || route.kind === 'model-service-detail'
+    || route.kind === 'chat-execution' || route.kind === 'model-usage-pricing'
   ) {
     return policy.can('host.models.manage')
   }
