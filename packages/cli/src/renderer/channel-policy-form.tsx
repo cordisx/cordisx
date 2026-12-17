@@ -1,7 +1,6 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
 import type { ChannelManagerFormOutcomeV1 } from '@cordisx/protocol/channel-manager/v7'
-import type { ChannelConversationPolicyV3 } from '@cordisx/protocol/channel-conversation-policy/v3'
 import { HostSchemaFormPage } from './host-ui/SchemaForm.js'
 import { HostIcon } from './host-ui/HostIcon.js'
 import { channelPolicyFormSchema, normalizeChannelPolicyForm } from './channel-policy-prompt.js'
@@ -12,13 +11,15 @@ import {
   channelPolicyChoiceIcons,
   channelPolicyChoiceLabels,
   channelPolicyFieldIcons,
+  type ChannelPolicyFormInput,
   channelPolicyFormValue,
   channelPolicySectionFields,
+  channelPolicyVisibleFieldPaths,
 } from './channel-policy-form-model.js'
 
 /** The same schema and normalization as the modal, with a persistent page draft. */
 export function ChannelPolicyForm(props: {
-  readonly policy: ChannelConversationPolicyV3
+  readonly policy: ChannelPolicyFormInput
   readonly revision?: number
   readonly draft?: ChannelSettingsDraft
   readonly section?: Exclude<ChannelSettingsFormSectionV1, 'new-chats'>
@@ -27,7 +28,7 @@ export function ChannelPolicyForm(props: {
   readonly signal: AbortSignal
   readonly save: (policy: unknown) => Promise<ChannelManagerFormOutcomeV1>
   readonly refresh: () => Promise<
-    ChannelConversationPolicyV3 | { readonly policy: ChannelConversationPolicyV3; readonly revision: number }
+    ChannelPolicyFormInput | { readonly policy: ChannelPolicyFormInput; readonly revision: number }
   >
   readonly onResult: (result: ChannelManagerFormOutcomeV1) => void
 }) {
@@ -109,9 +110,7 @@ export function ChannelPolicyForm(props: {
           ...(props.section === undefined
             ? {}
             : {
-              fieldPaths: channelPolicySectionFields[props.section].filter(field =>
-                field !== 'sidebarGroup' || value.sidebarGrouping === 'custom'
-              ),
+              fieldPaths: channelPolicyVisibleFieldPaths(props.section, value),
             }),
           value,
           locale: props.locale,

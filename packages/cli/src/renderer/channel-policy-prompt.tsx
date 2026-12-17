@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { dialogCenterForDocument } from './dialogs/host.js'
 import { SchemaForm } from './host-ui/SchemaForm.js'
 import type { ChannelSettingsFormSectionV1 } from '@cordisx/protocol/channel-manager/v11'
+import { CONTROL_PLANE_RUNTIMES, runtimeDisplayLabel } from '../control-plane/contracts.js'
 import { channelPolicySectionFields } from './channel-policy-form-model.js'
 
 export function channelPolicyFormSchema(
@@ -22,6 +23,27 @@ export function channelPolicyFormSchema(
     conversationId: text('Conversation ID', '频道会话 ID'),
   })
   const userIds = () => Schema.array(Schema.string()).extra('extra', label('User IDs', '用户 ID'))
+  const conversationKinds = () =>
+    Schema.array(
+      Schema.union([
+        Schema.const('direct').extra('extra', label('Direct', '私聊')),
+        Schema.const('group').extra('extra', label('Group', '群聊')),
+      ]),
+    ).extra('extra', label('Conversation types', '会话类型'))
+  const dispatchModeChoice = () =>
+    Schema.union([
+      Schema.const('direct').extra('extra', label('Direct single session', '直接单会话')),
+      Schema.const('coordinator').extra('extra', label('Coordinator + parallel tasks', '协调器 + 并行任务')),
+    ]).role('radio')
+  const runtimeChoices = () =>
+    CONTROL_PLANE_RUNTIMES.map(runtime => Schema.const(runtime).extra('extra', { label: runtimeDisplayLabel(runtime) }))
+  const coordinatorGroup = {
+    id: 'coordinator',
+    title: zh ? '协调器与角色执行策略' : 'Coordinator & role execution policies',
+    description: zh
+      ? '在协调器模式或分范围协调器规则生效时使用。留空项继承全局默认配置。'
+      : 'Applies when coordinator mode or a scoped coordinator override is active. Empty fields inherit global defaults.',
+  } as const
   const replyMode = (agent: boolean) =>
     Schema.union([
       ...(agent ? [Schema.const('agent').extra('extra', label('Let Agent choose', '由 Agent 选择'))] : []),
@@ -111,6 +133,103 @@ export function channelPolicyFormSchema(
         prefixes: Schema.array(Schema.string()).required().extra('extra', label('Wake prefixes', '唤醒前缀')),
       }),
     ).extra('extra', label('Wake prefixes by scope', '分范围唤醒前缀')),
+    ...(workflowFields
+      ? {
+        dispatchMode: dispatchModeChoice()
+          .default('direct')
+          .description(
+            zh
+              ? '直接单会话：频道消息直接转发到单个绑定会话。协调器模式：先由协调器受理消息，并按发送者角色权限派生或控制多个独立并行任务。'
+              : 'Direct single session: route channel messages directly to one bound session. Coordinator mode: route through a coordinator that spawns and manages parallel role-scoped task sessions.',
+          )
+          .extra('extra', label('Message dispatch mode', '消息调度模式')),
+        dispatchModes: Schema.array(Schema.object({
+          ...scope(),
+          kinds: conversationKinds(),
+          mode: dispatchModeChoice().default('coordinator').required().extra(
+            'extra',
+            label('Dispatch mode', '调度模式'),
+          ),
+        }))
+          .description(
+            zh
+              ? '按平台、账号、企业、频道会话或会话类型覆盖默认调度模式；更具体的范围优先。'
+              : 'Override the default dispatch mode by platform, account, tenant, conversation, or chat type; more specific scopes win.',
+          )
+          .extra('extra', label('Dispatch mode by scope', '分范围调度模式')),
+        coordinator: Schema.object({
+          defaultRuntime: Schema.union([
+            Schema.const('').extra('extra', label('Inherit default', '继承默认')),
+            ...runtimeChoices(),
+          ])
+            .description(
+              zh
+                ? '协调器创建独立任务会话时的默认运行时；留空继承频道任务默认设置。'
+                : 'Default runtime for coordinator-spawned task sessions; leave unset to inherit channel defaults.',
+            )
+            .extra('extra', {
+              ...label('Default task runtime', '默认任务运行时'),
+              cordisxForm: { group: coordinatorGroup },
+            }),
+          defaultProviderId: Schema.string()
+            .description(
+              zh
+                ? '可选的服务商 ID；留空继承所选运行时的默认服务商。'
+                : 'Optional provider ID; leave empty to inherit the runtime default provider.',
+            )
+            .extra('extra', {
+              ...label('Default provider ID', '默认服务商 ID'),
+              cordisxForm: { group: coordinatorGroup },
+            }),
+          defaultModel: Schema.string()
+            .description(
+              zh
+                ? '可选的模型 ID；留空继承服务商默认模型。'
+                : 'Optional model ID; leave empty to inherit the provider default model.',
+            )
+            .extra('extra', {
+              ...label('Default model', '默认模型'),
+              cordisxForm: { group: coordinatorGroup },
+            }),
+          rolePolicies: Schema.array(Schema.object({
+            roleName: text('Role name', '角色名称').required(),
+            id: text('Policy ID (optional)', '策略 ID（可选）'),
+            userGroupIds: Schema.array(Schema.string()).extra('extra', label('User group IDs', '用户组 ID')),
+            userIds: userIds(),
+            default: Schema.boolean().role('switch').default(false).description(
+              zh
+                ? '当发送者未命中具体用户或用户组策略时，作为默认兜底角色生效。'
+                : 'Use as the fallback role when the sender matches no explicit user or group policy.',
+            ).extra('extra', label('Default fallback role', '设为默认兜底角色')),
+            executionTier: Schema.union([
+              Schema.const('read-only').extra('extra', label('Read only', '只读')),
+              Schema.const('workspace-write').extra('extra', label('Workspace write', '工作区可写')),
+              Schema.const('full-access').extra('extra', label('Full access', '完整访问')),
+            ]).role('radio').default('read-only').required().extra('extra', label('Execution tier', '执行权限')),
+            approvalPolicy: Schema.union([
+              Schema.const('on-request').extra('extra', label('Ask when needed', '按需询问')),
+              Schema.const('untrusted').extra('extra', label('Ask for untrusted commands', '不可信时询问')),
+              Schema.const('never').extra('extra', label('Never ask', '不询问')),
+            ]).role('radio').default('on-request').required().extra('extra', label('Approval policy', '审批策略')),
+            allowedRuntimes: Schema.array(Schema.union(runtimeChoices()))
+              .description(zh ? '留空表示允许所有可用运行时。' : 'Leave empty to allow all available runtimes.')
+              .extra('extra', label('Allowed runtimes', '允许的运行时')),
+            allowedProjectIds: Schema.array(Schema.string())
+              .description(zh ? '留空表示不限制项目范围。' : 'Leave empty to allow any project.')
+              .extra('extra', label('Allowed project IDs', '允许的项目 ID')),
+          }))
+            .description(
+              zh
+                ? '按用户 ID 或用户组映射任务执行权限、审批策略与允许的运行时/项目；匹配顺序为用户 > 用户组 > 默认兜底角色。'
+                : 'Map user IDs or user groups to task execution tier, approval policy, and allowed runtimes/projects; precedence is user > user group > default fallback role.',
+            )
+            .extra('extra', {
+              ...label('Role execution policies', '角色执行策略'),
+              cordisxForm: { group: coordinatorGroup },
+            }),
+        }),
+      }
+      : {}),
   })
   const selected = section === undefined
     ? result
@@ -134,6 +253,29 @@ export function channelPolicyFormSchema(
         ) {
           return { issues: [{ path: ['sidebarGroup'], message: zh ? '请填写分组名称' : 'Enter a group name' }] }
         }
+        if (workflowFields && draft && (section === undefined || section === 'messages')) {
+          const coordinator = draft.coordinator
+          if (coordinator && typeof coordinator === 'object' && !Array.isArray(coordinator)) {
+            const rolePolicies = (coordinator as Record<string, unknown>).rolePolicies
+            if (Array.isArray(rolePolicies)) {
+              for (let index = 0; index < rolePolicies.length; index += 1) {
+                const entry = rolePolicies[index]
+                if (
+                  entry && typeof entry === 'object' && !Array.isArray(entry)
+                  && (typeof (entry as Record<string, unknown>).roleName !== 'string'
+                    || !String((entry as Record<string, unknown>).roleName).trim())
+                ) {
+                  return {
+                    issues: [{
+                      path: ['coordinator', 'rolePolicies', String(index), 'roleName'],
+                      message: zh ? '请填写角色名称' : 'Enter a role name',
+                    }],
+                  }
+                }
+              }
+            }
+          }
+        }
         const checked = validation.validate(input)
         if (checked instanceof Promise) throw new Error('ASYNC_SCHEMA_UNSUPPORTED')
         return checked.issues
@@ -151,14 +293,70 @@ export function channelPolicyFormSchema(
 
 /** Empty optional controls express an absent predicate; required prefix/user fields stay validated. */
 export function normalizeChannelPolicyForm(value: Record<string, unknown>): Record<string, unknown> {
-  const { sidebarGrouping, sidebarGroup, ...policy } = value
+  const { sidebarGrouping, sidebarGroup, dispatchMode, dispatchModes, coordinator, ...policy } = value
   const scope = (input: unknown): Record<string, unknown> => {
     const row = { ...(input as Record<string, unknown>) }
     for (const key of ['adapterId', 'accountId', 'tenantId', 'conversationId']) {
-      if (row[key] === '') delete row[key]
+      if (typeof row[key] === 'string') {
+        const trimmed = row[key].trim()
+        if (!trimmed) delete row[key]
+        else row[key] = trimmed
+      } else if (row[key] === undefined) {
+        delete row[key]
+      }
     }
     return row
   }
+  const cleanStrings = (input: unknown): string[] | undefined => {
+    if (!Array.isArray(input)) return undefined
+    const cleaned = [...new Set(input.map(item => (typeof item === 'string' ? item.trim() : '')).filter(Boolean))]
+    return cleaned.length > 0 ? cleaned : undefined
+  }
+  const normalizedDispatchModes = Array.isArray(dispatchModes)
+    ? dispatchModes.map(input => {
+      const row = scope(input)
+      const kinds = cleanStrings(row.kinds)
+      if (kinds === undefined) delete row.kinds
+      else row.kinds = kinds
+      return row
+    })
+    : []
+  const normalizedCoordinator = (() => {
+    if (!coordinator || typeof coordinator !== 'object' || Array.isArray(coordinator)) return undefined
+    const raw = coordinator as Record<string, unknown>
+    const result: Record<string, unknown> = {}
+    if (typeof raw.defaultRuntime === 'string' && raw.defaultRuntime.trim()) {
+      result.defaultRuntime = raw.defaultRuntime.trim()
+    }
+    if (typeof raw.defaultProviderId === 'string' && raw.defaultProviderId.trim()) {
+      result.defaultProviderId = raw.defaultProviderId.trim()
+    }
+    if (typeof raw.defaultModel === 'string' && raw.defaultModel.trim()) {
+      result.defaultModel = raw.defaultModel.trim()
+    }
+    if (Array.isArray(raw.rolePolicies) && raw.rolePolicies.length > 0) {
+      result.rolePolicies = raw.rolePolicies.map(entry => {
+        const item = { ...(entry as Record<string, unknown>) }
+        if (typeof item.id === 'string') {
+          const trimmed = item.id.trim()
+          if (trimmed) item.id = trimmed
+          else delete item.id
+        } else {
+          delete item.id
+        }
+        if (typeof item.roleName === 'string') item.roleName = item.roleName.trim()
+        for (const key of ['userGroupIds', 'userIds', 'allowedRuntimes', 'allowedProjectIds']) {
+          const list = cleanStrings(item[key])
+          if (list === undefined) delete item[key]
+          else item[key] = list
+        }
+        if (item.default === true) item.default = true
+        else delete item.default
+        return item
+      })
+    }
+    return Object.keys(result).length > 0 ? result : undefined
+  })()
   return {
     ...policy,
     ...(sidebarGrouping === 'none'
@@ -170,6 +368,11 @@ export function normalizeChannelPolicyForm(value: Record<string, unknown>): Reco
       : sidebarGroup === undefined || sidebarGroup === ''
       ? {}
       : { sidebarGroup }),
+    ...(typeof dispatchMode === 'string' && dispatchMode !== '' && dispatchMode !== 'direct'
+      ? { dispatchMode }
+      : {}),
+    ...(normalizedDispatchModes.length > 0 ? { dispatchModes: normalizedDispatchModes } : {}),
+    ...(normalizedCoordinator === undefined ? {} : { coordinator: normalizedCoordinator }),
     groups: (value.groups as unknown[] ?? []).map(input => {
       const row = scope(input)
       return { ...row, members: (row.members as unknown[] ?? []).map(scope) }
