@@ -19,6 +19,7 @@ import { nativeThreadSwitchReason } from './native-thread-switch-error.js'
 import { prepareNativeContinuation } from './native-submission-continuation.js'
 import {
   createdNativeOperationScope,
+  resolveNativeThreadResumeSelection,
   revalidateNativeOperationRuntime,
   validNativeOperationSelection,
   validNativePendingSelection,
@@ -855,24 +856,9 @@ export function createNativeSubmissionController(
       operation.expiresAt = now() + operationTtlMs
     },
     async prepareThreadResume(input) {
-      const startup = options.startup?.availability(input.providerId, input.model)
-      if (startup !== undefined && !startup.available) {
-        return { kind: 'reject', reason: 'provider-preparation-failed', startupReason: startup.reason }
-      }
-      if (
-        disposed || input.providerId === 'openai' || !validText(input.providerId, 128)
-        || !validText(input.model, 512) || !validText(input.threadId, 512)
-      ) return { kind: 'reject', reason: 'unknown-provider' }
-      const source = options.providerSource?.(input.providerId)
-      if (input.managedOnly && source !== 'managed' && source !== 'remote') {
-        return { kind: 'reject', reason: 'unknown-provider' }
-      }
-      if (options.providerSource !== undefined && source === undefined) {
-        return { kind: 'reject', reason: 'unknown-provider' }
-      }
-      if (!await validSelection({ providerId: input.providerId, model: input.model })) {
-        return { kind: 'reject', reason: 'unknown-provider' }
-      }
+      const resolved = await resolveNativeThreadResumeSelection(options, input, disposed)
+      if (resolved.kind === 'reject') return resolved
+      const { source, selection: resolvedSelection, usedFallback } = resolved
       let credential: SubmissionLease | undefined
       try {
         let configOverrides: Readonly<Record<string, unknown>>
@@ -885,19 +871,22 @@ export function createNativeSubmissionController(
             threadId: input.threadId,
           })
           try {
-            credential = await options.prepareRemoteProvider!(input, abort.signal)
+            credential = await options.prepareRemoteProvider!(resolvedSelection, abort.signal)
           } finally {
             preparations.delete(abort)
           }
           if (!await validateLease(credential)) throw new Error('Remote lease unavailable')
-          configOverrides = remoteConfig(input, credential)
+          configOverrides = remoteConfig(resolvedSelection, credential)
         } else if (source === 'config') {
           credential = { serviceGeneration: 'native-config', dispose() {} }
           configOverrides = Object.freeze(await options.prepareConfiguredProvider?.(input.providerId) ?? {})
         } else {
           const managed = await options.credentials.prepare(input.providerId)
           credential = managed
-          configOverrides = Object.freeze({ [`model_providers.${input.providerId}`]: nativeProviderConfig(managed) })
+          configOverrides = Object.freeze({
+            ...(usedFallback ? { model: resolvedSelection.model } : {}),
+            [`model_providers.${input.providerId}`]: nativeProviderConfig(managed),
+          })
         }
         if (disposed) throw new Error('native submission controller was disposed')
         const token = createId()
@@ -908,11 +897,16 @@ export function createNativeSubmissionController(
           token,
           threadId: input.threadId,
           serviceSource: source ?? 'managed',
-          selection: { providerId: input.providerId, model: input.model },
+          selection: resolvedSelection,
           serviceGeneration: credential.serviceGeneration,
           credential,
         })
-        return { kind: 'resume', resumeToken: token, configOverrides }
+        return {
+          kind: 'resume',
+          resumeToken: token,
+          configOverrides,
+          ...(usedFallback ? { model: resolvedSelection.model } : {}),
+        }
       } catch {
         if (credential !== undefined && ![...threadResumes.values()].some(resume => resume.credential === credential)) {
           await credential.dispose()

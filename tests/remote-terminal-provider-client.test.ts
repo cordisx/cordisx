@@ -946,4 +946,52 @@ describe('remote native provider consumer over private management RPC', () => {
     ).toBe(false)
     expect(f.leases.size).toBe(0)
   })
+
+  it('recovers a remote managed provider resume via fallback model when persisted model is retired or missing', async () => {
+    const f = await fixture()
+    const h = harness({
+      providerSource: id => f.client.owns(id) ? 'remote' : undefined,
+      prepareRemoteProvider: (selected, signal) => f.client.prepare(selected, signal),
+      validateSelection: selected => f.client.validateSelection(selected),
+      resolveResumeFallbackModel: id => f.client.resolveFallbackModel(id),
+    })
+    cleanups.push(() => h.controller.dispose())
+    await f.client.refresh()
+
+    for (const persistedModel of ['gpt-6.3-astra', 'gpt-5.6-sol', undefined]) {
+      const prepared = await h.controller.prepareThreadResume({
+        threadId: 'thread-remote-retired',
+        providerId: 'provider-b',
+        ...(persistedModel === undefined ? {} : { model: persistedModel }),
+      })
+      expect(prepared.kind).toBe('resume')
+      if (prepared.kind !== 'resume') throw new Error('Expected remote fallback resume')
+      expect(prepared.model).toBe('model-b')
+      expect(prepared.configOverrides).toMatchObject({
+        model_provider: 'provider-b',
+        model: 'model-b',
+        'model_providers.provider-b': expect.objectContaining({ wire_api: 'responses' }),
+      })
+      await expect(h.controller.completeThreadResume({
+        threadId: 'thread-remote-retired',
+        resumeToken: prepared.resumeToken,
+        succeeded: true,
+      })).resolves.toBe(true)
+    }
+
+    // Truly unconfigured remote provider still rejects.
+    await expect(h.controller.prepareThreadResume({
+      threadId: 'thread-unconfigured',
+      providerId: 'unconfigured-remote',
+      model: 'gpt-6.3-astra',
+    })).resolves.toEqual({ kind: 'reject', reason: 'unknown-provider' })
+
+    // Suspended/offline remote owner no longer admits fallback resumes.
+    f.client.suspend()
+    await expect(h.controller.prepareThreadResume({
+      threadId: 'thread-remote-offline',
+      providerId: 'provider-b',
+      model: 'gpt-6.3-astra',
+    })).resolves.toEqual({ kind: 'reject', reason: 'unknown-provider' })
+  })
 })

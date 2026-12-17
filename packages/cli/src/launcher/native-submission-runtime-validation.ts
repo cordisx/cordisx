@@ -78,6 +78,75 @@ export async function validNativeSubmissionLease(lease: SubmissionLease): Promis
   }
 }
 
+export type ResolvedThreadResumeSelection =
+  | Readonly<{
+    kind: 'ok'
+    source: 'managed' | 'config' | 'remote' | undefined
+    selection: NativeProviderSelection
+    usedFallback: boolean
+  }>
+  | Readonly<{
+    kind: 'reject'
+    reason: 'unknown-provider' | 'provider-preparation-failed'
+    startupReason?: import('@cordisx/protocol/startup/v1').StartupActionReasonV1
+  }>
+
+export async function resolveNativeThreadResumeSelection(
+  options: Pick<
+    NativeSubmissionControllerOptions,
+    'startup' | 'providerSource' | 'resolveResumeFallbackModel' | 'validateSelection'
+  >,
+  input: Readonly<{ threadId: string; providerId: string; model?: string; managedOnly?: boolean }>,
+  disposed: boolean,
+): Promise<ResolvedThreadResumeSelection> {
+  if (
+    disposed || input.providerId === 'openai' || !validText(input.providerId, 128)
+    || !validText(input.threadId, 512)
+    || (input.model !== undefined && input.model !== '' && !validText(input.model, 512))
+  ) return { kind: 'reject', reason: 'unknown-provider' }
+  const requestedModel = typeof input.model === 'string' && input.model.length > 0 ? input.model : undefined
+  const initialStartup = options.startup?.availability(input.providerId, requestedModel ?? '')
+  if (initialStartup !== undefined && !initialStartup.available && initialStartup.reason !== 'model-unavailable') {
+    return { kind: 'reject', reason: 'provider-preparation-failed', startupReason: initialStartup.reason }
+  }
+  const source = options.providerSource?.(input.providerId)
+  if (input.managedOnly && source !== 'managed' && source !== 'remote') {
+    return { kind: 'reject', reason: 'unknown-provider' }
+  }
+  if (options.providerSource !== undefined && source === undefined) {
+    return { kind: 'reject', reason: 'unknown-provider' }
+  }
+  if (
+    requestedModel !== undefined && initialStartup?.available !== false
+    && await validNativeSubmissionSelection(options, { providerId: input.providerId, model: requestedModel })
+  ) {
+    return {
+      kind: 'ok',
+      source,
+      selection: { providerId: input.providerId, model: requestedModel },
+      usedFallback: false,
+    }
+  }
+  const allowFallback = source === 'managed' || source === 'remote'
+    || (options.providerSource === undefined && options.resolveResumeFallbackModel !== undefined)
+  const fallback = allowFallback
+    ? await options.resolveResumeFallbackModel?.(input.providerId).catch(() => undefined)
+    : undefined
+  if (fallback === undefined || !validText(fallback, 512)) {
+    return initialStartup !== undefined && !initialStartup.available
+      ? { kind: 'reject', reason: 'provider-preparation-failed', startupReason: initialStartup.reason }
+      : { kind: 'reject', reason: 'unknown-provider' }
+  }
+  const fallbackStartup = options.startup?.availability(input.providerId, fallback)
+  if (fallbackStartup !== undefined && !fallbackStartup.available) {
+    return { kind: 'reject', reason: 'provider-preparation-failed', startupReason: fallbackStartup.reason }
+  }
+  if (!await validNativeSubmissionSelection(options, { providerId: input.providerId, model: fallback })) {
+    return { kind: 'reject', reason: 'unknown-provider' }
+  }
+  return { kind: 'ok', source, selection: { providerId: input.providerId, model: fallback }, usedFallback: true }
+}
+
 export async function revalidateNativeOperationRuntime(
   runtime: NativeSubmissionRuntimeAuthority,
   operation: PreparedOperation,

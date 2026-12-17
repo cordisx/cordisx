@@ -48,6 +48,7 @@ export function harness(input: {
   readThreadProvider?: (threadId: string) => Promise<string | undefined>
   providerSource?: (providerId: string) => 'managed' | 'config' | 'remote' | undefined
   validateSelection?: (selection: { providerId: string; model: string }) => Promise<boolean>
+  resolveResumeFallbackModel?: (providerId: string) => Promise<string | undefined>
   validateImageSelection?: (selection: { providerId: string; model: string }) => Promise<boolean>
   logicalTurns?:
     import('../../packages/cli/src/launcher/native-submission-controller.js').NativeSubmissionControllerOptions[
@@ -177,6 +178,9 @@ export function harness(input: {
       ? {}
       : { readManagedIdentity: input.readManagedIdentity }),
     ...(input.validateSelection === undefined ? {} : { validateSelection: input.validateSelection }),
+    ...(input.resolveResumeFallbackModel === undefined
+      ? {}
+      : { resolveResumeFallbackModel: input.resolveResumeFallbackModel }),
     ...(input.validateImageSelection === undefined ? {} : { validateImageSelection: input.validateImageSelection }),
     operationTtlMs: 100,
     now: input.now,

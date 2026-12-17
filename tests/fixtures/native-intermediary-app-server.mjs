@@ -235,8 +235,13 @@ reader.on('line', async line => {
         result: {
           thread: {
             id: threadId,
+            path: `/persisted/${threadId}.jsonl`,
             modelProvider: 'provider-b',
-            model: 'model-b',
+            model: threadId === 'recognized-managed-retired'
+              ? 'gpt-6.3-astra'
+              : threadId === 'recognized-managed-null-model'
+              ? null
+              : 'model-b',
             status: { type: 'notLoaded' },
           },
         },
@@ -286,7 +291,14 @@ reader.on('line', async line => {
               : 'created-thread',
             ...(message.method === 'thread/read' ? { status: { type: message.params.threadId } } : {}),
             ...(message.method === 'thread/read' && String(message.params.threadId).startsWith('managed-')
-              ? { modelProvider: 'provider-b', model: 'model-b' }
+              ? {
+                modelProvider: 'provider-b',
+                model: threadId === 'managed-retired-model'
+                  ? 'gpt-6.3-astra'
+                  : threadId === 'managed-null-model'
+                  ? null
+                  : 'model-b',
+              }
               : {}),
           },
           received: message.params,

@@ -31,6 +31,7 @@ import type { ChannelLogicalHandoffPermits } from './channel-logical-handoff-per
 import {
   MAX_LINE,
   nativeControlRejectionError,
+  parseResumeRequest,
   processId,
   record,
   rejectionReason,
@@ -671,15 +672,11 @@ export async function startNativeSubmissionControlServer(
               succeeded: value.succeeded,
             })
             await write(socket, { id: value.id, ok: true, value: result })
-          } else if (valid(value.providerId, 128) && valid(value.model)) {
-            const result = await controller.prepareThreadResume({
-              threadId: value.threadId,
-              providerId: value.providerId,
-              model: value.model,
-              ...(value.type === 'managed-resume' ? { managedOnly: true } : {}),
-            })
-            await write(socket, { id: value.id, ok: true, value: result })
-          } else throw new Error('Invalid native thread resume')
+          } else {
+            const request = parseResumeRequest(value)
+            if (!request) throw new Error('Invalid native thread resume')
+            await write(socket, { id: value.id, ok: true, value: await controller.prepareThreadResume(request) })
+          }
         } catch {
           await write(socket, { id: value.id, ok: false })
         } finally {
