@@ -3,6 +3,7 @@ import type { Duplex } from 'node:stream'
 import { type RawData, WebSocket, WebSocketServer } from 'ws'
 import type { BrowserLightInteractAction, BrowserProfile, ViewportBox } from './types.js'
 import type { ScreencastHandle } from './cdp-client.js'
+import type { SafeBrowserCursor } from './cursor-utils.js'
 import { authorizeBrowserCapability, type BrowserPolicyLike, type BrowserPrincipalLike } from './rbac.js'
 import type { BrowserCdpSessionService } from './session-service.js'
 
@@ -515,6 +516,41 @@ export function attachBrowserCdpWebSocket(
       let streamGeneration = 0
       let streamQueue: Promise<void> = Promise.resolve()
       let unregisterRebinder = () => {}
+      let lastSentCursor: SafeBrowserCursor = 'default'
+      let hoverInFlight = false
+      let pendingHover: { readonly x: number; readonly y: number; readonly targetId?: string | undefined } | undefined
+      const canInteract = authorizeBrowserCapability(auth.policy, 'interact').allowed
+
+      const sendCursorIfChanged = (cursor: SafeBrowserCursor) => {
+        if (closed || ws.readyState !== WebSocket.OPEN) return
+        if (cursor === lastSentCursor) return
+        lastSentCursor = cursor
+        ws.send(JSON.stringify({ type: 'cursor', cursor }))
+      }
+
+      const drainPendingHover = () => {
+        if (closed || hoverInFlight || !pendingHover) return
+        const next = pendingHover
+        pendingHover = undefined
+        hoverInFlight = true
+        void options.service
+          .hoverAndResolveCursor(sessionId, {
+            x: next.x,
+            y: next.y,
+            targetId: next.targetId ?? currentTargetId,
+            dispatchMouseMove: canInteract,
+          })
+          .then(cursor => {
+            sendCursorIfChanged(cursor)
+          })
+          .catch(() => {})
+          .finally(() => {
+            hoverInFlight = false
+            if (!closed && pendingHover) {
+              drainPendingHover()
+            }
+          })
+      }
 
       const enqueueStreamOp = (op: () => Promise<void>): Promise<void> => {
         const next = streamQueue.then(op, op)
@@ -640,8 +676,19 @@ export function attachBrowserCdpWebSocket(
             height?: number
             deviceScaleFactor?: number
             targetId?: string
+            x?: number
+            y?: number
           }
-          if (msg.type === 'resize') {
+          if (msg.type === 'hover' && typeof msg.x === 'number' && typeof msg.y === 'number') {
+            if (Number.isFinite(msg.x) && Number.isFinite(msg.y)) {
+              pendingHover = {
+                x: msg.x,
+                y: msg.y,
+                targetId: typeof msg.targetId === 'string' ? msg.targetId : currentTargetId,
+              }
+              drainPendingHover()
+            }
+          } else if (msg.type === 'resize') {
             void options.service
               .setViewport(sessionId, {
                 mode: msg.mode,
@@ -652,6 +699,8 @@ export function attachBrowserCdpWebSocket(
               })
               .catch(() => {})
           } else if (msg.type === 'switchTarget' && typeof msg.targetId === 'string') {
+            pendingHover = undefined
+            sendCursorIfChanged('default')
             void startStream({ targetId: msg.targetId, immediateCapture: true }).catch(() => {})
           }
         } catch { /* ignore malformed client messages */ }

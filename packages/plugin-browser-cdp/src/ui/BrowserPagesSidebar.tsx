@@ -1,5 +1,4 @@
 import { useMemo, useRef, useState } from 'react'
-import { Input } from 'cordisx/ui'
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -56,7 +55,9 @@ interface WindowPageGroup {
 /**
  * 3-mode Chrome-style vertical tab sidebar on the left edge of `BrowserCdpPane`:
  * - `expanded` (212px docked beside canvas)
- * - `compact` (44px fixed outer rail; hovering/focusing overlays smoothly to 212px WITHOUT squeezing canvas)
+ * - `compact` (56px fixed outer rail = 12px inset + 32px icon column + 12px inset, aligning
+ *   every icon on the exact `x = 28px` centerline of `[🌐•]` above; hovering/focusing overlays
+ *   smoothly to 212px WITHOUT squeezing canvas or shifting icons!)
  * - `hidden` (0px — re-openable via top-right `更多选项` menu)
  */
 export function BrowserPagesSidebar({
@@ -206,61 +207,82 @@ export function BrowserPagesSidebar({
           setHovered(false)
         }}
       >
-        <div className="cxb-pages-sidebar-head">
-          <button
-            type="button"
-            className="cxb-vtab-icon-btn"
-            aria-label={isCompact
-              ? (zh ? '展开标签侧边栏' : 'Expand tabs sidebar')
-              : (zh ? '压缩标签侧边栏' : 'Collapse to compact rail')}
-            title={isCompact
-              ? (zh ? '固定展开侧边栏' : 'Pin expanded sidebar')
-              : (zh ? '压缩为图标栏' : 'Collapse to compact rail')}
-            data-action={isCompact ? 'toggle-sidebar-expand' : 'toggle-sidebar-compact'}
-            onClick={() => {
-              setHovered(false)
-              onModeChange(isCompact ? 'expanded' : 'compact')
-            }}
-          >
-            <PanelLeftIcon size={16} />
-          </button>
+        <div className="cxb-pages-sidebar-head" data-sidebar-head-rows="2">
+          <div className="cxb-pages-sidebar-head-row" data-sidebar-head-row="toggle">
+            <button
+              type="button"
+              className="cxb-vtab-head-toggle"
+              aria-label={isCompact
+                ? (zh ? '展开标签侧边栏' : 'Expand tabs sidebar')
+                : (zh ? '压缩标签侧边栏' : 'Collapse to compact rail')}
+              title={isCompact
+                ? (zh ? '固定展开侧边栏' : 'Pin expanded sidebar')
+                : (zh ? '收起为窄轨' : 'Collapse to compact rail')}
+              data-action={isCompact ? 'toggle-sidebar-expand' : 'toggle-sidebar-compact'}
+              onClick={() => {
+                setHovered(false)
+                onModeChange(isCompact ? 'expanded' : 'compact')
+              }}
+            >
+              <PanelLeftIcon size={16} />
+              <span className="cxb-vtab-head-label">
+                {isCompact
+                  ? (zh ? '固定展开' : 'Pin expanded')
+                  : (zh ? '收起为窄轨' : 'Collapse rail')}
+              </span>
+            </button>
+          </div>
 
-          {showFullContent
-            ? (
-              <div
-                ref={searchWrapRef}
-                className="cxb-pages-sidebar-search"
-                onFocus={() => setSearchFocused(true)}
-                onBlur={event => {
-                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                    setSearchFocused(false)
-                  }
-                }}
-              >
-                <Input
-                  size="small"
-                  type="text"
-                  className="cxb-vtab-search-input"
-                  value={query}
-                  placeholder={zh ? '搜索标签页…' : 'Search tabs…'}
+          <div className="cxb-pages-sidebar-head-row" data-sidebar-head-row="search">
+            {showFullContent
+              ? (
+                <div
+                  ref={searchWrapRef}
+                  className="cxb-pages-sidebar-search cxb-vtab-search-input"
+                  onFocus={() => setSearchFocused(true)}
+                  onBlur={event => {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                      setSearchFocused(false)
+                    }
+                  }}
+                >
+                  <ZoomIcon size={16} className="cxb-vtab-search-icon" />
+                  <input
+                    type="text"
+                    className="cxb-vtab-search-field"
+                    value={query}
+                    placeholder={zh ? '搜索标签页…' : 'Search tabs…'}
+                    aria-label={zh ? '搜索标签页' : 'Search tabs'}
+                    data-action="filter-pages-input"
+                    onChange={event => setQuery(event.target.value)}
+                  />
+                  {query
+                    ? (
+                      <button
+                        type="button"
+                        className="cxb-vtab-search-clear"
+                        aria-label={zh ? '清除搜索' : 'Clear search'}
+                        onClick={() => setQuery('')}
+                      >
+                        <CloseIcon size={12} />
+                      </button>
+                    )
+                    : null}
+                </div>
+              )
+              : (
+                <button
+                  type="button"
+                  className="cxb-vtab-icon-btn"
                   aria-label={zh ? '搜索标签页' : 'Search tabs'}
-                  data-action="filter-pages-input"
-                  onChange={setQuery}
-                />
-              </div>
-            )
-            : (
-              <button
-                type="button"
-                className="cxb-vtab-icon-btn"
-                aria-label={zh ? '搜索标签页' : 'Search tabs'}
-                title={zh ? '搜索标签页' : 'Search tabs'}
-                data-action="sidebar-compact-search"
-                onClick={handleCompactSearchClick}
-              >
-                <ZoomIcon size={15} />
-              </button>
-            )}
+                  title={zh ? '搜索标签页' : 'Search tabs'}
+                  data-action="sidebar-compact-search"
+                  onClick={handleCompactSearchClick}
+                >
+                  <ZoomIcon size={16} />
+                </button>
+              )}
+          </div>
         </div>
 
         <div className="cxb-pages-sidebar-scroll" data-pages-sidebar-list="true">

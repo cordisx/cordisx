@@ -8,6 +8,7 @@ import type {
   PublicBrowserSessionSummary,
   ScreencastFramePayload,
 } from '../types.js'
+import { type SafeBrowserCursor, sanitizeRemoteCursor } from '../cursor-utils.js'
 import type { BrowserCdpApiClient } from './browser-cdp-api.js'
 import {
   clearBrowserHistory,
@@ -154,6 +155,7 @@ export function useBrowserScreencastCanvas(options: {
     initialFrameDataUrl ? 'streaming' : 'idle',
   )
   const [streamError, setStreamError] = useState<string | undefined>(undefined)
+  const [remoteCursor, setRemoteCursor] = useState<SafeBrowserCursor>('default')
   const [reconnectToken, setReconnectToken] = useState(0)
   const hasMetadataDimensionsRef = useRef(false)
   const frameDimensionsRef = useRef(frameDimensions)
@@ -165,6 +167,7 @@ export function useBrowserScreencastCanvas(options: {
     hasPaintedFrameRef.current = Boolean(initialFrameDataUrl)
     setHasPaintedFrame(Boolean(initialFrameDataUrl))
     hasMetadataDimensionsRef.current = false
+    setRemoteCursor('default')
   }, [hasPaintedFrameRef, initialFrameDataUrl, session?.sessionId, session?.activeTargetId])
 
   // Paint decoded frame onto canvas at full physical resolution WITHOUT clobbering CSS `frameDimensions`.
@@ -235,6 +238,7 @@ export function useBrowserScreencastCanvas(options: {
           const parsed = JSON.parse(String(event.data)) as {
             type?: string
             frame?: ScreencastFramePayload
+            cursor?: unknown
             message?: string
           }
           if (parsed.type === 'frame' && parsed.frame) {
@@ -250,6 +254,8 @@ export function useBrowserScreencastCanvas(options: {
               )
             }
             setFrameSrc(`data:image/${parsed.frame.format};base64,${parsed.frame.data}`)
+          } else if (parsed.type === 'cursor') {
+            setRemoteCursor(sanitizeRemoteCursor(parsed.cursor))
           } else if (parsed.type === 'error') {
             receivedFatalError = true
             setStreamError(parsed.message || 'Screencast error')
@@ -278,6 +284,7 @@ export function useBrowserScreencastCanvas(options: {
       }
       socket.onclose = () => {
         if (wsRef.current === socket) wsRef.current = null
+        if (!disposed) setRemoteCursor('default')
         scheduleReconnect()
       }
     }
@@ -310,7 +317,101 @@ export function useBrowserScreencastCanvas(options: {
     setReconnectToken(n => n + 1)
   }, [])
 
-  return { frameDimensions, hasPaintedFrame, streamState, streamError, retryStream }
+  const resetRemoteCursor = useCallback(() => {
+    setRemoteCursor('default')
+  }, [])
+
+  return { frameDimensions, hasPaintedFrame, streamState, streamError, remoteCursor, resetRemoteCursor, retryStream }
+}
+
+const WS_HOVER_THROTTLE_MS = 85
+
+/**
+ * Throttled (~85ms) WebSocket hover sender for dynamic remote page cursor tracking.
+ * Sends lightweight `{ type: 'hover', x, y, targetId }` frames over the existing
+ * `/api/browser-cdp/stream` WebSocket without spamming HTTP requests.
+ */
+export function useBrowserWsHoverSender(options: {
+  readonly wsRef: MutableRefObject<WebSocket | null>
+  readonly session?: PublicBrowserSessionSummary | undefined
+  readonly resetRemoteCursor: () => void
+}) {
+  const { wsRef, session, resetRemoteCursor } = options
+  const lastSentAtRef = useRef(0)
+  const trailingTimerRef = useRef<number | undefined>(undefined)
+  const pendingCoordsRef = useRef<{ readonly x: number; readonly y: number } | undefined>(undefined)
+
+  useEffect(() => {
+    return () => {
+      if (trailingTimerRef.current !== undefined) {
+        window.clearTimeout(trailingTimerRef.current)
+        trailingTimerRef.current = undefined
+      }
+      pendingCoordsRef.current = undefined
+    }
+  }, [session?.sessionId, session?.activeTargetId])
+
+  const emitNow = useCallback(
+    (x: number, y: number) => {
+      const ws = wsRef.current
+      if (!ws || ws.readyState !== WebSocket.OPEN) return
+      lastSentAtRef.current = Date.now()
+      ws.send(
+        JSON.stringify({
+          type: 'hover',
+          x,
+          y,
+          ...(session?.activeTargetId ? { targetId: session.activeTargetId } : {}),
+        }),
+      )
+    },
+    [session?.activeTargetId, wsRef],
+  )
+
+  const sendHover = useCallback(
+    (x: number, y: number, inViewport: boolean) => {
+      if (!session || !inViewport) {
+        if (trailingTimerRef.current !== undefined) {
+          window.clearTimeout(trailingTimerRef.current)
+          trailingTimerRef.current = undefined
+        }
+        pendingCoordsRef.current = undefined
+        resetRemoteCursor()
+        return
+      }
+      const elapsed = Date.now() - lastSentAtRef.current
+      if (elapsed >= WS_HOVER_THROTTLE_MS) {
+        if (trailingTimerRef.current !== undefined) {
+          window.clearTimeout(trailingTimerRef.current)
+          trailingTimerRef.current = undefined
+        }
+        pendingCoordsRef.current = undefined
+        emitNow(x, y)
+        return
+      }
+      pendingCoordsRef.current = { x, y }
+      if (trailingTimerRef.current === undefined) {
+        trailingTimerRef.current = window.setTimeout(() => {
+          trailingTimerRef.current = undefined
+          const next = pendingCoordsRef.current
+          pendingCoordsRef.current = undefined
+          if (next) emitNow(next.x, next.y)
+        }, WS_HOVER_THROTTLE_MS - elapsed)
+      }
+    },
+    [emitNow, resetRemoteCursor, session],
+  )
+
+  const cancelHover = useCallback(() => {
+    if (trailingTimerRef.current !== undefined) {
+      window.clearTimeout(trailingTimerRef.current)
+      trailingTimerRef.current = undefined
+    }
+    pendingCoordsRef.current = undefined
+    resetRemoteCursor()
+  }, [resetRemoteCursor])
+
+  return { sendHover, cancelHover }
 }
 
 export function useBrowserViewportResizeSync(options: {

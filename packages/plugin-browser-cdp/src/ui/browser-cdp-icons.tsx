@@ -372,3 +372,93 @@ export function PanelLeftIcon(props: IconProps) {
     </BaseIcon>
   )
 }
+
+export function SidebarExpandedIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M10.5 3v18" />
+      <path d="M6 8h2" />
+      <path d="M6 12h2" />
+      <path d="M6 16h2" />
+    </BaseIcon>
+  )
+}
+
+export function SidebarCompactIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M7.5 3v18" />
+    </BaseIcon>
+  )
+}
+
+export function SidebarHiddenIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="m14 9-3 3 3 3" />
+    </BaseIcon>
+  )
+}
+
+export type BrowserBrandIconKind = 'chrome' | 'chromium' | 'safari' | 'firefox' | 'edge' | 'brave' | 'arc'
+
+export function BrowserBrandIcon({
+  brand,
+  ...props
+}: IconProps & { readonly brand: BrowserBrandIconKind }) {
+  if (brand === 'safari') {
+    return (
+      <BaseIcon data-browser-brand={brand} {...props}>
+        <circle cx="12" cy="12" r="10" />
+        <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
+      </BaseIcon>
+    )
+  }
+  if (brand === 'firefox') {
+    return (
+      <BaseIcon data-browser-brand={brand} {...props}>
+        <circle cx="12" cy="12" r="9.5" />
+        <path d="M14.5 6.5c-1.5 1-2.5 2.5-2.5 4.5a3 3 0 1 0 3 3c2 0 3.5-1.5 3.5-3.5" />
+        <path d="M8.5 7.5c-1.5 1.8-2 4.5-1 6.8" />
+      </BaseIcon>
+    )
+  }
+  if (brand === 'edge') {
+    return (
+      <BaseIcon data-browser-brand={brand} {...props}>
+        <path d="M21 12a9 9 0 1 0-9 9c3.5 0 6.5-1.8 8-4.5" />
+        <path d="M12 7a5 5 0 0 1 5 5c0 2-1.5 3.5-3.5 3.5H9.5a3.5 3.5 0 0 1 0-7" />
+      </BaseIcon>
+    )
+  }
+  if (brand === 'brave') {
+    return (
+      <BaseIcon data-browser-brand={brand} {...props}>
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" />
+        <path d="m9.5 10 2.5 2 2.5-2" />
+        <path d="M12 12v4" />
+      </BaseIcon>
+    )
+  }
+  if (brand === 'arc') {
+    return (
+      <BaseIcon data-browser-brand={brand} {...props}>
+        <path d="M5 19a7 7 0 0 1 14 0" />
+        <path d="M8.5 19a3.5 3.5 0 0 1 7 0" />
+        <circle cx="12" cy="8" r="2" />
+      </BaseIcon>
+    )
+  }
+  return (
+    <BaseIcon data-browser-brand={brand} {...props}>
+      <circle cx="12" cy="12" r="10" />
+      <circle cx="12" cy="12" r="4" />
+      <line x1="21.17" x2="12" y1="8" y2="8" />
+      <line x1="3.95" x2="8.54" y1="6.06" y2="14" />
+      <line x1="10.88" x2="15.46" y1="21.94" y2="14" />
+    </BaseIcon>
+  )
+}

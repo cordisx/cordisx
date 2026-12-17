@@ -117,10 +117,12 @@ export function deriveBrowserTabTitle(
   return zh ? '浏览器' : 'Browser'
 }
 
-export function detectBrowserBrand(
+export type KnownBrowserBrandId = 'chrome' | 'chromium' | 'safari' | 'firefox' | 'edge' | 'brave' | 'arc'
+
+export function detectKnownBrowserBrand(
   browserVersion: string | undefined,
   profileName: string | undefined,
-): { readonly icon: string; readonly label: string } {
+): { readonly icon: KnownBrowserBrandId; readonly label: string } | undefined {
   const probe = `${browserVersion ?? ''} ${profileName ?? ''}`.toLowerCase()
   if (probe.includes('firefox') || probe.includes('gecko/')) return { icon: 'firefox', label: 'Firefox' }
   if (probe.includes('edg/') || probe.includes('edge')) return { icon: 'edge', label: 'Microsoft Edge' }
@@ -128,7 +130,15 @@ export function detectBrowserBrand(
   if (probe.includes('arc')) return { icon: 'arc', label: 'Arc' }
   if (probe.includes('chromium')) return { icon: 'chromium', label: 'Chromium' }
   if (probe.includes('safari') && !probe.includes('chrome')) return { icon: 'safari', label: 'Safari' }
-  return { icon: 'chrome', label: 'Chrome' }
+  if (probe.includes('chrome')) return { icon: 'chrome', label: 'Chrome' }
+  return undefined
+}
+
+export function detectBrowserBrand(
+  browserVersion: string | undefined,
+  profileName: string | undefined,
+): { readonly icon: KnownBrowserBrandId; readonly label: string } {
+  return detectKnownBrowserBrand(browserVersion, profileName) ?? { icon: 'chrome', label: 'Chrome' }
 }
 
 function detectDeviceIcon(node: BrowserMeshNodeSummary | undefined): string {
@@ -488,14 +498,26 @@ export function mapStagePointerToViewport(
   clientY: number,
   frameWidth: number,
   frameHeight: number,
-): { readonly x: number; readonly y: number; readonly localX: number; readonly localY: number } {
-  if (!stage) return { x: 0, y: 0, localX: 0, localY: 0 }
+): {
+  readonly x: number
+  readonly y: number
+  readonly localX: number
+  readonly localY: number
+  readonly inViewport: boolean
+} {
+  if (!stage) return { x: 0, y: 0, localX: 0, localY: 0, inViewport: false }
   const rect = stage.getBoundingClientRect()
   const rawLocalX = clientX - rect.left
   const rawLocalY = clientY - rect.top
   const localX = Math.max(0, Math.min(rect.width, rawLocalX))
   const localY = Math.max(0, Math.min(rect.height, rawLocalY))
   const painted = computeAspectFitViewportRect(rect.width, rect.height, frameWidth, frameHeight)
+  const inViewport = painted.renderWidth > 0
+    && painted.renderHeight > 0
+    && rawLocalX >= painted.offsetX
+    && rawLocalX <= painted.offsetX + painted.renderWidth
+    && rawLocalY >= painted.offsetY
+    && rawLocalY <= painted.offsetY + painted.renderHeight
   const contentX = Math.max(0, Math.min(painted.renderWidth, rawLocalX - painted.offsetX))
   const contentY = Math.max(0, Math.min(painted.renderHeight, rawLocalY - painted.offsetY))
   const scaleX = painted.renderWidth > 0 ? frameWidth / painted.renderWidth : 1
@@ -505,6 +527,7 @@ export function mapStagePointerToViewport(
     y: Math.round(contentY * scaleY),
     localX: Math.round(localX),
     localY: Math.round(localY),
+    inViewport,
   }
 }
 

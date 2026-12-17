@@ -10,7 +10,6 @@ import type {
   BrowserScreenshotResult,
   BrowserViewportMode,
   BrowserVisualEffectEmitter,
-  BrowserVisualEffectInput,
   CdpTargetInfo,
   DiscoveredChromeEndpoint,
   MeshRegistryAdapter,
@@ -22,6 +21,7 @@ import type {
 } from './types.js'
 import { CdpClient, type CdpClientOptions, type ScreencastHandle, type ScreencastOptions } from './cdp-client.js'
 import { CdpConnectionPool, type DevToolsDeclineRecord } from './cdp-connection-pool.js'
+import type { SafeBrowserCursor } from './cursor-utils.js'
 import { type DiscoverChromeOptions, discoverRunningChromeEndpoints, toPublicDiscoveredEndpoint } from './discovery.js'
 import {
   captureCachedTargetThumbnail,
@@ -40,68 +40,20 @@ import { authorizeBrowserCapability, type BrowserPolicyLike } from './rbac.js'
 import { captureAnnotatedRegion, inspectPoint, performLightInteraction } from './review-inspector.js'
 import { dispatchBrowserCdpMeshAction } from './session-mesh-actions.js'
 import { emitBrowserInteractionVisualEffect } from './session-visual-effects.js'
+import {
+  type ActiveBrowserSession,
+  applyOrderedSessionTargets,
+  defaultEmitVisualEffect,
+  makeSessionError as makeError,
+  toPublicSession,
+} from './session-service-helpers.js'
 import { parseNavigableUrl, urlsEffectivelyMatch } from './url-utils.js'
-
-interface ActiveBrowserSession {
-  readonly sessionId: string
-  readonly ownerAccountId: string
-  readonly wsUrl: string
-  readonly isDevToolsActivePort: boolean
-  readonly profileId?: string | undefined
-  readonly profileName: string
-  readonly mode: BrowserProfileMode
-  status: 'connecting' | 'connected' | 'closed' | 'error'
-  readonly client: CdpClient
-  activeTargetId?: string | undefined
-  activeUrl?: string | undefined
-  activeTitle?: string | undefined
-  readonly accountLabel?: string | undefined
-  readonly accountAvatarUrl?: string | undefined
-  readonly targetNodeId?: string | undefined
-  readonly meshDeviceId?: string | undefined
-  readonly meshZoneIds?: readonly string[] | undefined
-  readonly meshAccessLevel: BrowserMeshAccessLevel
-  browserVersion?: string | undefined
-  readonly managedInstanceId?: string | undefined
-  readonly managedPid?: number | undefined
-  viewportWidth?: number | undefined
-  viewportHeight?: number | undefined
-  viewportMode: BrowserViewportMode
-  lastViewportKey?: string | undefined
-  readonly activeScreencasts: Set<ScreencastHandle>
-  readonly viewportRebinders: Set<
-    (opts: {
-      readonly mode: BrowserViewportMode
-      readonly width?: number | undefined
-      readonly height?: number | undefined
-      readonly deviceScaleFactor?: number | undefined
-      readonly targetId: string
-    }) => Promise<void>
-  >
-  readonly createdAt: string
-  conversationId?: string | undefined
-  paneId?: string | undefined
-  error?: string | undefined
-}
 
 export interface BrowserCdpActionContext {
   readonly conversationId?: string | undefined
   readonly paneId?: string | undefined
   readonly accountId?: string | undefined
   readonly actor?: 'ai' | 'user' | undefined
-}
-
-const GLOBAL_PANE_EFFECTS_HUB_SYMBOL = Symbol.for('cordisx.paneEffectsHub.v1')
-
-interface GlobalPaneEffectsHubLike {
-  emit?(input: BrowserVisualEffectInput): unknown
-}
-
-function defaultEmitVisualEffect(input: BrowserVisualEffectInput): void {
-  const hub = (globalThis as Record<PropertyKey, unknown>)[GLOBAL_PANE_EFFECTS_HUB_SYMBOL] as
-    | GlobalPaneEffectsHubLike
-    | undefined
-  hub?.emit?.(input)
 }
 
 export interface BrowserCdpSessionServiceOptions {
@@ -115,35 +67,6 @@ export interface BrowserCdpSessionServiceOptions {
   readonly onVisualEffect?: BrowserVisualEffectEmitter | undefined
   readonly devToolsDeclineCooldownMs?: number | undefined
   readonly now?: (() => number) | undefined
-}
-
-function makeError(code: string, message: string, status = 400): Error & { code: string; status: number } {
-  const err = new Error(message) as Error & { code: string; status: number }
-  err.code = code
-  err.status = status
-  return err
-}
-
-function toPublicSession(session: ActiveBrowserSession): PublicBrowserSessionSummary {
-  return {
-    sessionId: session.sessionId,
-    profileId: session.profileId,
-    profileName: session.profileName,
-    mode: session.mode,
-    status: session.status,
-    activeTargetId: session.activeTargetId,
-    activeUrl: session.activeUrl,
-    activeTitle: session.activeTitle,
-    ...(session.accountLabel ? { accountLabel: session.accountLabel } : {}),
-    ...(session.accountAvatarUrl ? { accountAvatarUrl: session.accountAvatarUrl } : {}),
-    viewportMode: session.viewportMode,
-    targetNodeId: session.targetNodeId,
-    meshDeviceId: session.meshDeviceId,
-    browserVersion: session.browserVersion,
-    managedPid: session.managedPid,
-    createdAt: session.createdAt,
-    error: session.error,
-  }
 }
 
 /**
@@ -461,6 +384,7 @@ export class BrowserCdpSessionService {
           activeTargetId: primary?.targetId,
           activeUrl: primary?.url,
           activeTitle: primary?.title,
+          targetOrder: targets.map(t => t.targetId),
           accountLabel,
           accountAvatarUrl,
           targetNodeId: targetNodeId ?? this.meshBridge.localNodeId,
@@ -548,9 +472,18 @@ export class BrowserCdpSessionService {
     return true
   }
 
-  async listTargets(sessionId: string): Promise<readonly CdpTargetInfo[]> {
+  private applyOrderedTargets(
+    session: ActiveBrowserSession,
+    rawTargets: readonly CdpTargetInfo[],
+    appendedTargetIds?: readonly string[],
+  ): readonly CdpTargetInfo[] {
+    return applyOrderedSessionTargets(session, rawTargets, this.faviconCache, this.now(), appendedTargetIds)
+  }
+
+  async listTargets(sessionId: string, appendedTargetIds?: readonly string[]): Promise<readonly CdpTargetInfo[]> {
     const session = this.requireSession(sessionId)
-    const targets = await session.client.listTargets(session.activeTargetId)
+    const rawTargets = await session.client.listTargets(session.activeTargetId)
+    const targets = this.applyOrderedTargets(session, rawTargets, appendedTargetIds)
     const active = targets.find(t => t.targetId === session.activeTargetId) ?? targets[0]
     if (active) {
       session.activeTargetId = active.targetId
@@ -567,7 +500,7 @@ export class BrowserCdpSessionService {
     session.activeTargetId = targetId
     await session.client.activateTarget(targetId).catch(() => {})
     await session.client.attachToTarget(targetId)
-    return await this.listTargets(sessionId)
+    return await this.listTargets(sessionId, [targetId])
   }
 
   async activateTarget(sessionId: string, targetId: string): Promise<readonly CdpTargetInfo[]> {
@@ -758,7 +691,7 @@ export class BrowserCdpSessionService {
         accountAvatarUrl: s.accountAvatarUrl,
         targetNodeId: s.targetNodeId,
         browserVersion: s.browserVersion,
-        listTargets: activeId => s.client.listTargets(activeId),
+        listTargets: async activeId => this.applyOrderedTargets(s, await s.client.listTargets(activeId)),
       })),
       localNodeId: this.meshBridge.localNodeId ?? 'self',
       allowLocalDiscovery,
@@ -900,6 +833,29 @@ export class BrowserCdpSessionService {
         if (sc.targetId === resolvedTargetId) void sc.captureNow().catch(() => {})
       }
     }
+  }
+
+  async hoverAndResolveCursor(
+    sessionId: string,
+    input: {
+      readonly x: number
+      readonly y: number
+      readonly targetId?: string | undefined
+      readonly dispatchMouseMove?: boolean | undefined
+    },
+  ): Promise<SafeBrowserCursor> {
+    const session = this.sessions.get(sessionId)
+    if (!session || session.status === 'closed') return 'default'
+    const resolvedTargetId = input.targetId ?? session.activeTargetId
+    if (!resolvedTargetId) return 'default'
+    if (input.dispatchMouseMove) {
+      await performLightInteraction(session.client, resolvedTargetId, {
+        kind: 'hover',
+        x: input.x,
+        y: input.y,
+      }).catch(() => {})
+    }
+    return await session.client.queryCursorAtPoint(resolvedTargetId, input.x, input.y)
   }
 
   async startScreencast(

@@ -450,7 +450,7 @@
 }
 
 .cxb-stage[data-mode="interact"] {
-  cursor: pointer;
+  cursor: default;
 }
 
 .cxb-canvas {

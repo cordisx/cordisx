@@ -255,4 +255,74 @@ describe('DesktopCuaPaneClient Mesh capability calls & fail-closed gating', () =
     }
     expect(fetchImpl).not.toHaveBeenCalled()
   })
+
+  it('filters macOS system & tiny noise windows by default in listWindows and honors includeSystemWindows: true', async () => {
+    const rawWindows = [
+      {
+        window_id: 1,
+        pid: 10,
+        app_name: 'Window Server',
+        title: '',
+        layer: 0,
+        bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+      },
+      {
+        window_id: 2,
+        pid: 11,
+        app_name: '自动填充',
+        title: '',
+        layer: 0,
+        bounds: { x: 0, y: 0, width: 312, height: 237 },
+      },
+      {
+        window_id: 3,
+        pid: 12,
+        app_name: 'CursorUIViewService',
+        title: '',
+        layer: 0,
+        bounds: { x: 0, y: 0, width: 64, height: 64 },
+      },
+      {
+        window_id: 4,
+        pid: 20,
+        app_name: 'Google Chrome',
+        title: '',
+        layer: 0,
+        bounds: { x: 0, y: 0, width: 1512, height: 33 },
+      },
+      {
+        window_id: 5,
+        pid: 20,
+        app_name: 'Google Chrome',
+        title: 'CordisX',
+        layer: 0,
+        bounds: { x: 0, y: 30, width: 1512, height: 868 },
+        is_on_screen: true,
+        z_index: 4,
+      },
+      {
+        window_id: 6,
+        pid: 21,
+        app_name: 'ChatGPT',
+        title: 'Chat',
+        layer: 0,
+        bounds: { x: 0, y: 30, width: 1200, height: 800 },
+        is_on_screen: false,
+        z_index: 10,
+      },
+    ]
+    const fetchImpl = vi.fn(async () =>
+      mockJsonResponse({ ok: true, result: { ok: true, data: { windows: rawWindows } } })
+    )
+    const client = createDesktopCuaPaneClient({ fetchImpl: fetchImpl as unknown as typeof fetch })
+
+    const filtered = await client.listWindows('node-mac')
+    expect(filtered.map(w => ({ id: w.windowId, app: w.appName, title: w.title }))).toEqual([
+      { id: 5, app: 'Google Chrome', title: 'CordisX' },
+      { id: 6, app: 'ChatGPT', title: 'Chat' },
+    ])
+
+    const unfiltered = await client.listWindows('node-mac', { includeSystemWindows: true })
+    expect(unfiltered).toHaveLength(6)
+  })
 })

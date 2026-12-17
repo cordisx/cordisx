@@ -181,6 +181,7 @@ export interface CdpTargetInfo {
   readonly attached?: boolean | undefined
   readonly active?: boolean | undefined
   readonly browserWindowId?: number | undefined
+  readonly faviconDataUrl?: string | undefined
 }
 
 /** Bounding box in CSS viewport coordinates. */

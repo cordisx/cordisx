@@ -321,8 +321,9 @@
   flex: none;
 }
 
-/* 2-Path New Browser Tab (flush Host SidebarSearchBar + scrollable visual cards) */
+/* 2-Path New Browser Tab (flush Host SidebarSearchBar + compact 1/2/3-col grid with per-group scroll & lazy-load) */
 .cxb-newtab {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -375,7 +376,7 @@
   flex-direction: column;
   gap: 14px;
   width: 100%;
-  max-width: 640px;
+  max-width: 1040px;
   margin: 0 auto;
 }
 
@@ -447,18 +448,68 @@
   font-variant-numeric: tabular-nums;
 }
 
+.cxb-newtab-cards-scroll {
+  max-height: 280px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+
 .cxb-newtab-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+@container (min-width: 500px) {
+  .cxb-newtab-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 800px) {
+  .cxb-newtab-cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.cxb-newtab-lazy-footer {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  align-items: center;
+  padding-top: 6px;
+}
+
+.cxb-newtab-lazy-sentinel {
+  width: 100%;
+  height: 1px;
+}
+
+.cxb-newtab-lazy-more {
+  padding: 4px 10px;
+  border: 1px solid var(--cxb-border);
+  border-radius: 999px;
+  background: var(--cxb-surface);
+  color: var(--cxb-text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.cxb-newtab-lazy-more:hover {
+  border-color: var(--cxb-border-strong);
+  background: var(--cxb-surface-hover);
+  color: var(--cxb-text);
 }
 
 .cxb-newtab-card {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
-  padding: 8px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 7px 8px;
   border: 1px solid var(--cxb-border);
   border-radius: 8px;
   background: var(--cxb-surface-elevated);
@@ -478,8 +529,8 @@
 }
 
 .cxb-newtab-thumb {
-  width: 84px;
-  height: 54px;
+  width: 68px;
+  height: 44px;
   flex: none;
   border-radius: 6px;
   border: 1px solid var(--cxb-border);

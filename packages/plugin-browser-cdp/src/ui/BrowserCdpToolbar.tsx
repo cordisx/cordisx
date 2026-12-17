@@ -11,6 +11,7 @@ import type {
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  BrowserBrandIcon,
   CheckIcon,
   ChevronRightIcon,
   CommentIcon,
@@ -30,9 +31,13 @@ import {
   ReloadIcon,
   ResizeViewportIcon,
   SettingsIcon,
+  SidebarCompactIcon,
+  SidebarExpandedIcon,
+  SidebarHiddenIcon,
   UserIcon,
   ZoomIcon,
 } from './browser-cdp-icons.js'
+import { ANONYMOUS_ACCOUNT_RE, detectKnownBrowserBrand } from './browser-cdp-pane-utils.js'
 import { BROWSER_ZOOM_STEPS, formatHistoryRelativeTime, stepBrowserZoom } from './browser-history-store.js'
 import type { BrowserPagesSidebarMode } from './BrowserPagesSidebar.js'
 
@@ -165,17 +170,53 @@ export function BrowserCdpToolbar({
     ? profiles.find(profile => `profile:${profile.id}` === selectedSource)
     : undefined
 
+  const selectedDiscovered = selectedSource.startsWith('discovered:')
+    ? discovered.find(ep => `discovered:${ep.id}` === selectedSource)
+    : undefined
+  const isAnonymousAccount = Boolean(
+    selectedProfile?.incognito
+      || selectedProfile?.launchConfig?.extraArgs?.some(arg => arg === '--incognito' || arg === '--guest')
+      || (session?.accountLabel && ANONYMOUS_ACCOUNT_RE.test(session.accountLabel.trim()))
+      || (selectedProfile?.accountLabel && ANONYMOUS_ACCOUNT_RE.test(selectedProfile.accountLabel.trim())),
+  )
+
   const activeAccountLabel = selectedProfile
     ? formatAccountRowLabel(selectedProfile)
     : session?.accountLabel
       ?? session?.profileName
       ?? accountItems.find(item => item.value === selectedSource)?.label
       ?? (zh ? '账号' : 'Account')
-  const activeAccountAvatar = (selectedProfile && !selectedProfile.incognito
-    ? selectedProfile.accountAvatarUrl
-    : undefined)
-    ?? session?.accountAvatarUrl
-    ?? accountItems.find(item => item.value === selectedSource)?.avatarUrl
+  const activeAccountAvatar = isAnonymousAccount
+    ? undefined
+    : ((selectedProfile && !selectedProfile.incognito
+      ? selectedProfile.accountAvatarUrl
+      : undefined)
+      ?? session?.accountAvatarUrl
+      ?? accountItems.find(item => item.value === selectedSource)?.avatarUrl)
+
+  const detectedBrowserBrand = detectKnownBrowserBrand(
+    session?.browserVersion ?? selectedDiscovered?.browserVersion ?? selectedDiscovered?.browserName,
+    selectedProfile?.name ?? session?.profileName,
+  )
+
+  const identityTriggerIcon = activeAccountAvatar
+    ? (
+      <img
+        src={activeAccountAvatar}
+        alt=""
+        className="cxb-toolbar-identity-avatar"
+        data-toolbar-identity-icon="avatar"
+      />
+    )
+    : detectedBrowserBrand
+    ? (
+      <BrowserBrandIcon
+        brand={detectedBrowserBrand.icon}
+        size={17}
+        data-toolbar-identity-icon="browser"
+      />
+    )
+    : <GlobeIcon size={16} data-toolbar-identity-icon="globe" />
 
   const activeDeviceLabel = selectedNode
     ? formatDeviceRowLabel(selectedNode, zh)
@@ -245,7 +286,7 @@ export function BrowserCdpToolbar({
           trigger={
             <IconButton
               size="medium"
-              icon={<GlobeIcon size={16} />}
+              icon={identityTriggerIcon}
               label={zh ? '账号与设备' : 'Account & device'}
               description={`${activeAccountLabel} · ${activeDeviceLabel}`}
               statusDot={session ? 'connected' : 'idle'}
@@ -677,23 +718,37 @@ export function BrowserCdpToolbar({
                       >
                         {(
                           [
-                            ['expanded', zh ? '展开' : 'Full'],
-                            ['compact', zh ? '压缩' : 'Rail'],
-                            ['hidden', zh ? '隐藏' : 'Hide'],
+                            [
+                              'expanded',
+                              zh ? '展开标签栏' : 'Expand tabs sidebar',
+                              <SidebarExpandedIcon key="e" size={15} />,
+                            ],
+                            [
+                              'compact',
+                              zh ? '压缩为窄轨' : 'Collapse to compact rail',
+                              <SidebarCompactIcon key="c" size={15} />,
+                            ],
+                            [
+                              'hidden',
+                              zh ? '隐藏标签栏' : 'Hide tabs sidebar',
+                              <SidebarHiddenIcon key="h" size={15} />,
+                            ],
                           ] as const
-                        ).map(([modeValue, label]) => {
+                        ).map(([modeValue, label, modeIcon]) => {
                           const active = pagesSidebarMode === modeValue
                           return (
                             <button
                               key={modeValue}
                               type="button"
                               className="cxb-sidebar-mode-pill"
+                              title={label}
+                              aria-label={label}
                               aria-pressed={active}
                               data-active={active ? 'true' : 'false'}
                               data-action={`sidebar-mode-${modeValue}`}
                               onClick={() => onPagesSidebarModeChange(modeValue)}
                             >
-                              {label}
+                              {modeIcon}
                             </button>
                           )
                         })}

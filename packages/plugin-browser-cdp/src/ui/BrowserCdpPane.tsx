@@ -44,7 +44,9 @@ import {
   useBrowserScreencastCanvas,
   useBrowserStageWheel,
   useBrowserViewportResizeSync,
+  useBrowserWsHoverSender,
 } from './use-browser-pane-controls.js'
+import { useBrowserTabFavicons } from './use-browser-tab-favicons.js'
 
 export type BrowserPaneInteractionMode = 'review' | 'interact'
 
@@ -154,7 +156,6 @@ export function BrowserCdpPane({
     resolveInitialViewportMode(context.pane.params, initialSession, initialProfiles)
   )
   const [zoomPercent, setZoomPercent] = useState<number>(() => clampBrowserZoom(context.pane.params.zoomPercent))
-  const [faviconDataUrl, setFaviconDataUrl] = useState<string | undefined>(undefined)
   const showEffects = context.pane.params.showActionOverlay !== false
   const paneRootRef = useRef<HTMLDivElement>(null)
   const [hoverInspect, setHoverInspect] = useState<BrowserInspectResult | undefined>(initialHoverInspect)
@@ -179,16 +180,30 @@ export function BrowserCdpPane({
   const wsRef = useRef<WebSocket | null>(null)
   const hoverTimerRef = useRef<number | undefined>(undefined)
 
-  const { frameDimensions, hasPaintedFrame, streamState, streamError, retryStream } = useBrowserScreencastCanvas({
-    api,
-    disableWebSocket,
-    session,
-    viewportMode,
-    initialFrameDataUrl,
-    stageRef,
-    canvasRef,
-    hasPaintedFrameRef,
+  const { frameDimensions, hasPaintedFrame, streamState, streamError, remoteCursor, resetRemoteCursor, retryStream } =
+    useBrowserScreencastCanvas({
+      api,
+      disableWebSocket,
+      session,
+      viewportMode,
+      initialFrameDataUrl,
+      stageRef,
+      canvasRef,
+      hasPaintedFrameRef,
+      wsRef,
+    })
+
+  const { sendHover: sendWsHover, cancelHover: cancelWsHover } = useBrowserWsHoverSender({
     wsRef,
+    session,
+    resetRemoteCursor,
+  })
+
+  const { activeFaviconDataUrl: faviconDataUrl, resolveTabFavicon } = useBrowserTabFavicons({
+    api,
+    session,
+    targets,
+    openWindows,
   })
 
   const showToast = useCallback((message: string) => {
@@ -355,26 +370,6 @@ export function BrowserCdpPane({
       ),
     [api, stageSize, zoomPercent],
   )
-
-  // Fetch safe data-URI favicon for active page to populate composite stacked tab icon
-  useEffect(() => {
-    if (!session || !api.getFavicon) {
-      setFaviconDataUrl(undefined)
-      return
-    }
-    let active = true
-    void api
-      .getFavicon(session.sessionId, session.activeTargetId)
-      .then(res => {
-        if (active) setFaviconDataUrl(res?.faviconDataUrl)
-      })
-      .catch(() => {
-        if (active) setFaviconDataUrl(undefined)
-      })
-    return () => {
-      active = false
-    }
-  }, [api, session?.sessionId, session?.activeTargetId, session?.activeUrl])
 
   useBrowserViewportResizeSync({ session, viewportMode, disableWebSocket, stageRef, sendViewportToSession })
 
@@ -554,12 +549,10 @@ export function BrowserCdpPane({
             .catch(() => {})
         }, 70)
       } else {
-        void api
-          .interact(session.sessionId, { kind: 'hover', x: coords.x, y: coords.y }, session.activeTargetId)
-          .catch(() => {})
+        sendWsHover(coords.x, coords.y, coords.inViewport)
       }
     },
-    [api, dragSelection, mapPointerToViewport, mode, pendingComment, session],
+    [api, dragSelection, mapPointerToViewport, mode, pendingComment, sendWsHover, session],
   )
 
   const handleStagePointerDown = useCallback(
@@ -718,6 +711,7 @@ export function BrowserCdpPane({
     selectedNode,
     localNodeId,
     faviconDataUrl,
+    resolveTabFavicon,
     setTargets,
     setSession,
     setUrlInput,
@@ -810,6 +804,7 @@ export function BrowserCdpPane({
         onUrlInputChange={handleUrlInputChange}
         onModeChange={next => {
           if (next === 'review') {
+            cancelWsHover()
             setMode('review')
           } else {
             setMode('interact')
@@ -858,6 +853,7 @@ export function BrowserCdpPane({
             data-viewport-mode={viewportMode}
             data-browser-viewport="true"
             onPointerMove={handleStagePointerMove}
+            onPointerLeave={cancelWsHover}
             onPointerDown={handleStagePointerDown}
             onPointerUp={event => void handleStagePointerUp(event)}
           >
@@ -881,6 +877,8 @@ export function BrowserCdpPane({
                     ref={canvasRef}
                     className="cxb-canvas"
                     aria-label={zh ? '浏览器实时画面' : 'Live browser viewport'}
+                    data-remote-cursor={mode === 'review' ? 'crosshair' : remoteCursor}
+                    style={{ cursor: mode === 'review' ? 'crosshair' : remoteCursor }}
                   />
                   {!hasPaintedFrame && !disableWebSocket
                       && (streamState === 'connecting' || streamState === 'reconnecting' || streamState === 'error')
