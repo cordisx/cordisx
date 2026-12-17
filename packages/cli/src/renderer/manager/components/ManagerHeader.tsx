@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useSyncExternalStore } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
 import { projectPermissionCapabilityName } from '../../../permission-locales.js'
 import type { ManagerModel, ManagerSnapshot } from '../../manager.js'
@@ -14,7 +14,14 @@ import type { useManagerRouter } from '../hooks/useManagerRouter.js'
 import type { ManagerRoute } from '../model/routes.js'
 import type { ModelServicesSecondaryPage } from '../pages/model-catalog/ModelTransferPages.js'
 
-function title(route: ManagerRoute, snapshot: ManagerSnapshot, unresolvedTitle?: string): string {
+const noopSubscribe = () => () => {}
+
+function title(
+  route: ManagerRoute,
+  snapshot: ManagerSnapshot,
+  unresolvedTitle?: string,
+  modelProviderTitle?: string,
+): string {
   const locale = snapshot.localization.locale
   if (route.kind === 'plugin') {
     return snapshot.plugins.find(item => item.id === route.pluginId)?.name ?? unresolvedTitle ?? route.pluginId
@@ -44,6 +51,9 @@ function title(route: ManagerRoute, snapshot: ManagerSnapshot, unresolvedTitle?:
   if (route.kind === 'model-connection-create') return managerCopy(locale, 'catalog.addConnection')
   if (route.kind === 'model-defaults') {
     return productLocale(locale) === 'zh-CN' ? '默认模型偏好' : 'Default model preferences'
+  }
+  if (route.kind === 'model-service-detail') {
+    return modelProviderTitle ?? unresolvedTitle ?? route.providerId
   }
   if (route.kind === 'notification-rules') {
     return productLocale(locale) === 'zh-CN' ? '通知规则' : 'Notification rules'
@@ -195,7 +205,7 @@ function ManagerBreadcrumbs({ route, navigate, heading, model, snapshot }: {
   readonly route: ManagerRoute
   readonly navigate: ReturnType<typeof useManagerRouter>['navigate']
   readonly heading: string
-  readonly model: Pick<ManagerModel, 'managerContentPresentation'>
+  readonly model: Pick<ManagerModel, 'managerContentPresentation' | 'modelProviders'>
   readonly snapshot: ManagerSnapshot
 }) {
   if (route.kind === 'primary') return <h2>{heading}</h2>
@@ -392,6 +402,7 @@ function ManagerBreadcrumbs({ route, navigate, heading, model, snapshot }: {
     : route.kind === 'route' || route.kind === 'page'
     ? { label: managerCopy(snapshot.localization.locale, 'manager.nav.routes'), page: 'routes' as const }
     : route.kind === 'model-connection-create' || route.kind === 'model-defaults'
+        || route.kind === 'model-service-detail'
     ? {
       label: managerCopy(snapshot.localization.locale, 'manager.nav.model-services'),
       page: 'model-services' as const,
@@ -452,7 +463,7 @@ export function ManagerHeader({
 }: {
   readonly router: ReturnType<typeof useManagerRouter>
   readonly snapshot: ManagerSnapshot
-  readonly model: Pick<ManagerModel, 'managerContentPresentation'>
+  readonly model: Pick<ManagerModel, 'managerContentPresentation' | 'modelProviders'>
   readonly modelServicesSecondaryPage?: ModelServicesSecondaryPage | undefined
   readonly surface: 'pane' | 'modal'
   readonly standaloneMode: boolean
@@ -464,7 +475,23 @@ export function ManagerHeader({
   readonly navigationCollapsed?: boolean
   readonly onExpandNavigation?: () => void
 }) {
-  const heading = modelServicesSecondaryPage?.title ?? title(router.route, snapshot, unresolvedTitle)
+  const providerRegistry = model.modelProviders
+  const providerState = useSyncExternalStore(
+    providerRegistry?.subscribe ?? noopSubscribe,
+    () => providerRegistry?.snapshot(),
+  )
+  const catalogClient = providerRegistry?.management
+  const catalogState = useSyncExternalStore(
+    catalogClient?.subscribe ?? noopSubscribe,
+    () => catalogClient?.snapshot(),
+  )
+  const modelDetailProviderId = router.route.kind === 'model-service-detail' ? router.route.providerId : undefined
+  const modelProviderTitle = modelDetailProviderId === undefined
+    ? undefined
+    : providerState?.providers.find(item => item.providerId === modelDetailProviderId)?.title
+      ?? catalogState?.views.find(item => item.providerId === modelDetailProviderId)?.title
+  const heading = modelServicesSecondaryPage?.title
+    ?? title(router.route, snapshot, unresolvedTitle, modelProviderTitle)
   const contributionId = router.route.kind === 'manager-content' ? router.route.id : undefined
   const contributionIcon = contributionId === undefined
     ? undefined
@@ -607,8 +634,10 @@ export function ManagerHeader({
             className="cxr-titlebar-actions"
             ref={setHeaderActionsSeat}
             data-manager-page-header-actions="true"
-            hidden={router.route.kind !== 'manager-content'}
-            style={router.route.kind === 'manager-content' ? undefined : { display: 'none' }}
+            hidden={router.route.kind !== 'manager-content' && router.route.kind !== 'model-service-detail'}
+            style={router.route.kind === 'manager-content' || router.route.kind === 'model-service-detail'
+              ? undefined
+              : { display: 'none' }}
           />
           <div className="cxr-titlebar-actions" data-manager-workspace-collapse="true" />
           {actionsEnabled && router.route.kind === 'primary' && router.route.page === 'model-services'

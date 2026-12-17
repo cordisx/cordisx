@@ -6,7 +6,9 @@ import type {
   ModelProvidersV1,
   ModelProviderV1,
 } from '@cordisx/protocol/model-providers/v1'
+import type { CordisXJsonScalar, CordisXRouteReference } from '../contracts.js'
 import type { NotificationsV1 } from '../notification-contracts.js'
+import { assertLocalId, immutableSnapshot } from './validation.js'
 import type { ModelBrandChoice, ProviderBrandChoice, ProviderBrandProjection } from '../model-selector-branding.js'
 import { isModelBrandChoice, isProviderBrandChoice } from '../model-selector-branding.js'
 import type { GenerationVisibilityCoordinator, PluginGenerationEffectIdentity } from './generation-visibility.js'
@@ -48,7 +50,13 @@ export interface HostModelProviderModel extends ModelProviderModelV1 {
   readonly supportsImageInput?: boolean
 }
 
+export type ModelProviderPresentationInput = ModelProviderPresentationV1 & {
+  readonly detailRoute?: CordisXRouteReference
+}
+
 export interface HostModelProvider extends Omit<ModelProviderV1, 'models'> {
+  readonly pluginId?: string
+  readonly detailRoute?: CordisXRouteReference
   readonly startup?: StartupProjectionV1
   readonly models: readonly HostModelProviderModel[]
   readonly readOnly?: boolean
@@ -200,6 +208,35 @@ function label(value: string, maximum = 256): string {
   return value
 }
 
+function cloneDetailRoute(value: unknown): CordisXRouteReference {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Invalid model provider detailRoute')
+  }
+  const record = value as Record<string, unknown>
+  const unknown = Object.keys(record).find(key => key !== 'id' && key !== 'params')
+  if (unknown !== undefined) throw new Error(`Invalid model provider detailRoute field ${unknown}`)
+  if (typeof record.id !== 'string') throw new Error('Invalid model provider detailRoute id')
+  assertLocalId(record.id, 'model provider detail route id')
+  if (record.params === undefined) return Object.freeze({ id: record.id })
+  if (record.params === null || typeof record.params !== 'object' || Array.isArray(record.params)) {
+    throw new Error('Invalid model provider detailRoute params')
+  }
+  const entries = Object.entries(record.params as Record<string, unknown>)
+  if (entries.length > 20) throw new Error('Invalid model provider detailRoute params')
+  const params: Record<string, CordisXJsonScalar> = {}
+  for (const [key, item] of entries) {
+    if (!/^[a-zA-Z][a-zA-Z\d_]{0,63}$/u.test(key)) throw new Error(`Invalid model provider detailRoute param ${key}`)
+    if (
+      item !== null && typeof item !== 'string' && typeof item !== 'boolean'
+      && (typeof item !== 'number' || !Number.isFinite(item))
+    ) {
+      throw new Error(`Invalid model provider detailRoute param ${key}`)
+    }
+    params[key] = item
+  }
+  return Object.freeze({ id: record.id, params: immutableSnapshot(params) })
+}
+
 export class ModelProviderRegistry {
   private readonly startupStore = new ModelStartupStore()
   private disconnectStartup?: () => void
@@ -285,7 +322,7 @@ export class ModelProviderRegistry {
       key: string
       owner: string
       generation: PluginGenerationEffectIdentity
-      value: ModelProviderPresentationV1
+      value: ModelProviderPresentationInput
     }
   >()
   private readonly entries = new Map<
@@ -434,12 +471,13 @@ export class ModelProviderRegistry {
           assertLive()
           return own(this.subscribe(listener))
         },
-        present: input => {
+        present: (input: ModelProviderPresentationInput) => {
           assertLive()
           const providerId = label(input.providerId)
           const key = JSON.stringify([pluginId, providerId])
           const physicalKey = JSON.stringify([key, generation])
           if (this.presentations.has(physicalKey)) throw new Error('Duplicate model provider presentation')
+          const detailRoute = input.detailRoute === undefined ? undefined : cloneDetailRoute(input.detailRoute)
           this.presentations.set(physicalKey, {
             key,
             owner,
@@ -448,6 +486,7 @@ export class ModelProviderRegistry {
               providerId,
               title: label(input.title),
               icon: cloneBrandIconV1(input.icon),
+              ...(detailRoute === undefined ? {} : { detailRoute }),
               ...(input.models === undefined ? {} : {
                 models: Object.freeze(input.models.map(model =>
                   Object.freeze({
@@ -569,11 +608,15 @@ export class ModelProviderRegistry {
             && entry.identity.pluginId === provider.pluginId
           )
           const progress = matches.length === 1 ? matches[0] : undefined
-          const key = JSON.stringify([provider.presentationPluginId ?? provider.pluginId, provider.providerId])
+          const presentationOwner = provider.presentationPluginId ?? provider.pluginId
+          const key = JSON.stringify([presentationOwner, provider.providerId])
           const exactPresentation = [...this.presentations.values()].find(item =>
             item.key === key && (this.visibility?.visible(item.generation) ?? true)
           )?.value
           const presentation = exactPresentation
+          const detailRoute = presentation?.detailRoute !== undefined && presentationOwner === provider.pluginId
+            ? presentation.detailRoute
+            : undefined
           const managedPluginProjection = provider.pluginId === 'remote-terminal-provider'
             || provider.pluginId === 'model-services'
             || provider.pluginId === 'aiden' && provider.providerId === 'aiden'
@@ -593,6 +636,8 @@ export class ModelProviderRegistry {
           return Object.freeze({
             ...(progress === undefined ? {} : { startup: progress }),
             providerId: provider.providerId,
+            pluginId: provider.pluginId,
+            ...(detailRoute === undefined ? {} : { detailRoute }),
             ...(provider.readOnly === true ? { readOnly: true } : {}),
             title: presentation?.title ?? display?.title ?? provider.title ?? provider.providerId,
             icon: presentation?.icon ?? display?.icon ?? 'host:settings',

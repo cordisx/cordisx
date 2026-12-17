@@ -11,7 +11,8 @@ export type ManagedConsoleViewRequest =
     readonly serviceGeneration: string
   }
   & (
-    | { readonly action: 'mount' | 'dispose' }
+    | { readonly action: 'mount'; readonly landingPath?: string }
+    | { readonly action: 'dispose' }
     | { readonly action: 'update'; readonly bounds: ManagedConsoleBounds | null }
   )
 
@@ -61,7 +62,11 @@ export class ManagedServiceConsoleRPC {
       if (!views.size && this.views.get(owner) === views) this.views.delete(owner)
     }
     try {
-      const prepared = await reader.authenticatedConsole.prepare(request.serviceGeneration, controller.signal)
+      const prepared = await reader.authenticatedConsole.prepare(
+        request.serviceGeneration,
+        controller.signal,
+        request.landingPath,
+      )
       if (prepared.status !== 'prepared') {
         forget()
         return { status: 'unavailable', reason: prepared.status === 'sign-in-required' ? 'sign-in-required' : 'failed' }

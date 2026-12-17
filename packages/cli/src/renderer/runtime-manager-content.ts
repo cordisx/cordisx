@@ -14,7 +14,16 @@ function resolveContributionOwner(id: string, runtimeScope: RuntimeClosureScope)
 /** Resolve Manager contributions against their current Host-authenticated source and active registration. */
 export const createManagerContentModel = (
   runtimeScope: RuntimeClosureScope,
-): Required<Pick<ManagerModel, 'managerContentPresentation' | 'mountManagerContent' | 'closeManagerContent'>> => ({
+): Required<
+  Pick<
+    ManagerModel,
+    | 'managerContentPresentation'
+    | 'mountManagerContent'
+    | 'modelProviderDetailPresentation'
+    | 'mountModelProviderDetail'
+    | 'closeManagerContent'
+  >
+> => ({
   managerContentPresentation: (id, reference) => {
     if (runtimeScope.routeService === undefined || runtimeScope.slotService === undefined) {
       return undefined
@@ -27,6 +36,60 @@ export const createManagerContentModel = (
       return undefined
     }
     return runtimeScope.routeService.managerContentPresentationFor(registration.owner, reference)
+  },
+  modelProviderDetailPresentation: (owner, reference) => {
+    if (runtimeScope.routeService === undefined) return undefined
+    const controller = runtimeScope.activeController()?.(owner)
+    if (controller === undefined || controller.status !== 'active') return undefined
+    const decision = runtimeScope.extensionPointBroker()?.decision(
+      controller.item.id,
+      'manager.content',
+      'outlet',
+      controller.generationView,
+    )
+    if (decision !== undefined && !decision.authorized) return undefined
+    return runtimeScope.routeService.managerContentPresentationFor(owner, reference)
+  },
+  mountModelProviderDetail: async (owner, reference, container, navigation) => {
+    if (runtimeScope.routeService === undefined) {
+      throw new Error('CordisX manager content is not ready')
+    }
+    const controller = runtimeScope.activeController()?.(owner)
+    if (controller === undefined || controller.status !== 'active') {
+      throw new Error(`model provider detail plugin ${owner} is not active`)
+    }
+    const contentDecision = runtimeScope.extensionPointBroker()?.decision(
+      controller.item.id,
+      'manager.content',
+      'outlet',
+      controller.generationView,
+    )
+    if (contentDecision !== undefined && !contentDecision.authorized) {
+      throw new Error(`model provider detail route for ${owner} is not authorized`)
+    }
+    if (controller.activationState !== 'activated') {
+      await runtimeScope.ensurePluginActivated()?.(controller.item.id)
+      if (runtimeScope.disposed || runtimeScope.routeService === undefined) {
+        throw new Error('CordisX manager content is not ready')
+      }
+    }
+    const liveController = runtimeScope.activeController()?.(owner)
+    if (liveController === undefined || liveController.status !== 'active') {
+      throw new Error(`model provider detail plugin ${owner} is not active`)
+    }
+    return await runtimeScope.routeService.mountModelProviderDetailFor(
+      owner,
+      reference,
+      container,
+      {
+        navigate: (next: CordisXRouteReference) => navigation.navigate(next),
+        back: () => navigation.back(),
+        close: () => navigation.back(),
+      },
+      navigation.headerActions,
+      navigation.link,
+      liveController.item.source,
+    )
   },
   mountManagerContent: async (id, reference, container, navigation) => {
     if (runtimeScope.routeService === undefined || runtimeScope.slotService === undefined) {

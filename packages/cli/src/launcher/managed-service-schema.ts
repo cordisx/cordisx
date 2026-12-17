@@ -3,11 +3,16 @@ import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
+import {
+  MANAGED_CONSOLE_LANDING_PATH_PATTERN,
+  MAX_MANAGED_CONSOLE_LANDING_PATH_LENGTH,
+} from './managed-console-landing-path.js'
 import { readManagedContainedFile } from './managed-service-runtime-support.js'
 
 const PROTOCOL_SCHEMA_PREFIX = 'https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/'
 const DEFINITION_SCHEMA = `${PROTOCOL_SCHEMA_PREFIX}managed-service-definition.v1.schema.json`
 const COMMON_SCHEMA = `${PROTOCOL_SCHEMA_PREFIX}managed-service-common.v1.schema.json`
+const BROWSER_CONSOLE_REQUEST_SCHEMA = `${PROTOCOL_SCHEMA_PREFIX}managed-service-browser-console-request.v1.schema.json`
 const UI_COMMON_SCHEMA = `${PROTOCOL_SCHEMA_PREFIX}ui-common.v1.schema.json`
 const ACCOUNTS_SCHEMA = `${PROTOCOL_SCHEMA_PREFIX}managed-service-cli-proxy-accounts.v1.schema.json`
 const MAX_SCHEMA_BYTES = 512 * 1024
@@ -102,6 +107,24 @@ function normalizeProtocolSchema(schema: string, value: unknown): unknown {
             ...properties,
             source: { type: 'string', format: 'uri', maxLength: 4096, pattern: '^https://[^/?#@]+(?:[/?#]|$)' },
           },
+        },
+      },
+    }
+  }
+  if (schema === BROWSER_CONSOLE_REQUEST_SCHEMA) {
+    if (record.properties === null || typeof record.properties !== 'object' || Array.isArray(record.properties)) {
+      return value
+    }
+    const properties = record.properties as Record<string, unknown>
+    if (properties.landingPath !== undefined) return value
+    return {
+      ...record,
+      properties: {
+        ...properties,
+        landingPath: {
+          type: 'string',
+          maxLength: MAX_MANAGED_CONSOLE_LANDING_PATH_LENGTH,
+          pattern: MANAGED_CONSOLE_LANDING_PATH_PATTERN,
         },
       },
     }

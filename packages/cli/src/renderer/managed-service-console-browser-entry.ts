@@ -1,5 +1,6 @@
 import type { ManagedServiceConsoleBrowserEntryResultV1 } from '@cordisx/protocol/managed-service-console/v1'
 import type { ManagedServiceBindingV1 } from '@cordisx/protocol/managed-service-ui/v1'
+import { isValidManagedConsoleLandingPath } from '../launcher/managed-console-landing-path.js'
 import { managedServiceUIBindingEqual } from '../launcher/managed-service-ui-binding.js'
 import type { ManagedServiceUIBindingRequest } from '../launcher/managed-service-ui-rpc.js'
 import { activeManagedConsolePage } from './managed-console-seats.js'
@@ -15,10 +16,15 @@ export function createManagedConsoleBrowserEntry(input: {
 }) {
   const { owner, binding, serviceGeneration, nextId, invoke } = input
   let previous: (() => void) | undefined
-  return async (options?: { readonly signal?: AbortSignal }): Promise<ManagedServiceConsoleBrowserEntryResultV1> => {
+  return async (
+    options?: { readonly signal?: AbortSignal; readonly landingPath?: string },
+  ): Promise<ManagedServiceConsoleBrowserEntryResultV1> => {
     const page = activeManagedConsolePage(owner)
     if (!page) return { status: 'unavailable', reason: 'owner-unavailable' }
     if (options?.signal?.aborted) return { status: 'unavailable', reason: 'cancelled' }
+    if (options?.landingPath !== undefined && !isValidManagedConsoleLandingPath(options.landingPath)) {
+      return { status: 'unavailable', reason: 'failed' }
+    }
     previous?.()
     const viewId = nextId()
     const send = (action: BrowserRequest['action']) =>
@@ -27,7 +33,12 @@ export function createManagedConsoleBrowserEntry(input: {
         operation: 'consoleBrowser',
         serviceId: binding.identity.serviceId,
         binding,
-        request: { action, viewId, serviceGeneration },
+        request: {
+          action,
+          viewId,
+          serviceGeneration,
+          ...(action === 'issue' && options?.landingPath !== undefined ? { landingPath: options.landingPath } : {}),
+        },
       }, 12_000)
     const signal = options?.signal ? AbortSignal.any([page.signal, options.signal]) : page.signal
     let retired = false

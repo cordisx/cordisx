@@ -14,6 +14,7 @@ import { modelProviderCopy } from '../../model-provider-copy.js'
 import css from '../../model-providers.css?inline'
 import pageCss from './model-services.css?inline'
 import catalogCss from './model-catalog/model-catalog.css?inline'
+import detailCss from './model-service-detail.css?inline'
 import {
   CatalogBinding,
   catalogBindingMatches,
@@ -46,12 +47,14 @@ export function ModelServicesPage({
   locale,
   onCreate,
   onOpenModelDefaults,
+  onOpenProviderDetail,
   onSecondaryPageChange,
 }: {
   readonly registry: ModelProviderRegistry | undefined
   readonly locale: string
   readonly onCreate?: (() => void) | undefined
   readonly onOpenModelDefaults?: (() => void) | undefined
+  readonly onOpenProviderDetail?: ((providerId: string) => void) | undefined
   readonly onSecondaryPageChange?: (page: ModelServicesSecondaryPage | undefined) => void
 }) {
   const state = useSyncExternalStore(registry?.subscribe ?? noop, registry?.snapshot ?? (() => empty))
@@ -252,7 +255,7 @@ export function ModelServicesPage({
         hidden={secondaryPage !== undefined}
       >
         <EmptyStateIllustrationStyles />
-        <style>{`${css}\n${pageCss}\n${catalogCss}`}</style>
+        <style>{`${css}\n${pageCss}\n${catalogCss}\n${detailCss}`}</style>
         <ManagerBrowseSearch
           kind="model-services"
           locale={locale}
@@ -440,6 +443,7 @@ export function ModelServicesPage({
                     ? () => shared.changeEditing({ id: sharedService.id, base: shared.okState! })
                     : undefined}
                   onDeleteShared={sharedService ? () => void shared.removeOne(sharedService.id) : undefined}
+                  onOpenDetail={onOpenProviderDetail ? () => onOpenProviderDetail(view.providerId) : undefined}
                   locale={locale}
                   query={normalized}
                   filters={filters}
@@ -486,6 +490,7 @@ export function ModelServicesPage({
                     ? () => shared.changeEditing({ id: sharedService.id, base: shared.okState! })
                     : undefined}
                   onDeleteShared={sharedService ? () => void shared.removeOne(sharedService.id) : undefined}
+                  onOpenDetail={onOpenProviderDetail ? () => onOpenProviderDetail(provider.providerId) : undefined}
                   emptyLabel={provider.startup
                     ? modelStartupLabel(provider.startup, locale)
                     : state.loading
@@ -527,6 +532,7 @@ export function ModelServicesPage({
                   ? () => shared.changeEditing({ id: service.id, base: shared.okState! })
                   : undefined}
                 onDeleteShared={() => void shared.removeOne(service.id)}
+                onOpenDetail={onOpenProviderDetail ? () => onOpenProviderDetail(service.id) : undefined}
                 emptyLabel={sourceModelCount === 0 ? copy.emptyModels : copy.noMatches}
                 expanded={normalized.length > 0 || expanded.has(`shared:${service.id}`)}
                 onExpandedChange={open => {

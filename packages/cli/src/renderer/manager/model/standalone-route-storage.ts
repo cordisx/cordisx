@@ -53,6 +53,11 @@ function safeRoute(value: unknown): ManagerRoute | undefined {
   ) {
     return { kind: 'auth-provider', providerId: route.providerId }
   }
+  if (
+    route.kind === 'model-service-detail' && identifier(route.providerId) && keysAre(route, ['kind', 'providerId'])
+  ) {
+    return { kind: 'model-service-detail', providerId: route.providerId }
+  }
   if (route.kind === 'access-sharing' && keysAre(route, ['kind'])) {
     return { kind: 'web-access' }
   }

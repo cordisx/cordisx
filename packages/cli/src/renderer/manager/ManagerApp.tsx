@@ -23,6 +23,7 @@ import { ManagerHeader } from './components/ManagerHeader.js'
 import { isMeshManagerRoute, MeshRouteContent } from './components/MeshRouteContent.js'
 import { SessionReviewSurfaces } from './components/SessionReviewSurfaces.js'
 import { managerAddress } from './model/browser-route.js'
+import { useEmbeddedModelDetail } from './hooks/useEmbeddedModelDetail.js'
 import { useManagerRouter } from './hooks/useManagerRouter.js'
 import { useGuestReadOnlySession } from './hooks/useGuestReadOnlySession.js'
 import { useUnifiedNavigationState } from './hooks/useUnifiedNavigationState.js'
@@ -115,6 +116,7 @@ function Content(
     MarketplaceSourcesPage,
     ModelConnectionCreatePage,
     ModelDefaultsPage,
+    ModelServiceDetailPage,
     ModelServicesPage,
     ModelUsagePage,
     ModelUsagePricingPage,
@@ -251,6 +253,16 @@ function Content(
         )
         : current.kind === 'model-defaults'
         ? <ModelDefaultsPage registry={model.modelProviders} locale={snapshot.localization.locale} />
+        : current.kind === 'model-service-detail'
+        ? (
+          <ModelServiceDetailPage
+            model={model}
+            router={route}
+            providerId={current.providerId}
+            locale={snapshot.localization.locale}
+            headerActionsSeat={headerActionsSeat}
+          />
+        )
         : current.kind === 'about-acknowledgements'
         ? <AcknowledgementsPage locale={locale} />
         : current.kind === 'notification-rules'
@@ -318,6 +330,7 @@ function Content(
             locale={snapshot.localization.locale}
             onCreate={() => route.navigate({ kind: 'model-connection-create' })}
             onOpenModelDefaults={() => route.navigate({ kind: 'model-defaults' })}
+            onOpenProviderDetail={providerId => route.navigate({ kind: 'model-service-detail', providerId })}
             onSecondaryPageChange={onModelServicesSecondaryPageChange}
           />
         )
@@ -443,6 +456,7 @@ export function ManagerApp(
     snapshot,
   )
   const { guestReadOnly } = useGuestReadOnlySession(triggerSeat.ownerDocument.defaultView, snapshot, router)
+  const embeddedModelDetail = useEmbeddedModelDetail(router.route, model)
   const permissionsPolicy = useManagerPermissions(triggerSeat.ownerDocument.defaultView)
   const { preferences: uiPreferences } = useManagerUiPreferences(triggerSeat.ownerDocument.defaultView)
   const brandingWindow = standaloneMode ? triggerSeat.ownerDocument.defaultView : null
@@ -920,6 +934,7 @@ export function ManagerApp(
             <div
               className="cxr-content"
               data-content-layout={router.route.kind === 'guest-share'
+                  || embeddedModelDetail
                   || (router.route.kind === 'manager-content'
                     && model.managerContentPresentation?.(router.route.id, router.route.reference)?.contentInset
                       === 'none')

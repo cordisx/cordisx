@@ -1,3 +1,4 @@
+import { isValidManagedConsoleLandingPath } from '../launcher/managed-console-landing-path.js'
 import { createManagedConsoleBrowserEntry } from './managed-service-console-browser-entry.js'
 import { activeManagedConsoleSeat } from './managed-console-seats.js'
 import type {
@@ -34,12 +35,15 @@ export function createBrowserManagedServiceConsole(input: {
       : {}),
     async mount(
       target: HTMLElement,
-      options?: { readonly signal?: AbortSignal },
+      options?: { readonly signal?: AbortSignal; readonly landingPath?: string },
     ): Promise<ManagedServiceConsoleMountResultV1> {
       if (descriptor.nativeMount === false) return { status: 'unavailable', reason: 'unsupported' }
       const live = () => activeManagedConsoleSeat(target, input.owner)
       if (!live() || target.childElementCount) return { status: 'unavailable', reason: 'owner-unavailable' }
       if (options?.signal?.aborted) return { status: 'unavailable', reason: 'cancelled' }
+      if (options?.landingPath !== undefined && !isValidManagedConsoleLandingPath(options.landingPath)) {
+        return { status: 'unavailable', reason: 'failed' }
+      }
       const viewId = nextId()
       const send = (
         request: Extract<ManagedServiceUIBindingRequest, { operation: 'consoleView' }>['request'],
@@ -117,7 +121,12 @@ export function createBrowserManagedServiceConsole(input: {
       }
       options?.signal?.addEventListener('abort', abort, { once: true })
       try {
-        const result = await send({ action: 'mount', viewId, serviceGeneration }, 12_000) as {
+        const result = await send({
+          action: 'mount',
+          viewId,
+          serviceGeneration,
+          ...(options?.landingPath === undefined ? {} : { landingPath: options.landingPath }),
+        }, 12_000) as {
           status?: string
           reason?: string
         }

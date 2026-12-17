@@ -542,6 +542,7 @@ export function UnifiedProviderCard({
   editingLocked = false,
   onEditShared,
   onDeleteShared,
+  onOpenDetail,
   modelPreferences,
   searching = false,
 }: {
@@ -560,6 +561,7 @@ export function UnifiedProviderCard({
   readonly editingLocked?: boolean | undefined
   readonly onEditShared?: (() => void) | undefined
   readonly onDeleteShared?: (() => void) | undefined
+  readonly onOpenDetail?: (() => void) | undefined
   readonly modelPreferences?: ProviderModelPreferencesHandle | undefined
   readonly searching?: boolean | undefined
 }) {
@@ -647,6 +649,37 @@ export function UnifiedProviderCard({
     )
   }
 
+  const detailLabel = locale.startsWith('zh') ? `查看 ${title} 详情` : `Open ${title} details`
+  const iconBadge = (
+    <ProviderIconBadge
+      providerId={provider.providerId}
+      title={title}
+      baseUrl={sharedService?.baseUrl}
+      selectorBrand={provider.selectorBrand}
+      icon={provider.icon}
+      startup={provider.startup}
+      startupState={startupState}
+      locale={locale}
+      modelCount={showCountBadge ? displayCount : undefined}
+      modelCountLabel={showCountBadge ? formatModelCountBadge(displayCount, modelsLabel, locale) : undefined}
+    />
+  )
+  const trailing = (
+    <span className="cxms-provider-trailing">
+      {!canExpand && !provider.startup
+        ? (
+          <span className="cxms-model-count">
+            <span className="cxms-model-empty">
+              <EmptyStateIllustration family="model-services" compact />
+              {emptyLabel}
+            </span>
+          </span>
+        )
+        : null}
+      <span className="cxms-disclosure-mark" aria-hidden="true" />
+    </span>
+  )
+
   return (
     <section
       className="cxmp-provider-detail cxms-provider cxms-card"
@@ -656,53 +689,86 @@ export function UnifiedProviderCard({
       {...(sharedService === undefined ? {} : { 'data-shared-model-service': sharedService.id })}
     >
       <header className="cxms-provider-header">
-        <button
-          type="button"
-          className="cxms-provider-toggle"
-          aria-expanded={effectiveExpanded}
-          aria-controls={contentId}
-          disabled={!canExpand}
-          onClick={() => onExpandedChange(!effectiveExpanded)}
-        >
-          <ProviderIconBadge
-            providerId={provider.providerId}
-            title={title}
-            baseUrl={sharedService?.baseUrl}
-            selectorBrand={provider.selectorBrand}
-            icon={provider.icon}
-            startup={provider.startup}
-            startupState={startupState}
-            locale={locale}
-            modelCount={showCountBadge ? displayCount : undefined}
-            modelCountLabel={showCountBadge ? formatModelCountBadge(displayCount, modelsLabel, locale) : undefined}
-          />
-          <span className="cxms-provider-title-block">
-            <span className="cxms-provider-identity">
-              <strong>{title}</strong>
-              {title.toLocaleLowerCase() === provider.providerId.toLocaleLowerCase()
-                ? null
-                : <code>{provider.providerId}</code>}
-            </span>
-            <ProviderCapabilityPills
-              providerId={provider.providerId}
-              sharedService={sharedService}
-              locale={locale}
-            />
-          </span>
-          <span className="cxms-provider-trailing">
-            {!canExpand && !provider.startup
-              ? (
-                <span className="cxms-model-count">
-                  <span className="cxms-model-empty">
-                    <EmptyStateIllustration family="model-services" compact />
-                    {emptyLabel}
+        {onOpenDetail
+          ? (
+            <>
+              <button
+                type="button"
+                className="cxms-provider-toggle cxms-provider-toggle-backdrop"
+                aria-expanded={effectiveExpanded}
+                aria-controls={contentId}
+                aria-label={`${title} · ${modelsLabel}`}
+                disabled={!canExpand}
+                onClick={() => onExpandedChange(!effectiveExpanded)}
+              />
+              <div className="cxms-provider-header-content">
+                <button
+                  type="button"
+                  className="cxms-provider-detail-trigger cxms-provider-detail-avatar"
+                  data-provider-detail-trigger="avatar"
+                  aria-label={detailLabel}
+                  title={detailLabel}
+                  onClick={event => {
+                    event.stopPropagation()
+                    onOpenDetail()
+                  }}
+                >
+                  {iconBadge}
+                </button>
+                <span className="cxms-provider-title-block">
+                  <span className="cxms-provider-identity">
+                    <button
+                      type="button"
+                      className="cxms-provider-detail-trigger cxms-provider-detail-title"
+                      data-provider-detail-trigger="title"
+                      title={detailLabel}
+                      onClick={event => {
+                        event.stopPropagation()
+                        onOpenDetail()
+                      }}
+                    >
+                      <strong>{title}</strong>
+                    </button>
+                    {title.toLocaleLowerCase() === provider.providerId.toLocaleLowerCase()
+                      ? null
+                      : <code>{provider.providerId}</code>}
                   </span>
+                  <ProviderCapabilityPills
+                    providerId={provider.providerId}
+                    sharedService={sharedService}
+                    locale={locale}
+                  />
                 </span>
-              )
-              : null}
-            <span className="cxms-disclosure-mark" aria-hidden="true" />
-          </span>
-        </button>
+                {trailing}
+              </div>
+            </>
+          )
+          : (
+            <button
+              type="button"
+              className="cxms-provider-toggle"
+              aria-expanded={effectiveExpanded}
+              aria-controls={contentId}
+              disabled={!canExpand}
+              onClick={() => onExpandedChange(!effectiveExpanded)}
+            >
+              {iconBadge}
+              <span className="cxms-provider-title-block">
+                <span className="cxms-provider-identity">
+                  <strong>{title}</strong>
+                  {title.toLocaleLowerCase() === provider.providerId.toLocaleLowerCase()
+                    ? null
+                    : <code>{provider.providerId}</code>}
+                </span>
+                <ProviderCapabilityPills
+                  providerId={provider.providerId}
+                  sharedService={sharedService}
+                  locale={locale}
+                />
+              </span>
+              {trailing}
+            </button>
+          )}
         {sharedService
           ? (
             <SharedServiceIconActions

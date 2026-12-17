@@ -5,6 +5,7 @@ import type {
   ManagedServiceUIBridgeHandler,
   ManagedServiceUIOwner,
 } from './managed-service-ui-rpc.js'
+import { validateManagedConsoleLandingPath } from './managed-console-landing-path.js'
 import { managedServiceUIBindingEqual as bindingEqual } from './managed-service-ui-binding.js'
 
 interface RequestScope {
@@ -296,8 +297,16 @@ export function parseManagedServiceUIBindingRequest(
     throw new Error('managed service UI binding service is stale or spoofed')
   }
   if (envelope.operation === 'consoleBrowser') {
-    const raw = exact(envelope.request, ['viewId', 'serviceGeneration', 'action'], 'managed browser console')
+    const raw = exact(
+      envelope.request,
+      ['viewId', 'serviceGeneration', 'action', 'landingPath'],
+      'managed browser console',
+    )
     if (raw.action !== 'issue' && raw.action !== 'retire') throw new Error('Managed browser console action is invalid')
+    if (raw.action === 'retire' && Object.hasOwn(raw, 'landingPath')) {
+      throw new Error('Managed browser console retire does not accept landingPath')
+    }
+    const landingPath = validateManagedConsoleLandingPath(raw.landingPath, 'managed browser console landingPath')
     return {
       ...common,
       operation: 'consoleBrowser',
@@ -306,18 +315,37 @@ export function parseManagedServiceUIBindingRequest(
         action: raw.action,
         viewId: requestId(raw.viewId),
         serviceGeneration: requestId(raw.serviceGeneration),
+        ...(landingPath === undefined ? {} : { landingPath }),
       },
     }
   }
   if (envelope.operation === 'consoleView') {
-    const raw = exact(envelope.request, ['viewId', 'serviceGeneration', 'action', 'bounds'], 'managed console view')
+    const raw = exact(
+      envelope.request,
+      ['viewId', 'serviceGeneration', 'action', 'bounds', 'landingPath'],
+      'managed console view',
+    )
     const viewId = requestId(raw.viewId)
     const serviceGeneration = requestId(raw.serviceGeneration)
     const base = { ...common, operation: 'consoleView' as const, binding: currentBinding }
-    if ((raw.action === 'mount' || raw.action === 'dispose') && !Object.hasOwn(raw, 'bounds')) {
-      return { ...base, request: { action: raw.action, viewId, serviceGeneration } }
+    if (raw.action === 'mount' && !Object.hasOwn(raw, 'bounds')) {
+      const landingPath = validateManagedConsoleLandingPath(raw.landingPath, 'managed console landingPath')
+      return {
+        ...base,
+        request: {
+          action: 'mount',
+          viewId,
+          serviceGeneration,
+          ...(landingPath === undefined ? {} : { landingPath }),
+        },
+      }
     }
-    if (raw.action !== 'update') throw new Error('Managed console action is invalid')
+    if (raw.action === 'dispose' && !Object.hasOwn(raw, 'bounds') && !Object.hasOwn(raw, 'landingPath')) {
+      return { ...base, request: { action: 'dispose', viewId, serviceGeneration } }
+    }
+    if (raw.action !== 'update' || Object.hasOwn(raw, 'landingPath')) {
+      throw new Error('Managed console action is invalid')
+    }
     const bounds = raw.bounds === null
       ? null
       : exact(raw.bounds, ['x', 'y', 'width', 'height'], 'managed console bounds')
