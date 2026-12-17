@@ -9,6 +9,12 @@ const channelNames = new Set([
   'channel_runtime_switch',
   'channel_runtime_switch_status',
   'channel_runtime_switch_history',
+  'channel_task_create',
+  'channel_task_list',
+  'channel_task_status',
+  'channel_task_read',
+  'channel_task_send',
+  'channel_task_cancel',
 ])
 
 /** Dynamic tools are supplied only to newly created headless Channel Codex threads. */

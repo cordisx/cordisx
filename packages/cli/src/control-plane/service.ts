@@ -4,6 +4,8 @@ import type { PluginManagementService } from '../management/service.js'
 import type { CordisXPlatformSessionRef, CordisXSessionSummary } from '../platform-contracts.js'
 import { ControlPlaneAidenRuntime } from './aiden-acp-runtime.js'
 import {
+  CONTROL_PLANE_APPROVAL_POLICIES,
+  CONTROL_PLANE_EXECUTION_TIERS,
   controlPlaneError,
   type ControlPlanePluginsListResultV1,
   type ControlPlanePluginToggleRequestV1,
@@ -270,6 +272,16 @@ export class ControlPlaneService {
         if (input.prompt !== undefined && (!input.prompt.trim() || input.prompt.includes('\0'))) {
           return controlPlaneError('invalid-request', 'prompt must be non-empty text without NUL bytes')
         }
+        const execTier = input.executionPolicy?.executionTier
+        const approvalPol = input.executionPolicy?.approvalPolicy
+        if (execTier !== undefined && !(CONTROL_PLANE_EXECUTION_TIERS as readonly string[]).includes(execTier)) {
+          return controlPlaneError('invalid-request', `Unsupported executionTier: ${String(execTier)}`)
+        }
+        if (
+          approvalPol !== undefined && !(CONTROL_PLANE_APPROVAL_POLICIES as readonly string[]).includes(approvalPol)
+        ) {
+          return controlPlaneError('invalid-request', `Unsupported approvalPolicy: ${String(approvalPol)}`)
+        }
 
         if (input.sshWorkspaceId !== undefined) {
           const requestedRuntime = input.runtimeId ?? 'codex'
@@ -311,6 +323,8 @@ export class ControlPlaneService {
             cwd,
             ...(input.effort ? { effort: input.effort } : {}),
             ...(input.title ? { title: input.title } : {}),
+            ...(input.executionPolicy ? { executionPolicy: input.executionPolicy } : {}),
+            ...(input.developerInstructions ? { developerInstructions: input.developerInstructions } : {}),
           })
           if (!created.ok) return created
           if (!input.prompt) {
@@ -422,6 +436,9 @@ export class ControlPlaneService {
           model: { providerId: selectedTarget.providerId, modelId: selectedTarget.model.modelId },
           cwd,
           ...(settings ? { settings } : {}),
+          ...(execTier ? { executionTier: execTier } : {}),
+          ...(approvalPol ? { approvalPolicy: approvalPol } : {}),
+          ...(input.developerInstructions ? { developerInstructions: input.developerInstructions } : {}),
         })
         if (!created.ok) {
           return controlPlaneError(mapPlatformErrorCode(created.error), created.error.message, {

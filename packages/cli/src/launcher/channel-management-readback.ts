@@ -1,6 +1,8 @@
 import type { ChannelChatBinding, ChannelConversationState } from './channel-conversation-store.js'
 import type { ChannelNativeSessions } from './channel-native-sessions.js'
-import { parseChannelConversationPolicy } from './channel-conversation-policy.js'
+import { channelExact, channelRecord, parseChannelConversationPolicy } from './channel-conversation-policy.js'
+import { isThread } from './channel-conversation-consumer-contract.js'
+import type { ChannelConversationAccess } from './channel-conversation-tools.js'
 import type { ChannelConversationStore } from './channel-conversation-store.js'
 import { isChannelExternalSession } from './channel-external-records.js'
 import type { ChannelEventRef } from '@cordisx/channel-runtime'
@@ -90,4 +92,40 @@ export async function channelBindingNavigation(
   if (!binding || !native || signal.aborted || !await native.exists(binding.sessionId)) return undefined
   if (signal.aborted || bindings().find(item => item.id === id)?.sessionId !== binding.sessionId) return undefined
   return binding.sessionId
+}
+
+export function channelHistoryReadback(
+  state: ChannelConversationState,
+  access: ChannelConversationAccess | undefined,
+  value: unknown,
+  sessionId: string,
+) {
+  const args = channelRecord(value)
+  channelExact(args, ['afterSequence', 'limit'])
+  const afterSequence = args.afterSequence ?? 0, limit = args.limit ?? 50
+  if (!isThread(sessionId) && !isChannelExternalSession(sessionId)) throw new Error('INVALID_REQUEST')
+  if (
+    !Number.isSafeInteger(afterSequence) || Number(afterSequence) < 0 || !Number.isInteger(limit)
+    || Number(limit) < 1 || Number(limit) > 100
+  ) throw new Error('INVALID_CURSOR')
+  const bindings = Object.values(state.bindings).filter(binding =>
+    binding.sessionId === sessionId && binding.state === 'active'
+  )
+  const messages = Object.values(state.inputs).filter(record =>
+    record.accepted && record.sequence > Number(afterSequence)
+    && bindings.some(binding =>
+      record.sequence >= binding.fromSequence && sameConversation(binding.channel, record.input.source.event)
+    )
+  )
+    .sort((left, right) => left.sequence - right.sequence).slice(0, Number(limit))
+  return {
+    status: 'ok',
+    afterSequence: messages.at(-1)?.sequence ?? Number(afterSequence),
+    messages: messages.map(record => {
+      const name = record.addressing?.senderName ?? access?.senderName?.(record.input.source.event)
+      return name
+        ? { ...record, addressing: { mentions: record.addressing?.mentions ?? [], senderName: name } }
+        : record
+    }),
+  }
 }

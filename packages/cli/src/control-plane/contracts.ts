@@ -194,6 +194,18 @@ export interface ControlPlaneTaskGetResultV1 {
   readonly task: ControlPlaneTaskDetailV1
 }
 
+export const CONTROL_PLANE_EXECUTION_TIERS = ['read-only', 'workspace-write', 'full-access'] as const
+export type ControlPlaneExecutionTierV1 = typeof CONTROL_PLANE_EXECUTION_TIERS[number]
+
+export const CONTROL_PLANE_APPROVAL_POLICIES = ['on-request', 'untrusted', 'never'] as const
+export type ControlPlaneApprovalPolicyV1 = typeof CONTROL_PLANE_APPROVAL_POLICIES[number]
+
+/** Host-internal execution policy for in-process Control Plane callers (never accepted over external HTTP). */
+export interface ControlPlaneHostExecutionPolicyV1 {
+  readonly executionTier?: ControlPlaneExecutionTierV1
+  readonly approvalPolicy?: ControlPlaneApprovalPolicyV1
+}
+
 export interface ControlPlaneTaskCreateRequestV1 {
   readonly operationId: ControlPlaneOperationIdV1
   readonly runtimeId?: ControlPlaneRuntimeIdV1
@@ -206,6 +218,10 @@ export interface ControlPlaneTaskCreateRequestV1 {
   readonly effort?: ControlPlaneReasoningEffortV1
   readonly fastMode?: boolean
   readonly title?: string
+  /** Host-internal execution policy enforced at task creation; rejected on external HTTP requests. */
+  readonly executionPolicy?: ControlPlaneHostExecutionPolicyV1
+  /** Host-internal developer instructions applied at task creation; rejected on external HTTP requests. */
+  readonly developerInstructions?: string
 }
 
 export interface ControlPlaneTaskCreateResultV1 {

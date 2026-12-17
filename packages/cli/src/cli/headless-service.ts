@@ -891,6 +891,7 @@ export async function startHeadlessService(input: {
       profileId: input.profileId,
       native: () => native,
       report: input.report,
+      defaultCwd: () => workspace || input.cwd,
       documents: value =>
         configuredPluginDocuments(
           plugins.map(item => item.id === 'channel' ? { ...item, enabled: channelEnabled() } : item),

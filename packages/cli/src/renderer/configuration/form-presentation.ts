@@ -312,6 +312,7 @@ function formSchemaNode(schema: SchemaNode, locale: string): CordisXConfigFormSc
   const hasDefault = Object.hasOwn(schema.meta ?? {}, 'default') && !sensitive
   const label = localizedText(schema.meta?.extra?.label, locale)
   const description = localizedText(schema.meta?.description, locale)
+  const placeholder = localizedText(schema.meta?.extra?.placeholder, locale)
   const fieldChoices = choices(schema, locale)
   const nestedArrayChoices = schema.type === 'array' ? arrayChoices(schema.inner, locale) : undefined
   const nodeChoices = fieldChoices ?? nestedArrayChoices
@@ -331,6 +332,7 @@ function formSchemaNode(schema: SchemaNode, locale: string): CordisXConfigFormSc
     ...(role === undefined ? {} : { role }),
     ...(label === undefined ? {} : { label }),
     ...(description === undefined ? {} : { description }),
+    ...(placeholder === undefined ? {} : { placeholder }),
     ...(hasDefault ? { hasDefault: true, defaultValue: immutable(schema.meta?.default) as CordisXJsonValue } : {}),
     disabled: schema.meta?.disabled === true,
     required: schema.meta?.required === true,
@@ -364,6 +366,7 @@ function fields(
   const sensitive = role !== undefined && isReservedConfigRole(role)
   const label = localizedText(schema.meta?.extra?.label, locale)
   const description = localizedText(schema.meta?.description, locale)
+  const placeholder = localizedText(schema.meta?.extra?.placeholder, locale)
   const fieldChoices = choices(schema, locale)
   const nestedArrayChoices = schema.type === 'array' ? arrayChoices(schema.inner, locale) : undefined
   const fieldOptions = fieldChoices ?? nestedArrayChoices
@@ -387,6 +390,7 @@ function fields(
     ...(role === undefined ? {} : { role }),
     ...(label === undefined ? {} : { label }),
     ...(description === undefined ? {} : { description }),
+    ...(placeholder === undefined ? {} : { placeholder }),
     value: sensitive ? undefined : immutable(hasOwnPath(raw, path) ? ownValue(raw, path) : ownValue(resolved, path)),
     ...(hasDefault ? { hasDefault: true } : {}),
     ...(hasDefault && !sensitive ? { defaultValue } : {}),

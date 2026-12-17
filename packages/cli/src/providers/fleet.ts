@@ -184,7 +184,12 @@ export class ProviderFleet implements CordisXPlatformAdapter {
   }
 
   async createTask(
-    input: Omit<CordisXTaskCreateInput, 'initialMessage' | 'cwd'> & { readonly cwd: string },
+    input: Omit<CordisXTaskCreateInput, 'initialMessage' | 'cwd'> & {
+      readonly cwd: string
+      readonly executionTier?: 'read-only' | 'workspace-write' | 'full-access'
+      readonly approvalPolicy?: 'never' | 'on-request' | 'untrusted'
+      readonly developerInstructions?: string
+    },
   ): Promise<CordisXPlatformResult<CordisXSessionSummary>> {
     return await this.withProvider(input.model.providerId, async adapter => await adapter.createSession(input))
   }

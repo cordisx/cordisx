@@ -36,6 +36,8 @@ export interface ChannelConversationConsumerInput {
     )
     | undefined
   readonly report?: (code: string) => void
+  readonly controlPlane?: () => import('./channel-task-orchestrator.js').ChannelControlPlaneBridge | undefined
+  readonly defaultCwd?: () => string | undefined
 }
 
 export const CALLER: ChannelPluginIdentity = {

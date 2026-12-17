@@ -99,6 +99,18 @@ function lookupFromQuery(url: URL, pathTarget?: string) {
   }
 }
 
+function rejectHostInternalTaskCreateFields(
+  params: Record<string, unknown>,
+): ControlPlaneErrorEnvelopeV1 | undefined {
+  if ('executionPolicy' in params || 'developerInstructions' in params) {
+    return controlPlaneError(
+      'invalid-request',
+      'executionPolicy and developerInstructions are host-internal and cannot be set via HTTP',
+    )
+  }
+  return undefined
+}
+
 export async function startControlPlaneHttpServer(
   options: ControlPlaneHttpServerOptions,
 ): Promise<RunningControlPlaneHttpServer> {
@@ -119,8 +131,10 @@ export async function startControlPlaneHttpServer(
         return await options.service.listTasks(params as never)
       case 'tasks.get':
         return await options.service.getTask(params as never)
-      case 'tasks.create':
-        return await options.service.createTask(params as never)
+      case 'tasks.create': {
+        const rejected = rejectHostInternalTaskCreateFields(params)
+        return rejected ?? await options.service.createTask(params as never)
+      }
       case 'tasks.send':
         return await options.service.sendTask(params as never)
       case 'tasks.steer':
@@ -217,7 +231,8 @@ export async function startControlPlaneHttpServer(
 
     if (pathname === '/control-plane/v1/tasks' && method === 'POST') {
       const body = await readJsonBody(req)
-      sendResult(res, await options.service.createTask(body as never))
+      const rejected = rejectHostInternalTaskCreateFields(body)
+      sendResult(res, rejected ?? await options.service.createTask(body as never))
       return
     }
 

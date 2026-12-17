@@ -1,4 +1,5 @@
 import type {
+  CordisXChannelTaskProjection,
   CordisXPlatformCapability,
   CordisXPlatformResult,
   CordisXSessionPage,
@@ -7,6 +8,7 @@ import type {
   CordisXTaskReadInput,
   CordisXTasksListInput,
 } from '../contracts.js'
+import { formatTaskId } from '../control-plane/contracts.js'
 import {
   buildTimelineIndexFromTurns,
   type LocalMultiRuntimeHistoryCatalog,
@@ -381,4 +383,61 @@ export function createReadOnlyLocalHistoryAdapter(
     submitTurn: readOnly,
     controlTurn: readOnly,
   }
+}
+
+export function enrichSummaryWithChannelTask<T extends CordisXSessionSummary>(
+  summary: T,
+  projections: ReadonlyMap<string, CordisXChannelTaskProjection> | undefined,
+): T {
+  if (!projections || projections.size === 0 || summary.channelTask) return summary
+  const exact = projections.get(formatTaskId(summary.ref.providerId, summary.ref.remoteSessionId))
+    ?? projections.get(summary.ref.remoteSessionId)
+  return exact ? { ...summary, channelTask: exact } : summary
+}
+
+export function enrichPageWithChannelTasks(
+  page: CordisXPlatformResult<CordisXSessionPage>,
+  projections: ReadonlyMap<string, CordisXChannelTaskProjection> | undefined,
+): CordisXPlatformResult<CordisXSessionPage> {
+  if (!page.ok || !projections || projections.size === 0) return page
+  return {
+    ok: true,
+    value: {
+      ...page.value,
+      sessions: page.value.sessions.map(session => enrichSummaryWithChannelTask(session, projections)),
+    },
+  }
+}
+
+export function enrichReadWithChannelTask(
+  result: CordisXPlatformResult<CordisXSessionProjection>,
+  projections: ReadonlyMap<string, CordisXChannelTaskProjection> | undefined,
+): CordisXPlatformResult<CordisXSessionProjection> {
+  if (!result.ok || !projections || projections.size === 0) return result
+  return {
+    ok: true,
+    value: enrichSummaryWithChannelTask(result.value, projections),
+  }
+}
+
+export async function listServicePlatformTasks(input: {
+  readonly localHistory: LocalMultiRuntimeHistoryCatalog | undefined
+  readonly query: CordisXTasksListInput
+  readonly externalSummaries: () => readonly CordisXSessionSummary[]
+  readonly activeMeshProviderIds: () => readonly string[]
+  readonly warmFleetInBackground: () => void
+  readonly fallbackList: (query: CordisXTasksListInput) => Promise<CordisXPlatformResult<CordisXSessionPage>>
+  readonly projections?: ReadonlyMap<string, CordisXChannelTaskProjection> | undefined
+}): Promise<CordisXPlatformResult<CordisXSessionPage>> {
+  const page = input.localHistory
+    ? await listTasksViaLocalHistory({
+      localHistory: input.localHistory,
+      query: input.query,
+      externalSummaries: input.externalSummaries,
+      activeMeshProviderIds: input.activeMeshProviderIds,
+      warmFleetInBackground: input.warmFleetInBackground,
+      fallbackList: input.fallbackList,
+    })
+    : await input.fallbackList(input.query)
+  return enrichPageWithChannelTasks(page, input.projections)
 }

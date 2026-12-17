@@ -9,6 +9,7 @@ import { type ChannelFeedbackSettings } from './channel-feedback-settings.js'
 import { ChannelStoppedFeedback } from './channel-feedback-stopped.js'
 import type { ChannelProgressReminders } from './channel-progress-reminders.js'
 import { channelRuntimeSwitchOwnsFeedback } from './channel-runtime-switch-authority.js'
+import { channelCoordinatorTasksActiveForRecord } from './channel-coordinator-records.js'
 
 export interface ChannelReactionReceipt {
   reactionId: string
@@ -351,13 +352,17 @@ export class ChannelFeedback {
     if (
       !record?.feedback?.reaction || record.feedback.completionAttempted || !jobs.length
       || channelRuntimeSwitchOwnsFeedback(state, recordId)
+      || channelCoordinatorTasksActiveForRecord(state, recordId)
       || jobs.some(job => job.state !== 'completed') || !this.permitted(state, record.input.source.event)
     ) return
     const config = await this.options.settings(), emoji = config.reaction.completionEmojiType
     if (config.reaction.stoppedEnabled || !config.reaction.enabled || !emoji) return
     const reserved = await this.options.store.mutate(state => {
       const feedback = state.inputs[recordId]?.feedback
-      if (!feedback || feedback.completionAttempted || channelRuntimeSwitchOwnsFeedback(state, recordId)) return false
+      if (
+        !feedback || feedback.completionAttempted || channelRuntimeSwitchOwnsFeedback(state, recordId)
+        || channelCoordinatorTasksActiveForRecord(state, recordId)
+      ) return false
       feedback.completionAttempted = true
       return true
     })

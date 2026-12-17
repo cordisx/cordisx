@@ -1,4 +1,12 @@
 import type { ChannelEventRef } from '@cordisx/channel-runtime'
+import {
+  CONTROL_PLANE_APPROVAL_POLICIES,
+  CONTROL_PLANE_EXECUTION_TIERS,
+  CONTROL_PLANE_RUNTIMES,
+  type ControlPlaneApprovalPolicyV1,
+  type ControlPlaneExecutionTierV1,
+  type ControlPlaneRuntimeIdV1,
+} from '../control-plane/contracts.js'
 import { CHANNEL_COMMAND_NAMES } from '../channel-command-registry.js'
 import { CHANNEL_FORWARD_PERMISSION_KEYS } from './channel-forward-permissions.js'
 import { CHANNEL_RESOURCE_PERMISSION_KEYS } from './channel-resource-permissions.js'
@@ -42,6 +50,30 @@ export interface ChannelPolicyRule extends ChannelPolicyScope {
   readonly userGroupIds?: readonly string[]
   readonly commands?: readonly string[]
 }
+export type ChannelDispatchMode = 'direct' | 'coordinator'
+export interface ChannelDispatchModeRule extends ChannelPolicyScope {
+  readonly kinds?: readonly ('direct' | 'group')[]
+  readonly mode: ChannelDispatchMode
+}
+export type ChannelTaskExecutionTier = ControlPlaneExecutionTierV1
+export type ChannelTaskApprovalPolicy = ControlPlaneApprovalPolicyV1
+export interface ChannelRoleExecutionPolicy {
+  readonly id?: string
+  readonly roleName: string
+  readonly userGroupIds?: readonly string[]
+  readonly userIds?: readonly string[]
+  readonly default?: boolean
+  readonly executionTier: ChannelTaskExecutionTier
+  readonly approvalPolicy: ChannelTaskApprovalPolicy
+  readonly allowedRuntimes?: readonly ControlPlaneRuntimeIdV1[]
+  readonly allowedProjectIds?: readonly string[]
+}
+export interface ChannelCoordinatorPolicy {
+  readonly defaultRuntime?: ControlPlaneRuntimeIdV1
+  readonly defaultProviderId?: string
+  readonly defaultModel?: string
+  readonly rolePolicies?: readonly ChannelRoleExecutionPolicy[]
+}
 export interface ChannelConversationPolicy {
   readonly enabled: boolean
   readonly autoCreate: boolean
@@ -54,6 +86,9 @@ export interface ChannelConversationPolicy {
   readonly rules: readonly ChannelPolicyRule[]
   readonly wakePrefixes: readonly (ChannelPolicyScope & { readonly prefixes: readonly string[] })[]
   readonly sidebarGroup?: string | null
+  readonly dispatchMode?: ChannelDispatchMode
+  readonly dispatchModes?: readonly ChannelDispatchModeRule[]
+  readonly coordinator?: ChannelCoordinatorPolicy
 }
 export const CHANNEL_CONVERSATION_POLICY_INITIAL: ChannelConversationPolicy = Object.freeze({
   enabled: false,
@@ -83,7 +118,13 @@ const LEGACY_COMMANDS = new Set([
 
 /** Successor commands do not widen frozen v1/v2 command documents. */
 export function channelConversationPolicyV2(policy: ChannelConversationPolicy) {
-  const { sidebarGroup: _group, ...prior } = policy
+  const {
+    sidebarGroup: _group,
+    dispatchMode: _dispatchMode,
+    dispatchModes: _dispatchModes,
+    coordinator: _coordinator,
+    ...prior
+  } = policy
   return {
     ...prior,
     rules: prior.rules.map(rule => ({
@@ -97,8 +138,16 @@ export function channelConversationPolicyV2(policy: ChannelConversationPolicy) {
 
 /** Frozen Manager v4/v5 readback must not acquire successor fields. */
 export function channelConversationPolicyV1(policy: ChannelConversationPolicy) {
-  const { replyMode: _mode, replyFallbackMode: _fallback, replyModes: _scopes, sidebarGroup: _group, ...legacy } =
-    policy
+  const {
+    replyMode: _mode,
+    replyFallbackMode: _fallback,
+    replyModes: _scopes,
+    sidebarGroup: _group,
+    dispatchMode: _dispatchMode,
+    dispatchModes: _dispatchModes,
+    coordinator: _coordinator,
+    ...legacy
+  } = policy
   return {
     ...legacy,
     rules: legacy.rules.map(rule => ({
@@ -152,6 +201,15 @@ export function mergeLegacyChannelPolicy(
       ),
     ],
     ...(latest.sidebarGroup === undefined ? {} : { sidebarGroup: latest.sidebarGroup }),
+    ...(edited.dispatchMode === undefined && latest.dispatchMode !== undefined
+      ? { dispatchMode: latest.dispatchMode }
+      : {}),
+    ...(edited.dispatchModes === undefined && latest.dispatchModes !== undefined
+      ? { dispatchModes: latest.dispatchModes }
+      : {}),
+    ...(edited.coordinator === undefined && latest.coordinator !== undefined
+      ? { coordinator: latest.coordinator }
+      : {}),
     rules,
   }
 }
@@ -206,6 +264,9 @@ export function parseChannelConversationPolicy(value: unknown): ChannelConversat
     'replyFallbackMode',
     'replyModes',
     'sidebarGroup',
+    'dispatchMode',
+    'dispatchModes',
+    'coordinator',
   ])
   const groups = rows(input.groups).map(group => {
     channelExact(group, ['id', 'name', 'members'])
@@ -278,6 +339,13 @@ export function parseChannelConversationPolicy(value: unknown): ChannelConversat
   ) {
     throw new Error('AMBIGUOUS_REPLY_SCOPE')
   }
+  const dispatchMode = input.dispatchMode === undefined ? undefined : parseDispatchMode(input.dispatchMode)
+  const dispatchModes = input.dispatchModes === undefined
+    ? undefined
+    : parseDispatchModes(input.dispatchModes)
+  const coordinator = input.coordinator === undefined
+    ? undefined
+    : parseCoordinatorPolicy(input.coordinator, groups)
   return {
     enabled: boolean(input.enabled, false),
     autoCreate: boolean(input.autoCreate, true),
@@ -292,7 +360,116 @@ export function parseChannelConversationPolicy(value: unknown): ChannelConversat
     ...(input.sidebarGroup === undefined
       ? {}
       : { sidebarGroup: input.sidebarGroup === null ? null : channelText(input.sidebarGroup, 80) }),
+    ...(dispatchMode === undefined ? {} : { dispatchMode }),
+    ...(dispatchModes === undefined ? {} : { dispatchModes }),
+    ...(coordinator === undefined ? {} : { coordinator }),
   }
+}
+
+function parseDispatchMode(value: unknown): ChannelDispatchMode {
+  if (value !== 'direct' && value !== 'coordinator') throw new Error('INVALID_REQUEST')
+  return value
+}
+
+function dispatchModeSpecificity(rule: ChannelDispatchModeRule): number {
+  return SCOPES.filter(key => rule[key] !== undefined).length + Number(rule.kinds !== undefined)
+}
+
+function dispatchModesOverlap(left: ChannelDispatchModeRule, right: ChannelDispatchModeRule): boolean {
+  return dispatchModeSpecificity(left) === dispatchModeSpecificity(right)
+    && SCOPES.every(key => left[key] === undefined || right[key] === undefined || left[key] === right[key])
+    && (left.kinds === undefined || right.kinds === undefined || left.kinds.some(kind => right.kinds!.includes(kind)))
+}
+
+function parseDispatchModes(value: unknown): readonly ChannelDispatchModeRule[] {
+  const parsed: ChannelDispatchModeRule[] = rows(value).map(item => {
+    channelExact(item, [...SCOPES, 'kinds', 'mode'])
+    const kinds = item.kinds === undefined ? undefined : strings(item.kinds)
+    if (kinds?.some(kind => !['direct', 'group'].includes(kind))) throw new Error('INVALID_REQUEST')
+    return {
+      ...scope(item),
+      ...(kinds === undefined ? {} : { kinds: kinds as readonly ('direct' | 'group')[] }),
+      mode: parseDispatchMode(item.mode),
+    }
+  })
+  if (parsed.some((item, index) => parsed.slice(0, index).some(prior => dispatchModesOverlap(item, prior)))) {
+    throw new Error('AMBIGUOUS_DISPATCH_SCOPE')
+  }
+  return parsed
+}
+
+function parseCoordinatorPolicy(value: unknown, groups: readonly ChannelUserGroup[]): ChannelCoordinatorPolicy {
+  const row = channelRecord(value)
+  channelExact(row, ['defaultRuntime', 'defaultProviderId', 'defaultModel', 'rolePolicies'])
+  if (
+    row.defaultRuntime !== undefined
+    && !(CONTROL_PLANE_RUNTIMES as readonly unknown[]).includes(row.defaultRuntime)
+  ) {
+    throw new Error('INVALID_REQUEST')
+  }
+  const rolePolicies = row.rolePolicies === undefined
+    ? undefined
+    : rows(row.rolePolicies).map(entry => {
+      channelExact(entry, [
+        'id',
+        'roleName',
+        'userGroupIds',
+        'userIds',
+        'default',
+        'executionTier',
+        'approvalPolicy',
+        'allowedRuntimes',
+        'allowedProjectIds',
+      ])
+      if (!(CONTROL_PLANE_EXECUTION_TIERS as readonly unknown[]).includes(entry.executionTier)) {
+        throw new Error('INVALID_REQUEST')
+      }
+      if (!(CONTROL_PLANE_APPROVAL_POLICIES as readonly unknown[]).includes(entry.approvalPolicy)) {
+        throw new Error('INVALID_REQUEST')
+      }
+      if (entry.default !== undefined && typeof entry.default !== 'boolean') {
+        throw new Error('INVALID_REQUEST')
+      }
+      const userGroupIds = entry.userGroupIds === undefined ? undefined : strings(entry.userGroupIds)
+      if (userGroupIds?.some(id => !groups.some(group => group.id === id))) throw new Error('INVALID_USER_GROUP')
+      const userIds = entry.userIds === undefined ? undefined : strings(entry.userIds)
+      const allowedRuntimes = entry.allowedRuntimes === undefined ? undefined : strings(entry.allowedRuntimes)
+      if (allowedRuntimes?.some(runtime => !(CONTROL_PLANE_RUNTIMES as readonly string[]).includes(runtime))) {
+        throw new Error('INVALID_REQUEST')
+      }
+      const allowedProjectIds = entry.allowedProjectIds === undefined ? undefined : strings(entry.allowedProjectIds)
+      return {
+        ...(entry.id === undefined ? {} : { id: channelText(entry.id, 128) }),
+        roleName: channelText(entry.roleName, 128),
+        ...(userGroupIds === undefined ? {} : { userGroupIds }),
+        ...(userIds === undefined ? {} : { userIds }),
+        ...(entry.default === undefined ? {} : { default: entry.default }),
+        executionTier: entry.executionTier as ChannelTaskExecutionTier,
+        approvalPolicy: entry.approvalPolicy as ChannelTaskApprovalPolicy,
+        ...(allowedRuntimes === undefined
+          ? {}
+          : { allowedRuntimes: allowedRuntimes as readonly ControlPlaneRuntimeIdV1[] }),
+        ...(allowedProjectIds === undefined ? {} : { allowedProjectIds }),
+      }
+    })
+  return {
+    ...(row.defaultRuntime === undefined ? {} : { defaultRuntime: row.defaultRuntime as ControlPlaneRuntimeIdV1 }),
+    ...(row.defaultProviderId === undefined ? {} : { defaultProviderId: channelText(row.defaultProviderId, 128) }),
+    ...(row.defaultModel === undefined ? {} : { defaultModel: channelText(row.defaultModel, 256) }),
+    ...(rolePolicies === undefined ? {} : { rolePolicies }),
+  }
+}
+
+/** Resolve effective dispatch mode for a channel event; defaults to backwards-compatible 'direct'. */
+export function resolveChannelDispatchMode(
+  policy: ChannelConversationPolicy,
+  event: ChannelEventRef,
+): ChannelDispatchMode {
+  const applicable = (policy.dispatchModes ?? []).filter(rule =>
+    scopeMatches(rule, event)
+    && (rule.kinds === undefined || rule.kinds.includes(event.kind as 'direct' | 'group'))
+  ).sort((left, right) => dispatchModeSpecificity(right) - dispatchModeSpecificity(left))
+  return applicable[0]?.mode ?? policy.dispatchMode ?? 'direct'
 }
 
 function scopeMatches(rule: ChannelPolicyScope, event: ChannelEventRef): boolean {

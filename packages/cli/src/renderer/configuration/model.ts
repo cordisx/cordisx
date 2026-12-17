@@ -19,6 +19,7 @@ interface SchemaNode {
     readonly role?: string
     readonly extra?: {
       readonly label?: string | Readonly<Record<string, string>>
+      readonly placeholder?: string | Readonly<Record<string, string>>
       readonly cordisxForm?: {
         readonly version?: number
         readonly fields?: readonly unknown[]

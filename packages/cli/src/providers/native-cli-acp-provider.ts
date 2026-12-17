@@ -152,6 +152,8 @@ export class NativeCliAcpProvider implements ProviderConnection {
     return { ok: true, value: { ...this.summary(s), turns } }
   }
 
+  private readonly pendingInstructions = new Map<string, string>()
+
   async createSession(input: Parameters<ProviderConnection['createSession']>[0], before?: () => boolean) {
     if (
       input.model.providerId !== this.providerId
@@ -162,9 +164,7 @@ export class NativeCliAcpProvider implements ProviderConnection {
           || input.settings.disableMcp
           || input.settings.disableTools
           || input.settings.reviewMcp))
-      || input.developerInstructions
       || input.effort
-      || input.approvalPolicy
     ) {
       return unavailable()
     }
@@ -186,6 +186,9 @@ export class NativeCliAcpProvider implements ProviderConnection {
       allowed: async () => this.current(before),
     })
     const s = prepared.state === 'prepared' ? this.owner.record(prepared.sessionId) : undefined
+    if (s && input.developerInstructions?.trim()) {
+      this.pendingInstructions.set(s.id, input.developerInstructions.trim())
+    }
     return s
       ? {
         ok: true as const,
@@ -272,14 +275,17 @@ export class NativeCliAcpProvider implements ProviderConnection {
       : undefined
     if (legacyWithRefs && !legacyWithRefs.ok) return fail('invalid-request', legacyWithRefs.message)
     const operationId = randomUUID()
+    const basePrompt = legacyWithRefs?.ok
+      ? legacyWithRefs.prompt
+      : staged?.ok
+      ? staged.prompt
+      : prepared?.prompt ?? input.message
+    const instructions = this.pendingInstructions.get(input.session.remoteSessionId)
+    if (instructions !== undefined) this.pendingInstructions.delete(input.session.remoteSessionId)
     const started = await this.owner.startTurn({
       operationId,
       sessionId: input.session.remoteSessionId,
-      prompt: legacyWithRefs?.ok
-        ? legacyWithRefs.prompt
-        : staged?.ok
-        ? staged.prompt
-        : prepared?.prompt ?? input.message,
+      prompt: instructions ? `${instructions}\n\n${basePrompt}` : basePrompt,
       recordInput: staged?.ok ? staged.recordInput : prepared?.recordInput ?? input.message,
       ...(prepared?.images.length ? { images: prepared.images } : {}),
       beforeDispatch: () => this.current(before),

@@ -179,4 +179,120 @@ describe('real Host Channel settings forms', () => {
       target.remove()
     }
   })
+
+  it('renders dispatchMode, progressively discloses coordinator fields, and saves coordinator policy cleanly', async () => {
+    const draft = new ChannelSettingsDraft()
+    let savedPolicy: ReturnType<typeof parseChannelConversationPolicy> | undefined
+    const save = vi.fn(async (submitted: unknown) => {
+      savedPolicy = parseChannelConversationPolicy(submitted)
+      return { status: 'applied' as const, code: 'APPLIED' }
+    })
+    const groups = [{ id: 'ops', name: 'Operations', members: [{ userId: 'u-ops' }] }]
+    const initialPolicy = parseChannelConversationPolicy({ enabled: true, autoReply: false, groups })
+    await act(async () =>
+      root.render(
+        <ChannelPolicyForm
+          policy={initialPolicy}
+          draft={draft}
+          workflowFields
+          section="messages"
+          locale="zh-CN"
+          signal={signal()}
+          save={save}
+          refresh={async () => initialPolicy}
+          onResult={vi.fn()}
+        />,
+      )
+    )
+    expect(dom.window.document.querySelector('[data-config-path="dispatchMode"] .t-radio-group')).not.toBeNull()
+    expect(
+      dom.window.document.querySelector(
+        '[data-config-path="dispatchMode"] .cxf-segmented-option-label .cordisx-host-icon',
+      ),
+    ).not.toBeNull()
+    expect(dom.window.document.querySelector('[data-config-path="dispatchModes"]')).not.toBeNull()
+    expect(dom.window.document.querySelector('[data-config-path="dispatchModes"] .cxce-rules-empty')).not.toBeNull()
+    expect(dom.window.document.querySelector('[data-config-path="coordinator.defaultRuntime"]')).toBeNull()
+    expect(dom.window.document.querySelector('[data-config-path="coordinator.rolePolicies"]')).toBeNull()
+
+    await act(async () =>
+      draft.change({
+        ...draft.snapshot().value,
+        dispatchMode: 'coordinator',
+        dispatchModes: [{ adapterId: 'feishu', accountId: '', kinds: ['group'], mode: 'coordinator' }],
+        coordinator: {
+          defaultRuntime: 'codex',
+          defaultProviderId: 'openai',
+          defaultModel: 'gpt-5.4',
+          rolePolicies: [{
+            roleName: 'operator',
+            userGroupIds: ['ops'],
+            executionTier: 'workspace-write',
+            approvalPolicy: 'on-request',
+            allowedRuntimes: ['codex'],
+            allowedProjectIds: ['proj-ops'],
+          }],
+        },
+      })
+    )
+    expect(dom.window.document.querySelector('[data-schema-form-group="coordinator"]')).not.toBeNull()
+    for (
+      const path of [
+        'coordinator.defaultRuntime',
+        'coordinator.defaultProviderId',
+        'coordinator.defaultModel',
+        'coordinator.rolePolicies',
+      ]
+    ) {
+      expect(dom.window.document.querySelector(`[data-config-path="${path}"]`)).not.toBeNull()
+    }
+    expect(
+      dom.window.document.querySelector<HTMLInputElement>('[data-config-path="coordinator.defaultProviderId"] input')
+        ?.placeholder,
+    ).toContain('openai')
+    expect(
+      dom.window.document.querySelector<HTMLInputElement>('[data-config-path="coordinator.defaultModel"] input')
+        ?.placeholder,
+    ).toContain('gpt-5.4')
+
+    const dispatchCard = dom.window.document.querySelector('[data-config-path="dispatchModes"] .cxce-rule-card')!
+    expect(dispatchCard.textContent).toContain('协调器并行')
+    expect(dispatchCard.textContent).toContain('飞书')
+    expect(dispatchCard.textContent).toContain('群聊')
+    expect(dispatchCard.textContent).not.toContain('账号 ID:')
+
+    const roleCard = dom.window.document.querySelector('[data-config-path="coordinator.rolePolicies"] .cxce-rule-card')!
+    expect(roleCard.textContent).toContain('operator')
+    expect(roleCard.textContent).toContain('工作区可写')
+    expect(roleCard.textContent).toContain('按需询问')
+    expect(roleCard.textContent).not.toContain('workspace-write')
+    await act(async () => {
+      roleCard.querySelector<HTMLButtonElement>('.cxce-rule-toggle')!.click()
+    })
+    expect(roleCard.querySelector('[data-rule-details="true"]')?.textContent).toContain('proj-ops')
+
+    await act(async () => {
+      dom.window.document.querySelector('form')!.dispatchEvent(
+        new dom.window.Event('submit', { bubbles: true, cancelable: true }),
+      )
+    })
+    expect(save).toHaveBeenCalledOnce()
+    expect(savedPolicy).toMatchObject({
+      dispatchMode: 'coordinator',
+      dispatchModes: [{ adapterId: 'feishu', kinds: ['group'], mode: 'coordinator' }],
+      coordinator: {
+        defaultRuntime: 'codex',
+        defaultProviderId: 'openai',
+        defaultModel: 'gpt-5.4',
+        rolePolicies: [{
+          roleName: 'operator',
+          userGroupIds: ['ops'],
+          executionTier: 'workspace-write',
+          approvalPolicy: 'on-request',
+          allowedRuntimes: ['codex'],
+          allowedProjectIds: ['proj-ops'],
+        }],
+      },
+    })
+  })
 })

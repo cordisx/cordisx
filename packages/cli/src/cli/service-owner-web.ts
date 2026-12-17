@@ -19,6 +19,7 @@ export interface RunningOwnerControlPlane {
   readonly baseUrl: string
   readonly port: number
   readonly tokenFile: string
+  readonly service: ControlPlaneService
   close(): Promise<void>
 }
 
@@ -67,6 +68,7 @@ export async function startOwnerControlPlane(input: {
       baseUrl: server.baseUrl,
       port: server.port,
       tokenFile: server.tokenFile,
+      service,
       async close() {
         try {
           if (forwardSub?.ok) forwardSub.close()

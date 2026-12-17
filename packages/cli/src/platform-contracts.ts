@@ -255,9 +255,31 @@ export interface CordisXNativeProjectSummary {
   readonly totalSessionCount?: number
 }
 
+export type CordisXChannelTaskStatus =
+  | 'creating'
+  | 'running'
+  | 'awaiting-approval'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+
+export interface CordisXChannelTaskProjection {
+  readonly role: 'coordinator' | 'task'
+  readonly taskId?: string
+  readonly parentSessionRef?: CordisXPlatformSessionRef
+  readonly channelLabel?: string
+  readonly triggeredByName?: string
+  readonly triggeredByRole?: string
+  readonly status?: CordisXChannelTaskStatus
+  readonly replyToMessageId?: string
+  readonly activeChildCount?: number
+}
+
 export interface CordisXSessionSummary {
   /** Journal-owner continuation edges for this session, when present and authorized. */
   readonly continuationEvents?: import('./platform-continuation.js').CordisXPlatformContinuationEventsV1
+  /** Optional Host projection for Channel Coordinator and spawned independent Channel Task sessions. */
+  readonly channelTask?: CordisXChannelTaskProjection
   /** Current runtime-projected setting, when known for this model and session. */
   readonly reasoningEffort?: string
   readonly fastMode?: boolean

@@ -277,6 +277,8 @@ export class LocalAcpProvider implements ProviderConnection {
     )
     return { ok: true, value: { ...this.summary(s, records.find(t => t.inputText)?.inputText), turns } }
   }
+  private readonly pendingInstructions = new Map<string, string>()
+
   async createSession(input: Parameters<ProviderConnection['createSession']>[0], before?: () => boolean) {
     if (
       input.model.providerId !== this.providerId || !path.isAbsolute(input.cwd)
@@ -284,7 +286,7 @@ export class LocalAcpProvider implements ProviderConnection {
         && (input.settings.schemaVersion !== 1 || !input.settings.reasoningEffort || input.settings.disableMcp
           || input.settings.disableTools
           || input.settings.reviewMcp)
-      || input.developerInstructions || input.effort || input.approvalPolicy
+      || input.effort
     ) return unavailable()
     const catalog = await this.listModels()
     if (!catalog.ok) return catalog
@@ -313,6 +315,9 @@ export class LocalAcpProvider implements ProviderConnection {
       signal: this.lifetime.signal,
     })
     const s = result.state === 'prepared' ? this.runtime.record(result.sessionId) : undefined
+    if (s && input.developerInstructions?.trim()) {
+      this.pendingInstructions.set(s.id, input.developerInstructions.trim())
+    }
     return s
       ? {
         ok: true as const,
@@ -403,15 +408,18 @@ export class LocalAcpProvider implements ProviderConnection {
       : undefined
     if (legacyWithRefs && !legacyWithRefs.ok) return fail('invalid-request', legacyWithRefs.message)
     const operationId = randomUUID()
+    const basePrompt = legacyWithRefs?.ok
+      ? legacyWithRefs.prompt
+      : staged?.ok
+      ? staged.prompt
+      : prepared?.prompt ?? input.message
+    const instructions = this.pendingInstructions.get(input.session.remoteSessionId)
+    if (instructions !== undefined) this.pendingInstructions.delete(input.session.remoteSessionId)
     const res = await this.runtime.start({
       operationId,
       sessionId: input.session.remoteSessionId,
       cwd: c.value.cwd,
-      prompt: legacyWithRefs?.ok
-        ? legacyWithRefs.prompt
-        : staged?.ok
-        ? staged.prompt
-        : prepared?.prompt ?? input.message,
+      prompt: instructions ? `${instructions}\n\n${basePrompt}` : basePrompt,
       recordInput: staged?.ok ? staged.recordInput : prepared?.recordInput ?? input.message,
       ...(prepared?.images.length ? { images: prepared.images, attemptImages: true as const } : {}),
       beforeEffect: async () => this.current(before),

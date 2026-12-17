@@ -104,6 +104,7 @@ function Control({
         )}
         {...(renderArrayItemCard === undefined ? {} : { renderItemCard: renderArrayItemCard })}
         {...(renderArrayEmptyState === undefined ? {} : { renderEmptyState: renderArrayEmptyState })}
+        {...(nestedChoiceLabels === undefined ? {} : { choiceLabels: nestedChoiceLabels })}
         {...(renderArrayItemSupplement === undefined ? {} : { renderItemSupplement: renderArrayItemSupplement })}
       />
     )
@@ -209,6 +210,7 @@ function Control({
     return (
       <TagInput
         value={Array.isArray(value) ? value.map(String) : []}
+        {...(field.placeholder === undefined ? {} : { placeholder: field.placeholder })}
         disabled={field.disabled}
         onChange={next => onChange(hostFormTagValues(field.arrayItemType, next))}
       />
