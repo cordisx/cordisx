@@ -40,7 +40,6 @@ import type {
   ManagerContentRecordSummaryProjectionV2,
 } from '../contracts.js'
 import type { ManagerContentConfigBindingHandle } from './manager-content-config.js'
-import { mountManagerContentConfigForm } from './manager-content-config-form.js'
 import type { CordisXCommandService } from './commands.js'
 import { CordisXI18nService, type LocalizationEffectOwner } from './i18n.js'
 import type { ExtensionPointAccessResolver } from './extension-points.js'

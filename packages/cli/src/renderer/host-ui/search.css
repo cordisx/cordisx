@@ -25,10 +25,6 @@
   background: transparent;
   gap: var(--cx-control-gap, 8px);
   padding: 0 var(--cx-search-padding, 8px);
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease,
-    box-shadow 140ms ease;
 }
 .cxh-search-field[data-embedded="true"] {
   width: 0;
@@ -44,6 +40,10 @@
 .cxh-search-field[data-variant="filled"] {
   border-color: var(--cx-border, rgb(255 255 255 / 12%));
   background: color-mix(in srgb, var(--cx-text, #edf0f4) 5%, transparent);
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease;
 }
 .cxh-search-field[data-variant="filled"]:hover:not(:focus-within, [data-disabled="true"]) {
   border-color: color-mix(
@@ -56,6 +56,10 @@
 .cxh-search-field[data-variant="outlined"] {
   border-color: var(--cx-border, rgb(255 255 255 / 12%));
   background: transparent;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease;
 }
 .cxh-search-field[data-variant="outlined"]:hover:not(:focus-within, [data-disabled="true"]) {
   border-color: color-mix(

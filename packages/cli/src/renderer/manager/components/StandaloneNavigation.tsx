@@ -1,12 +1,4 @@
-import {
-  lazy,
-  type PointerEvent as ReactPointerEvent,
-  Suspense,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react'
+import { type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BrandMark } from '../../host-ui/BrandMark.js'
 import { HostBrandIcon } from '../../host-ui/HostBrandIcon.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
@@ -17,14 +9,9 @@ import { type ManagerRoute, type ManagerRouter, primaryFor } from '../model/rout
 import { filterNavigationItemsByPolicy, useManagerPermissions } from '../model/rbac-client.js'
 import { projectAppRailItems, useManagerUiPreferences } from '../model/ui-preferences.js'
 import { AccountMenu } from './AccountMenu.js'
+import { AppRailOverflowPopover } from './AppRailOverflowPopover.js'
+import { StandaloneSettingsNavigation } from './StandaloneSettingsNavigation.js'
 import type { StandaloneMarketplaceFilters } from './StandaloneUtilityNavigation.js'
-
-const LazyStandaloneSettingsNavigation = lazy(async () => ({
-  default: (await import('./StandaloneSettingsNavigation.js')).StandaloneSettingsNavigation,
-}))
-const LazyAppRailOverflowPopover = lazy(async () => ({
-  default: (await import('./AppRailOverflowPopover.js')).AppRailOverflowPopover,
-}))
 
 /** Plugin pages placed in the App Rail own their own body, including any list alongside the detail. */
 export function standaloneApplication(
@@ -423,27 +410,25 @@ export function StandaloneNavigation({
       </nav>
       {overflowOpen && folded.length > 0 && overflowTrigger.current
         ? (
-          <Suspense fallback={null}>
-            <LazyAppRailOverflowPopover
-              anchor={overflowTrigger.current}
-              compact={compact}
-              surface={surface}
-              locale={locale}
-              zh={zh}
-              items={folded}
-              activeApplicationId={application?.id}
-              onSelectItem={openApplication}
-              onCustomize={() => {
-                setOverflowOpen(false)
-                setMobileOpen(false)
-                select({ kind: 'appearance' })
-              }}
-              onClose={restoreFocus => {
-                setOverflowOpen(false)
-                if (restoreFocus) overflowTrigger.current?.focus()
-              }}
-            />
-          </Suspense>
+          <AppRailOverflowPopover
+            anchor={overflowTrigger.current}
+            compact={compact}
+            surface={surface}
+            locale={locale}
+            zh={zh}
+            items={folded}
+            activeApplicationId={application?.id}
+            onSelectItem={openApplication}
+            onCustomize={() => {
+              setOverflowOpen(false)
+              setMobileOpen(false)
+              select({ kind: 'appearance' })
+            }}
+            onClose={restoreFocus => {
+              setOverflowOpen(false)
+              if (restoreFocus) overflowTrigger.current?.focus()
+            }}
+          />
         )
         : null}
       {inSettings
@@ -456,22 +441,20 @@ export function StandaloneNavigation({
             hidden={!compact && navigationCollapsed ? true : undefined}
             aria-hidden={!compact && navigationCollapsed ? true : undefined}
           >
-            <Suspense fallback={null}>
-              <LazyStandaloneSettingsNavigation
-                locale={locale}
-                route={router.route}
-                settingsItems={settingsItems}
-                policy={policy}
-                filters={filters}
-                onFiltersChange={onFiltersChange}
-                headingClassName={surface === 'standalone' ? 'cxr-heading' : 'cxr-column-heading'}
-                {...(!compact && onCollapseNavigation !== undefined ? { onCollapse: onCollapseNavigation } : {})}
-                onSelect={route => {
-                  setMobileOpen(false)
-                  select(route)
-                }}
-              />
-            </Suspense>
+            <StandaloneSettingsNavigation
+              locale={locale}
+              route={router.route}
+              settingsItems={settingsItems}
+              policy={policy}
+              filters={filters}
+              onFiltersChange={onFiltersChange}
+              headingClassName={surface === 'standalone' ? 'cxr-heading' : 'cxr-column-heading'}
+              {...(!compact && onCollapseNavigation !== undefined ? { onCollapse: onCollapseNavigation } : {})}
+              onSelect={route => {
+                setMobileOpen(false)
+                select(route)
+              }}
+            />
             {!compact && !navigationCollapsed && surface !== 'pane'
               ? (
                 <div

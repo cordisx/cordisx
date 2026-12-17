@@ -5,7 +5,7 @@ import type { ChannelManagerFormOutcomeV1 } from '@cordisx/protocol/channel-mana
 import type { ChannelCredentialRef } from '../launcher/channel-credential-drafts.js'
 import { HostDraftFields } from './host-ui/HostDraftFields.js'
 import { HostFormPage, HostFormPageStack } from './host-ui/HostFormPages.js'
-import { HOST_FORM_REACT_STYLES } from './host-ui/HostForm.js'
+import { HOST_FORM_REACT_STYLES } from './host-ui/HostForm.styles.js'
 import { hasExternalHostStyles, HOST_TDESIGN_REACT_STYLES } from './host-ui/tdesign-styles.js'
 import { HostThemeProjection } from './host-theme.js'
 import { HostIcon } from './host-ui/HostIcon.js'

@@ -1,34 +1,11 @@
 import * as React from 'react'
-import type {
-  FilterToolbarProps,
-  NavTreeGroupProps,
-  NavTreeItemProps,
-  NavTreeProps,
-  SearchFieldProps,
-  SidebarSearchBarProps,
-} from '../../ui.js'
+import type { FilterToolbarProps, SearchFieldProps } from '../../ui.js'
 import { ActionGroup } from './ActionGroup.js'
+import { NavTree, NavTreeGroup, NavTreeItem } from './NavTree.js'
 import { SearchField as HostSearchField } from './SearchField.js'
+import { SidebarSearchBar } from './SidebarSearchBar.js'
 
-function lazyHostControl<P extends object>(loader: () => Promise<{ readonly default: React.ComponentType<P> }>) {
-  const Impl = React.lazy(loader)
-  return function LazyHostControl(props: P): React.ReactElement {
-    return React.createElement(React.Suspense, { fallback: null }, React.createElement(Impl, props))
-  }
-}
-
-export const SidebarSearchBar: React.ComponentType<SidebarSearchBarProps> = lazyHostControl(async () => ({
-  default: (await import('./SidebarSearchBar.js')).SidebarSearchBar,
-}))
-export const NavTree: React.ComponentType<NavTreeProps> = lazyHostControl(async () => ({
-  default: (await import('./NavTree.js')).NavTree,
-}))
-export const NavTreeGroup: React.ComponentType<NavTreeGroupProps> = lazyHostControl(async () => ({
-  default: (await import('./NavTree.js')).NavTreeGroup,
-}))
-export const NavTreeItem: React.ComponentType<NavTreeItemProps> = lazyHostControl(async () => ({
-  default: (await import('./NavTree.js')).NavTreeItem,
-}))
+export { NavTree, NavTreeGroup, NavTreeItem, SidebarSearchBar }
 
 const EmbeddedSearch = React.createContext(false)
 
