@@ -259,7 +259,7 @@ describe('BrowserCdpToolbar divider restraint, singleton pane commands, and Brow
     expect(detailsCss).toContain('overflow-wrap: anywhere')
   })
 
-  it('gives all 6 BrowserCdpToolbar IconButtons uniform medium (32px) sizing and 16x16 SVG icons', async () => {
+  it('gives all 6 BrowserCdpToolbar IconButtons uniform medium (32px) sizing and 24x24 Lucide optical grid 16x16 SVGs', async () => {
     await act(async () => {
       root.render(React.createElement(BrowserCdpToolbar, createBaseToolbarProps()))
     })
@@ -279,7 +279,13 @@ describe('BrowserCdpToolbar divider restraint, singleton pane commands, and Brow
       const svg = btn!.querySelector('svg')
       expect(svg?.getAttribute('width')).toBe('16')
       expect(svg?.getAttribute('height')).toBe('16')
+      expect(svg?.getAttribute('viewBox')).toBe('0 0 24 24')
+      expect(svg?.getAttribute('stroke-width')).toBe('1.75')
     }
+
+    // Toolbar globe matches host:globe optical outer radius (r=10 on 24x24 grid)
+    const globeCircle = container.querySelector('[data-action="browser-instance-menu"] svg circle')
+    expect(globeCircle?.getAttribute('r')).toBe('10')
   })
 
   it('does not auto-dial discoveredEndpointId passively on mount and calls startSession at most once on explicit connect', async () => {
