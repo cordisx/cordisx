@@ -9,6 +9,7 @@ import type { MeshCapabilityManager } from './capabilities.js'
 import { MeshHlcClock } from './crypto.js'
 import { MeshGossipEngine } from './gossip-engine.js'
 import { type MeshHttpResponse, MeshPeerHttpClient } from './http-client.js'
+import type { MeshLocalChannelBridge } from './channel-proxy-types.js'
 import type { MeshLocalTaskBridge } from './http-routes.js'
 import {
   buildMeshNodeDescriptor,
@@ -171,31 +172,27 @@ export class MeshNodeService {
   getZoneRuntime(zoneId: MeshZoneId): MeshZoneRuntime | undefined {
     return this.zoneRuntimes.get(zoneId)
   }
-
   listJoinedZoneIds(): readonly MeshZoneId[] {
     return [...this.zoneRuntimes.keys()]
   }
-
   setSessionZones(remoteSessionId: string, zones: readonly string[]): void {
     this.sessionZones.set(remoteSessionId, zones)
   }
-
   getSessionZones(remoteSessionId: string): readonly string[] {
     return this.sessionZones.get(remoteSessionId)
   }
-
   resolveItemZones(session: Parameters<MeshSessionZoneIndex['resolve']>[0]): readonly string[] {
     return this.sessionZones.resolve(session, this.options.resolveSessionZones)
   }
-
   getLocalTaskBridge(): MeshLocalTaskBridge | undefined {
     return this.options.getLocalTaskBridge?.() ?? this.options.getFleet?.()
   }
-
+  getLocalChannelBridge(): MeshLocalChannelBridge | undefined {
+    return this.options.getLocalChannelBridge?.()
+  }
   getRealtimeHub(): SessionRealtimeHub | undefined {
     return this.options.getRealtimeHub?.()
   }
-
   getSelfNodeIdSync(): string | undefined {
     return this.identity?.nodeId
   }

@@ -18,6 +18,7 @@ import { createMobileAdbCapabilityAdapter, type MobileAdbAdapterOptions } from '
 import { createDesktopCuaCapabilityAdapter, type DesktopCuaAdapterOptions } from './cua-capability-adapter.js'
 import type { MeshGossipEngine } from './gossip-engine.js'
 import type { FetchLike, MeshPeerHttpClient } from './http-client.js'
+import type { MeshLocalChannelBridge } from './channel-proxy-types.js'
 import type { MeshLocalTaskBridge } from './http-routes.js'
 import { inferLocalProviderRuntimeId } from './http-routes-support.js'
 import { detectLocalMeshCapabilities, type LoadedMeshIdentity, resolveDefaultCordisxVersion } from './identity-store.js'
@@ -84,6 +85,7 @@ export interface MeshNodeServiceOptions {
   readonly getActiveSessionCount?: () => number
   readonly getHealth?: () => MeshNodeHealth
   readonly getLocalTaskBridge?: () => MeshLocalTaskBridge | undefined
+  readonly getLocalChannelBridge?: () => MeshLocalChannelBridge | undefined
   readonly getFleet?: () => ProviderFleet | undefined
   readonly getRealtimeHub?: () => SessionRealtimeHub | undefined
   readonly resolveSessionZones?: (session: {

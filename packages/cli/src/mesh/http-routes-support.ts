@@ -17,6 +17,7 @@ import { isAdminPrincipal, isGuestPrincipal, type ManagerPrincipal } from '../cl
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import { decodePrincipalAssertionHeader } from './auth.js'
 import { handleMeshCapabilityLocalManagerRoutes } from './http-routes-capabilities.js'
+import { handleMeshChannelLocalManagerRoutes } from './http-routes-channels.js'
 import { handleMeshPhase2LocalManagerRoutes } from './http-routes-phase2.js'
 import {
   handleMeshDiscoveryLocalManagerRoutes,
@@ -218,7 +219,7 @@ export async function maybeForwardDelegatedRequest(input: {
   readonly service: MeshNodeService
   readonly verified: VerifiedInboundMeshRequest
   readonly senderLinkPolicy?: MeshPeerLinkPolicy
-  readonly method: 'GET' | 'POST'
+  readonly method: 'GET' | 'POST' | 'PATCH'
   readonly pathname: string
   readonly url: URL
   readonly body: Record<string, unknown> | null
@@ -348,7 +349,7 @@ export async function maybeForwardDelegatedRequest(input: {
     })()
     : pathname
 
-  const forwardBody = method === 'POST' && body
+  const forwardBody = (method === 'POST' || method === 'PATCH') && body
     ? {
       ...body,
       assertion: verifiedPrincipal.assertion,
@@ -435,6 +436,7 @@ export async function handleMeshLocalManagerApiRoutes(input: {
   readonly rawBody?: Buffer
   readonly contentType?: string
   readonly principal: ManagerPrincipal
+  readonly canManageChannels?: boolean
   readonly canManageMesh?: boolean
   readonly response: ServerResponse
   readonly service: MeshNodeService
@@ -446,6 +448,22 @@ export async function handleMeshLocalManagerApiRoutes(input: {
 
   if (isGuestPrincipal(principal)) {
     writeMeshJson(response, 403, { error: 'FORBIDDEN' })
+    return true
+  }
+
+  if (
+    await handleMeshChannelLocalManagerRoutes({
+      method,
+      pathname,
+      ...(searchParams ? { searchParams } : {}),
+      ...(body ? { body } : {}),
+      principal,
+      ...(input.canManageChannels !== undefined ? { canManageChannels: input.canManageChannels } : {}),
+      ...(input.canManageMesh !== undefined ? { canManageMesh: input.canManageMesh } : {}),
+      response,
+      service,
+    })
+  ) {
     return true
   }
 
