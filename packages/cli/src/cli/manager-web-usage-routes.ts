@@ -1,10 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { parseUsagePricingSettings } from '../config/home-config-usage-pricing.js'
+import { getAggregatedUsageOverview } from '../local-history/usage-overview-aggregator.js'
 import type { UsageOverviewService } from '../local-history/usage-overview-service.js'
+import type { MeshNodeService } from '../mesh/node-service.js'
 import {
+  parseUsageMultiFilterParams,
   parseUsageOverviewRange,
   parseUsageTzOffsetMinutes,
-  sanitizeUsageFilterParam,
 } from '../usage-overview-contracts.js'
 import { isAdminPrincipal, isGuestPrincipal, type ManagerPrincipal } from './manager-auth-principal.js'
 import { managerWebBody as readBody, managerWebJson as json } from './manager-web-http.js'
@@ -17,10 +19,11 @@ export async function handleManagerWebUsageRoutes(params: {
   readonly principal: ManagerPrincipal
   readonly canManageModels?: boolean
   readonly usageOverview: UsageOverviewService | undefined
+  readonly meshService?: MeshNodeService | undefined
   readonly activeSession: () => boolean
   readonly revoked: () => void
 }): Promise<boolean> {
-  const { request, response, url, principal, usageOverview, activeSession, revoked } = params
+  const { request, response, url, principal, usageOverview, meshService, activeSession, revoked } = params
   const canManageModels = params.canManageModels ?? isAdminPrincipal(principal)
   if (url.pathname === '/api/usage/pricing') {
     if (request.method !== 'GET' && request.method !== 'PUT') {
@@ -96,14 +99,16 @@ export async function handleManagerWebUsageRoutes(params: {
   }
 
   const range = parseUsageOverviewRange(url.searchParams.get('range'))
-  const providerId = sanitizeUsageFilterParam(url.searchParams.get('providerId'))
-  const model = sanitizeUsageFilterParam(url.searchParams.get('model'))
+  const providerIds = parseUsageMultiFilterParams(url.searchParams, 'providerId', 'providerIds')
+  const models = parseUsageMultiFilterParams(url.searchParams, 'model', 'models')
+  const nodeIds = parseUsageMultiFilterParams(url.searchParams, 'nodeId', 'nodeIds')
   const tzOffsetMinutes = parseUsageTzOffsetMinutes(url.searchParams.get('tzOffsetMinutes'))
   const refreshRaw = url.searchParams.get('refresh')
   if (
     range === undefined
-    || providerId === null
-    || model === null
+    || providerIds === null
+    || models === null
+    || nodeIds === null
     || tzOffsetMinutes === null
     || (refreshRaw !== null && refreshRaw !== '' && refreshRaw !== '0' && refreshRaw !== '1' && refreshRaw !== 'true')
   ) {
@@ -112,12 +117,18 @@ export async function handleManagerWebUsageRoutes(params: {
   }
 
   const refresh = refreshRaw === '1' || refreshRaw === 'true'
-  const overview = await usageOverview.getOverview({
-    range,
-    ...(providerId ? { providerId } : {}),
-    ...(model ? { model } : {}),
-    ...(tzOffsetMinutes !== undefined ? { tzOffsetMinutes } : {}),
-    ...(refresh ? { refresh: true } : {}),
+  const overview = await getAggregatedUsageOverview({
+    usageOverview,
+    ...(meshService ? { meshService } : {}),
+    principal,
+    query: {
+      range,
+      ...(providerIds.length > 0 ? { providerIds } : {}),
+      ...(models.length > 0 ? { models } : {}),
+      ...(nodeIds.length > 0 ? { nodeIds } : {}),
+      ...(tzOffsetMinutes !== undefined ? { tzOffsetMinutes } : {}),
+      ...(refresh ? { refresh: true } : {}),
+    },
   })
   if (!activeSession()) {
     revoked()

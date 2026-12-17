@@ -87,7 +87,10 @@ export interface UsagePricingApiResponse {
 export interface UsageOverviewQuery {
   readonly range: UsageOverviewRange
   readonly providerId?: string
+  readonly providerIds?: readonly string[]
   readonly model?: string
+  readonly models?: readonly string[]
+  readonly nodeIds?: readonly string[]
   readonly refresh?: boolean
   /** Standard `Date.prototype.getTimezoneOffset()` minutes (`UTC - local`, e.g. `-480` for UTC+8). */
   readonly tzOffsetMinutes?: number
@@ -182,6 +185,8 @@ export interface UsageOverviewSessionRow {
   readonly providerId: string
   readonly providerLabel: string
   readonly runtime?: string
+  readonly nodeId?: string
+  readonly nodeDisplayName?: string
   readonly title: string
   readonly model: string
   readonly canonicalModel: string
@@ -204,9 +209,27 @@ export interface UsageOverviewFilterProvider {
   readonly label: string
 }
 
+export interface UsageOverviewFilterNode {
+  readonly nodeId: string
+  readonly displayName: string
+  readonly isSelf: boolean
+  readonly online: boolean
+}
+
+export type UsageOverviewNodeStatusState = 'ok' | 'offline' | 'unsupported' | 'error'
+
+export interface UsageOverviewNodeStatus {
+  readonly nodeId: string
+  readonly displayName: string
+  readonly isSelf: boolean
+  readonly status: UsageOverviewNodeStatusState
+  readonly reason?: string
+}
+
 export interface UsageOverviewAvailableFilters {
   readonly providers: readonly UsageOverviewFilterProvider[]
   readonly models: readonly string[]
+  readonly nodes?: readonly UsageOverviewFilterNode[]
 }
 
 export interface UsageOverviewResponse {
@@ -220,6 +243,8 @@ export interface UsageOverviewResponse {
   readonly byProject: readonly UsageOverviewProjectRow[]
   readonly topSessions: readonly UsageOverviewSessionRow[]
   readonly availableFilters: UsageOverviewAvailableFilters
+  readonly nodeStatuses?: readonly UsageOverviewNodeStatus[]
+  readonly partial?: boolean
 }
 
 const SAFE_FILTER_PATTERN = /^[^\u0000-\u001f\u007f]{1,160}$/u
@@ -272,6 +297,124 @@ export function sanitizeUsageFilterParam(raw: string | null | undefined): string
   if (trimmed.length === 0) return undefined
   if (!SAFE_FILTER_PATTERN.test(trimmed)) return null
   return trimmed
+}
+
+/**
+ * Normalizes singular and plural filter inputs into a deduplicated, trimmed list.
+ * Empty array means "all" (no filter applied).
+ */
+export function normalizeUsageFilterList(
+  singular?: string,
+  plural?: readonly string[],
+): readonly string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  const add = (raw: string | undefined) => {
+    if (typeof raw !== 'string') return
+    const trimmed = raw.trim()
+    if (!trimmed || seen.has(trimmed)) return
+    seen.add(trimmed)
+    result.push(trimmed)
+  }
+  if (plural) {
+    for (const item of plural) add(item)
+  }
+  if (singular) add(singular)
+  return result
+}
+
+/**
+ * Parses multi-value filter params supporting both repeated singular params
+ * (`?providerId=a&providerId=b`) and comma-separated or repeated plural params
+ * (`?providerIds=a,b`). Returns `null` when any value fails validation.
+ */
+export function parseUsageMultiFilterParams(
+  searchParams: URLSearchParams,
+  singularKey: string,
+  pluralKey: string,
+): readonly string[] | null {
+  const seen = new Set<string>()
+  const result: string[] = []
+  const accept = (raw: string): boolean => {
+    const clean = sanitizeUsageFilterParam(raw)
+    if (clean === null) return false
+    if (clean !== undefined && !seen.has(clean)) {
+      seen.add(clean)
+      result.push(clean)
+    }
+    return true
+  }
+  for (const val of searchParams.getAll(singularKey)) {
+    if (!accept(val)) return null
+  }
+  for (const val of searchParams.getAll(pluralKey)) {
+    for (const part of val.split(',')) {
+      if (!accept(part)) return null
+    }
+  }
+  return result
+}
+
+function sameCostRate(a: UsageCostRateDetail | undefined, b: UsageCostRateDetail | undefined): boolean {
+  if (!a || !b) return false
+  return a.currency === b.currency
+    && a.inputPerMillion === b.inputPerMillion
+    && a.cachedInputPerMillion === b.cachedInputPerMillion
+    && a.outputPerMillion === b.outputPerMillion
+    && a.sourceLabel === b.sourceLabel
+    && a.multiplier === b.multiplier
+}
+
+/**
+ * Merges multiple `UsageCostEstimate` snapshots (e.g. across canonical model variants or Mesh nodes)
+ * without fabricating rates or silently mixing currencies.
+ */
+export function mergeUsageCosts(
+  items: readonly { readonly estimate: UsageCostEstimate | null; readonly totalTokens: number }[],
+): UsageCostEstimate | null {
+  let currency: string | undefined
+  let amount = 0
+  let pricedTokens = 0
+  let unpricedTokens = 0
+  let anyPartial = false
+  let sharedRate: UsageCostRateDetail | undefined
+  let multipleRates = false
+
+  for (const item of items) {
+    if (!item.estimate) {
+      unpricedTokens += item.totalTokens
+      continue
+    }
+    if (currency === undefined) {
+      currency = item.estimate.currency
+    } else if (currency !== item.estimate.currency) {
+      return null
+    }
+    amount += item.estimate.amount
+    pricedTokens += item.estimate.pricedTokens
+    unpricedTokens += item.estimate.unpricedTokens
+    if (item.estimate.coverage === 'partial') anyPartial = true
+    if (!item.estimate.rate) {
+      multipleRates = true
+      sharedRate = undefined
+    } else if (!multipleRates) {
+      if (!sharedRate) sharedRate = item.estimate.rate
+      else if (!sameCostRate(sharedRate, item.estimate.rate)) {
+        multipleRates = true
+        sharedRate = undefined
+      }
+    }
+  }
+
+  if (currency === undefined) return null
+  return {
+    amount: Math.round(amount * 1_000_000) / 1_000_000,
+    currency,
+    coverage: anyPartial || unpricedTokens > 0 ? 'partial' : 'full',
+    pricedTokens,
+    unpricedTokens,
+    ...(sharedRate ? { rate: sharedRate } : {}),
+  }
 }
 
 export function parseUsageTzOffsetMinutes(raw: string | null | undefined): number | null | undefined {

@@ -1,5 +1,20 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import type {
+  CordisXModelDescriptor,
+  CordisXPlatformResult,
+  CordisXSessionPage,
+  CordisXSessionProjection,
+  CordisXSessionSummary,
+  CordisXTaskCreateInput,
+  CordisXTaskReadInput,
+  CordisXTasksListInput,
+  CordisXTurnControlInput,
+  CordisXTurnControlOutcome,
+  CordisXTurnStart,
+  CordisXTurnSubmitInput,
+} from '../contracts.js'
 import { isAdminPrincipal, isGuestPrincipal, type ManagerPrincipal } from '../cli/manager-auth-principal.js'
+import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import { decodePrincipalAssertionHeader } from './auth.js'
 import { handleMeshCapabilityLocalManagerRoutes } from './http-routes-capabilities.js'
 import { handleMeshPhase2LocalManagerRoutes } from './http-routes-phase2.js'
@@ -26,6 +41,44 @@ import {
 } from './protocol-v1.js'
 
 const MAX_MESH_BODY_BYTES = 2 * 1024 * 1024
+
+export interface MeshLocalTaskBridge {
+  providerStatuses?(): readonly {
+    readonly providerId: string
+    readonly displayName: string
+    readonly state: string
+  }[]
+  listRuntimeTargets?(): Promise<
+    CordisXPlatformResult<{
+      readonly targets: readonly {
+        readonly runtimeId: string
+        readonly runtimeLabel: string
+        readonly serviceId: string
+        readonly serviceLabel: string
+        readonly model: CordisXModelDescriptor
+      }[]
+    }>
+  >
+  listModels(input: { readonly providerIds?: readonly string[] }): Promise<
+    CordisXPlatformResult<{ readonly models: readonly CordisXModelDescriptor[] }>
+  >
+  listTasks(input: CordisXTasksListInput): Promise<CordisXPlatformResult<CordisXSessionPage>>
+  readTask(input: CordisXTaskReadInput): Promise<CordisXPlatformResult<CordisXSessionProjection>>
+  createTask(
+    input: Omit<CordisXTaskCreateInput, 'initialMessage' | 'cwd'> & { readonly cwd: string },
+  ): Promise<CordisXPlatformResult<CordisXSessionSummary>>
+  submitTurn(input: CordisXTurnSubmitInput): Promise<CordisXPlatformResult<CordisXTurnStart>>
+  controlTurn(input: CordisXTurnControlInput): Promise<CordisXPlatformResult<CordisXTurnControlOutcome>>
+  subscribeLifecycle?(
+    listener: (event: {
+      readonly session: { readonly providerId: string; readonly remoteSessionId: string }
+      readonly turnId: string
+      readonly type: string
+      readonly output?: readonly { readonly type: 'text'; readonly text: string }[]
+    }) => void,
+  ): () => void
+  readonly realtimeHub?: SessionRealtimeHub
+}
 
 export async function readMeshRawBody(req: IncomingMessage, maxBytes = MAX_MESH_BODY_BYTES): Promise<Buffer | null> {
   const chunks: Buffer[] = []
