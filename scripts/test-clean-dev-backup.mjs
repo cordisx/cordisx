@@ -15,6 +15,7 @@ const outputs = [
   'plugin-auth-github',
   'plugin-auth-google',
   'plugin-auth-oidc',
+  'plugin-browser-cdp',
   'cli',
 ]
 
@@ -37,7 +38,7 @@ const path = require('node:path');
 const root = process.cwd();
 const backups = fs.readdirSync(root).filter(name => name.startsWith('.cordisx-clean-dev-'));
 if (backups.length !== 1) process.exit(42);
-for (const name of ['channel-runtime', 'schemastery-ui', 'plugin-auth-feishu', 'plugin-auth-github', 'plugin-auth-google', 'plugin-auth-oidc', 'cli']) {
+for (const name of ['channel-runtime', 'schemastery-ui', 'plugin-auth-feishu', 'plugin-auth-github', 'plugin-auth-google', 'plugin-auth-oidc', 'plugin-browser-cdp', 'cli']) {
   if (!fs.existsSync(path.join(root, backups[0], 'packages', name, 'dist/original'))) process.exit(43);
   const dist = path.join(root, 'packages', name, 'dist');
   fs.mkdirSync(dist, {recursive: true});

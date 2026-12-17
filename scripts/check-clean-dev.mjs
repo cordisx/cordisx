@@ -14,6 +14,7 @@ const generated = [
   'packages/plugin-auth-github/dist',
   'packages/plugin-auth-google/dist',
   'packages/plugin-auth-oidc/dist',
+  'packages/plugin-browser-cdp/dist',
   'packages/cli/dist',
 ]
 // rename must stay on the checkout filesystem; runner /tmp may be another mount.

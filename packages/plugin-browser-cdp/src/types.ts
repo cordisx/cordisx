@@ -376,6 +376,8 @@ export interface ConversationPaneCommandBusV1 {
     readonly title?: string | undefined
     readonly targetNodeId?: string | undefined
     readonly params?: Readonly<Record<string, unknown>> | undefined
+    readonly dedupeKey?: string | undefined
+    readonly reuseExisting?: boolean | undefined
   }): unknown
 }
 

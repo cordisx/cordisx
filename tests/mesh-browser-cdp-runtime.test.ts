@@ -1,9 +1,14 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { access, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import WebSocket, { WebSocketServer } from 'ws'
+import {
+  discoverBrowserCdpPluginEntry,
+  loadInstalledBrowserCdpRuntime,
+} from '../packages/cli/src/cli/browser-cdp-runtime-loader.js'
 import { startManagerWeb } from '../packages/cli/src/cli/manager-web.js'
 import { createDefaultHomeConfig } from '../packages/cli/src/config/home-config.js'
 import { SessionRealtimeHub } from '../packages/cli/src/launcher/session-realtime-hub.js'
@@ -429,5 +434,42 @@ describe('Zero-glue @cordisx/plugin-browser-cdp <-> MeshNodeService & Manager We
       headers: { authorization: `Bearer ${token}` },
     })
     expect(res.status).toBe(404)
+  })
+
+  it('serves GET /api/browser-cdp/profiles from bundled dist/bundled-pane-runtimes without returning NOT_FOUND', async () => {
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+    const bundledDir = path.join(repoRoot, 'packages/cli/dist/bundled-pane-runtimes/@cordisx/plugin-browser-cdp')
+    await access(path.join(bundledDir, 'dist/index.js'))
+
+    // Simulate an installed cordisx host with no workspace sibling or node_modules fallback.
+    const discovered = await discoverBrowserCdpPluginEntry({
+      pluginDirs: [bundledDir],
+      includeInstalledPackage: false,
+    })
+    expect(discovered).toBeDefined()
+    expect(discovered?.entryPath).toBe(path.join(bundledDir, 'dist/index.js'))
+
+    const runtime = await loadInstalledBrowserCdpRuntime({
+      pluginDirs: [bundledDir],
+      includeInstalledPackage: false,
+    })
+    expect(runtime).toBeDefined()
+    cleanupQueue.push(() => runtime!.close())
+
+    const host = await createHostNode({
+      displayName: 'Installed Bundled Browser Profiles Host',
+    })
+    const token = await createDirectSessionToken(host.origin)
+    const res = await fetch(`${host.origin}/api/browser-cdp/profiles`, {
+      headers: { authorization: `Bearer ${token}` },
+    })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      profiles: Array<{ id: string; name: string }>
+      canManageProfiles: boolean
+    }
+    expect(Array.isArray(body.profiles)).toBe(true)
+    expect(body.profiles.length).toBeGreaterThan(0)
+    expect(body.profiles.some(profile => profile.id === 'local-chrome-discover')).toBe(true)
   })
 })

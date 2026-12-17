@@ -175,7 +175,7 @@ export function BrowserCdpToolbar({
     setActiveSubmenu(null)
   }
 
-  const renderStickyManageHeader = () => (
+  const renderStickyManageHeader = (hasItems: boolean) => (
     <div className="cxb-submenu-sticky-head">
       <Button
         size="small"
@@ -191,7 +191,7 @@ export function BrowserCdpToolbar({
         <SettingsIcon size={16} />
         <span>{zh ? '管理设备与账号' : 'Manage devices & accounts'}</span>
       </Button>
-      <div className="cxb-browser-menu-divider" />
+      {hasItems ? <div className="cxb-browser-menu-divider" /> : null}
     </div>
   )
 
@@ -302,33 +302,37 @@ export function BrowserCdpToolbar({
               {!isPageOpened && activeSubmenu === 'account'
                 ? (
                   <div className="cxb-submenu-panel" role="menu" data-browser-account-submenu="true">
-                    {renderStickyManageHeader()}
-                    <div className="cxb-submenu-scroll">
-                      {accountItems.map(item => {
-                        const selected = item.value === selectedSource
-                        return (
-                          <button
-                            key={item.value}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={selected}
-                            className="cxb-identity-menu-row"
-                            data-account-option={item.value}
-                            data-selected={selected ? 'true' : 'false'}
-                            onClick={() => {
-                              onSelectSource(item.value)
-                              closeConnectionMenu()
-                            }}
-                          >
-                            {item.avatarUrl
-                              ? <img src={item.avatarUrl} alt="" className="cxb-menu-avatar" />
-                              : <UserIcon size={16} />}
-                            <span className="cxb-browser-menu-label">{item.label}</span>
-                            {selected ? <CheckIcon size={14} className="cxb-menu-trailing-icon" /> : null}
-                          </button>
-                        )
-                      })}
-                    </div>
+                    {renderStickyManageHeader(accountItems.length > 0)}
+                    {accountItems.length > 0
+                      ? (
+                        <div className="cxb-submenu-scroll">
+                          {accountItems.map(item => {
+                            const selected = item.value === selectedSource
+                            return (
+                              <button
+                                key={item.value}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={selected}
+                                className="cxb-identity-menu-row"
+                                data-account-option={item.value}
+                                data-selected={selected ? 'true' : 'false'}
+                                onClick={() => {
+                                  onSelectSource(item.value)
+                                  closeConnectionMenu()
+                                }}
+                              >
+                                {item.avatarUrl
+                                  ? <img src={item.avatarUrl} alt="" className="cxb-menu-avatar" />
+                                  : <UserIcon size={16} />}
+                                <span className="cxb-browser-menu-label">{item.label}</span>
+                                {selected ? <CheckIcon size={14} className="cxb-menu-trailing-icon" /> : null}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )
+                      : null}
                   </div>
                 )
                 : null}
@@ -337,32 +341,36 @@ export function BrowserCdpToolbar({
               {!isPageOpened && activeSubmenu === 'device'
                 ? (
                   <div className="cxb-submenu-panel" role="menu" data-browser-device-submenu="true">
-                    {renderStickyManageHeader()}
-                    <div className="cxb-submenu-scroll">
-                      {nodes.map(node => {
-                        const selected = node.nodeId === selectedNode?.nodeId
-                        const label = formatDeviceRowLabel(node, zh)
-                        return (
-                          <button
-                            key={node.nodeId}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={selected}
-                            className="cxb-identity-menu-row"
-                            data-device-option={node.nodeId}
-                            data-selected={selected ? 'true' : 'false'}
-                            onClick={() => {
-                              onSelectNode(node.nodeId)
-                              closeConnectionMenu()
-                            }}
-                          >
-                            <MonitorIcon size={16} />
-                            <span className="cxb-browser-menu-label">{label}</span>
-                            {selected ? <CheckIcon size={14} className="cxb-menu-trailing-icon" /> : null}
-                          </button>
-                        )
-                      })}
-                    </div>
+                    {renderStickyManageHeader(nodes.length > 0)}
+                    {nodes.length > 0
+                      ? (
+                        <div className="cxb-submenu-scroll">
+                          {nodes.map(node => {
+                            const selected = node.nodeId === selectedNode?.nodeId
+                            const label = formatDeviceRowLabel(node, zh)
+                            return (
+                              <button
+                                key={node.nodeId}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={selected}
+                                className="cxb-identity-menu-row"
+                                data-device-option={node.nodeId}
+                                data-selected={selected ? 'true' : 'false'}
+                                onClick={() => {
+                                  onSelectNode(node.nodeId)
+                                  closeConnectionMenu()
+                                }}
+                              >
+                                <MonitorIcon size={16} />
+                                <span className="cxb-browser-menu-label">{label}</span>
+                                {selected ? <CheckIcon size={14} className="cxb-menu-trailing-icon" /> : null}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )
+                      : null}
                   </div>
                 )
                 : null}

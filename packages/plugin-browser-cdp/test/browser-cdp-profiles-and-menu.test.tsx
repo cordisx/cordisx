@@ -1,0 +1,250 @@
+// @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import React, { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { installSharedReactRuntime, type SharedReactRuntime } from '../../cli/src/renderer/react-runtime.js'
+import type { BrowserMeshNodeSummary, PublicBrowserProfile } from '../src/types.js'
+import {
+  dispatchOpenBrowserHistoryTabCommand,
+  dispatchOpenBrowserManageTabCommand,
+} from '../src/ui/browser-cdp-pane-utils.js'
+import { BrowserCdpToolbar, type BrowserCdpToolbarProps } from '../src/ui/BrowserCdpToolbar.js'
+import { type BrowserCdpApiClient, BrowserProfilesPage, type BrowserProfilesResponse } from '../src/ui/index.js'
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
+
+function createBaseToolbarProps(overrides: Partial<BrowserCdpToolbarProps> = {}): BrowserCdpToolbarProps {
+  return {
+    zh: true,
+    nodes: [{ nodeId: 'self', displayName: '本机', isSelf: true }],
+    selectedNodeId: 'self',
+    profiles: [],
+    discovered: [],
+    selectedSource: '',
+    urlInput: '',
+    mode: 'interact',
+    viewportMode: 'fit-pane',
+    zoomPercent: 100,
+    isFullscreen: false,
+    historyEntries: [],
+    onSelectNode: vi.fn(),
+    onSelectSource: vi.fn(),
+    onNavigate: vi.fn(),
+    onCopyUrl: vi.fn(),
+    onOpenExternalUrl: vi.fn(),
+    onOpenHistoryUrl: vi.fn(),
+    onOpenAllHistory: vi.fn(),
+    onZoomChange: vi.fn(),
+    onToggleFullscreen: vi.fn(),
+    onUrlInputChange: vi.fn(),
+    onModeChange: vi.fn(),
+    onToggleViewportMode: vi.fn(),
+    onOpenManageTab: vi.fn(),
+    onNavigateToSettings: vi.fn(),
+    ...overrides,
+  }
+}
+
+const SAMPLE_PROFILES: readonly PublicBrowserProfile[] = [
+  {
+    id: 'local-chrome-discover',
+    name: '本机 Chrome 自动发现',
+    description: '扫描 DevToolsActivePort，免重启连接',
+    mode: 'auto-discover',
+    enabled: true,
+    hasCdpUrl: false,
+    autoDiscoverPorts: [9222],
+    viewportMode: 'fit-pane',
+    meshAccessLevel: 'comment-inspect',
+    layer: 'default',
+    locked: false,
+    overridden: false,
+  },
+  {
+    id: 'managed-qa',
+    name: '隔离审查 Chrome',
+    description: '独立 user-data-dir 托管启动',
+    mode: 'managed-launch',
+    enabled: true,
+    hasCdpUrl: false,
+    viewportMode: 'fit-pane',
+    meshAccessLevel: 'comment-inspect',
+    layer: 'user',
+    locked: false,
+    overridden: false,
+  },
+]
+
+describe('BrowserCdpToolbar divider restraint, singleton pane commands, and BrowserProfilesPage toolbar sizing', () => {
+  let container: HTMLElement
+  let root: Root
+  let sharedRuntime: SharedReactRuntime
+
+  beforeEach(() => {
+    document.body.innerHTML = '<div id="root"></div>'
+    ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+    container = document.getElementById('root')!
+    sharedRuntime = installSharedReactRuntime(document)
+    root = createRoot(container)
+    delete globalThis.__CORDISX_PANE_COMMAND_BUS_V1__
+  })
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount()
+    })
+    sharedRuntime.dispose()
+    document.body.innerHTML = ''
+    delete globalThis.__CORDISX_PANE_COMMAND_BUS_V1__
+  })
+
+  it('omits the divider under 管理设备与账号 when account submenu list is empty and renders it when non-empty', async () => {
+    await act(async () => {
+      root.render(React.createElement(BrowserCdpToolbar, createBaseToolbarProps({ profiles: [], discovered: [] })))
+    })
+
+    const trigger = container.querySelector('[data-action="browser-instance-menu"]') as HTMLButtonElement
+    await act(async () => {
+      trigger.click()
+    })
+    const accountRow = document.body.querySelector('[data-menu-row="account"]') as HTMLButtonElement
+    await act(async () => {
+      accountRow.click()
+    })
+
+    const emptySubmenu = document.body.querySelector('[data-browser-account-submenu="true"]') as HTMLElement
+    expect(emptySubmenu).not.toBeNull()
+    expect(emptySubmenu.querySelector('[data-action="open-manage-devices-accounts"]')).not.toBeNull()
+    expect(emptySubmenu.querySelector('.cxb-browser-menu-divider')).toBeNull()
+    expect(emptySubmenu.querySelector('.cxb-submenu-scroll')).toBeNull()
+
+    await act(async () => {
+      root.render(
+        React.createElement(BrowserCdpToolbar, createBaseToolbarProps({ profiles: SAMPLE_PROFILES, discovered: [] })),
+      )
+    })
+
+    const populatedSubmenu = document.body.querySelector('[data-browser-account-submenu="true"]') as HTMLElement
+    expect(populatedSubmenu).not.toBeNull()
+    expect(populatedSubmenu.querySelector('.cxb-browser-menu-divider')).not.toBeNull()
+    expect(populatedSubmenu.querySelectorAll('[data-account-option]')).toHaveLength(2)
+  })
+
+  it('omits the divider under 管理设备与账号 when device submenu list is empty and renders it when nodes exist', async () => {
+    await act(async () => {
+      root.render(React.createElement(BrowserCdpToolbar, createBaseToolbarProps({ nodes: [] })))
+    })
+
+    const trigger = container.querySelector('[data-action="browser-instance-menu"]') as HTMLButtonElement
+    await act(async () => {
+      trigger.click()
+    })
+    const deviceRow = document.body.querySelector('[data-menu-row="device"]') as HTMLButtonElement
+    await act(async () => {
+      deviceRow.click()
+    })
+
+    const emptyDeviceSubmenu = document.body.querySelector('[data-browser-device-submenu="true"]') as HTMLElement
+    expect(emptyDeviceSubmenu).not.toBeNull()
+    expect(emptyDeviceSubmenu.querySelector('[data-action="open-manage-devices-accounts"]')).not.toBeNull()
+    expect(emptyDeviceSubmenu.querySelector('.cxb-browser-menu-divider')).toBeNull()
+    expect(emptyDeviceSubmenu.querySelector('.cxb-submenu-scroll')).toBeNull()
+
+    const populatedNodes: readonly BrowserMeshNodeSummary[] = [
+      { nodeId: 'self', displayName: '本机', isSelf: true },
+      { nodeId: 'node-mac-studio', displayName: 'Mac Studio', isSelf: false },
+    ]
+    await act(async () => {
+      root.render(React.createElement(BrowserCdpToolbar, createBaseToolbarProps({ nodes: populatedNodes })))
+    })
+
+    const populatedDeviceSubmenu = document.body.querySelector('[data-browser-device-submenu="true"]') as HTMLElement
+    expect(populatedDeviceSubmenu).not.toBeNull()
+    expect(populatedDeviceSubmenu.querySelector('.cxb-browser-menu-divider')).not.toBeNull()
+    expect(populatedDeviceSubmenu.querySelectorAll('[data-device-option]')).toHaveLength(2)
+  })
+
+  it('dispatches stable dedupeKey and reuseExisting on manage and history tab open commands', () => {
+    const dispatched: unknown[] = []
+    globalThis.__CORDISX_PANE_COMMAND_BUS_V1__ = {
+      dispatch: cmd => {
+        dispatched.push(cmd)
+      },
+    }
+
+    expect(dispatchOpenBrowserManageTabCommand(true)).toBe(true)
+    expect(dispatchOpenBrowserHistoryTabCommand(true)).toBe(true)
+
+    expect(dispatched).toEqual([
+      expect.objectContaining({
+        action: 'open',
+        type: 'browser-cdp',
+        title: '设备与账号管理',
+        params: { view: 'manage', supportsDetachHide: false },
+        dedupeKey: 'browser-cdp:manage',
+        reuseExisting: true,
+      }),
+      expect.objectContaining({
+        action: 'open',
+        type: 'browser-cdp',
+        title: '历史记录',
+        params: { view: 'history', supportsDetachHide: false },
+        dedupeKey: 'browser-cdp:history',
+        reuseExisting: true,
+      }),
+    ])
+  })
+
+  it('uses medium (32px) FilterToolbar IconButtons on BrowserProfilesPage and small (28px) row actions', async () => {
+    const initialData: BrowserProfilesResponse = {
+      profiles: SAMPLE_PROFILES,
+      lockedIds: [],
+      canManagePlatform: true,
+      canLaunchPrivileged: true,
+      canManageProfiles: true,
+      canComment: true,
+      canInteract: true,
+      meshAttached: true,
+      localNodeId: 'self',
+    }
+    const api = {
+      listProfiles: vi.fn(async () => initialData),
+    } as unknown as BrowserCdpApiClient
+
+    await act(async () => {
+      root.render(
+        React.createElement(BrowserProfilesPage, {
+          locale: 'zh-CN',
+          apiClient: api,
+          initialData,
+        }),
+      )
+    })
+
+    const scanBtn = container.querySelector('button[aria-label="扫描本机运行中的 Chrome"]') as HTMLButtonElement
+    const createBtn = container.querySelector('button[aria-label="新建浏览器配置"]') as HTMLButtonElement
+    expect(scanBtn).not.toBeNull()
+    expect(scanBtn.getAttribute('data-size')).toBe('medium')
+    expect(createBtn).not.toBeNull()
+    expect(createBtn.getAttribute('data-size')).toBe('medium')
+
+    const editBtn = container.querySelector('button[aria-label="编辑 隔离审查 Chrome"]') as HTMLButtonElement
+    const deleteBtn = container.querySelector('button[aria-label="删除 隔离审查 Chrome"]') as HTMLButtonElement
+    expect(editBtn?.getAttribute('data-size')).toBe('small')
+    expect(deleteBtn?.getAttribute('data-size')).toBe('small')
+
+    // Host CSS contract: FilterToolbar actions & medium ActionGroup slots map to --cx-header-control-size (32px).
+    const actionGroupCss = readFileSync(
+      path.join(REPO_ROOT, 'packages/cli/src/renderer/host-ui/action-group.css'),
+      'utf8',
+    )
+    const searchCss = readFileSync(path.join(REPO_ROOT, 'packages/cli/src/renderer/host-ui/search.css'), 'utf8')
+    expect(actionGroupCss).toContain('.cxh-action-slot:has(> .cxr-ui-icon-button[data-size="medium"])')
+    expect(actionGroupCss).toContain('--cx-action-size: var(--cx-header-control-size, 32px)')
+    expect(searchCss).toContain('.cxr-ui-filter-toolbar > .cxh-search-toolbar-actions')
+    expect(searchCss).toContain('--cx-action-size: var(--cx-header-control-size, 32px)')
+  })
+})

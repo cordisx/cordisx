@@ -104,6 +104,33 @@ for (const authPluginName of ['plugin-auth-feishu', 'plugin-auth-github', 'plugi
     })
   }
 }
+// Bundle the official Browser CDP server runtime beside CLI dist (outside
+// `dist/bundled-plugins`, which `prepare-bundled-runtime-plugins.mjs` wipes on
+// prepack) so installed `cordisx` packages serve `/api/browser-cdp/*` out of
+// the box instead of returning 404 NOT_FOUND.
+const bundledPaneRuntimesRoot = fileURLToPath(new URL('../dist/bundled-pane-runtimes/@cordisx', import.meta.url))
+await rm(bundledPaneRuntimesRoot, { recursive: true, force: true })
+for (const panePluginName of ['plugin-browser-cdp']) {
+  const sourceDir = fileURLToPath(new URL(`../../${panePluginName}`, import.meta.url))
+  const destinationDir = path.join(bundledPaneRuntimesRoot, panePluginName)
+  await mkdir(destinationDir, { recursive: true })
+  for (
+    const entry of [
+      'package.json',
+      'cordisx.plugin.json',
+      'dist',
+      'assets',
+      'README.md',
+      'LICENSE',
+      'CORDISX-INDEPENDENT-PLUGIN-EXCEPTION.md',
+    ]
+  ) {
+    await cp(path.join(sourceDir, entry), path.join(destinationDir, entry), {
+      recursive: true,
+      force: true,
+    })
+  }
+}
 // Mirror every release-owned Skill into dist so the npm package and CLI
 // launcher use the same immutable source trees without publishing source paths.
 await rm(cordisxSkillsDestination, { recursive: true, force: true })

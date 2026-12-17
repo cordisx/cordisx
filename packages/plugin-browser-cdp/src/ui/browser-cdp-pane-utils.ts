@@ -381,6 +381,8 @@ export function dispatchOpenBrowserManageTabCommand(zh: boolean): boolean {
     type: 'browser-cdp',
     title: zh ? '设备与账号管理' : 'Devices & Accounts',
     params: { view: 'manage', supportsDetachHide: false },
+    dedupeKey: 'browser-cdp:manage',
+    reuseExisting: true,
   })
   return true
 }
@@ -395,6 +397,8 @@ export function dispatchOpenBrowserHistoryTabCommand(zh: boolean): boolean {
     type: 'browser-cdp',
     title: zh ? '历史记录' : 'History',
     params: { view: 'history', supportsDetachHide: false },
+    dedupeKey: 'browser-cdp:history',
+    reuseExisting: true,
   })
   return true
 }

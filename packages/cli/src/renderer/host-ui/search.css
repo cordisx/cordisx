@@ -181,6 +181,10 @@
 .cxh-search-toolbar-actions {
   padding: 3px;
 }
+.cxr-ui-filter-toolbar > .cxh-search-toolbar-actions {
+  --cx-action-size: var(--cx-header-control-size, 32px);
+  padding: 0;
+}
 @media (prefers-reduced-motion: reduce) {
   .cxh-search-field,
   .cxh-search-icon,
