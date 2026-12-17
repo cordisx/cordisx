@@ -59,6 +59,7 @@ export interface BrowserCdpToolbarProps {
   readonly onSelectSource: (source: string) => void
   readonly onSelectPage?: ((page: BrowserScopedPageItem) => void) | undefined
   readonly onNewPage?: (() => void) | undefined
+  readonly onRefreshPages?: (() => void) | undefined
   readonly onNavigate: (action: 'goto' | 'back' | 'forward' | 'reload', url?: string) => void
   readonly onCopyUrl: (url: string) => void
   readonly onOpenExternalUrl: (url: string) => void
@@ -129,6 +130,7 @@ export function BrowserCdpToolbar({
   onSelectSource,
   onSelectPage,
   onNewPage,
+  onRefreshPages,
   onNavigate,
   onCopyUrl,
   onOpenExternalUrl,
@@ -249,7 +251,10 @@ export function BrowserCdpToolbar({
           onOpenChange={open => {
             setConnectionOpen(open)
             if (!open) setActiveSubmenu(null)
-            if (open) setSettingsOpen(false)
+            if (open) {
+              setSettingsOpen(false)
+              onRefreshPages?.()
+            }
           }}
           placement="bottom"
           align="start"
@@ -270,6 +275,10 @@ export function BrowserCdpToolbar({
                 setConnectionOpen(open => {
                   const next = !open
                   if (!next) setActiveSubmenu(null)
+                  if (next) {
+                    setSettingsOpen(false)
+                    onRefreshPages?.()
+                  }
                   return next
                 })
               }}

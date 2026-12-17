@@ -488,6 +488,37 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     const lastPatch = updatePane.mock.calls.at(-1)?.[0] as { params?: Record<string, unknown> }
     expect(lastPatch?.params?.createNewTarget).toBeUndefined()
 
+    // 1.5. On an ALREADY-BOUND page, clicking far-left [🌐●] -> 页面 MUST stay switchable (NOT locked)
+    //      and clicking another page switches the current pane cleanly via activateTarget + updatePane
+    const boundConnBtn = domEnv.container.querySelector('[data-action="browser-instance-menu"]') as HTMLButtonElement
+    await act(async () => {
+      boundConnBtn.click()
+    })
+    const boundPageRow = document.body.querySelector('[data-menu-row="page"]') as HTMLButtonElement
+    expect(boundPageRow.getAttribute('data-readonly')).toBe('false')
+    await act(async () => {
+      boundPageRow.click()
+    })
+    const boundPageSubmenu = document.body.querySelector('[data-browser-page-submenu="true"]') as HTMLElement
+    expect(boundPageSubmenu).not.toBeNull()
+    const switchToGitHub = boundPageSubmenu.querySelector('[data-page-option="bs-shared-1:t-1"]') as HTMLButtonElement
+    expect(switchToGitHub).not.toBeNull()
+    await act(async () => {
+      switchToGitHub.click()
+      await Promise.resolve()
+    })
+    expect(api.activateTarget).toHaveBeenCalledWith('bs-shared-1', 't-1')
+    expect(updatePane).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        title: 'GitHub - cordisx/cordisx',
+        params: expect.objectContaining({
+          sessionId: 'bs-shared-1',
+          targetId: 't-1',
+          url: 'https://github.com/cordisx/cordisx',
+        }),
+      }),
+    )
+
     // 2. Clicking [⋮] -> 历史记录 ▸ -> 全部历史记录 dispatches a top-level Right Dock open command for view: 'history'
     const menuBtn = domEnv.container.querySelector('[data-action="browser-settings-menu"]') as HTMLButtonElement
     await act(async () => {

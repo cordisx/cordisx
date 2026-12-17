@@ -214,6 +214,16 @@ export function useBrowserManageAndPages(options: {
     [api, session, setOpenWindows, setTargets],
   )
 
+  const handleRefreshPages = useCallback(() => {
+    if (session) {
+      void api.listTargets(session.sessionId).then(setTargets).catch(() => {})
+      return
+    }
+    if (api.listOpenWindows) {
+      void api.listOpenWindows().then(setOpenWindows).catch(() => {})
+    }
+  }, [api, session, setOpenWindows, setTargets])
+
   return {
     scopedPages,
     handleOpenManagePages,
@@ -222,5 +232,6 @@ export function useBrowserManageAndPages(options: {
     handleNewPage,
     handleSelectPage,
     handleCloseManagedPage,
+    handleRefreshPages,
   }
 }

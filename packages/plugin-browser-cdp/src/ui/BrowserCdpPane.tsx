@@ -735,6 +735,7 @@ export function BrowserCdpPane({
     handleNewPage,
     handleSelectPage,
     handleCloseManagedPage,
+    handleRefreshPages,
   } = useBrowserManageAndPages({
     api,
     context,
@@ -827,6 +828,7 @@ export function BrowserCdpPane({
         onSelectSource={setSelectedSource}
         onSelectPage={handleSelectPage}
         onNewPage={handleNewPage}
+        onRefreshPages={handleRefreshPages}
         onNavigate={(action, url) => void handleNavigate(action, url)}
         onCopyUrl={url => void handleCopyUrl(url)}
         onOpenExternalUrl={handleOpenExternalUrl}
