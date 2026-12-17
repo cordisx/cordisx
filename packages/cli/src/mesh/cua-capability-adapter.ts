@@ -8,6 +8,7 @@ import type {
 } from './capabilities.js'
 import { emitCuaCapabilityVisualEffect } from '../pane-effects/cua-emitter.js'
 import type { PaneVisualEffectEvent, PaneVisualEffectInput } from '../pane-effects/types.js'
+import { CuaDesktopMediaHelper } from './cua-desktop-media.js'
 
 export const DESKTOP_CUA_CAPABILITY_ID = 'desktop-cua' as const
 const DEFAULT_CUA_TIMEOUT_MS = 15_000
@@ -153,9 +154,18 @@ function validateSessionField(params: Readonly<Record<string, unknown>>): string
 
 function validateTargetAddressing(
   params: Readonly<Record<string, unknown>>,
-  options: { readonly requireTarget?: boolean } = {},
+  options: { readonly requireTarget?: boolean; readonly allowDesktopScope?: boolean } = {},
 ): Record<string, unknown> {
-  const pid = requirePositiveInt(params, 'pid')
+  const scopeRaw = optionalSafeString(params, 'scope', 32)
+  if (scopeRaw !== undefined && scopeRaw !== 'window' && scopeRaw !== 'desktop') {
+    throw new Error('Parameter "scope" must be "window" or "desktop"')
+  }
+  const isDesktopScope = scopeRaw === 'desktop'
+  if (isDesktopScope && !options.allowDesktopScope) {
+    throw new Error('Parameter "scope" = "desktop" is not supported for this action')
+  }
+
+  const pid = isDesktopScope ? optionalPositiveInt(params, 'pid') : requirePositiveInt(params, 'pid')
   const windowId = optionalPositiveInt(params, 'window_id')
   const elementIndex = optionalNonNegInt(params, 'element_index')
   const elementToken = optionalSafeString(params, 'element_token', 256)
@@ -175,16 +185,20 @@ function validateTargetAddressing(
   if (elementIndex !== undefined && windowId === undefined) {
     throw new Error('Parameter "window_id" is required when using "element_index"')
   }
+  if (isDesktopScope && x === undefined) {
+    throw new Error('Desktop-scoped actions require pixel coordinates (x, y)')
+  }
   if (options.requireTarget && elementIndex === undefined && elementToken === undefined && x === undefined) {
     throw new Error('Target addressing requires either element_index/element_token or pixel coordinates (x, y)')
   }
 
   return {
-    pid,
+    ...(pid !== undefined ? { pid } : {}),
     ...(windowId !== undefined ? { window_id: windowId } : {}),
     ...(elementIndex !== undefined ? { element_index: elementIndex } : {}),
     ...(elementToken !== undefined ? { element_token: elementToken } : {}),
     ...(x !== undefined && y !== undefined ? { x, y } : {}),
+    ...(isDesktopScope ? { scope: 'desktop' } : {}),
     ...(session ? { session } : {}),
     delivery_mode: deliveryMode,
   }
@@ -265,12 +279,73 @@ const CUA_ACTION_SPECS: Readonly<Record<string, CuaActionSpec>> = {
       }
     },
   },
+  'list-displays': {
+    cliSubcommand: 'get_screen_size',
+    baseLevel: 'view-only',
+    validate: () => ({}),
+  },
+  'desktop-snapshot': {
+    cliSubcommand: 'get_desktop_state',
+    baseLevel: 'view-only',
+    validate: (params, isRemoteCaller) => {
+      if (params.screenshot_out_file !== undefined && isRemoteCaller) {
+        throw new Error('Remote callers cannot write screenshots to arbitrary host filesystem paths')
+      }
+      const displayId = optionalSafeString(params, 'display_id', 64)
+      const displayIndex = optionalPositiveInt(params, 'display_index')
+      const maxWidth = optionalPositiveInt(params, 'max_width')
+      const thumbnail = params.thumbnail
+      if (thumbnail !== undefined && typeof thumbnail !== 'boolean') {
+        throw new Error('Parameter "thumbnail" must be a boolean')
+      }
+      const session = validateSessionField(params)
+      return {
+        ...(displayId ? { display_id: displayId } : {}),
+        ...(displayIndex !== undefined ? { display_index: displayIndex } : {}),
+        ...(thumbnail !== undefined ? { thumbnail } : {}),
+        ...(maxWidth !== undefined ? { max_width: maxWidth } : {}),
+        ...(session ? { session } : {}),
+      }
+    },
+  },
+  'window-thumbnail': {
+    cliSubcommand: 'get_window_state',
+    baseLevel: 'view-only',
+    validate: params => {
+      const pid = requirePositiveInt(params, 'pid')
+      const windowId = requirePositiveInt(params, 'window_id')
+      const maxWidth = optionalPositiveInt(params, 'max_width')
+      return {
+        pid,
+        window_id: windowId,
+        ...(maxWidth !== undefined ? { max_width: maxWidth } : {}),
+      }
+    },
+  },
+  'app-icons': {
+    cliSubcommand: 'list_apps',
+    baseLevel: 'view-only',
+    validate: params => {
+      const rawApps = params.apps
+      if (!Array.isArray(rawApps) || rawApps.length > 32) {
+        throw new Error('Parameter "apps" must be an array of up to 32 app descriptors')
+      }
+      const apps = rawApps.map(item => {
+        if (!isPlainRecord(item)) throw new Error('Each item in "apps" must be an object')
+        const name = optionalSafeString(item, 'name', 256)
+        if (!name) throw new Error('Each app item requires a non-empty "name"')
+        const launchPath = optionalSafeString(item, 'launch_path', 1024) ?? optionalSafeString(item, 'launchPath', 1024)
+        return { name, ...(launchPath ? { launchPath } : {}) }
+      })
+      return { apps }
+    },
+  },
   click: {
     cliSubcommand: 'click',
     baseLevel: 'interact',
     supportsDeliveryMode: true,
     validate: params => {
-      const base = validateTargetAddressing(params, { requireTarget: true })
+      const base = validateTargetAddressing(params, { requireTarget: true, allowDesktopScope: true })
       const action = optionalSafeString(params, 'action', 64)
       const count = optionalPositiveInt(params, 'count')
       const button = optionalSafeString(params, 'button', 32)
@@ -434,6 +509,10 @@ const CUA_ACTION_SPECS: Readonly<Record<string, CuaActionSpec>> = {
 const CUA_ACTION_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   list_apps: 'list-apps',
   list_windows: 'list-windows',
+  list_displays: 'list-displays',
+  get_desktop_state: 'desktop-snapshot',
+  window_thumbnail: 'window-thumbnail',
+  app_icons: 'app-icons',
   get_window_state: 'snapshot',
   double_click: 'double-click',
   right_click: 'right-click',
@@ -600,6 +679,7 @@ export class DesktopCuaCapabilityAdapter implements MeshCapabilityHandler {
   private readonly runner: CuaCommandRunner
   private readonly now: () => number
   private readonly emitVisualEffect?: ((input: PaneVisualEffectInput) => PaneVisualEffectEvent) | undefined
+  private readonly mediaHelper: CuaDesktopMediaHelper
   private cachedProbe: {
     readonly checkedAtMs: number
     readonly available: boolean
@@ -617,6 +697,11 @@ export class DesktopCuaCapabilityAdapter implements MeshCapabilityHandler {
     this.runner = options.runner ?? defaultCuaCommandRunner
     this.now = options.now ?? Date.now
     this.emitVisualEffect = options.emitVisualEffect
+    this.mediaHelper = new CuaDesktopMediaHelper({
+      runner: this.runner,
+      useNativeMacOsMedia: options.runner === undefined,
+      now: this.now,
+    })
   }
 
   invalidateProbeCache(): void {
@@ -726,12 +811,76 @@ export class DesktopCuaCapabilityAdapter implements MeshCapabilityHandler {
       }
     }
 
+    const startedAt = this.now()
+
+    if (canonical === 'list-displays') {
+      const displays = await this.mediaHelper.listDisplays(async signal => {
+        const res = await this.runner({
+          binary: this.binaryPath,
+          argv: ['get_screen_size', '{}'],
+          timeoutMs: Math.min(3_000, this.timeoutMs),
+          maxStdoutBytes: 32_768,
+          maxStderrBytes: 8_192,
+          ...(signal ? { signal } : {}),
+        })
+        if (res.spawnErrorCode || res.timedOut || res.exitCode !== 0) return undefined
+        try {
+          return JSON.parse(res.stdout)
+        } catch {
+          return undefined
+        }
+      }, context.signal)
+      return { ok: true, data: { displays }, durationMs: Math.max(0, this.now() - startedAt) }
+    }
+
+    if (canonical === 'window-thumbnail') {
+      const windowId = sanitizedParams.window_id as number
+      const maxWidth = (sanitizedParams.max_width as number | undefined) ?? 320
+      const thumbnailDataUrl = await this.mediaHelper.captureWindowThumbnail(windowId, maxWidth, context.signal)
+      return {
+        ok: true,
+        data: { ...(thumbnailDataUrl ? { thumbnailDataUrl } : {}) },
+        durationMs: Math.max(0, this.now() - startedAt),
+      }
+    }
+
+    if (canonical === 'app-icons') {
+      const apps = sanitizedParams.apps as readonly { readonly name: string; readonly launchPath?: string }[]
+      const icons = await this.mediaHelper.resolveAppIcons(apps, context.signal)
+      return { ok: true, data: { icons }, durationMs: Math.max(0, this.now() - startedAt) }
+    }
+
+    if (canonical === 'desktop-snapshot') {
+      const displayId = sanitizedParams.display_id as string | undefined
+      const displayIndex = sanitizedParams.display_index as number | undefined
+      const isThumbnail = sanitizedParams.thumbnail === true
+      const maxWidth = sanitizedParams.max_width as number | undefined
+      const wantsNativeCapture = isThumbnail || (displayIndex !== undefined && displayIndex > 1)
+      if (wantsNativeCapture) {
+        const dataUrl = await this.mediaHelper.captureDisplayJpeg(
+          { displayId, displayIndex, maxWidth: maxWidth ?? (isThumbnail ? 320 : undefined), useCache: isThumbnail },
+          context.signal,
+        )
+        if (dataUrl) {
+          return {
+            ok: true,
+            data: { screenshotDataUrl: dataUrl, display_id: displayId ?? String(displayIndex ?? 1) },
+            durationMs: Math.max(0, this.now() - startedAt),
+          }
+        }
+        if (isThumbnail) {
+          return { ok: true, data: {}, durationMs: Math.max(0, this.now() - startedAt) }
+        }
+      }
+      const driverParams = sanitizedParams.session ? { session: sanitizedParams.session } : {}
+      sanitizedParams = driverParams
+    }
+
     // Strict argv-array invocation (never shell interpolation).
     const argv: readonly string[] = spec.noJsonArg
       ? [spec.cliSubcommand]
       : [spec.cliSubcommand, JSON.stringify(sanitizedParams)]
 
-    const startedAt = this.now()
     const runResult = await this.runner({
       binary: this.binaryPath,
       argv,

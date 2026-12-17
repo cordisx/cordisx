@@ -1,4 +1,4 @@
-import type { CuaBounds, CuaCapabilityAccessLevel, CuaWindowInfo } from '../types.js'
+import type { CuaBounds, CuaCapabilityAccessLevel, CuaDisplayInfo, CuaWindowInfo } from '../types.js'
 
 export function accessLevelLabel(level: CuaCapabilityAccessLevel, zh: boolean): string {
   switch (level) {
@@ -17,6 +17,36 @@ export function accessLevelLabel(level: CuaCapabilityAccessLevel, zh: boolean): 
 
 export function formatWindowLabel(win: CuaWindowInfo): string {
   return win.title ? `${win.appName} · ${win.title}` : win.appName
+}
+
+export function formatDisplayKey(display: Pick<CuaDisplayInfo, 'displayId'>): string {
+  return `display:${display.displayId}`
+}
+
+export function isDisplayTargetKey(key: string): boolean {
+  return key.startsWith('display:')
+}
+
+export function formatDisplayLabel(display: CuaDisplayInfo, zh: boolean): string {
+  const prefix = display.isMain
+    ? (zh ? '主显示器' : 'Main Display')
+    : (zh ? `显示器 ${display.index}` : `Display ${display.index}`)
+  const cleanName = display.name.trim()
+  const showName = cleanName && cleanName !== 'Main Display' && cleanName !== `Display ${display.index}`
+  const base = showName ? `${prefix} · ${cleanName}` : prefix
+  return `${base} (${display.width}×${display.height})`
+}
+
+export function selectInitialDisplay(
+  displays: readonly CuaDisplayInfo[],
+  savedDisplayId?: string,
+): CuaDisplayInfo | undefined {
+  if (displays.length === 0) return undefined
+  if (savedDisplayId) {
+    const exact = displays.find(d => d.displayId === savedDisplayId)
+    if (exact) return exact
+  }
+  return displays.find(d => d.isMain) ?? displays[0]
 }
 
 export function clampAnchor(box: CuaBounds, stageWidth: number, stageHeight: number): { left: number; top: number } {

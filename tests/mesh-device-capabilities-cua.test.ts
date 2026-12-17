@@ -5,6 +5,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ManagerPrincipal } from '../packages/cli/src/cli/manager-auth-principal.js'
 import { executeMeshCommand } from '../packages/cli/src/cli/mesh-command.js'
+import { parseMacOsDisplaysProfilerJson } from '../packages/cli/src/mesh/cua-desktop-media.js'
 import {
   authorizeMeshCapabilityInvocation,
   createDesktopCuaCapabilityAdapter,
@@ -295,6 +296,105 @@ describe('DesktopCuaCapabilityAdapter & argv safety', () => {
     })
     expect(timedOutRes.ok).toBe(false)
     expect(timedOutRes.errorCode).toBe('CUA_TIMEOUT')
+  })
+
+  it('parses macOS multi-display profiler output and supports list-displays, desktop-snapshot, and scope=desktop clicks', async () => {
+    const parsedDisplays = parseMacOsDisplaysProfilerJson(
+      JSON.stringify({
+        SPDisplaysDataType: [
+          {
+            spdisplays_ndrvs: [
+              {
+                _name: 'Color LCD',
+                _spdisplays_displayID: '1',
+                _spdisplays_pixels: '3024 x 1964',
+                spdisplays_resolution: '1512 x 982 @ 120.00Hz',
+                spdisplays_connection_type: 'spdisplays_internal',
+                spdisplays_online: 'spdisplays_yes',
+              },
+              {
+                _name: 'P32A2V',
+                _spdisplays_displayID: '2',
+                _spdisplays_pixels: '3840 x 2160',
+                spdisplays_resolution: '1920 x 1080 @ 144.00Hz',
+                spdisplays_main: 'spdisplays_yes',
+                spdisplays_online: 'spdisplays_yes',
+              },
+            ],
+          },
+        ],
+      }),
+    )
+    expect(parsedDisplays).toHaveLength(2)
+    expect(parsedDisplays[0]).toMatchObject({
+      displayId: '2',
+      index: 1,
+      name: 'P32A2V',
+      width: 1920,
+      height: 1080,
+      scaleFactor: 2,
+      isMain: true,
+    })
+    expect(parsedDisplays[1]).toMatchObject({
+      displayId: '1',
+      index: 2,
+      name: 'Color LCD',
+      width: 1512,
+      height: 982,
+      scaleFactor: 2,
+      isBuiltIn: true,
+    })
+
+    const calls: CuaCommandRunInput[] = []
+    const adapter = new DesktopCuaCapabilityAdapter({
+      probeCacheTtlMs: 0,
+      runner: async input => {
+        calls.push(input)
+        if (input.argv[0] === 'get_screen_size') {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({ width: 1920, height: 1080, scale_factor: 2 }),
+            stderr: '',
+            timedOut: false,
+            truncated: false,
+          }
+        }
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({ ok: true, screenshot_width: 1920, screenshot_height: 1080 }),
+          stderr: '',
+          timedOut: false,
+          truncated: false,
+        }
+      },
+    })
+
+    const dispRes = await adapter.invoke({
+      capabilityId: 'desktop-cua',
+      action: 'list-displays',
+      params: {},
+      callerNodeId: 'node_1',
+      targetNodeId: 'node_2',
+      isRemoteCaller: true,
+      accessLevel: 'view-only',
+    })
+    expect(dispRes.ok).toBe(true)
+    expect((dispRes.data as { displays: unknown[] }).displays).toHaveLength(1)
+
+    const clickRes = await adapter.invoke({
+      capabilityId: 'desktop-cua',
+      action: 'click',
+      params: { scope: 'desktop', x: 640, y: 360 },
+      callerNodeId: 'node_1',
+      targetNodeId: 'node_2',
+      isRemoteCaller: true,
+      accessLevel: 'interact',
+    })
+    expect(clickRes.ok).toBe(true)
+    expect(calls.at(-1)?.argv).toEqual([
+      'click',
+      JSON.stringify({ x: 640, y: 360, scope: 'desktop', delivery_mode: 'background' }),
+    ])
   })
 })
 

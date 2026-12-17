@@ -245,6 +245,7 @@ export interface ConversationPaneLaunchTarget {
   readonly accountInitials?: string | undefined
   readonly paneTitle?: string | undefined
   readonly targetNodeId?: string | undefined
+  readonly navigatePath?: string | undefined
   readonly params: Readonly<Record<string, unknown>>
 }
 

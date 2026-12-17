@@ -689,4 +689,84 @@ describe('DesktopCuaPane UI, conversation-pane/v1 registration & fail-closed gat
     })
     expect(onSelectWindow).toHaveBeenCalledWith('912:20800')
   })
+
+  it('supports selecting and clicking a full-desktop Display target with scope=desktop', async () => {
+    const activities: PaneActivityEventPayload[] = []
+    const updatePane = vi.fn()
+    const nodes: CuaMeshNodeSummary[] = [
+      {
+        nodeId: 'node-mac-local',
+        displayName: 'MacBook Pro',
+        isSelf: true,
+        available: true,
+        accessLevel: 'interact',
+      },
+    ]
+    const displays = [
+      {
+        displayId: '2',
+        index: 1,
+        name: 'P32A2V',
+        width: 1920,
+        height: 1080,
+        scaleFactor: 2,
+        isMain: true,
+      },
+    ]
+    const client = createMockClient(nodes, activities)
+    const context: ConversationPaneRenderContext = {
+      pane: {
+        paneId: 'pane-cua-display',
+        type: 'desktop-cua',
+        title: '主显示器',
+        targetNodeId: 'node-mac-local',
+        params: { targetKind: 'display', displayId: '2' },
+        scope: 'conversation',
+      },
+      activeConversationId: 'conv-disp',
+      locale: 'zh-CN',
+      updatePane,
+      closePane: vi.fn(),
+      submitReviewComment: vi.fn(async () => {}),
+    }
+
+    await act(async () => {
+      root.render(
+        React.createElement(DesktopCuaPane, {
+          context,
+          client,
+          disablePolling: true,
+          initialNodes: nodes,
+          initialDisplays: displays,
+          initialWindows: SAMPLE_WINDOWS,
+          initialSnapshot: { ...SAMPLE_SNAPSHOT, pid: 0, windowId: 0, nodes: [] },
+        }),
+      )
+    })
+
+    const stage = domEnv.container.querySelector('[data-desktop-cua-viewport="true"]') as HTMLElement
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 720,
+      bottom: 480,
+      width: 720,
+      height: 480,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+
+    await act(async () => {
+      stage.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, button: 0, detail: 1, clientX: 300, clientY: 200 }),
+      )
+    })
+    expect(client.click).toHaveBeenCalledWith(
+      'node-mac-local',
+      { scope: 'desktop', x: 300, y: 200 },
+      'interact',
+      expect.any(Object),
+    )
+  })
 })

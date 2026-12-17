@@ -1,6 +1,7 @@
 import { createElement } from 'react'
 import { createMobileAdbClient, type MobileAdbClient } from '../mobile-adb-client.js'
 import {
+  type AdbMeshNodeSummary,
   canObserveMobileAdb,
   type ConversationPaneLaunchTarget,
   type ConversationPaneLaunchTargetGroup,
@@ -17,6 +18,35 @@ declare global {
 
 export { MOBILE_ADB_PANE_TYPE }
 
+function buildNodeSettingsPath(node?: AdbMeshNodeSummary): string {
+  if (node && !node.isSelf && node.nodeId) {
+    return `/manager/mesh/nodes/${encodeURIComponent(node.nodeId)}`
+  }
+  return '/manager/mesh/nodes'
+}
+
+function buildMobileSetupTarget(
+  zh: boolean,
+  node?: AdbMeshNodeSummary,
+): ConversationPaneLaunchTarget {
+  const nodeName = node?.displayName?.trim()
+  const title = nodeName && node && !node.isSelf
+    ? (zh ? `在「${nodeName}」启用安卓手机能力` : `Enable Android Mobile on ${nodeName}`)
+    : (zh ? '启用安卓手机能力' : 'Enable Android Mobile')
+  const subtitle = zh
+    ? '在节点设置中开启安卓 ADB 权限后，即可通过 USB 或无线连接查看并控制安卓手机屏幕。点击前往设置'
+    : 'Enable Android ADB permissions in Node Settings to view and control USB or wireless Android devices. Click to configure'
+  return {
+    id: `${MOBILE_ADB_PANE_TYPE}:setup:${node?.nodeId ?? 'nodes'}`,
+    paneType: MOBILE_ADB_PANE_TYPE,
+    title,
+    subtitle,
+    ...(node ? { targetNodeId: node.nodeId } : {}),
+    navigatePath: buildNodeSettingsPath(node),
+    params: {},
+  }
+}
+
 async function listMobileLaunchTargets(
   client: MobileAdbClient,
   locale: string | undefined,
@@ -25,9 +55,25 @@ async function listMobileLaunchTargets(
   try {
     const nodes = await client.listMeshAdbNodes()
     const observable = nodes.filter(node => node.available && !node.offline && canObserveMobileAdb(node.accessLevel))
-    if (observable.length === 0) return []
+    const unenabledOnline = nodes.filter(node =>
+      !node.offline && !(node.available && canObserveMobileAdb(node.accessLevel))
+    )
 
-    const groups = await Promise.all(
+    // When no node has mobile-adb enabled yet, return a direct-to-settings setup card.
+    if (observable.length === 0) {
+      const targetNode = unenabledOnline.length === 1 ? unenabledOnline[0] : undefined
+      return [
+        {
+          id: targetNode ? (targetNode.isSelf ? 'local' : targetNode.nodeId) : 'setup',
+          title: targetNode?.displayName?.trim() || (zh ? '安卓手机' : 'Android Mobile'),
+          icon: 'device-mobile',
+          order: 0,
+          items: [buildMobileSetupTarget(zh, targetNode)],
+        },
+      ]
+    }
+
+    const enabledGroups = await Promise.all(
       observable.map(async (node): Promise<ConversationPaneLaunchTargetGroup | undefined> => {
         const devices = await client
           .listDevices(node.nodeId, { zoneId: node.zoneId, viaNodeId: node.viaNodeId })
@@ -76,8 +122,18 @@ async function listMobileLaunchTargets(
       }),
     )
 
-    return groups
-      .filter((group): group is ConversationPaneLaunchTargetGroup => group !== undefined)
+    const unenabledGroups: ConversationPaneLaunchTargetGroup[] = unenabledOnline.map(node => ({
+      id: node.isSelf ? 'local' : node.nodeId,
+      title: node.displayName?.trim() || (node.isSelf ? (zh ? '本机' : 'Local') : node.nodeId),
+      icon: 'device-mobile',
+      order: node.isSelf ? 5 : 20,
+      items: [buildMobileSetupTarget(zh, node)],
+    }))
+
+    return [
+      ...enabledGroups.filter((group): group is ConversationPaneLaunchTargetGroup => group !== undefined),
+      ...unenabledGroups,
+    ]
       .sort((a, b) => (a.order ?? 10) - (b.order ?? 10) || a.title.localeCompare(b.title))
   } catch {
     return []

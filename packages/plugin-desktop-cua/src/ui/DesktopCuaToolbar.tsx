@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Button, IconButton, Popover, Select, Switch } from 'cordisx/ui'
-import type { CuaMeshNodeSummary, CuaWindowInfo, DesktopCuaPaneMode } from '../types.js'
+import type { CuaDisplayInfo, CuaMeshNodeSummary, CuaWindowInfo, DesktopCuaPaneMode } from '../types.js'
 import {
   ActionEffectsIcon,
   CheckIcon,
@@ -13,13 +13,15 @@ import {
   SettingsIcon,
   WindowIcon,
 } from './desktop-cua-icons.js'
-import { accessLevelLabel, formatWindowLabel } from './desktop-cua-pane-utils.js'
+import { accessLevelLabel, formatDisplayKey, formatDisplayLabel, formatWindowLabel } from './desktop-cua-pane-utils.js'
 
 export interface DesktopCuaToolbarProps {
   readonly zh: boolean
   readonly nodes: readonly CuaMeshNodeSummary[]
   readonly selectedNode?: CuaMeshNodeSummary | undefined
+  readonly displays?: readonly CuaDisplayInfo[] | undefined
   readonly windows: readonly CuaWindowInfo[]
+  readonly appIcons?: Readonly<Record<string, string>> | undefined
   readonly selectedWindowKey: string
   readonly mode: DesktopCuaPaneMode
   readonly canObserve: boolean
@@ -55,7 +57,9 @@ export function DesktopCuaToolbar({
   zh,
   nodes,
   selectedNode,
+  displays = [],
   windows,
+  appIcons,
   selectedWindowKey,
   mode,
   canObserve,
@@ -73,13 +77,27 @@ export function DesktopCuaToolbar({
   const [activeSubmenu, setActiveSubmenu] = useState<'window' | 'node' | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
 
-  const windowOptions = windows.map(win => ({
-    value: `${win.pid}:${win.windowId}`,
-    label: formatWindowLabel(win),
-  }))
+  const targetOptions = [
+    ...displays.map(display => ({
+      value: formatDisplayKey(display),
+      label: formatDisplayLabel(display, zh),
+    })),
+    ...windows.map(win => ({
+      value: `${win.pid}:${win.windowId}`,
+      label: formatWindowLabel(win),
+    })),
+  ]
 
+  const selectedDisplay = displays.find(display => formatDisplayKey(display) === selectedWindowKey)
   const selectedWindow = windows.find(win => `${win.pid}:${win.windowId}` === selectedWindowKey)
-  const activeWindowLabel = selectedWindow
+  const activeTargetIcon = selectedDisplay
+    ? <MonitorIcon size={16} />
+    : selectedWindow && appIcons?.[selectedWindow.appName]
+    ? <img src={appIcons[selectedWindow.appName]} alt="" className="cxc-menu-app-icon" />
+    : <WindowIcon size={16} />
+  const activeWindowLabel = selectedDisplay
+    ? formatDisplayLabel(selectedDisplay, zh)
+    : selectedWindow
     ? formatWindowLabel(selectedWindow)
     : (zh ? '窗口' : 'Window')
   const activeNodeLabel = selectedNode
@@ -166,7 +184,7 @@ export function DesktopCuaToolbar({
           content={
             <div className="cxc-identity-menu-wrap" data-cua-node-popover="true">
               <div className="cxc-browser-menu cxc-identity-menu" role="menu">
-                {/* Row 1: Desktop Window */}
+                {/* Row 1: Desktop Display or Window */}
                 <button
                   type="button"
                   role="menuitem"
@@ -179,7 +197,7 @@ export function DesktopCuaToolbar({
                   onMouseEnter={() => setActiveSubmenu('window')}
                   onClick={() => setActiveSubmenu(cur => (cur === 'window' ? null : 'window'))}
                 >
-                  <WindowIcon size={16} />
+                  {activeTargetIcon}
                   <span className="cxc-browser-menu-label">{activeWindowLabel}</span>
                   <ChevronRightIcon size={14} className="cxc-menu-trailing-icon" />
                 </button>
@@ -203,17 +221,45 @@ export function DesktopCuaToolbar({
                 </button>
               </div>
 
-              {/* Cascading Submenu: Desktop Windows */}
+              {/* Cascading Submenu: Displays & Desktop Windows */}
               {activeSubmenu === 'window'
                 ? (
                   <div className="cxc-submenu-panel" role="menu" data-cua-window-submenu="true">
-                    {windows.length > 0
+                    {displays.length > 0 || windows.length > 0
                       ? (
                         <div className="cxc-submenu-scroll">
+                          {displays.map(display => {
+                            const key = formatDisplayKey(display)
+                            const selected = key === selectedWindowKey
+                            const label = formatDisplayLabel(display, zh)
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={selected}
+                                className="cxc-identity-menu-row"
+                                data-display-option={display.displayId}
+                                data-selected={selected ? 'true' : 'false'}
+                                onClick={() => {
+                                  onWindowChange(key)
+                                  closeConnectionMenu()
+                                }}
+                              >
+                                <MonitorIcon size={16} />
+                                <span className="cxc-browser-menu-label">{label}</span>
+                                {selected ? <CheckIcon size={14} className="cxc-menu-trailing-icon" /> : null}
+                              </button>
+                            )
+                          })}
+                          {displays.length > 0 && windows.length > 0
+                            ? <div className="cxc-browser-menu-divider" />
+                            : null}
                           {windows.map(win => {
                             const key = `${win.pid}:${win.windowId}`
                             const selected = key === selectedWindowKey
                             const label = formatWindowLabel(win)
+                            const iconUrl = appIcons?.[win.appName]
                             return (
                               <button
                                 key={key}
@@ -228,7 +274,9 @@ export function DesktopCuaToolbar({
                                   closeConnectionMenu()
                                 }}
                               >
-                                <WindowIcon size={16} />
+                                {iconUrl
+                                  ? <img src={iconUrl} alt="" className="cxc-menu-app-icon" />
+                                  : <WindowIcon size={16} />}
                                 <span className="cxc-browser-menu-label">{label}</span>
                                 {selected ? <CheckIcon size={14} className="cxc-menu-trailing-icon" /> : null}
                               </button>
@@ -287,19 +335,19 @@ export function DesktopCuaToolbar({
         />
       </div>
 
-      {canObserve && windowOptions.length > 0
+      {canObserve && targetOptions.length > 0
         ? (
           <div className="cxc-window-picker">
             <Select
               className="cxc-window-select"
               density="compact"
               portal
-              prefixIcon={<WindowIcon size={16} />}
+              prefixIcon={activeTargetIcon}
               aria-label={zh ? '选择桌面窗口' : 'Select desktop window'}
-              placeholder={zh ? '选择桌面窗口…' : 'Select desktop window…'}
+              placeholder={zh ? '选择桌面或窗口…' : 'Select display or window…'}
               data-select-id="cua-window"
               value={selectedWindowKey}
-              options={windowOptions}
+              options={targetOptions}
               onChange={onWindowChange}
             />
           </div>
