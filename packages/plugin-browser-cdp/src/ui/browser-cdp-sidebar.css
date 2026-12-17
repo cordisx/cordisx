@@ -389,39 +389,58 @@
   padding: 0;
 }
 
-/* Segmented sidebar layout mode control inside top-right [⋮] menu */
+/* Segmented sidebar layout mode control inside top-right [⋮] menu (portaled to document.body -> use --cx-* tokens) */
+[data-browser-settings-popover="true"] .cxb-browser-menu {
+  width: auto;
+  min-width: 258px;
+}
+
 .cxb-sidebar-mode-row {
-  gap: 8px;
+  gap: 10px;
+}
+
+.cxb-sidebar-mode-row .cxb-browser-menu-toggle-lead {
+  flex: none;
+  white-space: nowrap;
 }
 
 .cxb-sidebar-mode-pills {
+  flex: none;
   display: inline-flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 2px;
   padding: 2px;
   border-radius: 7px;
-  background: var(--cxb-surface);
-  border: 1px solid var(--cxb-border);
+  background: color-mix(in srgb, var(--cx-text, currentColor) 6%, transparent);
+  border: 1px solid
+    var(
+      --cx-border,
+      color-mix(in srgb, var(--cx-text, currentColor) 14%, transparent)
+    );
 }
 
 .cxb-sidebar-mode-pill {
+  flex: none;
   height: 22px;
   padding: 0 7px;
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: var(--cxb-text-muted);
+  color: var(--cx-muted, #8e8e93);
   font-size: 11px;
   font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
 }
 
 .cxb-sidebar-mode-pill:hover {
-  color: var(--cxb-text);
+  color: var(--cx-text, currentColor);
 }
 
 .cxb-sidebar-mode-pill[data-active="true"] {
-  background: var(--cxb-surface-hover);
-  color: var(--cxb-text);
+  background: color-mix(in srgb, var(--cx-text, currentColor) 14%, transparent);
+  color: var(--cx-text, currentColor);
   font-weight: 600;
 }
