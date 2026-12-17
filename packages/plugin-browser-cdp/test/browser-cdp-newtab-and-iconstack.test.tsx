@@ -540,4 +540,125 @@ describe('BrowserCdpPane composite iconStack, fit-pane ResizeObserver & 2-path N
     })
     expect(loadBrowserHistory()).toHaveLength(0)
   })
+
+  it('lazy-loads & renders faviconDataUrl (img.cxb-newtab-favicon) and thumbnailDataUrl (img.cxb-newtab-thumb-img) on New Tab cards without retry loops on miss', async () => {
+    const openWindows = [
+      {
+        id: 'session:bs-1:t-hit',
+        nodeId: 'node-mac-1',
+        nodeLabel: '本机',
+        isLocalNode: true,
+        browserName: 'Chrome',
+        accountLabel: '工作账号',
+        sessionId: 'bs-1',
+        targetId: 't-hit',
+        title: 'GitHub',
+        url: 'https://github.com/cordisx/cordisx',
+      },
+      {
+        id: 'session:bs-1:t-miss',
+        nodeId: 'node-mac-1',
+        nodeLabel: '本机',
+        isLocalNode: true,
+        browserName: 'Chrome',
+        accountLabel: '工作账号',
+        sessionId: 'bs-1',
+        targetId: 't-miss',
+        title: 'Docs Without Thumb',
+        url: 'https://docs.example.com/guide',
+      },
+      {
+        id: 'session:bs-1:t-preloaded',
+        nodeId: 'node-mac-1',
+        nodeLabel: '本机',
+        isLocalNode: true,
+        browserName: 'Chrome',
+        accountLabel: '工作账号',
+        sessionId: 'bs-1',
+        targetId: 't-preloaded',
+        title: 'Preloaded Page',
+        url: 'https://preloaded.example.com/',
+        faviconDataUrl: 'data:image/png;base64,PRELOADED_FAV',
+        thumbnailDataUrl: 'data:image/jpeg;base64,PRELOADED_THUMB',
+      },
+    ]
+
+    const getFavicon = vi.fn(async (_sessionId: string, targetId?: string) => {
+      if (targetId === 't-hit') return { faviconDataUrl: 'data:image/png;base64,LAZY_GH_FAV' }
+      if (targetId === 't-miss') return { faviconDataUrl: 'data:image/png;base64,LAZY_DOCS_FAV' }
+      return {}
+    })
+    const getThumbnail = vi.fn(async (_sessionId: string, targetId?: string) => {
+      if (targetId === 't-hit') return { thumbnailDataUrl: 'data:image/jpeg;base64,LAZY_GH_THUMB' }
+      return {}
+    })
+    const api = createMockApi({
+      listOpenWindows: vi.fn(async () => openWindows),
+      getFavicon,
+      getThumbnail,
+    })
+
+    await act(async () => {
+      root.render(
+        React.createElement(BrowserCdpPane, {
+          context: {
+            pane: {
+              paneId: 'pane-lazy-media',
+              type: 'browser-cdp',
+              title: '新标签页',
+              params: {},
+              scope: 'conversation',
+            },
+            activeConversationId: 'conv-1',
+            locale: 'zh-CN',
+            updatePane: vi.fn(),
+            closePane: vi.fn(),
+            submitReviewComment: vi.fn(async () => {}),
+          },
+          apiClient: api,
+          disableWebSocket: true,
+        }),
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    // 1. Lazy-loaded card renders real favicon next to title AND thumbnail in left preview box
+    const hitCard = container.querySelector('[data-open-window-item="session:bs-1:t-hit"]') as HTMLButtonElement
+    const hitFavicon = hitCard.querySelector('img.cxb-newtab-favicon') as HTMLImageElement | null
+    const hitThumb = hitCard.querySelector('img.cxb-newtab-thumb-img') as HTMLImageElement | null
+    expect(hitFavicon?.getAttribute('src')).toBe('data:image/png;base64,LAZY_GH_FAV')
+    expect(hitThumb?.getAttribute('src')).toBe('data:image/jpeg;base64,LAZY_GH_THUMB')
+
+    // 2. Card whose thumbnail missed uses lazy-loaded favicon in BOTH title row and thumb fallback
+    const missCard = container.querySelector('[data-open-window-item="session:bs-1:t-miss"]') as HTMLButtonElement
+    expect(missCard.querySelector('img.cxb-newtab-favicon')?.getAttribute('src')).toBe(
+      'data:image/png;base64,LAZY_DOCS_FAV',
+    )
+    expect(missCard.querySelector('img.cxb-newtab-thumb-img')).toBeNull()
+    expect(missCard.querySelector('img.cxb-newtab-thumb-icon')?.getAttribute('src')).toBe(
+      'data:image/png;base64,LAZY_DOCS_FAV',
+    )
+
+    // 3. Preloaded card uses backend-provided favicon & thumbnail without extra API calls
+    const preloadedCard = container.querySelector(
+      '[data-open-window-item="session:bs-1:t-preloaded"]',
+    ) as HTMLButtonElement
+    expect(preloadedCard.querySelector('img.cxb-newtab-favicon')?.getAttribute('src')).toBe(
+      'data:image/png;base64,PRELOADED_FAV',
+    )
+    expect(preloadedCard.querySelector('img.cxb-newtab-thumb-img')?.getAttribute('src')).toBe(
+      'data:image/jpeg;base64,PRELOADED_THUMB',
+    )
+
+    // 4. Each missing window was fetched exactly once (ZERO retry loop on miss, ZERO calls for preloaded card)
+    expect(getFavicon).toHaveBeenCalledTimes(2)
+    expect(getFavicon).toHaveBeenCalledWith('bs-1', 't-hit')
+    expect(getFavicon).toHaveBeenCalledWith('bs-1', 't-miss')
+    expect(getThumbnail).toHaveBeenCalledTimes(2)
+    expect(getThumbnail).toHaveBeenCalledWith('bs-1', 't-hit')
+    expect(getThumbnail).toHaveBeenCalledWith('bs-1', 't-miss')
+  })
 })

@@ -28,6 +28,8 @@ import {
   extractPageFavicon,
   type FaviconCache,
   type FaviconFetchResult,
+  getCachedTargetFavicon,
+  getCachedTargetThumbnail,
   type ThumbnailCache,
 } from './favicon-fetcher.js'
 import { BrowserCdpMeshBridge } from './mesh-bridge.js'
@@ -160,6 +162,7 @@ export class BrowserCdpSessionService {
   private readonly discoveredCache = new Map<string, DiscoveredChromeEndpoint>()
   private readonly faviconCache: FaviconCache = new Map()
   private readonly thumbnailCache: ThumbnailCache = new Map()
+  private readonly now: () => number
 
   constructor(options: BrowserCdpSessionServiceOptions = {}) {
     this.profileStore = options.profileStore ?? new BrowserProfileStore()
@@ -170,9 +173,10 @@ export class BrowserCdpSessionService {
     this.discoverFn = options.discoverFn ?? discoverRunningChromeEndpoints
     this.fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init))
     this.emitVisualEffect = options.onVisualEffect ?? defaultEmitVisualEffect
+    this.now = options.now ?? Date.now
     this.connectionPool = new CdpConnectionPool({
       cooldownMs: options.devToolsDeclineCooldownMs,
-      now: options.now,
+      now: this.now,
     })
 
     this.meshBridge.registerCapabilityHandler(async (action, params) => {
@@ -628,6 +632,7 @@ export class BrowserCdpSessionService {
     return await extractPageFavicon(session.client, targetId, {
       fetchImpl: this.fetchFn as typeof fetch,
       cache: this.faviconCache,
+      now: this.now,
     })
   }
 
@@ -638,7 +643,7 @@ export class BrowserCdpSessionService {
     const session = this.requireSession(sessionId)
     const targetId = options.targetId ?? session.activeTargetId
     if (!targetId) return {}
-    return await captureCachedTargetThumbnail(session.client, targetId, this.thumbnailCache)
+    return await captureCachedTargetThumbnail(session.client, targetId, this.thumbnailCache, this.now())
   }
 
   async listOpenWindows(options: {
@@ -673,6 +678,8 @@ export class BrowserCdpSessionService {
       discoverFn: () => this.discoverFn({ probeNetwork: false }),
       cacheDiscovered: ep => this.discoveredCache.set(ep.id, ep),
       fetchFn: this.fetchFn,
+      getCachedFavicon: query => getCachedTargetFavicon(this.faviconCache, { ...query, now: this.now() }),
+      getCachedThumbnail: query => getCachedTargetThumbnail(this.thumbnailCache, query.targetId, this.now()),
     })
   }
 

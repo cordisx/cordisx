@@ -805,6 +805,14 @@ export function BrowserCdpPane({
     [dragSelection],
   )
 
+  const newTabMediaLoaders = useMemo(
+    () => ({
+      onLoadThumbnail: api.getThumbnail ? (sid: string, tid?: string) => api.getThumbnail!(sid, tid) : undefined,
+      onLoadFavicon: api.getFavicon ? (sid: string, tid?: string) => api.getFavicon!(sid, tid) : undefined,
+    }),
+    [api],
+  )
+
   const handleOpenManageTab = useCallback(() => {
     if (dispatchOpenBrowserManageTabCommand(zh)) return
     handleNavigateToSettings('/manager/app/browser-profiles-nav/browser-profiles')
@@ -963,9 +971,8 @@ export function BrowserCdpPane({
               openWindows={openWindows}
               connecting={connecting}
               onAttachWindow={win => void handleAttachOpenWindow(win)}
-              onLoadThumbnail={api.getThumbnail
-                ? (sessionId, targetId) => api.getThumbnail!(sessionId, targetId)
-                : undefined}
+              onLoadThumbnail={newTabMediaLoaders.onLoadThumbnail}
+              onLoadFavicon={newTabMediaLoaders.onLoadFavicon}
             />
           )}
       </div>

@@ -20,6 +20,15 @@ export async function enumerateOpenBrowserWindows(input: {
   readonly discoverFn: () => Promise<readonly DiscoveredChromeEndpoint[]>
   readonly cacheDiscovered: (ep: DiscoveredChromeEndpoint) => void
   readonly fetchFn: (url: string, init?: RequestInit) => Promise<Response>
+  readonly getCachedFavicon?: (query: {
+    readonly sessionId?: string | undefined
+    readonly targetId?: string | undefined
+    readonly url?: string | undefined
+  }) => string | undefined
+  readonly getCachedThumbnail?: (query: {
+    readonly sessionId: string
+    readonly targetId: string
+  }) => string | undefined
 }): Promise<readonly PublicOpenBrowserWindow[]> {
   const {
     sessions,
@@ -30,6 +39,8 @@ export async function enumerateOpenBrowserWindows(input: {
     discoverFn,
     cacheDiscovered,
     fetchFn,
+    getCachedFavicon,
+    getCachedThumbnail,
   } = input
   const results: PublicOpenBrowserWindow[] = []
   const seenKeys = new Set<string>()
@@ -46,6 +57,16 @@ export async function enumerateOpenBrowserWindows(input: {
       const key = `session:${session.sessionId}:${target.targetId}`
       if (seenKeys.has(key)) continue
       seenKeys.add(key)
+      const url = target.url || 'about:blank'
+      const faviconDataUrl = getCachedFavicon?.({
+        sessionId: session.sessionId,
+        targetId: target.targetId,
+        url,
+      })
+      const thumbnailDataUrl = getCachedThumbnail?.({
+        sessionId: session.sessionId,
+        targetId: target.targetId,
+      })
       results.push({
         id: key,
         nodeId,
@@ -57,7 +78,9 @@ export async function enumerateOpenBrowserWindows(input: {
         profileId: session.profileId,
         targetId: target.targetId,
         title: target.title || target.url || 'New Tab',
-        url: target.url || 'about:blank',
+        url,
+        ...(faviconDataUrl ? { faviconDataUrl } : {}),
+        ...(thumbnailDataUrl ? { thumbnailDataUrl } : {}),
       })
     }
   }
@@ -99,6 +122,7 @@ export async function enumerateOpenBrowserWindows(input: {
           const key = `discovered:${ep.id}:${targetId ?? url}`
           if (seenKeys.has(key)) continue
           seenKeys.add(key)
+          const faviconDataUrl = getCachedFavicon?.({ targetId, url })
           results.push({
             id: key,
             nodeId: localNodeId,
@@ -110,6 +134,7 @@ export async function enumerateOpenBrowserWindows(input: {
             targetId,
             title,
             url,
+            ...(faviconDataUrl ? { faviconDataUrl } : {}),
           })
         }
       } else {

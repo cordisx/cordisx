@@ -1,7 +1,14 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBrowserCdpPluginHost } from '../src/index.js'
-import { extractPageFavicon, type FaviconCache } from '../src/favicon-fetcher.js'
+import {
+  extractPageFavicon,
+  type FaviconCache,
+  getCachedTargetFavicon,
+  getCachedTargetThumbnail,
+  type ThumbnailCache,
+} from '../src/favicon-fetcher.js'
+import { enumerateOpenBrowserWindows } from '../src/open-windows.js'
 import { BrowserProfileStore } from '../src/profile-store.js'
 import type { CdpClient } from '../src/cdp-client.js'
 
@@ -38,6 +45,9 @@ function createFakeCdpClient(options: {
             },
           },
         }
+      }
+      if (method === 'Page.captureScreenshot') {
+        return { data: 'MOCK_JPEG_BASE64' }
       }
       return {}
     }),
@@ -209,18 +219,102 @@ describe('Browser CDP dual viewport modes, profile schema & favicon proxy', () =
       params: { targetId: 't-1' },
     })
 
-    // 3. GET /favicon returns data:image/png;base64,...
+    // 3. GET /favicon and GET /thumbnail populate server-side caches
     const favRes = await fetch(`http://127.0.0.1:${port}/api/browser-cdp/sessions/${session.sessionId}/favicon`)
     expect(favRes.status).toBe(200)
     const favData = (await favRes.json()) as { faviconDataUrl?: string; sourceUrl?: string }
-    expect(favData.faviconDataUrl).toBe(`data:image/png;base64,${Buffer.from(pngBytes).toString('base64')}`)
+    const expectedFavicon = `data:image/png;base64,${Buffer.from(pngBytes).toString('base64')}`
+    expect(favData.faviconDataUrl).toBe(expectedFavicon)
 
-    // 4. GET /open-windows lists open pages from active sessions & discovered instances for 1-click direct attach
+    const thumbRes = await fetch(`http://127.0.0.1:${port}/api/browser-cdp/sessions/${session.sessionId}/thumbnail`)
+    expect(thumbRes.status).toBe(200)
+    const thumbData = (await thumbRes.json()) as { thumbnailDataUrl?: string }
+    expect(thumbData.thumbnailDataUrl).toBe('data:image/jpeg;base64,MOCK_JPEG_BASE64')
+
+    // 4. GET /open-windows immediately includes cached faviconDataUrl & thumbnailDataUrl on open window cards
     const openRes = await fetch(`http://127.0.0.1:${port}/api/browser-cdp/open-windows`)
     expect(openRes.status).toBe(200)
     const openData = (await openRes.json()) as {
-      windows: Array<{ sessionId?: string; targetId?: string; title: string; url: string }>
+      windows: Array<{
+        sessionId?: string
+        targetId?: string
+        title: string
+        url: string
+        faviconDataUrl?: string
+        thumbnailDataUrl?: string
+      }>
     }
-    expect(openData.windows.some(w => w.sessionId === session.sessionId && w.targetId === 't-1')).toBe(true)
+    const targetWin = openData.windows.find(w => w.sessionId === session.sessionId && w.targetId === 't-1')
+    expect(targetWin).toBeDefined()
+    expect(targetWin?.faviconDataUrl).toBe(expectedFavicon)
+    expect(targetWin?.thumbnailDataUrl).toBe('data:image/jpeg;base64,MOCK_JPEG_BASE64')
+  })
+
+  it('open-windows attaches cached faviconDataUrl (by page/origin) and thumbnailDataUrl without dialing passive DevToolsActivePort', async () => {
+    const now = 1_700_000_000_000
+    const faviconCache: FaviconCache = new Map([
+      ['page:https://github.com/cordisx/cordisx', {
+        dataUrl: 'data:image/png;base64,GH_PAGE',
+        expiresAt: now + 60_000,
+      }],
+      ['origin:https://github.com', { dataUrl: 'data:image/png;base64,GH_ORIGIN', expiresAt: now + 60_000 }],
+      ['page:https://expired.example/', { dataUrl: 'data:image/png;base64,STALE', expiresAt: now - 1 }],
+    ])
+    const thumbnailCache: ThumbnailCache = new Map([
+      ['t-1', { dataUrl: 'data:image/jpeg;base64,THUMB_1', expiresAt: now + 10_000 }],
+      ['t-expired', { dataUrl: 'data:image/jpeg;base64,STALE_THUMB', expiresAt: now - 1 }],
+    ])
+    const fetchMock = vi.fn(async () => new Response('[]', { status: 200 }))
+
+    const windows = await enumerateOpenBrowserWindows({
+      sessions: [
+        {
+          sessionId: 'bs-1',
+          profileId: 'managed-qa',
+          profileName: '工作 Chrome',
+          status: 'connected',
+          activeTargetId: 't-1',
+          browserVersion: 'Chrome/136',
+          listTargets: async () => [
+            { targetId: 't-1', type: 'page', title: 'CordisX', url: 'https://github.com/cordisx/cordisx' },
+            { targetId: 't-2', type: 'page', title: 'Issues', url: 'https://github.com/cordisx/cordisx/issues' },
+            { targetId: 't-expired', type: 'page', title: 'Expired', url: 'https://expired.example/' },
+          ],
+        },
+      ],
+      localNodeId: 'local-1',
+      allowLocalDiscovery: true,
+      passive: true,
+      discoverFn: async () => [
+        {
+          id: 'ep-devtools',
+          browserName: 'Google Chrome',
+          source: 'devtools-active-port',
+          host: '127.0.0.1',
+          port: 9222,
+          wsPath: '/devtools/browser/unapproved',
+          wsUrl: 'ws://127.0.0.1:9222/devtools/browser/unapproved',
+          targetCount: 0,
+          discoveredAt: new Date(now).toISOString(),
+        },
+      ],
+      cacheDiscovered: () => {},
+      fetchFn: fetchMock,
+      getCachedFavicon: query => getCachedTargetFavicon(faviconCache, { ...query, now }),
+      getCachedThumbnail: query => getCachedTargetThumbnail(thumbnailCache, query.targetId, now),
+    })
+
+    const w1 = windows.find(w => w.targetId === 't-1')
+    const w2 = windows.find(w => w.targetId === 't-2')
+    const wExpired = windows.find(w => w.targetId === 't-expired')
+
+    expect(w1?.faviconDataUrl).toBe('data:image/png;base64,GH_PAGE')
+    expect(w1?.thumbnailDataUrl).toBe('data:image/jpeg;base64,THUMB_1')
+    expect(w2?.faviconDataUrl).toBe('data:image/png;base64,GH_ORIGIN')
+    expect(w2?.thumbnailDataUrl).toBeUndefined()
+    expect(wExpired?.faviconDataUrl).toBeUndefined()
+    expect(wExpired?.thumbnailDataUrl).toBeUndefined()
+    // Passive DevToolsActivePort must NEVER trigger HTTP /json/list probing
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })

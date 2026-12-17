@@ -1,7 +1,7 @@
 import type { CdpClient } from './cdp-client.js'
 
 const MAX_FAVICON_BYTES = 128 * 1024
-const MAX_CACHE_ENTRIES = 128
+const MAX_CACHE_ENTRIES = 256
 const CACHE_TTL_MS = 10 * 60 * 1000
 const FETCH_TIMEOUT_MS = 3000
 
@@ -72,12 +72,73 @@ function isFetchableHttpUrl(raw: string): boolean {
   }
 }
 
+function extractHttpOrigin(raw?: string): string | undefined {
+  if (!raw) return undefined
+  try {
+    const parsed = new URL(raw)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.origin : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function setBoundedCache(cache: FaviconCache, key: string, dataUrl: string | undefined, now: number): void {
   if (cache.size >= MAX_CACHE_ENTRIES) {
     const oldestKey = cache.keys().next().value
     if (oldestKey !== undefined) cache.delete(oldestKey)
   }
   cache.set(key, { dataUrl, expiresAt: now + CACHE_TTL_MS })
+}
+
+function cacheResolvedPageFavicon(
+  cache: FaviconCache,
+  dataUrl: string,
+  targetId: string,
+  pageUrl: string | undefined,
+  now: number,
+): void {
+  if (pageUrl) {
+    setBoundedCache(cache, `page:${pageUrl}`, dataUrl, now)
+    const origin = extractHttpOrigin(pageUrl)
+    if (origin) {
+      setBoundedCache(cache, `origin:${origin}`, dataUrl, now)
+    }
+  } else if (targetId) {
+    setBoundedCache(cache, `target:${targetId}`, dataUrl, now)
+  }
+}
+
+/** Pure in-memory lookup for a previously fetched favicon without touching CDP or the network. */
+export function getCachedTargetFavicon(
+  cache: FaviconCache,
+  options: {
+    readonly targetId?: string | undefined
+    readonly url?: string | undefined
+    readonly now?: number | undefined
+  },
+): string | undefined {
+  const now = options.now ?? Date.now()
+  const url = options.url?.trim()
+  const readValid = (key: string): string | undefined => {
+    const hit = cache.get(key)
+    return hit && hit.expiresAt > now && hit.dataUrl ? hit.dataUrl : undefined
+  }
+  if (url) {
+    const byPage = readValid(`page:${url}`)
+    if (byPage) return byPage
+    const origin = extractHttpOrigin(url)
+    if (origin) {
+      const byOrigin = readValid(`origin:${origin}`)
+      if (byOrigin) return byOrigin
+      const byDefaultIcon = readValid(`${origin}/favicon.ico`)
+      if (byDefaultIcon) return byDefaultIcon
+    }
+  }
+  if ((!url || url.toLowerCase() === 'about:blank') && options.targetId) {
+    const byTarget = readValid(`target:${options.targetId}`)
+    if (byTarget) return byTarget
+  }
+  return undefined
 }
 
 async function fetchFaviconAsDataUrl(
@@ -152,13 +213,17 @@ export async function extractPageFavicon(
       if (cache) {
         const hit = cache.get(candidate)
         if (hit && hit.expiresAt > now) {
-          if (hit.dataUrl) return { faviconDataUrl: hit.dataUrl, sourceUrl: pageUrl }
+          if (hit.dataUrl) {
+            cacheResolvedPageFavicon(cache, hit.dataUrl, targetId, pageUrl, now)
+            return { faviconDataUrl: hit.dataUrl, sourceUrl: pageUrl }
+          }
           continue
         }
       }
       const dataUrl = await fetchFaviconAsDataUrl(candidate, fetchImpl)
       if (cache) setBoundedCache(cache, candidate, dataUrl, now)
       if (dataUrl) {
+        if (cache) cacheResolvedPageFavicon(cache, dataUrl, targetId, pageUrl, now)
         return { faviconDataUrl: dataUrl, sourceUrl: pageUrl }
       }
     }
@@ -173,6 +238,16 @@ export type ThumbnailCache = Map<string, { readonly dataUrl: string; readonly ex
 const THUMBNAIL_TTL_MS = 30 * 1000
 const THUMBNAIL_CACHE_MAX = 64
 
+/** Pure in-memory lookup for a previously captured JPEG thumbnail without touching CDP. */
+export function getCachedTargetThumbnail(
+  cache: ThumbnailCache,
+  targetId: string,
+  now: number = Date.now(),
+): string | undefined {
+  const cached = cache.get(targetId)
+  return cached && cached.expiresAt > now ? cached.dataUrl : undefined
+}
+
 /**
  * Capture a lightweight JPEG thumbnail (`quality: 45`, no clip so active screencasts stay intact)
  * with a bounded 30s TTL cache for New Tab window preview cards.
@@ -181,8 +256,8 @@ export async function captureCachedTargetThumbnail(
   client: CdpClient,
   targetId: string,
   cache: ThumbnailCache,
+  now: number = Date.now(),
 ): Promise<{ readonly thumbnailDataUrl?: string | undefined }> {
-  const now = Date.now()
   const cached = cache.get(targetId)
   if (cached && cached.expiresAt > now) {
     return { thumbnailDataUrl: cached.dataUrl }
