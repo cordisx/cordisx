@@ -5,6 +5,7 @@ import {
   ChannelConversationStore,
 } from './channel-conversation-store.js'
 import { bindingIdentity, eventThread, sameConversation } from './channel-conversation-refs.js'
+import { resolveChannelDispatchMode } from './channel-conversation-policy.js'
 import { removeChannelIdlePriorityGrant } from './channel-idle-priority-revoke.js'
 import { channelRuntimeSwitchPending } from './channel-runtime-switch-authority.js'
 
@@ -48,6 +49,7 @@ export function attachCreatedChannelBinding(
       binding.sessionId === sessionId && sameConversation(binding.channel, channel)
     )?.id ?? bindingIdentity(profileId, channel, sessionId)
   job.bindingId = id
+  const dispatchMode = resolveChannelDispatchMode(state.policy, record.input.source.event)
   state.bindings[id] ??= {
     id,
     channel,
@@ -59,6 +61,7 @@ export function attachCreatedChannelBinding(
     mode: 'deliver',
     // Profile policy still controls whether automatic replies are allowed.
     autoReply: true,
+    ...(dispatchMode === 'coordinator' ? { role: 'coordinator' as const } : {}),
     state: 'active',
   }
 }

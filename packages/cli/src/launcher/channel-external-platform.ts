@@ -1,4 +1,5 @@
 import type {
+  CordisXChannelTaskProjection,
   CordisXPlatformResult,
   CordisXPlatformSessionRef,
   CordisXSessionProjection,
@@ -91,15 +92,27 @@ export function channelExternalTaskRead(
 export function channelExternalTaskView(
   snapshot: () => ChannelConversationState,
   authority: () => ExternalTaskAuthority | undefined,
+  coordinator?: {
+    readonly projections: () => ReadonlyMap<string, CordisXChannelTaskProjection>
+    readonly markArchived: (ref: CordisXPlatformSessionRef) => Promise<void>
+  },
 ) {
   const summaries = () => channelExternalTaskSummaries(snapshot())
   const read = (ref: CordisXPlatformSessionRef) => channelExternalTaskRead(snapshot(), ref)
+  const coordinatorHooks = coordinator
+    ? {
+      coordinatorTaskProjections: () => coordinator.projections(),
+      markTaskArchived: (ref: CordisXPlatformSessionRef) => coordinator.markArchived(ref),
+    }
+    : {}
   return {
     externalTaskSummaries: summaries,
     externalTaskRead: read,
+    ...coordinatorHooks,
     withJournal(journal: ChannelExternalInputJournal) {
       return {
         externalTaskSummaries: summaries,
+        ...coordinatorHooks,
         externalTaskRead: async (ref: CordisXPlatformSessionRef) => {
           const state = snapshot()
           const projection = channelExternalTaskRead(state, ref)

@@ -1,4 +1,10 @@
 import { parseChannelTaskRecords } from './channel-task-records.js'
+import {
+  type ChannelCoordinatorCallbackRecord,
+  type ChannelCoordinatorTaskRecord,
+  parseChannelCoordinatorCallbacks,
+  parseChannelCoordinatorTasks,
+} from './channel-coordinator-records.js'
 import { isChannelExternalSession, parseChannelExternalRecords } from './channel-external-records.js'
 import { type PlatformAcpSourceFence, validatePlatformAcpSourceFences } from './platform-acp-source-fence.js'
 import { channelRuntimeStoreVersion } from './channel-runtime-store-version.js'
@@ -88,6 +94,7 @@ export interface ChannelChatBinding {
   readonly autoReply: boolean
   readonly replyMode?: ChannelAutoReplyMode
   readonly replyFallbackMode?: ChannelReplyMode
+  readonly role?: 'direct' | 'coordinator'
   state: 'active' | 'archived'
 }
 export interface ChannelConversationInput {
@@ -154,12 +161,14 @@ export interface ChannelConversationJob {
   /** Target created for this job's latest live handoff; fences immediate repeated handoffs. */
   liveContinuationTarget?: string
   code?: string
-  /** A generic error notice is reserved once for this input, never a raw provider error. */
+  /** Generic error notice is reserved once for this input, never a raw provider error. */
   failureNotice?: 'pending' | 'attempted'
+  /** Set on synthetic Host-signed Coordinator callback wakeups (never user-forged). */
+  coordinatorCallbackId?: string
 }
 export interface ChannelConversationState {
   readonly contract: 'cordisx.channel-conversation-store/v1'
-  schemaVersion: 1 | 2 | 3 | 4 | 5 | 6 | 7
+  schemaVersion: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8
   revision: number
   policyRevision: number
   policy: ChannelConversationPolicy
@@ -186,6 +195,8 @@ export interface ChannelConversationState {
   platformContinuationSourceFencesV1?: Record<string, PlatformAcpSourceFence>
   runtimeSwitches?: Record<string, import('./channel-runtime-switch-records.js').ChannelRuntimeSwitchRecord>
   logicalContinuations?: LogicalContinuationState
+  coordinatorTasks?: Record<string, ChannelCoordinatorTaskRecord>
+  coordinatorCallbacks?: Record<string, ChannelCoordinatorCallbackRecord>
 }
 
 export interface ChannelContinuationRecord {
@@ -253,7 +264,7 @@ export class ChannelConversationStore {
       const parsed = JSON.parse(await readFile(file, 'utf8')) as ChannelConversationState
       if (
         parsed.contract !== value.contract
-        || !([1, 2, 3, 4, 5, 6].includes(parsed.schemaVersion) || platformAgy && parsed.schemaVersion === 7)
+        || !([1, 2, 3, 4, 5, 6, 8].includes(parsed.schemaVersion) || platformAgy && parsed.schemaVersion === 7)
         || !Number.isSafeInteger(parsed.revision)
         || !Number.isSafeInteger(parsed.nextSequence) || typeof parsed.inputCursor !== 'string'
         || !parsed.bindings || !parsed.inputs || !parsed.jobs
@@ -262,6 +273,12 @@ export class ChannelConversationStore {
       if (parsed.runtimeSwitches !== undefined && storedVersion < 6) throw new Error('INVALID_CONVERSATION_STORE')
       if (parsed.runtimeSwitches !== undefined) {
         parsed.runtimeSwitches = parseChannelRuntimeSwitches(parsed.runtimeSwitches)
+      }
+      if (parsed.coordinatorTasks !== undefined) {
+        parsed.coordinatorTasks = parseChannelCoordinatorTasks(parsed.coordinatorTasks)
+      }
+      if (parsed.coordinatorCallbacks !== undefined) {
+        parsed.coordinatorCallbacks = parseChannelCoordinatorCallbacks(parsed.coordinatorCallbacks)
       }
       channelRuntimeStoreVersion(parsed)
       if (parsed.schemaVersion === 2 || parsed.schemaVersion >= 3 && parsed.logicalContinuations !== undefined) {

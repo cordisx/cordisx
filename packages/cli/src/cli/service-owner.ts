@@ -914,6 +914,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           platform: () => channel?.platform,
           pluginManagement: () => management?.handler.service,
         })
+        channel?.channel?.consumer?.setControlPlane(controlPlane.service)
         serviceManager = await ownerWeb.startOwnerWebManager({
           enabled: webEnabled !== '0',
           homeDir,

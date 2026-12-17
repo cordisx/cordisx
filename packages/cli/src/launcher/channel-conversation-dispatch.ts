@@ -77,10 +77,11 @@ export function claimChannelDispatch(
 ): boolean {
   const current = state.jobs[job.id]
   const binding = current?.bindingId === undefined ? undefined : state.bindings[current.bindingId]
+  const isCoordinatorCallback = current?.coordinatorCallbackId !== undefined
   if (
     !current || current.state !== 'queued' || current.sessionId !== job.sessionId
     || current.bindingId !== job.bindingId || !state.policy.enabled
-    || !channelDispatchAllowed(state, event)
+    || (!isCoordinatorCallback && !channelDispatchAllowed(state, event))
     || current.sessionId && ChannelConversationStore.logicalSourceFenced(state, current.sessionId)
     || current.bindingId && (binding?.state !== 'active' || binding.sessionId !== current.sessionId)
   ) {
@@ -99,7 +100,11 @@ export function claimChannelDispatch(
     return false
   }
   current.state = 'dispatching'
-  current.finalDeliveryEnabled = state.policy.autoReply && (binding?.autoReply ?? current.autoCreate)
+  if (current.coordinatorCallbackId && state.coordinatorCallbacks?.[current.coordinatorCallbackId]) {
+    state.coordinatorCallbacks[current.coordinatorCallbackId]!.state = 'dispatched'
+  }
+  current.finalDeliveryEnabled = !isCoordinatorCallback && state.policy.autoReply
+    && (binding?.autoReply ?? current.autoCreate)
   current.replyDefaults ??= channelReplyDefaults(state.policy, event, binding)
   return true
 }

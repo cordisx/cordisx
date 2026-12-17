@@ -57,7 +57,8 @@ import { ServiceExternalTaskPages, type ServiceExternalTasks } from './service-e
 import {
   createCodexLocalHistoryHooks,
   createReadOnlyLocalHistoryAdapter,
-  listTasksViaLocalHistory,
+  enrichReadWithChannelTask,
+  listServicePlatformTasks,
   mergeLocalHistoryStatus,
   readTaskWithLocalHistoryFallback,
   wrapExactAdapterWithLocalHistory,
@@ -809,39 +810,37 @@ export function createServiceCodexPlatform(input: {
         )
       ),
     listTasks: async value =>
-      localHistory
-        ? await listTasksViaLocalHistory({
-          localHistory,
-          query: value,
-          externalSummaries: () => [
-            ...(input.externalTasks?.()?.externalTaskSummaries() ?? []),
-            ...recentLiveSummaries.values(),
-          ],
-          activeMeshProviderIds: () =>
-            fleet?.providerStatuses().filter(s => s.state === 'ready' && s.providerId.startsWith('mesh:'))
-              .map(s => s.providerId) ?? [],
-          warmFleetInBackground: () => {
-            if (!fleet && !closed) void ensure().catch(() => undefined)
-          },
-          fallbackList: async q => external ? await external.list(q) : await (await ensure()).listTasks(q),
-        })
-        : external
-        ? await external.list(value)
-        : await (await ensure()).listTasks(value),
+      await listServicePlatformTasks({
+        localHistory,
+        query: value,
+        externalSummaries: () => [
+          ...(input.externalTasks?.()?.externalTaskSummaries() ?? []),
+          ...recentLiveSummaries.values(),
+        ],
+        activeMeshProviderIds: () =>
+          fleet?.providerStatuses().filter(s => s.state === 'ready' && s.providerId.startsWith('mesh:'))
+            .map(s => s.providerId) ?? [],
+        warmFleetInBackground: () => {
+          if (!fleet && !closed) void ensure().catch(() => undefined)
+        },
+        fallbackList: async q => external ? await external.list(q) : await (await ensure()).listTasks(q),
+        projections: input.externalTasks?.()?.coordinatorTaskProjections?.(),
+      }),
     readTask: async value => {
       input.realtimeHub?.rememberSessionProvider(value.session.remoteSessionId, value.session.providerId)
       await registerLocalFor(value.session)
-      if (channelSession(value.session, input.externalTasks?.())) {
-        return await external?.read(value.session) ?? await unavailable()
-      }
-      return await readTaskWithLocalHistoryFallback({
-        localHistory,
-        request: value,
-        fleetWarm: fleet !== undefined,
-        liveRead: async req => await (await ensure()).readTask({ session: req.session }),
-        liveControlActions: liveControlActionsFor,
-        liveConnectionState: liveConnectionStateFor,
-      })
+      const projections = input.externalTasks?.()?.coordinatorTaskProjections?.()
+      const res = channelSession(value.session, input.externalTasks?.())
+        ? await external?.read(value.session) ?? await unavailable()
+        : await readTaskWithLocalHistoryFallback({
+          localHistory,
+          request: value,
+          fleetWarm: fleet !== undefined,
+          liveRead: async req => await (await ensure()).readTask({ session: req.session }),
+          liveControlActions: liveControlActionsFor,
+          liveConnectionState: liveConnectionStateFor,
+        })
+      return enrichReadWithChannelTask(res, projections)
     },
     createTask: async (value, fence) => {
       const fleet = await ensure()
@@ -864,7 +863,12 @@ export function createServiceCodexPlatform(input: {
             )
             : await fleet.controlTask(value)
         })()
-      if (outcome.ok) notifyTaskControlCatalogChange(input.realtimeHub, value, outcome.value)
+      if (outcome.ok) {
+        notifyTaskControlCatalogChange(input.realtimeHub, value, outcome.value)
+        if (value.action === 'archive') {
+          void input.externalTasks?.()?.markTaskArchived?.(value.session).catch(() => undefined)
+        }
+      }
       return outcome
     },
     submitTurn: async (value, fence) => {

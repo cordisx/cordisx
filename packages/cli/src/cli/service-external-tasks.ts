@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type {
+  CordisXChannelTaskProjection,
   CordisXPlatformResult,
   CordisXPlatformSessionRef,
   CordisXSessionPage,
@@ -37,6 +38,8 @@ export interface ServiceExternalTasks {
     input: CordisXTaskControlInput,
     fence: CordisXPlatformMutationFence,
   ): Promise<CordisXPlatformResult<CordisXTaskControlOutcome>>
+  coordinatorTaskProjections?(): ReadonlyMap<string, CordisXChannelTaskProjection>
+  markTaskArchived?(ref: CordisXPlatformSessionRef): Promise<void>
 }
 
 interface Cursor {

@@ -22,6 +22,7 @@ export interface ChannelMessageContext {
     readonly grantsPermissions: false
     readonly audience: 'current-group' | 'requesting-user'
   }
+  readonly coordinator?: import('./channel-coordinator-prompt.js').ChannelCoordinatorTurnContext
 }
 export function channelParticipantName(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined

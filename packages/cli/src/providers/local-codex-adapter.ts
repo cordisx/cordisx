@@ -348,7 +348,7 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
           modelProvider: this.sourceProviderId(),
           cwd: input.cwd,
           approvalPolicy: input.approvalPolicy ?? 'never',
-          sandbox: 'read-only',
+          sandbox: input.executionTier === 'full-access' ? 'danger-full-access' : input.executionTier ?? 'read-only',
           ...(developerInstructions === undefined ? {} : { developerInstructions }),
           ...(applied ? { config: applied.config } : input.effort === undefined ? {} : { effort: input.effort }),
         },

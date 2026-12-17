@@ -117,11 +117,13 @@ export interface ProviderConnection {
     readonly model: CordisXPlatformModelRef
     readonly cwd: string
     readonly settings?: import('../platform-creation-settings.js').CordisXCreationSettings
-    /** Host-private AgentLoop projection; never accepted by ctx.platform. */
+    /** Host-private projection; never accepted by ctx.platform. */
     readonly developerInstructions?: string
     readonly effort?: 'low' | 'medium' | 'high' | 'xhigh'
-    /** Host-private AgentLoop policy; public Platform callers cannot set it. */
-    readonly approvalPolicy?: 'never' | 'on-request'
+    /** Host-private policy; public Platform callers cannot set it. */
+    readonly approvalPolicy?: 'never' | 'on-request' | 'untrusted'
+    /** Host-private execution tier; public Platform callers cannot set it. */
+    readonly executionTier?: 'read-only' | 'workspace-write' | 'full-access'
   }, beforeEffect?: () => boolean): Promise<CordisXPlatformResult<CordisXSessionSummary>>
   configureModel?(
     input: import('../platform-creation-settings.js').ConfigureIdleModelV1,

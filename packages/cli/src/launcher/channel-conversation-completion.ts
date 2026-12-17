@@ -98,7 +98,11 @@ export async function finishChannelJob(
   if (!includeFinal) {
     await store.mutate(state => {
       if (!mayFinishChannelJob(state, job) || !steerUnchanged(state) || state.jobs[job.id]!.terminalDelivery) return
-      state.jobs[job.id]!.state = 'completed'
+      const current = state.jobs[job.id]!
+      current.state = 'completed'
+      if (current.coordinatorCallbackId && state.coordinatorCallbacks?.[current.coordinatorCallbackId]) {
+        state.coordinatorCallbacks[current.coordinatorCallbackId]!.state = 'completed'
+      }
     })
     return
   }

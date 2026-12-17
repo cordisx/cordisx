@@ -63,6 +63,7 @@ import {
 import {
   channelBindingNavigation,
   channelCommandStatus,
+  channelHistoryReadback,
   channelManagementReadback,
   channelPolicySet,
   channelStatusReadback,
@@ -86,12 +87,11 @@ import {
   CHANNEL_COMMANDS,
   channelCommandDenied,
   channelCommandScope,
-  channelExact,
   channelGlobalCommandAllowed,
   channelPolicyAllows,
-  channelRecord,
-  channelText,
 } from './channel-conversation-policy.js'
+import type { ChannelControlPlaneBridge, ChannelTaskOrchestrator } from './channel-task-orchestrator.js'
+import { createConsumerCoordinatorOrchestrator, prepareCoordinatorDispatch } from './channel-coordinator-prompt.js'
 import type * as Conversation from './channel-conversation-store.js'
 import { ChannelConversationStore } from './channel-conversation-store.js'
 import { channelConsumerBusy, ChannelConsumerLifecycle } from './channel-consumer-lifecycle.js'
@@ -130,7 +130,13 @@ export class ChannelConversationConsumer {
   readonly externalTasks = channelExternalTaskView(
     () => this.store.snapshot(),
     () => channelExternalTaskAuthority(this.extraNative?.()),
+    {
+      projections: () => this.coordinatorTaskProjections(),
+      markArchived: ref => this.coordinatorTasks.markSessionArchived(ref),
+    },
   )
+  readonly coordinatorTasks: ChannelTaskOrchestrator
+  private controlPlaneBridge: ChannelControlPlaneBridge | undefined
   readonly taskSettings: ChannelTaskSettings
   private readonly runtimeSwitch: ChannelRuntimeSwitch
   private readonly creationDefaults: ChannelCreationDefaults
@@ -160,6 +166,14 @@ export class ChannelConversationConsumer {
     ;[this.memory, this.memoryAuthority, this.personas] = createChannelMemory(input.file)
     this.userMemory = channelUserMemoryComposition(store, this.lifetime.signal, this, input)
     this.feedback = createChannelFeedback(store, input, this.lifetime.signal)
+    this.coordinatorTasks = createConsumerCoordinatorOrchestrator({
+      store: this.store,
+      controlPlane: () => this.controlPlaneBridge ?? this.input.controlPlane?.(),
+      pump: () => void this.pump(),
+      feedback: this.feedback,
+      ...(this.input.defaultCwd ? { defaultCwd: this.input.defaultCwd } : {}),
+      ...(this.input.report ? { report: this.input.report } : {}),
+    })
     this.creationDefaults = new ChannelCreationDefaults(this.store)
     this.questions = new ChannelQuestions(this.store, this.input.access, () => {
       void this.pump()
@@ -285,6 +299,13 @@ export class ChannelConversationConsumer {
   runtimeSwitchStatus(event: ChannelEventRef, operationId?: string) {
     return this.runtimeSwitch.status(event, operationId)
   }
+  setControlPlane(bridge: ChannelControlPlaneBridge | undefined) {
+    this.controlPlaneBridge = bridge
+    if (bridge) void this.pump()
+  }
+  coordinatorTaskProjections() {
+    return this.coordinatorTasks.coordinatorTaskProjections()
+  }
   setNativeExtras(native: () => ChannelNativeSessions | undefined) {
     if (this.personas) native()?.setPersonaRegistry?.(this.personas)
     native()?.attachChannelStore?.(this.store)
@@ -389,35 +410,7 @@ export class ChannelConversationConsumer {
     return selectChannelReplyMode(this.store, this.lifetime.signal, value, sessionId, turnId)
   }
   history(value: unknown, sessionId: string) {
-    const args = channelRecord(value)
-    channelExact(args, ['afterSequence', 'limit'])
-    const afterSequence = args.afterSequence ?? 0, limit = args.limit ?? 50
-    if (!isThread(sessionId) && !isChannelExternalSession(sessionId)) throw new Error('INVALID_REQUEST')
-    if (
-      !Number.isSafeInteger(afterSequence) || Number(afterSequence) < 0 || !Number.isInteger(limit)
-      || Number(limit) < 1 || Number(limit) > 100
-    ) throw new Error('INVALID_CURSOR')
-    const state = this.store.snapshot()
-    const bindings = Object.values(state.bindings).filter(binding =>
-      binding.sessionId === sessionId && binding.state === 'active'
-    )
-    const messages = Object.values(state.inputs).filter(record =>
-      record.accepted && record.sequence > Number(afterSequence)
-      && bindings.some(binding =>
-        record.sequence >= binding.fromSequence && sameConversation(binding.channel, record.input.source.event)
-      )
-    )
-      .sort((left, right) => left.sequence - right.sequence).slice(0, Number(limit))
-    return {
-      status: 'ok',
-      afterSequence: messages.at(-1)?.sequence ?? Number(afterSequence),
-      messages: messages.map(record => {
-        const name = record.addressing?.senderName ?? this.input.access()?.senderName?.(record.input.source.event)
-        return name
-          ? { ...record, addressing: { mentions: record.addressing?.mentions ?? [], senderName: name } }
-          : record
-      }),
-    }
+    return channelHistoryReadback(this.store.snapshot(), this.input.access(), value, sessionId)
   }
   async receive(
     recordId: string,
@@ -451,6 +444,7 @@ export class ChannelConversationConsumer {
         await this.route(record)
       }
       await this.runtimeSwitch.pump()
+      await this.coordinatorTasks.pump()
       const jobs = Object.values(this.store.snapshot().jobs).filter(job =>
         ['queued', 'running', 'replying', 'reconciliation-required'].includes(job.state)
         || job.state === 'failed' && job.failureNotice === 'pending'
@@ -776,7 +770,7 @@ export class ChannelConversationConsumer {
     }
     if (job.state === 'queued') {
       if (channelRuntimeSwitchBlocksJob(state, job)) return
-      if (!state.policy.enabled || !channelDispatchAllowed(state, event)) return
+      if (!state.policy.enabled || (!job.coordinatorCallbackId && !channelDispatchAllowed(state, event))) return
       if (await recoverChannelIdlePriorityJob(this.store, job.id)) return
       if (job.sessionId && ChannelConversationStore.logicalSourceFenced(state, job.sessionId)) return
       if (job.bindingId && state.bindings[job.bindingId]?.state !== 'active') {
@@ -800,7 +794,7 @@ export class ChannelConversationConsumer {
           && channelJobBlocks(state, other)
         )
       ) {
-        await steerChannelQueued(steerOwner, job, record, native)
+        if (!job.coordinatorCallbackId) await steerChannelQueued(steerOwner, job, record, native)
         return
       }
       if (job.sessionId && (!this.taskSettings.ready(job.sessionId) || this.sessionClaims.has(job.sessionId))) return
@@ -892,18 +886,24 @@ export class ChannelConversationConsumer {
             : {}),
         }).catch(error => channelCreationSelectionFailure(this.store, captured, event, job.id, error))
         if (selected.state === 'stop') return
+        const prepared = prepareCoordinatorDispatch({
+          state: captured,
+          job: captured.jobs[job.id]!,
+          event,
+          message,
+          context,
+          creationOverrides: job.autoCreate ? this.creationDefaults.read().settings : undefined,
+          orchestrator: this.coordinatorTasks,
+        })
         const result = await native.start(
           job.id,
-          message,
+          prepared.message,
           continuation ? undefined : job.sessionId,
           this.lifetime.signal,
-          {
-            ...defaults,
-            enabled: captured.jobs[job.id]!.finalDeliveryEnabled === true,
-          },
-          context,
+          { ...defaults, enabled: captured.jobs[job.id]!.finalDeliveryEnabled === true },
+          prepared.context,
           selected.settings,
-          job.autoCreate ? this.creationDefaults.read().settings : undefined,
+          prepared.creationOverrides,
           ...channelContinuationArguments(continuation, this.continuation, logicalHistory, handoff),
           ...(selected.fence || selected.globalDefault !== undefined
             ? [async () =>
@@ -986,6 +986,7 @@ export class ChannelConversationConsumer {
     this.commandUsers.dispose()
     this.sessionCommands.dispose()
     this.approvals.dispose()
+    this.coordinatorTasks.dispose()
     this.continuation.dispose()
     await this.taskSettings.close()
     this.logicalOwner.desktopChannelGrants.clear()

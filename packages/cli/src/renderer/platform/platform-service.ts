@@ -96,7 +96,12 @@ export interface CordisXPlatformAdapter {
   listTasks(input: CordisXTasksListInput): Promise<CordisXPlatformResult<CordisXSessionPage>>
   readTask(input: CordisXTaskReadInput): Promise<CordisXPlatformResult<CordisXSessionProjection>>
   createTask(
-    input: Omit<CordisXTaskCreateInput, 'initialMessage' | 'cwd'> & { readonly cwd: string },
+    input: Omit<CordisXTaskCreateInput, 'initialMessage' | 'cwd'> & {
+      readonly cwd: string
+      readonly executionTier?: 'read-only' | 'workspace-write' | 'full-access'
+      readonly approvalPolicy?: 'never' | 'on-request' | 'untrusted'
+      readonly developerInstructions?: string
+    },
     fence?: CordisXPlatformMutationFence,
   ): Promise<CordisXPlatformResult<CordisXSessionSummary>>
   controlTask(

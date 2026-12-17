@@ -61,6 +61,8 @@ export async function createConfiguredChannelConsumer(input: {
   readonly native: () => ChannelNativeSessions | undefined
   readonly report: (code: string) => void
   readonly documents?: (input: unknown) => Promise<unknown>
+  readonly controlPlane?: () => import('../launcher/channel-task-orchestrator.js').ChannelControlPlaneBridge | undefined
+  readonly defaultCwd?: () => string | undefined
 }) {
   const service = input.service
   const execution = (operation: string, args: Record<string, unknown>) =>
@@ -117,6 +119,8 @@ export async function createConfiguredChannelConsumer(input: {
     access: () => service.conversationAccess(),
     native: input.native,
     report: input.report,
+    ...(input.controlPlane ? { controlPlane: input.controlPlane } : {}),
+    ...(input.defaultCwd ? { defaultCwd: input.defaultCwd } : {}),
   })
   const pairing = new ChannelAdminPairing()
   const guidance = new ChannelGroupGuidance(

@@ -5,7 +5,10 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { AcpTransport } from '../launcher/acp-transport.js'
 import {
+  type ControlPlaneApprovalPolicyV1,
   controlPlaneError,
+  type ControlPlaneExecutionTierV1,
+  type ControlPlaneHostExecutionPolicyV1,
   type ControlPlaneModelCapabilityV1,
   type ControlPlaneReasoningEffortV1,
   type ControlPlaneResultV1,
@@ -36,6 +39,9 @@ interface StoredAidenSession {
   readonly cwd: string
   title?: string
   effort?: ControlPlaneReasoningEffortV1
+  executionTier?: ControlPlaneExecutionTierV1
+  approvalPolicy?: ControlPlaneApprovalPolicyV1
+  developerInstructions?: string
   readonly createdAt: string
   updatedAt: string
   readonly turns: StoredAidenTurn[]
@@ -367,6 +373,11 @@ export class ControlPlaneAidenRuntime {
             outputText: turn.outputText,
           })
         },
+        ...(record.executionTier === 'read-only'
+          ? {
+            permission: async () => ({ outcome: { outcome: 'cancelled' as const } }),
+          }
+          : {}),
       },
       initializationTimeoutMs: 12_000,
     })
@@ -419,6 +430,8 @@ export class ControlPlaneAidenRuntime {
     readonly cwd: string
     readonly effort?: ControlPlaneReasoningEffortV1
     readonly title?: string
+    readonly executionPolicy?: ControlPlaneHostExecutionPolicyV1
+    readonly developerInstructions?: string
   }): Promise<ControlPlaneResultV1<{ readonly ok: true; readonly summary: ControlPlaneTaskSummaryV1 }>> {
     await this.ensureLoaded()
     if (!path.isAbsolute(input.cwd)) {
@@ -445,6 +458,9 @@ export class ControlPlaneAidenRuntime {
       cwd: input.cwd,
       ...(input.title ? { title: input.title } : {}),
       ...(input.effort ? { effort: input.effort } : {}),
+      ...(input.executionPolicy?.executionTier ? { executionTier: input.executionPolicy.executionTier } : {}),
+      ...(input.executionPolicy?.approvalPolicy ? { approvalPolicy: input.executionPolicy.approvalPolicy } : {}),
+      ...(input.developerInstructions?.trim() ? { developerInstructions: input.developerInstructions.trim() } : {}),
       createdAt: now,
       updatedAt: now,
       turns: [],
@@ -493,9 +509,13 @@ export class ControlPlaneAidenRuntime {
       this.persist()
       this.emit({ sessionId: record.sessionId, turnId: turn.id, type: 'turn.started' })
 
+      const isFirstTurn = record.turns.length === 1
+      const effectivePrompt = isFirstTurn && record.developerInstructions
+        ? `${record.developerInstructions}\n\n${input.message}`
+        : input.message
       void opened.transport.request<{ stopReason?: unknown }>('session/prompt', {
         sessionId: record.nativeSessionId,
-        prompt: [{ type: 'text', text: input.message }],
+        prompt: [{ type: 'text', text: effectivePrompt }],
       }).then(response => {
         if (worker.activeTurnId === turn.id) delete worker.activeTurnId
         const cancelled = worker.cancelled === true || asObject(response).stopReason === 'cancelled'

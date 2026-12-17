@@ -26,6 +26,7 @@ import { channelAgentSessionAuthority } from './channel-agent-session-authority.
 import { object, remoteHistoryTime, sameAccount, text } from './channel-conversation-tool-values.js'
 import { channelConversationToolScope } from './channel-conversation-tool-scope.js'
 import { channelRuntimeSwitchTool as runtimeSwitchTool } from './channel-runtime-switch-agent.js'
+import { CHANNEL_COORDINATOR_TASK_OPERATIONS, handleChannelCoordinatorTaskTool } from './channel-task-tools-rpc.js'
 
 import type { ChannelConversationAccess } from './channel-conversation-access.js'
 export type { ChannelConversationAccess } from './channel-conversation-access.js'
@@ -317,6 +318,9 @@ export class ChannelConversationTools {
         && !['continuation-history', 'continuation-takeover-ready'].includes(operation)
       ) {
         throw new Error('PREPARATION_READ_ONLY')
+      }
+      if (CHANNEL_COORDINATOR_TASK_OPERATIONS.has(operation)) {
+        return await handleChannelCoordinatorTaskTool(this.consumer, operation, input, metadata)
       }
       if (operation === 'task-model-select') return await this.consumer?.taskSettings.externalSelection(input, metadata)
       if (operation.startsWith('task-') || operation === 'model-list') {
