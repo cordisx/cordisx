@@ -1,4 +1,5 @@
 import { channelDispatchAllowed } from './channel-group-access.js'
+import { channelRuntimeSwitchBlocksJob } from './channel-runtime-switch-authority.js'
 import type { ChannelEventRef } from '@cordisx/channel-runtime'
 import type { ChannelContinuationManager, ContinuationReservation } from './channel-continuation-manager.js'
 import type { ContinuationConfiguration } from './channel-continuation-config.js'
@@ -68,6 +69,32 @@ export function channelContinuationArguments(
   ]
 }
 
+/** Preserve FIFO dispatch order among runnable queued siblings on the same session. */
+export function hasEarlierQueuedChannelDispatch(
+  state: ChannelConversationState,
+  job: ChannelConversationJob,
+): boolean {
+  if (!job.sessionId) return false
+  const record = state.inputs[job.recordId]
+  if (!record) return false
+  return Object.values(state.jobs).some(other => {
+    if (other.id === job.id || other.sessionId !== job.sessionId || other.state !== 'queued') return false
+    const otherRecord = state.inputs[other.recordId]
+    if (
+      !otherRecord || otherRecord.sequence > record.sequence
+      || otherRecord.sequence === record.sequence && other.id >= job.id
+    ) return false
+    if (channelRuntimeSwitchBlocksJob(state, other)) return false
+    const otherBinding = other.bindingId === undefined ? undefined : state.bindings[other.bindingId]
+    if (other.bindingId && (otherBinding?.state !== 'active' || otherBinding.sessionId !== job.sessionId)) {
+      return false
+    }
+    const otherEvent = otherRecord.input?.source?.event
+    if (otherEvent && !channelDispatchAllowed(state, otherEvent)) return false
+    return true
+  })
+}
+
 /** Revalidate the queued job and claim it in the same transaction as the migration fence. */
 export function claimChannelDispatch(
   state: ChannelConversationState,
@@ -83,6 +110,7 @@ export function claimChannelDispatch(
     || !channelDispatchAllowed(state, event)
     || current.sessionId && ChannelConversationStore.logicalSourceFenced(state, current.sessionId)
     || current.bindingId && (binding?.state !== 'active' || binding.sessionId !== current.sessionId)
+    || hasEarlierQueuedChannelDispatch(state, current)
   ) {
     // This reservation has not started a native effect; release only our own intent.
     const intent = continuation && state.continuations[continuation.source]?.intent

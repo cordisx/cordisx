@@ -21,7 +21,7 @@ export function channelSteerParent(state: ChannelConversationState, jobId: strin
   const binding = job?.bindingId ? state.bindings[job.bindingId] : undefined
   const event = record?.input.source.event
   if (
-    !job || job.state !== 'queued' || !sessionId || !record?.accepted || !record.routed || !event?.actor?.userId
+    !job || job.state !== 'queued' || !sessionId || !record?.accepted || !record.routed || !event?.actor?.userId?.trim()
     || !state.policy.enabled || !channelDispatchAllowed(state, event)
     || !binding || binding.state !== 'active' || binding.mode !== 'deliver' || binding.sessionId !== sessionId
     || ChannelConversationStore.logicalSourceFenced(state, sessionId)
@@ -38,11 +38,17 @@ export function channelSteerParent(state: ChannelConversationState, jobId: strin
   ) {
     return undefined
   }
-  const earlier = siblings.some(other =>
-    other.state === 'queued' && state.inputs[other.recordId]
-    && (state.inputs[other.recordId]!.sequence < record.sequence
-      || state.inputs[other.recordId]!.sequence === record.sequence && other.id < jobId)
-  )
+  const earlier = siblings.some(other => {
+    if (other.state !== 'queued') return false
+    const otherRecord = state.inputs[other.recordId]
+    if (
+      !otherRecord || otherRecord.sequence > record.sequence
+      || otherRecord.sequence === record.sequence && other.id >= jobId
+    ) return false
+    const otherEvent = otherRecord.input?.source?.event
+    // Only block steering behind earlier queued inputs from the same sender (or an unknown sender).
+    return !otherEvent?.actor?.userId?.trim() || sameChannelConversationSender(otherEvent, event)
+  })
   if (earlier) return undefined
   const active = siblings.filter(other => other.state === 'running' && !other.steeredInto && !!other.turnId)
   if (active.length !== 1 || siblings.some(other => other.state === 'replying')) return undefined
@@ -91,7 +97,8 @@ export function channelGoalSource(state: ChannelConversationState, jobId: string
   const event = record?.input.source.event
   const binding = job?.bindingId && state.bindings[job.bindingId]
   if (
-    !job || job.state !== 'queued' || !job.sessionId || !record?.accepted || !record.routed || !event?.actor?.userId
+    !job || job.state !== 'queued' || !job.sessionId || !record?.accepted || !record.routed
+    || !event?.actor?.userId?.trim()
     || !binding || binding.state !== 'active' || binding.mode !== 'deliver' || binding.sessionId !== job.sessionId
     || !state.policy.enabled || !channelDispatchAllowed(state, event)
     || channelRuntimeSwitchBlocksJob(state, job)
@@ -322,7 +329,10 @@ export async function steerChannelQueued(
   native: Native,
 ): Promise<void> {
   const sessionId = job.sessionId
-  if (!sessionId || !native.steer || owner.claims.has(sessionId) || !owner.ready(sessionId)) return
+  if (
+    !sessionId || !native.steer || owner.claims.has(sessionId) || !owner.ready(sessionId)
+    || !channelSteerParent(owner.store.snapshot(), job.id)
+  ) return
   owner.claims.add(sessionId)
   try {
     const message = record.input, event = message.source.event

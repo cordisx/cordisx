@@ -771,15 +771,27 @@ describe('persistent Channel chat consumer', () => {
     expect(f.native.start).toHaveBeenCalledTimes(2)
     expect(steer).toHaveBeenCalledTimes(1)
   })
-  it('keeps another sender and another Channel conversation queued without overtaking them', async () => {
+  it('steers same-sender follow-up past another sender and another Channel conversation while keeping them queued in FIFO order', async () => {
     const f = await fixture()
     await f.consumer.policySet({ enabled: true }, 0)
     await f.consumer.bind({ channel: channel(), mode: 'deliver' }, a)
     await f.consumer.bind({ channel: channel('oc_other'), mode: 'deliver' }, a)
-    f.native.completion.mockResolvedValue({ state: 'running' } as never)
+    const completedTurns = new Set<string>()
+    let turnSeq = 0
+    const startedTexts: string[] = []
+    f.native.start.mockImplementation(async (_id, input, session) => {
+      turnSeq += 1
+      startedTexts.push(input.content[0]?.type === 'text' ? input.content[0].text : '')
+      return { state: 'running' as const, sessionId: session ?? a, turnId: `turn-${turnSeq}` }
+    })
+    f.native.completion.mockImplementation(async (_session: string, turnId: string) =>
+      completedTurns.has(turnId)
+        ? { state: 'completed' as const, text: 'reply' }
+        : { state: 'running' as const } as never
+    )
     const steer = vi.fn(async (..._args: unknown[]) => ({ state: 'accepted' as const }))
     Object.assign(f.native, { steer })
-    await f.consumer.receive('inbox:initial', message('om_initial'))
+    await f.consumer.receive('inbox:initial', message('om_initial', 'initial'))
     await settle(f.consumer)
     const originalBob = message('om_bob', 'another sender')
     const bob = {
@@ -796,10 +808,20 @@ describe('persistent Channel chat consumer', () => {
     await f.consumer.receive('inbox:other', message('om_other', 'another chat', channel('oc_other')))
     await f.consumer.receive('inbox:alice', message('om_alice', 'later same sender'))
     await settle(f.consumer)
-    expect(steer).not.toHaveBeenCalled()
+    expect(steer).toHaveBeenCalledTimes(1)
+    expect(steer.mock.calls[0]?.[1]).toMatchObject({ content: [{ type: 'text', text: 'later same sender' }] })
     expect(f.native.start).toHaveBeenCalledTimes(1)
     const store = (f.consumer as unknown as { store: ChannelConversationStore }).store
-    expect(Object.values(store.snapshot().jobs).filter(job => job.state === 'queued')).toHaveLength(3)
+    const queued = Object.values(store.snapshot().jobs).filter(job => job.state === 'queued')
+    expect(queued.map(job => job.recordId)).toEqual(['inbox:bob', 'inbox:other'])
+    completedTurns.add('turn-1')
+    await settle(f.consumer)
+    await f.consumer.pump()
+    expect(startedTexts).toEqual(['initial', 'another sender'])
+    completedTurns.add('turn-2')
+    await settle(f.consumer)
+    await f.consumer.pump()
+    expect(startedTexts).toEqual(['initial', 'another sender', 'another chat'])
   })
   it('queues a positively rejected insertion and starts it after the original turn ends', async () => {
     const f = await fixture()

@@ -3,7 +3,7 @@ import type { ChannelNativeSourceContext } from './channel-native-start-continua
 
 /** A bound conversation keeps the same sender across ordinary messages, quotes and topics. */
 export function sameChannelConversationSender(left: ChannelEventRef, right: ChannelEventRef): boolean {
-  return !!left.actor?.userId && left.actor.userId === right.actor?.userId
+  return !!left.actor?.userId?.trim() && left.actor.userId === right.actor?.userId
     && (['adapterId', 'accountId', 'tenantId', 'conversationId'] as const)
       .every(key => left[key] === right[key])
 }
