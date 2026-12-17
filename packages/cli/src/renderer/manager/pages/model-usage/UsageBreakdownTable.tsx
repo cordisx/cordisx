@@ -40,8 +40,9 @@ export function UsageBreakdownTable({
   byProject,
   topSessions,
   showPlatformCost,
-  activeModel,
-  activeProviderId,
+  showDeviceBadge = false,
+  activeModels,
+  activeProviderIds,
   onToggleModel,
   onToggleProvider,
   onOpenSession,
@@ -55,8 +56,9 @@ export function UsageBreakdownTable({
   readonly byProject: readonly UsageOverviewProjectRow[]
   readonly topSessions: readonly UsageOverviewSessionRow[]
   readonly showPlatformCost: boolean
-  readonly activeModel: string | undefined
-  readonly activeProviderId: string | undefined
+  readonly showDeviceBadge?: boolean
+  readonly activeModels: readonly string[]
+  readonly activeProviderIds: readonly string[]
   readonly onToggleModel: (model: string) => void
   readonly onToggleProvider: (providerId: string) => void
   readonly onOpenSession?: (session: UsageOverviewSessionRow) => void
@@ -66,6 +68,8 @@ export function UsageBreakdownTable({
   const t = useCallback((key: UsageCopyKey) => usageCopy(locale, key), [locale])
   const [mergeModels, setMergeModels] = useState(true)
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set())
+  const activeModelSet = useMemo(() => new Set(activeModels), [activeModels])
+  const activeProviderSet = useMemo(() => new Set(activeProviderIds), [activeProviderIds])
 
   const mergedModels = useMemo(() => groupModelsByCanonicalName(byModel), [byModel])
   const hasMergeableModels = useMemo(
@@ -161,7 +165,7 @@ export function UsageBreakdownTable({
                     ].filter(Boolean)
                     return (
                       <tr
-                        key={`${row.providerId}:${row.sessionId}`}
+                        key={`${row.nodeId ?? 'local'}:${row.providerId}:${row.sessionId}`}
                         className={interactive ? 'cxmu-row-interactive' : undefined}
                         data-usage-session-row={row.sessionId}
                         tabIndex={interactive ? 0 : undefined}
@@ -177,7 +181,20 @@ export function UsageBreakdownTable({
                       >
                         <td>
                           <div className="cxmu-cell-primary">
-                            <span className="cxmu-cell-title" title={row.title}>{row.title}</span>
+                            <div className="cxmu-cell-title-row">
+                              <span className="cxmu-cell-title" title={row.title}>{row.title}</span>
+                              {showDeviceBadge && row.nodeDisplayName
+                                ? (
+                                  <span
+                                    className="cxmu-device-badge"
+                                    title={row.nodeDisplayName}
+                                    data-usage-session-node={row.nodeId ?? row.nodeDisplayName}
+                                  >
+                                    {row.nodeDisplayName}
+                                  </span>
+                                )
+                                : null}
+                            </div>
                             <span className="cxmu-cell-meta" title={metaParts.join(' · ')}>
                               {metaParts.join(' · ')}
                             </span>
@@ -241,7 +258,7 @@ export function UsageBreakdownTable({
                             <FlatModelRow
                               key={row.model}
                               row={row}
-                              selected={activeModel === row.model}
+                              selected={activeModelSet.has(row.model)}
                               showPlatformCost={showPlatformCost}
                               locale={locale}
                               onToggleModel={onToggleModel}
@@ -249,7 +266,7 @@ export function UsageBreakdownTable({
                           )
                         }
                         const expanded = expandedGroups.has(group.key)
-                        const hasSelectedChild = group.children.some(child => child.model === activeModel)
+                        const hasSelectedChild = group.children.some(child => activeModelSet.has(child.model))
                         return (
                           <Fragment key={group.key}>
                             <tr
@@ -331,7 +348,7 @@ export function UsageBreakdownTable({
                             </tr>
                             {expanded
                               ? group.children.map(child => {
-                                const childSelected = activeModel === child.model
+                                const childSelected = activeModelSet.has(child.model)
                                 const display = formatDisplayModelName(child.model)
                                 const subTitle = display.qualifier
                                   || child.providerIds.join(' · ')
@@ -404,7 +421,7 @@ export function UsageBreakdownTable({
                         <FlatModelRow
                           key={row.model}
                           row={row}
-                          selected={activeModel === row.model}
+                          selected={activeModelSet.has(row.model)}
                           showPlatformCost={showPlatformCost}
                           locale={locale}
                           onToggleModel={onToggleModel}
@@ -412,7 +429,7 @@ export function UsageBreakdownTable({
                       )))
                     : dimension === 'provider'
                     ? byProvider.map(row => {
-                      const selected = activeProviderId === row.providerId
+                      const selected = activeProviderSet.has(row.providerId)
                       return (
                         <tr
                           key={row.providerId}

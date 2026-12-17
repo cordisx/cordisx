@@ -1,10 +1,12 @@
 import {
   type CanonicalModelDisplay,
   canonicalUsageModelName,
+  mergeUsageCosts,
   type UsageCostEstimate,
-  type UsageCostRateDetail,
   type UsageOverviewModelRow,
 } from '../../../../usage-overview-contracts.js'
+
+export { mergeUsageCosts }
 
 export type FormattedModelName = CanonicalModelDisplay
 
@@ -169,64 +171,6 @@ export function buildModelOptionLabels(models: readonly string[]): ReadonlyMap<s
     )
   }
   return labels
-}
-
-function sameRate(a: UsageCostRateDetail | undefined, b: UsageCostRateDetail | undefined): boolean {
-  if (!a || !b) return false
-  return a.currency === b.currency
-    && a.inputPerMillion === b.inputPerMillion
-    && a.cachedInputPerMillion === b.cachedInputPerMillion
-    && a.outputPerMillion === b.outputPerMillion
-    && a.sourceLabel === b.sourceLabel
-    && a.multiplier === b.multiplier
-}
-
-export function mergeUsageCosts(
-  items: readonly { readonly estimate: UsageCostEstimate | null; readonly totalTokens: number }[],
-): UsageCostEstimate | null {
-  let currency: string | undefined
-  let amount = 0
-  let pricedTokens = 0
-  let unpricedTokens = 0
-  let anyPartial = false
-  let sharedRate: UsageCostRateDetail | undefined
-  let multipleRates = false
-
-  for (const item of items) {
-    if (!item.estimate) {
-      unpricedTokens += item.totalTokens
-      continue
-    }
-    if (currency === undefined) {
-      currency = item.estimate.currency
-    } else if (currency !== item.estimate.currency) {
-      return null
-    }
-    amount += item.estimate.amount
-    pricedTokens += item.estimate.pricedTokens
-    unpricedTokens += item.estimate.unpricedTokens
-    if (item.estimate.coverage === 'partial') anyPartial = true
-    if (!item.estimate.rate) {
-      multipleRates = true
-      sharedRate = undefined
-    } else if (!multipleRates) {
-      if (!sharedRate) sharedRate = item.estimate.rate
-      else if (!sameRate(sharedRate, item.estimate.rate)) {
-        multipleRates = true
-        sharedRate = undefined
-      }
-    }
-  }
-
-  if (currency === undefined) return null
-  return {
-    amount: Math.round(amount * 1_000_000) / 1_000_000,
-    currency,
-    coverage: anyPartial || unpricedTokens > 0 ? 'partial' : 'full',
-    pricedTokens,
-    unpricedTokens,
-    ...(sharedRate ? { rate: sharedRate } : {}),
-  }
 }
 
 export interface MergedModelUsageRow {

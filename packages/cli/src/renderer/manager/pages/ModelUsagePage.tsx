@@ -3,11 +3,13 @@ import { Button } from 'tdesign-react/es/button/index.js'
 import { Radio, RadioGroup } from 'tdesign-react/es/radio/index.js'
 import { Select } from 'tdesign-react/es/select/index.js'
 import { Tag } from 'tdesign-react/es/tag/index.js'
-import type {
-  UsageOverviewQuery,
-  UsageOverviewRange,
-  UsageOverviewResponse,
-  UsageOverviewSessionRow,
+import {
+  normalizeUsageFilterList,
+  type UsageOverviewNodeStatus,
+  type UsageOverviewQuery,
+  type UsageOverviewRange,
+  type UsageOverviewResponse,
+  type UsageOverviewSessionRow,
 } from '../../../usage-overview-contracts.js'
 import { LoadingState } from '../../host-ui/BrandLoader.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
@@ -51,8 +53,15 @@ async function defaultLoadUsageOverview(
     range: query.range,
     tzOffsetMinutes: String(query.tzOffsetMinutes ?? new Date().getTimezoneOffset()),
   })
-  if (query.providerId) params.set('providerId', query.providerId)
-  if (query.model) params.set('model', query.model)
+  for (const id of normalizeUsageFilterList(query.providerId, query.providerIds)) {
+    params.append('providerId', id)
+  }
+  for (const m of normalizeUsageFilterList(query.model, query.models)) {
+    params.append('model', m)
+  }
+  for (const n of normalizeUsageFilterList(undefined, query.nodeIds)) {
+    params.append('nodeId', n)
+  }
   if (query.refresh) params.set('refresh', '1')
   const response = await fetch(`/api/usage/overview?${params.toString()}`, {
     credentials: 'same-origin',
@@ -62,6 +71,24 @@ async function defaultLoadUsageOverview(
     throw new Error(`HTTP_${response.status}`)
   }
   return await response.json() as UsageOverviewResponse
+}
+
+function normalizeSelectValues(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) return []
+  const seen = new Set<string>()
+  const next: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string' || item.length === 0 || seen.has(item)) continue
+    seen.add(item)
+    next.push(item)
+  }
+  return next
+}
+
+function skippedNodeStatusCopyKey(status: UsageOverviewNodeStatus['status']): UsageCopyKey {
+  if (status === 'unsupported') return 'usage.mesh.statusUnsupported'
+  if (status === 'offline') return 'usage.mesh.statusOffline'
+  return 'usage.mesh.statusError'
 }
 
 /** Multi-dimensional model and provider token usage overview inside Settings / Models. */
@@ -78,8 +105,9 @@ export function ModelUsagePage({
   const t = useCallback((key: UsageCopyKey) => usageCopy(locale, key), [locale])
 
   const [range, setRange] = useState<UsageOverviewRange>('7d')
-  const [providerId, setProviderId] = useState<string | undefined>(undefined)
-  const [model, setModel] = useState<string | undefined>(undefined)
+  const [nodeIds, setNodeIds] = useState<readonly string[]>([])
+  const [providerIds, setProviderIds] = useState<readonly string[]>([])
+  const [models, setModels] = useState<readonly string[]>([])
   const [dimension, setDimension] = useState<UsageDimensionTab>('model')
   const [data, setData] = useState<UsageOverviewResponse | null>(null)
   const [loading, setLoading] = useState(true)
@@ -112,8 +140,9 @@ export function ModelUsagePage({
       const next = await loadOverview(
         {
           range,
-          ...(providerId ? { providerId } : {}),
-          ...(model ? { model } : {}),
+          ...(providerIds.length > 0 ? { providerIds } : {}),
+          ...(models.length > 0 ? { models } : {}),
+          ...(nodeIds.length > 0 ? { nodeIds } : {}),
           ...(forceRefresh ? { refresh: true } : {}),
         },
         controller.signal,
@@ -130,7 +159,7 @@ export function ModelUsagePage({
         setLoading(false)
       }
     }
-  }, [loadOverview, model, providerId, range])
+  }, [loadOverview, models, nodeIds, providerIds, range])
 
   useEffect(() => {
     void fetchOverview(false)
@@ -152,56 +181,116 @@ export function ModelUsagePage({
     [snapshot.settingsNavigationItems],
   )
 
+  const availableNodes = data?.availableFilters.nodes ?? []
+  const availableProviders = data?.availableFilters.providers ?? []
+  const availableModels = data?.availableFilters.models ?? []
+  const selfNodeId = useMemo(
+    () => availableNodes.find(node => node.isSelf)?.nodeId,
+    [availableNodes],
+  )
+
   const handleOpenSession = useCallback((session: UsageOverviewSessionRow) => {
     if (!router || !conversationsEntry) return
+    const targetProviderId = session.nodeId && selfNodeId && session.nodeId !== selfNodeId
+      ? `mesh:${session.nodeId}:${session.providerId}`
+      : session.providerId
     router.navigate({
       kind: 'manager-content',
       id: conversationsEntry.id,
       reference: {
         id: 'web-chat-session',
         params: {
-          providerId: session.providerId,
+          providerId: targetProviderId,
           sessionId: session.sessionId,
         },
       },
     })
-  }, [conversationsEntry, router])
+  }, [conversationsEntry, router, selfNodeId])
 
   const clearFilters = useCallback(() => {
-    setProviderId(undefined)
-    setModel(undefined)
+    setNodeIds([])
+    setProviderIds([])
+    setModels([])
   }, [])
 
-  const availableProviders = data?.availableFilters.providers ?? []
-  const availableModels = data?.availableFilters.models ?? []
+  const toggleModel = useCallback((clicked: string) => {
+    setModels(prev => (prev.includes(clicked) ? prev.filter(item => item !== clicked) : [...prev, clicked]))
+  }, [])
+
+  const toggleProvider = useCallback((clicked: string) => {
+    setProviderIds(prev => (prev.includes(clicked) ? prev.filter(item => item !== clicked) : [...prev, clicked]))
+  }, [])
+
   const modelOptionLabels = useMemo(() => buildModelOptionLabels(availableModels), [availableModels])
-  const showProviderSelect = availableProviders.length > 1 || providerId !== undefined
-  const showModelSelect = availableModels.length > 1 || model !== undefined
-  const hasActiveFilter = providerId !== undefined || model !== undefined
+  const showNodeSelect = availableNodes.length > 1 || nodeIds.length > 0
+  const showProviderSelect = availableProviders.length > 1 || providerIds.length > 0
+  const showModelSelect = availableModels.length > 1 || models.length > 0
+  const hasActiveFilter = nodeIds.length > 0 || providerIds.length > 0 || models.length > 0
 
-  const providerSelectOptions = useMemo(() => [
-    { label: t('usage.filter.providerAll'), value: '' },
-    ...availableProviders.map(item => ({ label: item.label, value: item.id })),
-  ], [availableProviders, t])
+  const nodeSelectOptions = useMemo(
+    () =>
+      availableNodes.map(node => ({
+        label: node.displayName,
+        value: node.nodeId,
+        title: node.displayName,
+        content: (
+          <span className="cxmu-node-option">
+            <span
+              className="cxmu-node-dot"
+              data-online={node.online ? 'true' : 'false'}
+              aria-hidden="true"
+            />
+            <span className="cxmu-node-option-name">{node.displayName}</span>
+            {node.isSelf
+              ? <span className="cxmu-node-option-tag">{t('usage.filter.nodeSelf')}</span>
+              : !node.online
+              ? <span className="cxmu-node-option-tag">{t('usage.filter.nodeOffline')}</span>
+              : null}
+          </span>
+        ),
+      })),
+    [availableNodes, t],
+  )
 
-  const modelSelectOptions = useMemo(() => [
-    { label: t('usage.filter.modelAll'), value: '' },
-    ...availableModels.map(item => ({
-      label: modelOptionLabels.get(item) ?? item,
-      value: item,
-      title: item,
-    })),
-  ], [availableModels, modelOptionLabels, t])
+  const providerSelectOptions = useMemo(
+    () => availableProviders.map(item => ({ label: item.label, value: item.id })),
+    [availableProviders],
+  )
 
-  const activeProviderLabel = useMemo(() => {
-    if (!providerId) return undefined
-    return availableProviders.find(item => item.id === providerId)?.label ?? providerId
-  }, [availableProviders, providerId])
+  const modelSelectOptions = useMemo(
+    () =>
+      availableModels.map(item => ({
+        label: modelOptionLabels.get(item) ?? item,
+        value: item,
+        title: item,
+      })),
+    [availableModels, modelOptionLabels],
+  )
 
-  const activeModelLabel = useMemo(() => {
-    if (!model) return undefined
-    return modelOptionLabels.get(model) ?? formatDisplayModelName(model).name
-  }, [model, modelOptionLabels])
+  const nodeLabelById = useMemo(
+    () => new Map(availableNodes.map(node => [node.nodeId, node.displayName])),
+    [availableNodes],
+  )
+
+  const providerLabelById = useMemo(
+    () => new Map(availableProviders.map(item => [item.id, item.label])),
+    [availableProviders],
+  )
+
+  const skippedNodes = useMemo(
+    () => (data?.nodeStatuses ?? []).filter(entry => entry.status !== 'ok'),
+    [data?.nodeStatuses],
+  )
+
+  const okNodeCount = useMemo(
+    () => (data?.nodeStatuses ?? []).filter(entry => entry.status === 'ok').length,
+    [data?.nodeStatuses],
+  )
+
+  const showDeviceBadge = availableNodes.length > 1
+    && (okNodeCount > 1
+      || nodeIds.some(id => id !== selfNodeId)
+      || (data?.topSessions.some(row => row.nodeId && selfNodeId && row.nodeId !== selfNodeId) ?? false))
 
   const summary = data?.summary
   const isEmpty = !loading && !error && data !== null && summary !== undefined
@@ -249,17 +338,39 @@ export function ModelUsagePage({
         </RadioGroup>
 
         <div className="cxmu-toolbar-controls cxf-control-seat">
+          {showNodeSelect
+            ? (
+              <div className="cxmu-select-wrap cxmu-select-wrap--node" data-usage-node-filter="true">
+                <Select
+                  multiple
+                  clearable
+                  minCollapsedNum={1}
+                  size="small"
+                  className="cxmu-select-field"
+                  aria-label={t('usage.filter.node')}
+                  placeholder={t('usage.filter.nodeAll')}
+                  value={[...nodeIds]}
+                  options={nodeSelectOptions}
+                  onChange={value => setNodeIds(normalizeSelectValues(value))}
+                />
+              </div>
+            )
+            : null}
+
           {showProviderSelect
             ? (
               <div className="cxmu-select-wrap" data-usage-provider-filter="true">
                 <Select
+                  multiple
+                  clearable
+                  minCollapsedNum={1}
                   size="small"
                   className="cxmu-select-field"
                   aria-label={t('usage.filter.provider')}
                   placeholder={t('usage.filter.providerAll')}
-                  value={providerId ?? ''}
+                  value={[...providerIds]}
                   options={providerSelectOptions}
-                  onChange={value => setProviderId(typeof value === 'string' && value ? value : undefined)}
+                  onChange={value => setProviderIds(normalizeSelectValues(value))}
                 />
               </div>
             )
@@ -269,13 +380,16 @@ export function ModelUsagePage({
             ? (
               <div className="cxmu-select-wrap cxmu-select-wrap--model" data-usage-model-filter="true">
                 <Select
+                  multiple
+                  clearable
+                  minCollapsedNum={1}
                   size="small"
                   className="cxmu-select-field"
                   aria-label={t('usage.filter.model')}
                   placeholder={t('usage.filter.modelAll')}
-                  value={model ?? ''}
+                  value={[...models]}
                   options={modelSelectOptions}
-                  onChange={value => setModel(typeof value === 'string' && value ? value : undefined)}
+                  onChange={value => setModels(normalizeSelectValues(value))}
                 />
               </div>
             )
@@ -297,35 +411,45 @@ export function ModelUsagePage({
       {hasActiveFilter
         ? (
           <div className="cxmu-filter-chips" data-usage-filter-chips="true">
-            {providerId
-              ? (
+            {nodeIds.map(id => (
+              <Tag
+                key={`node:${id}`}
+                size="small"
+                theme="primary"
+                variant="light-outline"
+                closable
+                data-usage-clear-node={id}
+                onClose={() => setNodeIds(prev => prev.filter(item => item !== id))}
+              >
+                {t('usage.filter.node')}: {nodeLabelById.get(id) ?? id}
+              </Tag>
+            ))}
+            {providerIds.map(id => (
+              <Tag
+                key={`provider:${id}`}
+                size="small"
+                theme="primary"
+                variant="light-outline"
+                closable
+                data-usage-clear-provider={id}
+                onClose={() => setProviderIds(prev => prev.filter(item => item !== id))}
+              >
+                {t('usage.filter.provider')}: {providerLabelById.get(id) ?? id}
+              </Tag>
+            ))}
+            {models.map(item => (
+              <span key={`model:${item}`} title={item} data-usage-clear-model={item}>
                 <Tag
                   size="small"
                   theme="primary"
                   variant="light-outline"
                   closable
-                  data-usage-clear-provider="true"
-                  onClose={() => setProviderId(undefined)}
+                  onClose={() => setModels(prev => prev.filter(m => m !== item))}
                 >
-                  {t('usage.filter.provider')}: {activeProviderLabel}
+                  {t('usage.filter.model')}: {modelOptionLabels.get(item) ?? formatDisplayModelName(item).name}
                 </Tag>
-              )
-              : null}
-            {model
-              ? (
-                <span title={model} data-usage-clear-model="true">
-                  <Tag
-                    size="small"
-                    theme="primary"
-                    variant="light-outline"
-                    closable
-                    onClose={() => setModel(undefined)}
-                  >
-                    {t('usage.filter.model')}: {activeModelLabel}
-                  </Tag>
-                </span>
-              )
-              : null}
+              </span>
+            ))}
             <Button
               size="small"
               variant="text"
@@ -335,6 +459,19 @@ export function ModelUsagePage({
             >
               {t('usage.filter.clear')}
             </Button>
+          </div>
+        )
+        : null}
+
+      {skippedNodes.length > 0
+        ? (
+          <div className="cxmu-partial-notice" role="status" data-usage-partial-nodes-notice="true">
+            <span className="cxmu-partial-notice-title">{t('usage.mesh.partialTitle')}</span>
+            <span className="cxmu-partial-notice-list">
+              {skippedNodes.map(entry => `${entry.displayName} (${t(skippedNodeStatusCopyKey(entry.status))})`).join(
+                ' · ',
+              )}
+            </span>
           </div>
         )
         : null}
@@ -487,16 +624,19 @@ export function ModelUsagePage({
               byProject={data.byProject}
               topSessions={data.topSessions}
               showPlatformCost={showPlatformCost}
-              activeModel={model}
-              activeProviderId={providerId}
-              onToggleModel={clicked => setModel(prev => (prev === clicked ? undefined : clicked))}
-              onToggleProvider={clicked => setProviderId(prev => (prev === clicked ? undefined : clicked))}
+              showDeviceBadge={showDeviceBadge}
+              activeModels={models}
+              activeProviderIds={providerIds}
+              onToggleModel={toggleModel}
+              onToggleProvider={toggleProvider}
               onOpenSession={handleOpenSession}
               canOpenSession={Boolean(router && conversationsEntry)}
               locale={locale}
             />
 
-            <p className="cxmu-footnote">{t('usage.footnote')}</p>
+            <p className="cxmu-footnote">
+              {okNodeCount > 1 ? t('usage.footnote.multiNode') : t('usage.footnote')}
+            </p>
           </>
         )
         : null}

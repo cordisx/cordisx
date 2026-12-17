@@ -300,9 +300,10 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
     isPublicListener: boolean,
   ) => {
     wrapManagerWebCompression(request, response, compressionCache)
-    if (options.meshService && await handleMeshPeerHttpRoutes({ request, response, service: options.meshService })) {
-      return
-    }
+    if (
+      options.meshService
+      && await handleMeshPeerHttpRoutes({ request, response, service: options.meshService, usageOverview })
+    ) return
     const dynamicPublicOrigin = isPublicListener && publicListenerAuthority === undefined && request.headers.host
         && isManagerBrowserOrigin(`http://${request.headers.host}`)
       ? `http://${request.headers.host}`
@@ -606,6 +607,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
           principal: session.principal,
           canManageModels: policy.can('host.models.manage'),
           usageOverview,
+          meshService: options.meshService,
           activeSession,
           revoked,
         })

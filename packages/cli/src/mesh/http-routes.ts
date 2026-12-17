@@ -1,22 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type {
-  CordisXModelDescriptor,
-  CordisXPlatformResult,
-  CordisXSessionPage,
-  CordisXSessionProjection,
-  CordisXSessionSummary,
-  CordisXTaskCreateInput,
-  CordisXTaskReadInput,
-  CordisXTasksListInput,
-  CordisXTurnControlInput,
-  CordisXTurnControlOutcome,
-  CordisXTurnStart,
-  CordisXTurnSubmitInput,
-} from '../contracts.js'
+import type { CordisXModelDescriptor, CordisXSessionSummary, CordisXTaskCreateInput } from '../contracts.js'
 import type { ManagerPrincipal } from '../cli/manager-auth-principal.js'
-import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
+import type { UsageOverviewService } from '../local-history/usage-overview-service.js'
 import type { MeshRemoteProviderCatalogEntry, MeshTasksModelsWireResponse } from '../providers/mesh-peer-provider.js'
 import { handleMeshCapabilityPeerRoutes } from './http-routes-capabilities.js'
+import { handleMeshUsagePeerRoutes } from './http-routes-usage.js'
 import {
   handleMeshPhase2PeerRoutes,
   isPeerSignedModelProxyRequest,
@@ -58,45 +46,7 @@ import {
   parseMeshProviderId,
 } from './protocol-v1.js'
 
-export { handleMeshLocalManagerApiRoutes, parseDurationToMs }
-
-export interface MeshLocalTaskBridge {
-  providerStatuses?(): readonly {
-    readonly providerId: string
-    readonly displayName: string
-    readonly state: string
-  }[]
-  listRuntimeTargets?(): Promise<
-    CordisXPlatformResult<{
-      readonly targets: readonly {
-        readonly runtimeId: string
-        readonly runtimeLabel: string
-        readonly serviceId: string
-        readonly serviceLabel: string
-        readonly model: CordisXModelDescriptor
-      }[]
-    }>
-  >
-  listModels(input: { readonly providerIds?: readonly string[] }): Promise<
-    CordisXPlatformResult<{ readonly models: readonly CordisXModelDescriptor[] }>
-  >
-  listTasks(input: CordisXTasksListInput): Promise<CordisXPlatformResult<CordisXSessionPage>>
-  readTask(input: CordisXTaskReadInput): Promise<CordisXPlatformResult<CordisXSessionProjection>>
-  createTask(
-    input: Omit<CordisXTaskCreateInput, 'initialMessage' | 'cwd'> & { readonly cwd: string },
-  ): Promise<CordisXPlatformResult<CordisXSessionSummary>>
-  submitTurn(input: CordisXTurnSubmitInput): Promise<CordisXPlatformResult<CordisXTurnStart>>
-  controlTurn(input: CordisXTurnControlInput): Promise<CordisXPlatformResult<CordisXTurnControlOutcome>>
-  subscribeLifecycle?(
-    listener: (event: {
-      readonly session: { readonly providerId: string; readonly remoteSessionId: string }
-      readonly turnId: string
-      readonly type: string
-      readonly output?: readonly { readonly type: 'text'; readonly text: string }[]
-    }) => void,
-  ): () => void
-  readonly realtimeHub?: SessionRealtimeHub
-}
+export { handleMeshLocalManagerApiRoutes, type MeshLocalTaskBridge, parseDurationToMs } from './http-routes-support.js'
 
 /**
  * Handle Peer-to-Peer `/mesh/v1/*` requests (authenticated by Mutual Ed25519 or Pairing Invite + PoP).
@@ -105,8 +55,9 @@ export async function handleMeshPeerHttpRoutes(input: {
   readonly request: IncomingMessage
   readonly response: ServerResponse
   readonly service: MeshNodeService
+  readonly usageOverview?: UsageOverviewService | undefined
 }): Promise<boolean> {
-  const { request, response, service } = input
+  const { request, response, service, usageOverview } = input
   const rawUrl = request.url ?? '/'
   if (!rawUrl.startsWith('/mesh/v1/') && !isPeerSignedModelProxyRequest(request, rawUrl)) return false
 
@@ -232,9 +183,19 @@ export async function handleMeshPeerHttpRoutes(input: {
       verified,
       service,
     })
-  ) {
-    return true
-  }
+  ) return true
+
+  if (
+    await handleMeshUsagePeerRoutes({
+      request,
+      response,
+      url,
+      method,
+      verified,
+      service,
+      ...(usageOverview ? { usageOverview } : {}),
+    })
+  ) return true
 
   const taskBridge = service.getLocalTaskBridge()
   if (!taskBridge) {

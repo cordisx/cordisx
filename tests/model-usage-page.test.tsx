@@ -423,8 +423,8 @@ describe('ModelUsagePage and Settings route integration', () => {
       await act(async () => {
         modelRow.click()
       })
-      expect(calls.at(-1)).toEqual({ range: '7d', model: 'gpt-5.4' })
-      expect(container.querySelector('[data-usage-clear-model="true"]')?.textContent).toContain('gpt-5.4')
+      expect(calls.at(-1)).toEqual({ range: '7d', models: ['gpt-5.4'] })
+      expect(container.querySelector('[data-usage-clear-model="gpt-5.4"]')?.textContent).toContain('gpt-5.4')
 
       // Clear filter chip restores unfiltered query
       await act(async () => {
@@ -618,9 +618,9 @@ describe('ModelUsagePage and Settings route integration', () => {
       await act(async () => {
         container.querySelector<HTMLTableRowElement>(`[data-usage-model-row="${rawTerra}"]`)?.click()
       })
-      expect(calls.at(-1)).toEqual({ range: '7d', model: rawTerra })
-      expect(container.querySelector('[data-usage-clear-model="true"]')?.textContent).toContain('gpt-6.1-terra')
-      expect(container.querySelector('[data-usage-clear-model="true"]')?.getAttribute('title')).toBe(rawTerra)
+      expect(calls.at(-1)).toEqual({ range: '7d', models: [rawTerra] })
+      expect(container.querySelector(`[data-usage-clear-model="${rawTerra}"]`)?.textContent).toContain('gpt-6.1-terra')
+      expect(container.querySelector(`[data-usage-clear-model="${rawTerra}"]`)?.getAttribute('title')).toBe(rawTerra)
     } finally {
       await act(async () => {
         root.unmount()
@@ -798,7 +798,7 @@ describe('ModelUsagePage and Settings route integration', () => {
       await act(async () => {
         container.querySelector<HTMLTableRowElement>(`[data-usage-model-subrow="${rawTerraB}"]`)?.click()
       })
-      expect(calls.at(-1)).toEqual({ range: '7d', model: rawTerraB })
+      expect(calls.at(-1)).toEqual({ range: '7d', models: [rawTerraB] })
 
       // Turning merge OFF renders all 3 individual raw model rows directly
       await act(async () => {

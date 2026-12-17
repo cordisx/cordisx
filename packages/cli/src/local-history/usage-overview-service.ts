@@ -5,6 +5,7 @@ import path from 'node:path'
 import { updateHomeConfigAtomic } from '../config/home-config.js'
 import {
   canonicalUsageModelName,
+  normalizeUsageFilterList,
   type UsageOfficialPricingOverride,
   type UsageOverviewCoverage,
   type UsageOverviewDayBucket,
@@ -124,6 +125,8 @@ export function aggregateUsageOverview(input: {
   const { observations, query, coverage, nowMs, officialPricingOverrides = [], platformPricingRules = [] } = input
   const cutoffMs = cutoffMsForRange(query.range, nowMs)
   const tzOffsetMinutes = query.tzOffsetMinutes ?? 0
+  const providerFilter = new Set(normalizeUsageFilterList(query.providerId, query.providerIds))
+  const modelFilter = new Set(normalizeUsageFilterList(query.model, query.models))
 
   // Deduplicate observations by canonical key, preferring the entry with higher total tokens or newer timestamp.
   const dedupedByKey = new Map<string, SessionUsageObservation>()
@@ -224,9 +227,9 @@ export function aggregateUsageOverview(input: {
       filterModels.set(b.model, (filterModels.get(b.model) ?? 0) + bTotal)
     }
 
-    if (query.providerId && obs.providerId !== query.providerId) continue
-    const matchingBuckets = query.model
-      ? inRangeBuckets.filter(b => b.model === query.model)
+    if (providerFilter.size > 0 && !providerFilter.has(obs.providerId)) continue
+    const matchingBuckets = modelFilter.size > 0
+      ? inRangeBuckets.filter(b => modelFilter.has(b.model))
       : inRangeBuckets
     if (matchingBuckets.length === 0) continue
 
@@ -669,7 +672,9 @@ export class UsageOverviewService {
   }
 
   async getOverview(query: UsageOverviewQuery): Promise<UsageOverviewResponse> {
-    const cacheKey = `${query.range}|${query.providerId ?? ''}|${query.model ?? ''}|${query.tzOffsetMinutes ?? 0}`
+    const providerKey = [...normalizeUsageFilterList(query.providerId, query.providerIds)].sort().join('\u001f')
+    const modelKey = [...normalizeUsageFilterList(query.model, query.models)].sort().join('\u001f')
+    const cacheKey = `${query.range}|${providerKey}|${modelKey}|${query.tzOffsetMinutes ?? 0}`
     const nowMs = this.now()
     if (!query.refresh) {
       const cached = this.responseCache.get(cacheKey)

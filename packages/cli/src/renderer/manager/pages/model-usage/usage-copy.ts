@@ -7,11 +7,19 @@ export const MODEL_USAGE_COPY = {
   'usage.range.7d': { en: '7 days', 'zh-CN': '近 7 天' },
   'usage.range.30d': { en: '30 days', 'zh-CN': '近 30 天' },
   'usage.range.all': { en: 'All time', 'zh-CN': '全部' },
+  'usage.filter.node': { en: 'Device', 'zh-CN': '设备' },
+  'usage.filter.nodeAll': { en: 'All devices', 'zh-CN': '全部设备' },
+  'usage.filter.nodeSelf': { en: 'Local', 'zh-CN': '本机' },
+  'usage.filter.nodeOffline': { en: 'Offline', 'zh-CN': '离线' },
   'usage.filter.provider': { en: 'Provider', 'zh-CN': '服务商' },
   'usage.filter.providerAll': { en: 'All providers', 'zh-CN': '全部服务商' },
   'usage.filter.model': { en: 'Model', 'zh-CN': '模型' },
   'usage.filter.modelAll': { en: 'All models', 'zh-CN': '全部模型' },
   'usage.filter.clear': { en: 'Clear filters', 'zh-CN': '清除筛选' },
+  'usage.mesh.partialTitle': { en: 'Some devices were skipped:', 'zh-CN': '部分设备未计入汇总：' },
+  'usage.mesh.statusOffline': { en: 'offline', 'zh-CN': '离线' },
+  'usage.mesh.statusUnsupported': { en: 'older version', 'zh-CN': '版本较旧' },
+  'usage.mesh.statusError': { en: 'unavailable', 'zh-CN': '请求失败' },
   'usage.action.refresh': { en: 'Refresh usage data', 'zh-CN': '刷新消耗数据' },
   'usage.action.pricingRules': { en: 'Pricing rules', 'zh-CN': '计价规则' },
   'usage.action.retry': { en: 'Retry', 'zh-CN': '重试' },
@@ -83,6 +91,12 @@ export const MODEL_USAGE_COPY = {
       'Based on locally observed sessions (deduplicated; cached input and reasoning tokens are included in input/output totals). Cost estimates use public API rates and any configured pricing rules; unpriced models show —.',
     'zh-CN':
       '统计基于本机已发现的会话记录（已去重，缓存与推理 Token 已包含在输入/输出总量中）。费用预估按官方公开单价及已配置的计价规则计算，未收录单价的模型显示 —。',
+  },
+  'usage.footnote.multiNode': {
+    en:
+      'Aggregated across selected Mesh devices (deduplicated per device; cached input and reasoning tokens are included in input/output totals). Cost estimates use public API rates and configured pricing rules; unpriced models show —.',
+    'zh-CN':
+      '统计已汇总所选配对设备的会话记录（各设备独立去重，缓存与推理 Token 已包含在输入/输出总量中）。费用预估按官方公开单价及已配置的计价规则计算，未收录单价的模型显示 —。',
   },
   // Pricing rules secondary page
   'usage.pricing.tabsLabel': { en: 'Pricing rule sections', 'zh-CN': '计价规则分类' },
