@@ -20,6 +20,29 @@ it.each(['high', 'low'])(
   },
 )
 
+it('preserves reasoning effort when params.path matches thread.path', async () => {
+  const path = '/persisted/rollout-thread.jsonl'
+  const request = {
+    id: 1,
+    method: 'thread/resume',
+    params: { threadId: 'thread', path, model: null, modelProvider: null, reasoningEffort: null },
+  }
+  const read = vi.fn(async () => ({
+    thread: {
+      id: 'thread',
+      path,
+      model: 'model',
+      modelProvider: 'aiden',
+      reasoningEffort: 'high',
+      status: { type: 'notLoaded' },
+    },
+  }))
+  expect(await preserveNativeResumeEffort(request, read)).toEqual({
+    ...request,
+    params: { ...request.params, reasoningEffort: 'high', config: { model_reasoning_effort: 'high' } },
+  })
+})
+
 it.each([{ reasoningEffort: 'low' }, { model: 'other' }, { modelProvider: 'other' }, { path: '/other' }, {
   history: [],
 }, { config: { model_reasoning_effort: 'low' } }])(

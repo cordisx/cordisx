@@ -3,6 +3,21 @@ export const MAX_LINE = 256 * 1024
 export const TIMEOUT = 30_000
 export const valid = (value: unknown, max = 512): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= max && !/[\0\r\n]/u.test(value)
+export const optionalResumeModel = (value: unknown): string | undefined | null =>
+  value === undefined || value === null || value === '' ? undefined : valid(value) ? value : null
+export function parseResumeRequest(
+  value: Record<string, unknown>,
+): Readonly<{ threadId: string; providerId: string; model?: string; managedOnly?: boolean }> | undefined {
+  if (!valid(value.threadId) || !valid(value.providerId, 128)) return undefined
+  const model = optionalResumeModel(value.model)
+  if (model === null) return undefined
+  return {
+    threadId: value.threadId,
+    providerId: value.providerId,
+    ...(model === undefined ? {} : { model }),
+    ...(value.type === 'managed-resume' ? { managedOnly: true } : {}),
+  }
+}
 export const record = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 export const requestId = (value: unknown): value is string | number =>

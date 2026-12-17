@@ -203,4 +203,81 @@ describe('persisted managed provider resume routing', () => {
       await h.close()
     }
   })
+
+  it('proactively injects managed routing when thread/resume passes params.path equal to persisted thread.path', async () => {
+    const h = await harness()
+    try {
+      const persistedPath = '/persisted/recognized-managed-with-path.jsonl'
+      h.send({
+        id: 'resume-with-path',
+        method: 'thread/resume',
+        params: {
+          threadId: 'recognized-managed-with-path',
+          path: persistedPath,
+          modelProvider: null,
+          model: null,
+          config: null,
+        },
+      })
+      const received = JSON.parse(await h.read())
+      expect(received.result.received.path).toBe(persistedPath)
+      expect(received.result.received.config['model_providers.provider-b'].base_url).toBe('http://127.0.0.1/v1')
+      expect(h.prepareThreadResume).toHaveBeenCalledWith({
+        threadId: 'recognized-managed-with-path',
+        providerId: 'provider-b',
+        model: 'model-b',
+        managedOnly: true,
+      })
+      expect(h.completeThreadResume).toHaveBeenCalledWith({
+        threadId: 'recognized-managed-with-path',
+        resumeToken: 'resume-token-recognized-managed-with-path',
+        succeeded: true,
+      })
+    } finally {
+      await h.close()
+    }
+  })
+
+  it.each(['managed-retired-model', 'managed-null-model'])(
+    'recovers a missing-provider resume via fallback model for %s',
+    async threadId => {
+      const h = await harness()
+      try {
+        h.prepareThreadResume.mockImplementation(async input => ({
+          kind: 'resume',
+          resumeToken: `resume-token-${input.threadId}`,
+          model: 'fallback-model',
+          configOverrides: {
+            model_provider: input.providerId,
+            model: 'fallback-model',
+            [`model_providers.${input.providerId}`]: {
+              base_url: 'http://127.0.0.1/v1',
+              requires_openai_auth: false,
+            },
+          },
+        }))
+        h.send({
+          id: `resume-${threadId}`,
+          method: 'thread/resume',
+          params: { threadId, modelProvider: null, model: null, config: null },
+        })
+        const received = JSON.parse(await h.read())
+        expect(received.error).toBeUndefined()
+        expect(received.result.received.model).toBe('fallback-model')
+        expect(received.result.received.config['model_providers.provider-b'].base_url).toBe('http://127.0.0.1/v1')
+        expect(h.prepareThreadResume).toHaveBeenCalledWith({
+          threadId,
+          providerId: 'provider-b',
+          ...(threadId === 'managed-retired-model' ? { model: 'gpt-6.3-astra' } : {}),
+        })
+        expect(h.completeThreadResume).toHaveBeenCalledWith({
+          threadId,
+          resumeToken: `resume-token-${threadId}`,
+          succeeded: true,
+        })
+      } finally {
+        await h.close()
+      }
+    },
+  )
 })

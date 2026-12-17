@@ -299,6 +299,21 @@ export class RemoteTerminalProviderClient {
     }
   }
 
+  async resolveFallbackModel(providerId: string): Promise<string | undefined> {
+    try {
+      await this.refresh()
+      if (this.#closed || this.#suspended || this.#state !== 'available') return undefined
+      const provider = this.#providers.find(entry => entry.providerId === providerId)
+      if (!provider || provider.models.length === 0) return undefined
+      return provider.defaultModelId !== undefined
+          && provider.models.some(model => model.id === provider.defaultModelId)
+        ? provider.defaultModelId
+        : provider.models[0]?.id
+    } catch {
+      return undefined
+    }
+  }
+
   async prepare(
     selection: { providerId: string; model: string },
     signal?: AbortSignal,

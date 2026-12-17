@@ -14,7 +14,12 @@ import { prepareObservedForward } from './native-observed-forward-prepare.mjs'
 import { callNativeWithExecution } from './native-private-execution-call.mjs'
 import { NativeRequestTracker } from './native-request-tracker.mjs'
 import { createNativeManagedModelListRecovery } from './native-managed-model-list-recovery.mjs'
-import { persistedResumeEffort, prepareManagedResume, preserveNativeResumeEffort } from './native-managed-resume.mjs'
+import {
+  prepareManagedResume,
+  preserveNativeResumeEffort,
+  recoverManagedResume,
+  sameThreadPath,
+} from './native-managed-resume.mjs'
 import { configuredOverrides, optionsAuthority } from './native-configured-overrides.mjs'
 import { createNativeContinuationRecovery, prepareNativeResponsesRecovery } from './native-responses-recovery.mjs'
 import { withStableComputerUseCli } from './native-computer-use-config.mjs'
@@ -512,7 +517,8 @@ async function forwardPrepared(line, tracking) {
             thread?.id === params.threadId && typeof thread.modelProvider === 'string'
             && typeof thread.model === 'string'
             && ['idle', 'notLoaded', 'systemError'].includes(thread.status?.type)
-            && params.path == null && params.history == null
+            && sameThreadPath(params, thread)
+            && params.history == null
             && (params.modelProvider == null || params.modelProvider === thread.modelProvider)
             && (params.config?.model_provider === undefined || params.config.model_provider === thread.modelProvider)
             && (params.model == null || params.model === thread.model)
@@ -719,70 +725,6 @@ async function forwardPrepared(line, tracking) {
   }
 }
 
-// A restarted app-server no longer knows a launch-scoped managed provider that a persisted thread still names.
-async function recoverResume(id, params, providerId, failureLine) {
-  if (
-    recoveringTurns.has(params.threadId) || switching.has(params.threadId)
-    || lifecyclePending(params.threadId)
-  ) {
-    await write(process.stdout, failureLine)
-    return
-  }
-  recoveringTurns.add(params.threadId)
-  try {
-    const read = await nativeCall('thread/read', { threadId: params.threadId, includeTurns: false })
-    const persistedProviderId = read?.thread?.modelProvider
-    const model = read?.thread?.model
-    if (
-      persistedProviderId !== providerId || providerId === 'openai'
-      || typeof model !== 'string' || model === ''
-    ) throw new Error('Native thread is not managed')
-    const prepared = await controlCall('resume', { threadId: params.threadId, providerId, model })
-    const overrides = object(prepared?.configOverrides)
-    if (prepared?.kind !== 'resume' || !validToken(prepared.resumeToken) || overrides === undefined) {
-      throw new Error('Managed resume rejected')
-    }
-    let result
-    try {
-      const config = overrides[optionsAuthority] === undefined
-        ? { ...object(params.config), ...overrides, model_provider: providerId, model }
-        : configuredOverrides(object(params.config), {
-          ...overrides,
-          model_provider: providerId,
-          model,
-        })
-      result = await nativeCall('thread/resume', {
-        ...params,
-        modelProvider: providerId,
-        model,
-        config,
-        ...persistedResumeEffort({ ...params, config }, read?.thread),
-      })
-      if (result?.thread?.id !== params.threadId) throw new Error('Managed resume returned another thread')
-    } catch (error) {
-      await controlCall('resume-complete', {
-        threadId: params.threadId,
-        resumeToken: prepared.resumeToken,
-        succeeded: false,
-      }).catch(() => undefined)
-      throw error
-    }
-    const completed = await controlCall('resume-complete', {
-      threadId: params.threadId,
-      resumeToken: prepared.resumeToken,
-      succeeded: true,
-    })
-    if (completed !== true) throw new Error('Managed resume completion rejected')
-    await write(process.stdout, { id, result })
-  } catch {
-    // The original native failure stays authoritative whenever the Host cannot vouch for the provider.
-    await write(process.stdout, failureLine)
-  } finally {
-    recoveringTurns.delete(params.threadId)
-    cancelledRecovery.delete(params.threadId)
-  }
-}
-
 const recoveryPorts = {
   recoveringTurns,
   switching,
@@ -875,7 +817,7 @@ readLines(nativeTransport.stdout, line => {
   if (resumeParams !== undefined) {
     const providerId = missingManagedProvider(message)
     if (providerId !== undefined) {
-      void recoverResume(message.id, resumeParams, providerId, line).catch(stop)
+      void recoverManagedResume(message.id, resumeParams, providerId, line, recoveryPorts).catch(stop)
       return
     }
   }

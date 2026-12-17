@@ -692,6 +692,17 @@ export async function prepareNativeSubmissionBootstrap(
           }),
           providerSource: providerSources.source,
           validateSelection: providerSources.validate,
+          resolveResumeFallbackModel: async providerId => {
+            const source = providerSources.source(providerId)
+            if (source === 'remote') return await remote!.resolveFallbackModel(providerId)
+            if (source !== 'managed') return undefined
+            const provider = (await catalog()).find(entry => entry.providerId === providerId)
+            if (!provider || provider.models.length === 0) return undefined
+            return provider.defaultModelId !== undefined
+                && provider.models.some(model => model.id === provider.defaultModelId)
+              ? provider.defaultModelId
+              : provider.models[0]?.id
+          },
           validateImageSelection: imageAllowed,
         })
         lifetime.signal.throwIfAborted()

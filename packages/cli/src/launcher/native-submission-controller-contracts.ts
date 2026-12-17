@@ -226,7 +226,12 @@ export type NativeMarkedRequestConsumption =
 
 /** Host-internal provider table for natively resuming a thread that a managed provider owns. */
 export type NativeThreadResumePreparation =
-  | Readonly<{ kind: 'resume'; resumeToken: string; configOverrides: Readonly<Record<string, unknown>> }>
+  | Readonly<{
+    kind: 'resume'
+    resumeToken: string
+    configOverrides: Readonly<Record<string, unknown>>
+    model?: string
+  }>
   | Readonly<
     {
       kind: 'reject'
@@ -300,7 +305,7 @@ export interface NativeSubmissionController {
    * Never return this value through the renderer command API.
    */
   prepareThreadResume(
-    input: Readonly<{ threadId: string; providerId: string; model: string; managedOnly?: boolean }>,
+    input: Readonly<{ threadId: string; providerId: string; model?: string; managedOnly?: boolean }>,
   ): Promise<NativeThreadResumePreparation>
   completeThreadResume(
     input: Readonly<{ threadId: string; resumeToken: string; succeeded: boolean; createdThreadId?: string }>,
@@ -361,6 +366,7 @@ export interface NativeSubmissionControllerOptions {
   readonly readManagedIdentity?: (providerId: string, generation: string, model?: string) => Promise<string | undefined>
   readonly providerSource?: (providerId: string) => 'managed' | 'config' | 'remote' | undefined
   readonly validateSelection?: (selection: NativeProviderSelection) => Promise<boolean>
+  readonly resolveResumeFallbackModel?: (providerId: string) => Promise<string | undefined>
   readonly validateImageSelection?: (selection: NativeProviderSelection) => Promise<boolean>
   readonly operationTtlMs?: number
   readonly confirmationTtlMs?: number
