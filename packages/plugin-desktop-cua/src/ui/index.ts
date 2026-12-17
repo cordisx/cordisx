@@ -5,6 +5,7 @@ export {
 } from './conversation-pane-register.js'
 export { DesktopCommentPopover, type DesktopCommentPopoverProps } from './DesktopCommentPopover.js'
 export { DesktopCuaPane, type DesktopCuaPaneProps } from './DesktopCuaPane.js'
+export { DesktopCuaToolbar, type DesktopCuaToolbarProps } from './DesktopCuaToolbar.js'
 export {
   apply,
   type DesktopCuaPluginApplyOptions,

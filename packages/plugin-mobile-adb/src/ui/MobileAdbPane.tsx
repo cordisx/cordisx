@@ -1,10 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  type AdaptiveFramePoller,
-  createAdaptiveFramePoller,
-  createMobileAdbClient,
-  type MobileAdbClient,
-} from '../mobile-adb-client.js'
+import { createMobileAdbClient, type MobileAdbClient } from '../mobile-adb-client.js'
 import {
   type AdbBounds,
   type AdbDeviceDescriptor,
@@ -12,8 +7,6 @@ import {
   type AdbKeyeventName,
   type AdbMeshNodeSummary,
   type AdbUiNode,
-  canFullControlMobileAdb,
-  canInteractMobileAdb,
   canObserveMobileAdb,
   type ConversationPaneRenderContext,
   MOBILE_ADB_PANE_TYPE,
@@ -35,11 +28,11 @@ import {
   cropRegionFromCanvas,
   formatDeviceShortTitle,
   readPersistedParamString,
-  selectInitialDevice,
 } from './mobile-adb-pane-utils.js'
 import { MobileAdbBottomBars } from './MobileAdbBottomBars.js'
 import { MobileAdbStage } from './MobileAdbStage.js'
 import { MobileAdbToolbar } from './MobileAdbToolbar.js'
+import { useMobileAdbDiscovery } from './use-mobile-adb-discovery.js'
 import { useMobileAdbEffects } from './use-mobile-adb-effects.js'
 
 const SWIPE_THRESHOLD_PX = 16
@@ -132,15 +125,7 @@ export function MobileAdbPane({
     ? 'review'
     : 'interact'
 
-  const [nodes, setNodes] = useState<readonly AdbMeshNodeSummary[]>(initialNodes ?? [])
-  const [nodesLoaded, setNodesLoaded] = useState(Boolean(initialNodes))
-  const [selectedNodeId, setSelectedNodeId] = useState<string>(initialNodeId)
-  const [devices, setDevices] = useState<readonly AdbDeviceDescriptor[]>(initialDevices ?? [])
-  const [selectedSerial, setSelectedSerial] = useState<string>(
-    () => selectInitialDevice(initialDevices ?? [], persistedSerial)?.serial ?? '',
-  )
   const [mode, setMode] = useState<MobileAdbPaneMode>(persistedMode)
-  const [snapshot, setSnapshot] = useState<AdbDeviceSnapshot | undefined>(initialSnapshot)
   const [stageSize, setStageSize] = useState<{ readonly width: number; readonly height: number }>({
     width: 480,
     height: 640,
@@ -166,7 +151,6 @@ export function MobileAdbPane({
 
   const stageRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const pollerRef = useRef<AdaptiveFramePoller | null>(null)
   const reviewDragRef = useRef<ReviewDragState | undefined>(undefined)
   const interactDragRef = useRef<InteractPointerState | undefined>(undefined)
   const contextRef = useRef(context)
@@ -179,14 +163,33 @@ export function MobileAdbPane({
     }, 3200)
   }, [])
 
-  const selectedNode = useMemo(
-    () => nodes.find(node => node.nodeId === selectedNodeId) ?? nodes[0],
-    [nodes, selectedNodeId],
-  )
-  const selectedDevice = useMemo(
-    () => devices.find(dev => dev.serial === selectedSerial),
-    [devices, selectedSerial],
-  )
+  const {
+    nodes,
+    nodesLoaded,
+    selectedNode,
+    setSelectedNodeId,
+    devices,
+    selectedDevice,
+    setSelectedSerial,
+    snapshot,
+    canObserve,
+    canInteract,
+    canFullControl,
+    refreshingDiscovery,
+    triggerDiscoveryRefresh,
+    loadDevicesForNode,
+    pollerRef,
+  } = useMobileAdbDiscovery({
+    client,
+    active,
+    disablePolling,
+    initialNodeId,
+    persistedSerial,
+    initialNodes,
+    initialDevices,
+    initialSnapshot,
+    onError: showToast,
+  })
 
   const { effects, pushVisualEffect } = useMobileAdbEffects({
     disablePolling,
@@ -195,19 +198,6 @@ export function MobileAdbPane({
     initialEffects,
     reportVisualEffect: client.reportVisualEffect,
   })
-
-  const canObserve = Boolean(selectedNode && selectedNode.available && canObserveMobileAdb(selectedNode.accessLevel))
-  const canInteract = Boolean(selectedNode && selectedNode.available && canInteractMobileAdb(selectedNode.accessLevel))
-  const canFullControl = Boolean(
-    selectedNode && selectedNode.available && canFullControlMobileAdb(selectedNode.accessLevel),
-  )
-
-  // Fail-closed: drop back to review mode once nodes are loaded if the active node does not allow interact.
-  useEffect(() => {
-    if (nodesLoaded && !canInteract && mode === 'interact') {
-      setMode('review')
-    }
-  }, [nodesLoaded, canInteract, mode])
 
   const persistPaneSelection = useCallback(
     (patch: {
@@ -276,121 +266,6 @@ export function MobileAdbPane({
     },
     [client, selectedNode?.nodeId],
   )
-
-  // Discover Mesh nodes advertising mobile-adb
-  useEffect(() => {
-    if (initialNodes) return
-    let mounted = true
-    const controller = new AbortController()
-    void client
-      .listMeshAdbNodes(controller.signal)
-      .then(list => {
-        if (!mounted) return
-        setNodes(list)
-        setNodesLoaded(true)
-        setSelectedNodeId(prev => {
-          if (prev && list.some(node => node.nodeId === prev)) return prev
-          const firstUsable = list.find(n => n.available && canObserveMobileAdb(n.accessLevel))
-          return firstUsable?.nodeId ?? list[0]?.nodeId ?? ''
-        })
-      })
-      .catch(() => {
-        if (!mounted) return
-        setNodesLoaded(true)
-      })
-    return () => {
-      mounted = false
-      controller.abort()
-    }
-  }, [client, initialNodes])
-
-  const loadDevicesForNode = useCallback(
-    async (node: AdbMeshNodeSummary, signal?: AbortSignal) => {
-      const list = await client.listDevices(node.nodeId, {
-        zoneId: node.zoneId,
-        viaNodeId: node.viaNodeId,
-        signal,
-      })
-      setDevices(list)
-      const chosen = selectInitialDevice(list, persistedSerial)
-      if (chosen) {
-        setSelectedSerial(chosen.serial)
-      } else {
-        setSelectedSerial('')
-        setSnapshot(undefined)
-      }
-      return list
-    },
-    [client, persistedSerial],
-  )
-
-  useEffect(() => {
-    if (initialDevices) return
-    if (!selectedNode || !canObserve) {
-      setDevices([])
-      setSelectedSerial('')
-      setSnapshot(undefined)
-      return
-    }
-    let mounted = true
-    const controller = new AbortController()
-    void loadDevicesForNode(selectedNode, controller.signal).catch(err => {
-      if (!mounted || controller.signal.aborted) return
-      showToast(err instanceof Error ? err.message : 'Failed to list Android devices')
-    })
-    return () => {
-      mounted = false
-      controller.abort()
-    }
-  }, [canObserve, initialDevices, loadDevicesForNode, selectedNode, showToast])
-
-  // Adaptive frame + uiautomator polling loop (~600ms burst, ~2500ms idle)
-  useEffect(() => {
-    if (disablePolling || !selectedNode || !canObserve || !selectedDevice || selectedDevice.state !== 'device') {
-      pollerRef.current?.stop()
-      pollerRef.current = null
-      return
-    }
-
-    let disposed = false
-    const poller = createAdaptiveFramePoller({
-      burstIntervalMs: 600,
-      idleIntervalMs: 2500,
-      burstTicks: 3,
-      onTick: async signal => {
-        const next = await client.captureSnapshot(
-          selectedNode.nodeId,
-          selectedDevice.serial,
-          selectedNode.accessLevel,
-          {
-            zoneId: selectedNode.zoneId,
-            viaNodeId: selectedNode.viaNodeId,
-            signal,
-            fallbackWidth: selectedDevice.width,
-            fallbackHeight: selectedDevice.height,
-          },
-        )
-        if (!disposed) {
-          setSnapshot(next)
-        }
-      },
-    })
-    pollerRef.current = poller
-    poller.setActive(active)
-    poller.start()
-
-    return () => {
-      disposed = true
-      poller.stop()
-      if (pollerRef.current === poller) {
-        pollerRef.current = null
-      }
-    }
-  }, [active, canObserve, client, disablePolling, selectedDevice, selectedNode])
-
-  useEffect(() => {
-    pollerRef.current?.setActive(active)
-  }, [active])
 
   // Track stage container size via ResizeObserver for crisp phone aspect-fit scaling
   useEffect(() => {
@@ -465,7 +340,7 @@ export function MobileAdbPane({
       reviewDragRef.current = undefined
       setReviewDrag(undefined)
       const nextNode = nodes.find(n => n.nodeId === nextNodeId)
-      const nextMode: MobileAdbPaneMode = nextNode && canInteractMobileAdb(nextNode.accessLevel) ? mode : 'review'
+      const nextMode: MobileAdbPaneMode = nextNode && canObserveMobileAdb(nextNode.accessLevel) ? mode : 'interact'
       setMode(nextMode)
       persistPaneSelection({ targetNodeId: nextNodeId, mode: nextMode })
     },
@@ -496,7 +371,7 @@ export function MobileAdbPane({
 
   const handleModeChange = useCallback(
     (nextMode: MobileAdbPaneMode) => {
-      if (nextMode === 'interact' && !canInteract) return
+      if (!canObserve) return
       setMode(nextMode)
       if (nextMode === 'interact') {
         setPendingComment(undefined)
@@ -506,7 +381,7 @@ export function MobileAdbPane({
       }
       persistPaneSelection({ mode: nextMode })
     },
-    [canInteract, persistPaneSelection],
+    [canObserve, persistPaneSelection],
   )
 
   const handleStagePointerMove = useCallback(
@@ -928,7 +803,7 @@ export function MobileAdbPane({
         devices={devices}
         selectedDevice={selectedDevice}
         resolutionText={resolutionText}
-        mode={canInteract ? mode : 'review'}
+        mode={mode}
         canObserve={canObserve}
         canInteract={canInteract}
         canFullControl={canFullControl}
@@ -948,9 +823,13 @@ export function MobileAdbPane({
         locale={locale}
         mode={mode}
         canObserve={canObserve}
+        canFullControl={canFullControl}
         nodesLoaded={nodesLoaded}
         hasEnabledNode={hasEnabledNode}
+        selectedNode={selectedNode}
+        devices={devices}
         selectedDevice={selectedDevice}
+        refreshing={refreshingDiscovery}
         snapshot={snapshot}
         stageRef={stageRef}
         canvasRef={canvasRef}
@@ -963,6 +842,9 @@ export function MobileAdbPane({
         pendingComment={pendingComment}
         submittingComment={submittingComment}
         settingsHref={settingsHref}
+        onSelectDevice={handleDeviceChange}
+        onRefresh={triggerDiscoveryRefresh}
+        onToggleWireless={() => setWirelessOpen(prev => !prev)}
         onNavigateToNodesSettings={onNavigateToNodesSettings}
         onPointerMove={handleStagePointerMove}
         onPointerDown={handleStagePointerDown}
@@ -971,23 +853,27 @@ export function MobileAdbPane({
         onCancelComment={() => setPendingComment(undefined)}
       />
 
-      <MobileAdbBottomBars
-        zh={zh}
-        canInteract={canInteract}
-        canFullControl={canFullControl}
-        hasDevice={Boolean(selectedDevice)}
-        showInteractBar={Boolean(canInteract && mode === 'interact' && selectedDevice)}
-        quickText={quickText}
-        onQuickTextChange={setQuickText}
-        onSendQuickText={() => void handleSendQuickText()}
-        wirelessOpen={wirelessOpen}
-        wirelessAddress={wirelessAddress}
-        connectingWireless={connectingWireless}
-        onToggleWireless={() => setWirelessOpen(prev => !prev)}
-        onWirelessAddressChange={setWirelessAddress}
-        onConnectWireless={() => void handleConnectWireless()}
-        onKeyevent={key => void handleKeyevent(key)}
-      />
+      {canObserve && (selectedDevice || wirelessOpen)
+        ? (
+          <MobileAdbBottomBars
+            zh={zh}
+            canInteract={canInteract}
+            canFullControl={canFullControl}
+            hasDevice={Boolean(selectedDevice)}
+            showInteractBar={Boolean(canInteract && mode === 'interact' && selectedDevice)}
+            quickText={quickText}
+            onQuickTextChange={setQuickText}
+            onSendQuickText={() => void handleSendQuickText()}
+            wirelessOpen={wirelessOpen}
+            wirelessAddress={wirelessAddress}
+            connectingWireless={connectingWireless}
+            onToggleWireless={() => setWirelessOpen(prev => !prev)}
+            onWirelessAddressChange={setWirelessAddress}
+            onConnectWireless={() => void handleConnectWireless()}
+            onKeyevent={key => void handleKeyevent(key)}
+          />
+        )
+        : null}
 
       {toast ? <div className="cxm-toast" role="status">{toast}</div> : null}
     </div>

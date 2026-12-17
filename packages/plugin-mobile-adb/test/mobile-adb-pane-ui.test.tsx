@@ -15,11 +15,13 @@ import type {
   MobileVisualActionEffect,
   PaneActivityEventPayload,
 } from '../src/types.js'
+import { MobileAdbEmptyState } from '../src/ui/MobileAdbEmptyState.js'
 import {
   apply as applyMobileAdbPlugin,
   inject as mobileAdbInject,
   MOBILE_ADB_PANE_TYPE,
   MobileAdbPane,
+  MobileAdbToolbar,
   name as mobileAdbName,
   registerMobileAdbPaneProvider,
 } from '../src/ui/index.js'
@@ -257,14 +259,15 @@ describe('MobileAdbPane UI, conversation-pane/v1 registration & review/interact 
       )
     })
 
-    // Fail-closed: mode drops back to 'review' and Annotate toggle is locked ON
+    // Annotate defaults OFF (aria-pressed="false") even on comment-inspect nodes, and taps remain fail-closed
     const paneEl = domEnv.container.querySelector('[data-mobile-adb-pane="true"]') as HTMLElement
-    expect(paneEl.getAttribute('data-mobile-adb-mode')).toBe('review')
+    expect(paneEl.getAttribute('data-mobile-adb-mode')).toBe('interact')
     expect(domEnv.container.querySelector('select')).toBeNull()
     expect(domEnv.container.querySelector('[data-single-row-toolbar="true"]')).not.toBeNull()
     const annotateToggle = domEnv.container.querySelector('[data-action="toggle-annotate-mode"]') as HTMLButtonElement
-    expect(annotateToggle.getAttribute('aria-pressed')).toBe('true')
-    expect(annotateToggle.getAttribute('aria-disabled')).toBe('true')
+    expect(annotateToggle.getAttribute('aria-pressed')).toBe('false')
+    expect(annotateToggle.disabled).toBe(false)
+    expect(domEnv.container.querySelector('[data-light-interact-bar="true"]')).toBeNull()
 
     // Mock stage rect (480x640) -> viewportRect: offsetX=105, offsetY=20, renderW=270, renderH=600 (scale=0.25)
     // Button bounds [180,1800][900,1980] -> center device=(540,1890) -> stage=(240, 492)
@@ -280,6 +283,20 @@ describe('MobileAdbPane UI, conversation-pane/v1 registration & review/interact 
       y: 0,
       toJSON: () => ({}),
     })
+
+    // Tapping stage while Annotate is OFF on comment-inspect node must NOT send remote tap (fail-closed)
+    await act(async () => {
+      stage.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 240, clientY: 492, bubbles: true }))
+      stage.dispatchEvent(new MouseEvent('pointerup', { button: 0, clientX: 240, clientY: 492, bubbles: true }))
+    })
+    expect(client.tap).not.toHaveBeenCalled()
+
+    // Turn Annotate mode ON to highlight widgets and comment
+    await act(async () => {
+      annotateToggle.click()
+    })
+    expect(paneEl.getAttribute('data-mobile-adb-mode')).toBe('review')
+    expect(annotateToggle.getAttribute('aria-pressed')).toBe('true')
 
     // Hover highlights Android widget
     await act(async () => {
@@ -451,16 +468,28 @@ describe('MobileAdbPane UI, conversation-pane/v1 registration & review/interact 
       }),
     )
 
-    // 6. Far-left Connection popover contains Node Select, access/carrier badges & Wireless ADB action
+    // 6. Far-left Connection popover uses cascading 2-level submenu (no <Select>, no top status badge) + Wireless ADB
     const deviceBtn = domEnv.container.querySelector('[data-action="adb-device-menu"]') as HTMLButtonElement
     await act(async () => {
       deviceBtn.click()
     })
     const devicePopover = document.body.querySelector('[data-adb-device-popover="true"]')
     expect(devicePopover).not.toBeNull()
-    expect(devicePopover?.querySelector('[data-adb-access-badge="full-control"]')).not.toBeNull()
-    expect(devicePopover?.querySelector('[data-select-id="adb-node"]')).not.toBeNull()
+    expect(devicePopover?.querySelector('select')).toBeNull()
+    expect(devicePopover?.querySelector('.cxr-ui-select')).toBeNull()
+    expect(devicePopover?.querySelector('[data-adb-access-badge]')).toBeNull()
     expect(devicePopover?.querySelector('[data-action="menu-toggle-wireless-connect"]')).not.toBeNull()
+    const nodeRow = devicePopover?.querySelector('[data-menu-row="node"]') as HTMLButtonElement
+    expect(nodeRow).not.toBeNull()
+    await act(async () => {
+      nodeRow.click()
+    })
+    const nodeSubmenu = document.body.querySelector('[data-adb-node-submenu="true"]')
+    expect(nodeSubmenu).not.toBeNull()
+    expect(nodeSubmenu?.textContent).toContain('管理设备')
+    expect(nodeSubmenu?.textContent).not.toContain('管理设备与账号')
+    expect(nodeSubmenu?.querySelector('[data-node-option="node-mac-1"]')).not.toBeNull()
+    expect(nodeSubmenu?.querySelectorAll('.cxm-browser-menu-divider')).toHaveLength(1)
     await act(async () => {
       deviceBtn.click()
     })
@@ -481,7 +510,7 @@ describe('MobileAdbPane UI, conversation-pane/v1 registration & review/interact 
     })
   })
 
-  it('renders calm empty state with USB debugging guidance and link to Connections / Nodes & Devices when disabled', async () => {
+  it('renders clean centered unauthorized guidance without disabled toolbar select and keeps Annotate OFF', async () => {
     const nodes: AdbMeshNodeSummary[] = [
       {
         nodeId: 'node-mac-1',
@@ -522,14 +551,111 @@ describe('MobileAdbPane UI, conversation-pane/v1 registration & review/interact 
       )
     })
 
+    // Toolbar must NOT render stuck disabled Select ("等待节点授权…"), Annotate defaults OFF & disabled, no dead nav bar
+    expect(domEnv.container.querySelector('[data-select-id="adb-device"]')).toBeNull()
+    expect(domEnv.container.textContent).not.toContain('等待节点授权')
+    expect(domEnv.container.querySelector('.cxm-nav-bar')).toBeNull()
+    const annotateToggle = domEnv.container.querySelector('[data-action="toggle-annotate-mode"]') as HTMLButtonElement
+    expect(annotateToggle.getAttribute('aria-pressed')).toBe('false')
+    expect(annotateToggle.disabled).toBe(true)
+
     const empty = domEnv.container.querySelector('[data-adb-empty-state="true"]')
     expect(empty).not.toBeNull()
     expect(empty?.textContent).toContain('mobile-adb')
-    const link = empty!.querySelector('[data-action="open-nodes-settings"]') as HTMLAnchorElement
-    expect(link).not.toBeNull()
+    const settingsBtn = empty!.querySelector('[data-action="open-nodes-settings"]') as HTMLButtonElement
+    expect(settingsBtn).not.toBeNull()
     await act(async () => {
-      link.click()
+      settingsBtn.click()
     })
     expect(onNavigate).toHaveBeenCalledWith('/manager/mesh/nodes')
+
+    const retryBtn = empty!.querySelector('[data-action="retry-discovery"]') as HTMLButtonElement
+    expect(retryBtn).not.toBeNull()
+    await act(async () => {
+      retryBtn.click()
+    })
+    expect(client.listMeshAdbNodes).toHaveBeenCalledTimes(1)
+  })
+
+  it('aligns all MobileAdbToolbar IconButtons to medium (32px) with 24x24 stroke-width 1.75 icons and hides empty submenu divider', async () => {
+    await act(async () => {
+      root.render(
+        <MobileAdbToolbar
+          zh={true}
+          nodes={[]}
+          devices={[]}
+          mode="interact"
+          canObserve={false}
+          canInteract={false}
+          onNodeChange={vi.fn()}
+          onDeviceChange={vi.fn()}
+          onModeChange={vi.fn()}
+        />,
+      )
+    })
+
+    for (const action of ['adb-device-menu', 'toggle-annotate-mode', 'adb-settings-menu']) {
+      const btn = domEnv.container.querySelector(`[data-action="${action}"]`) as HTMLButtonElement | null
+      expect(btn).not.toBeNull()
+      expect(btn!.getAttribute('data-size')).toBe('medium')
+      const svg = btn!.querySelector('svg')
+      expect(svg?.getAttribute('width')).toBe('16')
+      expect(svg?.getAttribute('height')).toBe('16')
+      expect(svg?.getAttribute('viewBox')).toBe('0 0 24 24')
+      expect(svg?.getAttribute('stroke-width')).toBe('1.75')
+    }
+
+    // Open connection menu -> concise labels (手机 / 设备) and ZERO dangling divider when nodes list is empty
+    const menuBtn = domEnv.container.querySelector('[data-action="adb-device-menu"]') as HTMLButtonElement
+    await act(async () => {
+      menuBtn.click()
+    })
+    const popover = document.body.querySelector('[data-adb-device-popover="true"]')
+    expect(popover).not.toBeNull()
+    expect(popover?.querySelector('[data-menu-row="device"]')?.textContent).toBe('手机')
+    expect(popover?.querySelector('[data-menu-row="node"]')?.textContent).toBe('设备')
+    const nodeRow = popover?.querySelector('[data-menu-row="node"]') as HTMLButtonElement
+    await act(async () => {
+      nodeRow.click()
+    })
+    const nodeSubmenu = document.body.querySelector('[data-adb-node-submenu="true"]')
+    expect(nodeSubmenu).not.toBeNull()
+    expect(nodeSubmenu?.textContent).toContain('管理设备')
+    expect(nodeSubmenu?.querySelectorAll('.cxm-browser-menu-divider')).toHaveLength(0)
+  })
+
+  it('renders searchable Android device picker with SidebarSearchBar when authorized and no device is selected', async () => {
+    const onSelectDevice = vi.fn()
+    await act(async () => {
+      root.render(
+        <MobileAdbEmptyState
+          zh={true}
+          nodesLoaded={true}
+          hasEnabledNode={true}
+          canObserve={true}
+          devices={SAMPLE_DEVICES}
+          settingsHref="/manager/mesh/nodes"
+          onSelectDevice={onSelectDevice}
+        />,
+      )
+    })
+
+    const picker = domEnv.container.querySelector('[data-adb-device-picker="true"]')
+    expect(picker).not.toBeNull()
+    const searchInput = picker!.querySelector('input[type="search"], input[type="text"], input') as HTMLInputElement
+    expect(searchInput).not.toBeNull()
+    expect(picker!.querySelectorAll('[data-device-card]')).toHaveLength(2)
+
+    await act(async () => {
+      setTextareaValue(searchInput, 'Pixel 8')
+    })
+    expect(picker!.querySelectorAll('[data-device-card]')).toHaveLength(1)
+
+    const pixel8Card = picker!.querySelector('[data-device-card="192.168.1.42:5555"]') as HTMLButtonElement
+    expect(pixel8Card).not.toBeNull()
+    await act(async () => {
+      pixel8Card.click()
+    })
+    expect(onSelectDevice).toHaveBeenCalledWith('192.168.1.42:5555')
   })
 })

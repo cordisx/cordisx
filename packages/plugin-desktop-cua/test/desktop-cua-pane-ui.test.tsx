@@ -14,10 +14,12 @@ import type {
   CuaWindowSnapshot,
   PaneActivityEventPayload,
 } from '../src/types.js'
+import { DesktopCuaEmptyState } from '../src/ui/DesktopCuaEmptyState.js'
 import {
   apply as applyDesktopCuaPlugin,
   DESKTOP_CUA_PANE_TYPE,
   DesktopCuaPane,
+  DesktopCuaToolbar,
   inject as desktopCuaInject,
   name as desktopCuaName,
   registerDesktopCuaPaneProvider,
@@ -220,17 +222,17 @@ describe('DesktopCuaPane UI, conversation-pane/v1 registration & fail-closed gat
       )
     })
 
-    // Fail-closed: view-only node forces mode back to 'review' and locks Annotate toggle ON
+    // Annotate defaults OFF (aria-pressed="false") even on view-only nodes, and stage clicks remain fail-closed
     const paneEl = domEnv.container.querySelector('[data-desktop-cua-pane="true"]') as HTMLElement
-    expect(paneEl.getAttribute('data-desktop-cua-mode')).toBe('review')
+    expect(paneEl.getAttribute('data-desktop-cua-mode')).toBe('interact')
     expect(domEnv.container.querySelector('select')).toBeNull()
     expect(domEnv.container.querySelector('[data-single-row-toolbar="true"]')).not.toBeNull()
     const annotateToggle = domEnv.container.querySelector('[data-action="toggle-annotate-mode"]') as HTMLButtonElement
-    expect(annotateToggle.getAttribute('aria-pressed')).toBe('true')
-    expect(annotateToggle.getAttribute('aria-disabled')).toBe('true')
-    expect(annotateToggle.getAttribute('title')).toContain('仅查看')
+    expect(annotateToggle.getAttribute('aria-pressed')).toBe('false')
+    expect(annotateToggle.disabled).toBe(false)
+    expect(domEnv.container.querySelector('[data-light-interact-bar="true"]')).toBeNull()
 
-    // Zero manual refresh buttons
+    // Zero manual refresh buttons in healthy connected state
     expect(domEnv.container.textContent).not.toContain('刷新')
 
     const stage = domEnv.container.querySelector('[data-desktop-cua-viewport="true"]') as HTMLElement
@@ -245,6 +247,19 @@ describe('DesktopCuaPane UI, conversation-pane/v1 registration & fail-closed gat
       y: 0,
       toJSON: () => ({}),
     })
+
+    // Clicking stage while Annotate is OFF on view-only node must NOT send remote click (fail-closed)
+    await act(async () => {
+      stage.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 580, clientY: 26 }))
+    })
+    expect(client.click).not.toHaveBeenCalled()
+
+    // Turn Annotate mode ON to inspect and comment on AX controls
+    await act(async () => {
+      annotateToggle.click()
+    })
+    expect(paneEl.getAttribute('data-desktop-cua-mode')).toBe('review')
+    expect(annotateToggle.getAttribute('aria-pressed')).toBe('true')
 
     // 1. Hover AX button (#14) -> renders highlight badge
     await act(async () => {
@@ -422,15 +437,27 @@ describe('DesktopCuaPane UI, conversation-pane/v1 registration & fail-closed gat
       }),
     )
 
-    // Open far-left Connection popover -> verify Node Select and access badge
+    // Open far-left Connection popover -> verify cascading 2-level submenu (no <Select>, no top status badge)
     const nodeBtn = domEnv.container.querySelector('[data-action="cua-node-menu"]') as HTMLButtonElement
     await act(async () => {
       nodeBtn.click()
     })
     const nodePopover = document.body.querySelector('[data-cua-node-popover="true"]')
     expect(nodePopover).not.toBeNull()
-    expect(nodePopover?.querySelector('[data-cua-access-badge="interact"]')).not.toBeNull()
-    expect(nodePopover?.querySelector('[data-select-id="cua-node"]')).not.toBeNull()
+    expect(nodePopover?.querySelector('select')).toBeNull()
+    expect(nodePopover?.querySelector('.cxr-ui-select')).toBeNull()
+    expect(nodePopover?.querySelector('[data-cua-access-badge]')).toBeNull()
+    const nodeRow = nodePopover?.querySelector('[data-menu-row="node"]') as HTMLButtonElement
+    expect(nodeRow).not.toBeNull()
+    await act(async () => {
+      nodeRow.click()
+    })
+    const nodeSubmenu = document.body.querySelector('[data-cua-node-submenu="true"]')
+    expect(nodeSubmenu).not.toBeNull()
+    expect(nodeSubmenu?.textContent).toContain('管理设备')
+    expect(nodeSubmenu?.textContent).not.toContain('管理设备与账号')
+    expect(nodeSubmenu?.querySelector('[data-node-option="node-mac-local"]')).not.toBeNull()
+    expect(nodeSubmenu?.querySelectorAll('.cxc-browser-menu-divider')).toHaveLength(1)
     await act(async () => {
       nodeBtn.click()
     })
@@ -509,7 +536,7 @@ describe('DesktopCuaPane UI, conversation-pane/v1 registration & fail-closed gat
     )
   })
 
-  it('renders calm empty state with link to 连接 / 节点与设备 when no node has desktop-cua enabled', async () => {
+  it('renders clean centered unauthorized guidance without disabled toolbar select and keeps Annotate OFF', async () => {
     const onNavigate = vi.fn()
     const nodes: CuaMeshNodeSummary[] = [
       {
@@ -548,15 +575,118 @@ describe('DesktopCuaPane UI, conversation-pane/v1 registration & fail-closed gat
       )
     })
 
+    // Toolbar must NOT render a stuck disabled Select ("等待节点授权…") and Annotate must default OFF & disabled
+    expect(domEnv.container.querySelector('[data-select-id="cua-window"]')).toBeNull()
+    expect(domEnv.container.textContent).not.toContain('等待节点授权')
+    const annotateToggle = domEnv.container.querySelector('[data-action="toggle-annotate-mode"]') as HTMLButtonElement
+    expect(annotateToggle.getAttribute('aria-pressed')).toBe('false')
+    expect(annotateToggle.disabled).toBe(true)
+
     const empty = domEnv.container.querySelector('[data-cua-empty-state="true"]')
     expect(empty).not.toBeNull()
-    expect(empty?.textContent).toContain('连接 / 节点与设备')
+    expect(empty?.textContent).toContain('前往节点设置')
 
-    const link = domEnv.container.querySelector('[data-action="open-nodes-settings"]') as HTMLAnchorElement
-    expect(link.getAttribute('href')).toBe('/manager/mesh/nodes/node-disabled')
+    const settingsBtn = empty!.querySelector('[data-action="open-nodes-settings"]') as HTMLButtonElement
+    expect(settingsBtn.getAttribute('data-href')).toBe('/manager/mesh/nodes/node-disabled')
     await act(async () => {
-      link.click()
+      settingsBtn.click()
     })
     expect(onNavigate).toHaveBeenCalledWith('/manager/mesh/nodes/node-disabled')
+
+    // Clicking "重新检测" triggers node discovery retry
+    const retryBtn = empty!.querySelector('[data-action="retry-discovery"]') as HTMLButtonElement
+    expect(retryBtn).not.toBeNull()
+    await act(async () => {
+      retryBtn.click()
+    })
+    expect(client.listMeshCuaNodes).toHaveBeenCalledTimes(1)
+  })
+
+  it('aligns all DesktopCuaToolbar IconButtons to medium (32px) with 24x24 stroke-width 1.75 icons and hides empty submenu divider', async () => {
+    await act(async () => {
+      root.render(
+        React.createElement(DesktopCuaToolbar, {
+          zh: true,
+          nodes: [],
+          windows: [],
+          selectedWindowKey: '',
+          mode: 'interact',
+          canObserve: false,
+          canInteract: false,
+          showEffects: true,
+          onNodeChange: vi.fn(),
+          onWindowChange: vi.fn(),
+          onModeChange: vi.fn(),
+          onToggleEffects: vi.fn(),
+        }),
+      )
+    })
+
+    for (const action of ['cua-node-menu', 'toggle-annotate-mode', 'cua-settings-menu']) {
+      const btn = domEnv.container.querySelector(`[data-action="${action}"]`) as HTMLButtonElement | null
+      expect(btn).not.toBeNull()
+      expect(btn!.getAttribute('data-size')).toBe('medium')
+      const svg = btn!.querySelector('svg')
+      expect(svg?.getAttribute('width')).toBe('16')
+      expect(svg?.getAttribute('height')).toBe('16')
+      expect(svg?.getAttribute('viewBox')).toBe('0 0 24 24')
+      expect(svg?.getAttribute('stroke-width')).toBe('1.75')
+    }
+
+    // Open connection menu -> concise labels (窗口 / 设备) and ZERO dangling divider when nodes list is empty
+    const menuBtn = domEnv.container.querySelector('[data-action="cua-node-menu"]') as HTMLButtonElement
+    await act(async () => {
+      menuBtn.click()
+    })
+    const popover = document.body.querySelector('[data-cua-node-popover="true"]')
+    expect(popover).not.toBeNull()
+    expect(popover?.querySelector('[data-menu-row="window"]')?.textContent).toBe('窗口')
+    expect(popover?.querySelector('[data-menu-row="node"]')?.textContent).toBe('设备')
+    const nodeRow = popover?.querySelector('[data-menu-row="node"]') as HTMLButtonElement
+    await act(async () => {
+      nodeRow.click()
+    })
+    const nodeSubmenu = document.body.querySelector('[data-cua-node-submenu="true"]')
+    expect(nodeSubmenu).not.toBeNull()
+    expect(nodeSubmenu?.textContent).toContain('管理设备')
+    expect(nodeSubmenu?.querySelectorAll('.cxc-browser-menu-divider')).toHaveLength(0)
+  })
+
+  it('renders searchable window picker with SidebarSearchBar when authorized and no window is selected', async () => {
+    const onSelectWindow = vi.fn()
+    await act(async () => {
+      root.render(
+        React.createElement(DesktopCuaEmptyState, {
+          zh: true,
+          nodesLoaded: true,
+          hasEnabledNode: true,
+          canObserve: true,
+          windows: SAMPLE_WINDOWS,
+          selectedWindowKey: '',
+          settingsHref: '/manager/mesh/nodes',
+          onSelectWindow,
+        }),
+      )
+    })
+
+    const picker = domEnv.container.querySelector('[data-cua-window-picker="true"]')
+    expect(picker).not.toBeNull()
+    const searchInput = picker!.querySelector('input[type="search"], input[type="text"], input') as HTMLInputElement
+    expect(searchInput).not.toBeNull()
+    expect(picker!.querySelectorAll('[data-window-card]')).toHaveLength(2)
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(searchInput, 'Xcode')
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(picker!.querySelectorAll('[data-window-card]')).toHaveLength(1)
+
+    const xcodeCard = picker!.querySelector('[data-window-card="912:20800"]') as HTMLButtonElement
+    expect(xcodeCard).not.toBeNull()
+    await act(async () => {
+      xcodeCard.click()
+    })
+    expect(onSelectWindow).toHaveBeenCalledWith('912:20800')
   })
 })

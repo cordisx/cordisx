@@ -28,7 +28,7 @@ import {
   DESKTOP_CUA_PANE_TYPE,
   type DesktopCuaPaneMode,
 } from '../types.js'
-import { ExternalLinkIcon, MonitorIcon } from './desktop-cua-icons.js'
+import { DesktopCuaEmptyState } from './DesktopCuaEmptyState.js'
 import { DesktopCuaInteractBar } from './DesktopCuaInteractBar.js'
 import {
   accessLevelLabel,
@@ -141,6 +141,8 @@ export function DesktopCuaPane({
   const [submittingComment, setSubmittingComment] = useState(false)
   const [quickText, setQuickText] = useState('')
   const [showEffects, setShowEffects] = useState(true)
+  const [refreshingDiscovery, setRefreshingDiscovery] = useState(false)
+  const [refreshNonce, setRefreshNonce] = useState(0)
   const [toast, setToast] = useState<string | undefined>(undefined)
 
   const stageRef = useRef<HTMLDivElement>(null)
@@ -177,12 +179,9 @@ export function DesktopCuaPane({
     initialEffects: initialVisualEffects,
   })
 
-  // Fail-closed: drop back to review mode once nodes are loaded if the active node does not allow interact.
-  useEffect(() => {
-    if (nodesLoaded && !canInteract && mode === 'interact') {
-      setMode('review')
-    }
-  }, [nodesLoaded, canInteract, mode])
+  const triggerDiscoveryRefresh = useCallback(() => {
+    setRefreshNonce(prev => prev + 1)
+  }, [])
 
   const persistPaneSelection = useCallback(
     (patch: {
@@ -259,17 +258,19 @@ export function DesktopCuaPane({
     [client, selectedNode?.nodeId],
   )
 
-  // Discover Mesh nodes advertising desktop-cua
+  // Discover Mesh nodes advertising desktop-cua (with explicit refresh & SWR focus revalidation)
   useEffect(() => {
-    if (initialNodes) return
+    if (initialNodes && refreshNonce === 0) return
     let mounted = true
     const controller = new AbortController()
+    if (refreshNonce > 0) setRefreshingDiscovery(true)
     void client
       .listMeshCuaNodes(controller.signal)
       .then(list => {
         if (!mounted) return
         setNodes(list)
         setNodesLoaded(true)
+        setRefreshingDiscovery(false)
         setSelectedNodeId(prev => {
           if (prev && list.some(node => node.nodeId === prev)) return prev
           const firstUsable = list.find(n => n.available && canObserveDesktopCua(n.accessLevel))
@@ -279,16 +280,32 @@ export function DesktopCuaPane({
       .catch(() => {
         if (!mounted) return
         setNodesLoaded(true)
+        setRefreshingDiscovery(false)
       })
     return () => {
       mounted = false
       controller.abort()
     }
-  }, [client, initialNodes])
+  }, [client, initialNodes, refreshNonce])
+
+  // SWR auto-revalidation on focus/visibility when unauthorized or awaiting windows
+  useEffect(() => {
+    if (initialNodes || (canObserve && windows.length > 0)) return
+    const handleRevalidate = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      setRefreshNonce(prev => prev + 1)
+    }
+    window.addEventListener('focus', handleRevalidate)
+    document.addEventListener('visibilitychange', handleRevalidate)
+    return () => {
+      window.removeEventListener('focus', handleRevalidate)
+      document.removeEventListener('visibilitychange', handleRevalidate)
+    }
+  }, [canObserve, initialNodes, windows.length])
 
   // Load windows when selected observable Mesh node changes
   useEffect(() => {
-    if (initialWindows) return
+    if (initialWindows && refreshNonce === 0) return
     if (!selectedNode || !canObserve) {
       setWindows([])
       setSelectedWindowKey('')
@@ -329,6 +346,7 @@ export function DesktopCuaPane({
     persistedAppName,
     persistedWindowId,
     persistedWindowTitle,
+    refreshNonce,
     selectedNode,
     showToast,
   ])
@@ -451,7 +469,7 @@ export function DesktopCuaPane({
       setPendingComment(undefined)
       setDragSelection(undefined)
       const nextNode = nodes.find(n => n.nodeId === nextNodeId)
-      const nextMode: DesktopCuaPaneMode = nextNode && canInteractDesktopCua(nextNode.accessLevel) ? mode : 'review'
+      const nextMode: DesktopCuaPaneMode = nextNode && canObserveDesktopCua(nextNode.accessLevel) ? mode : 'interact'
       setMode(nextMode)
       persistPaneSelection({ targetNodeId: nextNodeId, mode: nextMode })
     },
@@ -481,7 +499,7 @@ export function DesktopCuaPane({
 
   const handleModeChange = useCallback(
     (nextMode: DesktopCuaPaneMode) => {
-      if (nextMode === 'interact' && !canInteract) return
+      if (!canObserve) return
       setMode(nextMode)
       if (nextMode === 'interact') {
         setPendingComment(undefined)
@@ -490,7 +508,7 @@ export function DesktopCuaPane({
       }
       persistPaneSelection({ mode: nextMode })
     },
-    [canInteract, persistPaneSelection],
+    [canObserve, persistPaneSelection],
   )
 
   const handleStagePointerMove = useCallback(
@@ -847,7 +865,7 @@ export function DesktopCuaPane({
         selectedNode={selectedNode}
         windows={windows}
         selectedWindowKey={selectedWindowKey}
-        mode={canInteract ? mode : 'review'}
+        mode={mode}
         canObserve={canObserve}
         canInteract={canInteract}
         showEffects={showEffects}
@@ -920,45 +938,20 @@ export function DesktopCuaPane({
             </>
           )
           : (
-            <div className="cxc-empty-stage" data-cua-empty-state="true">
-              <MonitorIcon size={28} />
-              <p className="cxc-empty-title">
-                {!nodesLoaded
-                  ? (zh ? '正在发现支持桌面应用的节点…' : 'Discovering desktop-cua nodes…')
-                  : !hasEnabledNode || !canObserve
-                  ? (zh ? '尚未启用桌面应用 (desktop-cua) 能力' : 'Desktop CUA is not enabled on this node')
-                  : (zh ? '请选择一个桌面窗口开始审查' : 'Select a desktop window to inspect')}
-              </p>
-              <p className="cxc-empty-desc">
-                {!hasEnabledNode || !canObserve
-                  ? (zh
-                    ? '请在「连接 / 节点与设备」中为目标本机或远端 Mesh 节点开启「仅查看」、「批注检查」或「轻交互」权限，即可零焦点窃取地审查与批注任意原生桌面窗口。'
-                    : 'Enable "View only", "Comment & Inspect", or "Interact" for desktop-cua under Connections / Nodes & Devices to inspect native windows without stealing focus.')
-                  : (zh
-                    ? '后台捕获窗口画面与无障碍控件树，悬停即可定位控件，点击或框选区域即可使用原生中文输入法添加批注。'
-                    : 'Captures window frames and accessibility nodes in the background. Hover to highlight controls and click or drag to annotate.')}
-              </p>
-              {(!hasEnabledNode || !canObserve) && nodesLoaded
-                ? (
-                  <div className="cxc-empty-actions">
-                    <a
-                      href={settingsHref}
-                      className="cxc-btn cxc-btn--primary"
-                      data-action="open-nodes-settings"
-                      onClick={event => {
-                        if (onNavigateToNodesSettings) {
-                          event.preventDefault()
-                          onNavigateToNodesSettings(settingsHref)
-                        }
-                      }}
-                    >
-                      <ExternalLinkIcon size={13} />
-                      <span>{zh ? '前往 连接 / 节点与设备' : 'Open Connections / Nodes & Devices'}</span>
-                    </a>
-                  </div>
-                )
-                : null}
-            </div>
+            <DesktopCuaEmptyState
+              zh={zh}
+              nodesLoaded={nodesLoaded}
+              hasEnabledNode={hasEnabledNode}
+              canObserve={canObserve}
+              selectedNode={selectedNode}
+              windows={windows}
+              selectedWindowKey={selectedWindowKey}
+              refreshing={refreshingDiscovery}
+              settingsHref={settingsHref}
+              onSelectWindow={handleWindowChange}
+              onRefresh={triggerDiscoveryRefresh}
+              onNavigateToNodesSettings={onNavigateToNodesSettings}
+            />
           )}
       </div>
 
