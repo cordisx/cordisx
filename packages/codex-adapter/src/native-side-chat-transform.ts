@@ -14,6 +14,37 @@ const isTrue = (node: SyntaxNode | undefined): boolean =>
   literal(node) === true
   || (node?.type === 'UnaryExpression' && node.operator === '!' && literal(node.argument) === 0)
 
+const isPersistentSideChatsCall = (node: SyntaxNode | undefined): boolean =>
+  node?.type === 'CallExpression'
+  && node.arguments.some((argument: SyntaxNode) => literal(argument) === 'persistentSideChats')
+
+const logicalAndTerms = (node: SyntaxNode): SyntaxNode[] =>
+  node.type === 'LogicalExpression' && node.operator === '&&'
+    ? [...logicalAndTerms(node.left), ...logicalAndTerms(node.right)]
+    : [node]
+
+type SideChatGate =
+  | { readonly kind: 'gated'; readonly flag: SyntaxNode }
+  | { readonly kind: 'ungated' }
+
+function classifySideChatGate(node: SyntaxNode, testName: string, source: string): SideChatGate | undefined {
+  if (
+    node.id.type !== 'Identifier' || node.id.name !== testName
+    || node.init?.type !== 'LogicalExpression' || node.init.operator !== '&&'
+  ) return undefined
+  const left = node.init.left as SyntaxNode
+  const right = node.init.right as SyntaxNode
+  if (source.slice(left.start, left.end).includes('persistentSideChats')) {
+    return isPersistentSideChatsCall(right) ? undefined : { kind: 'gated', flag: right }
+  }
+  // Codex 26.1212+ graduated persistentSideChats by removing the trailing feature-flag
+  // gate, leaving the two preconditions (user source + paginated parent) plus the capability call.
+  if (isPersistentSideChatsCall(right) && logicalAndTerms(left).length === 2) {
+    return { kind: 'ungated' }
+  }
+  return undefined
+}
+
 /** Reuse native attached side chats: they retain a rollout and support provider resume without copying history. */
 export function nativeSideChatTransforms(
   resources: readonly NativeScriptResource[],
@@ -44,15 +75,16 @@ export function nativeSideChatTransforms(
     if (candidates.length !== 1) throw new Error('Native attached side chat creation is ambiguous')
     const test = candidates[0]!
     if (test.type !== 'Identifier') throw new Error('Native attached side chat gate changed')
-    const declarationsForGate = declarations.filter(node =>
-      node.id.type === 'Identifier' && node.id.name === test.name
-      && node.init?.type === 'LogicalExpression' && node.init.operator === '&&'
-      && resource.source.slice(node.init.left.start, node.init.left.end).includes('persistentSideChats')
-    )
-    if (declarationsForGate.length !== 1) throw new Error('Native attached side chat capability gate is ambiguous')
+    const gates = declarations.flatMap(node => {
+      const gate = classifySideChatGate(node, test.name, resource.source)
+      return gate ? [gate] : []
+    })
+    if (gates.length !== 1) throw new Error('Native attached side chat capability gate is ambiguous')
+    const gate = gates[0]!
+    if (gate.kind === 'ungated') return []
     // Enable the native user-facing path while retaining its user action,
     // paginated-parent and negotiated app-server version checks.
-    const flag = declarationsForGate[0]!.init.right as SyntaxNode
+    const flag = gate.flag
     const sha256 = createHash('sha256').update(resource.source).digest('hex')
     const marker = `__cordisxNativeAttachedSideChat_${sha256.slice(0, 16)}`
     const source = applySourceEdits(resource.source, [{ start: flag.start, end: flag.end, text: 'true' }])

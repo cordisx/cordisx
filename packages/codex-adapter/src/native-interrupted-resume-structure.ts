@@ -109,20 +109,59 @@ export function interruptedResumeCarrier(plan: ResumePlan): void {
   }
 }
 
+interface RpcOptionsParam {
+  readonly optionsName: string
+  readonly onStartedName?: string
+}
+
+function extractRpcOptionsParam(param: SyntaxNode | undefined): RpcOptionsParam | undefined {
+  if (!param) return undefined
+  if (param.type === 'Identifier') return { optionsName: param.name }
+  if (param.type !== 'ObjectPattern') return undefined
+  let optionsName: string | undefined
+  let onStartedName: string | undefined
+  for (const property of param.properties as SyntaxNode[]) {
+    if (property.type === 'RestElement') {
+      if (optionsName !== undefined || property.argument?.type !== 'Identifier') return undefined
+      optionsName = property.argument.name
+      continue
+    }
+    if (property.type === 'Property' && !property.computed) {
+      const key = property.key.type === 'Identifier' ? property.key.name : literal(property.key)
+      if (key !== 'onStarted' || onStartedName !== undefined || property.value?.type !== 'Identifier') return undefined
+      onStartedName = property.value.name
+      continue
+    }
+    return undefined
+  }
+  return optionsName && onStartedName ? { optionsName, onStartedName } : undefined
+}
+
 /** Main-process RPC ignores renderer-only empty-turn options. Carry an admitted
  * resume through its supported startTurn operation without altering permissions. */
 export function interruptedResumeRpcDispatch(plan: ResumePlan): void {
   for (const fn of plan.functions) {
-    if (!fn.async || fn.params.length !== 4 || fn.params.some((p: SyntaxNode) => p.type !== 'Identifier')) continue
-    const [, host, thread, options] = fn.params
+    if (
+      !fn.async || fn.params.length !== 4
+      || fn.params.slice(0, 3).some((p: SyntaxNode) => p.type !== 'Identifier')
+    ) continue
+    const [, host, thread] = fn.params
+    const optionsParam = extractRpcOptionsParam(fn.params[3])
+    if (!optionsParam) continue
+    const { optionsName, onStartedName } = optionsParam
     const calls = plan.nodes(fn.body, node =>
       node.type === 'CallExpression'
-      && member(node.callee, 'startEmptyTurn') && node.arguments.length === 2
+      && member(node.callee, 'startEmptyTurn')
+      && (onStartedName !== undefined
+        ? (node.arguments.length === 3
+          && node.arguments[2]?.type === 'Identifier'
+          && node.arguments[2].name === onStartedName)
+        : node.arguments.length === 2)
       && node.arguments[0]?.name === thread.name
       && has(node.arguments[1], ['writingBlockContextPrepared', 'additionalContext'])
       && node.arguments[1].properties.some((p: SyntaxNode) =>
         p.type === 'SpreadElement'
-        && p.argument?.name === options.name
+        && p.argument?.name === optionsName
       ))
     if (calls.length !== 1) continue
     const call = calls[0]!, manager = call.callee.object
@@ -134,11 +173,15 @@ export function interruptedResumeRpcDispatch(plan: ResumePlan): void {
       && (literal(node.arguments[1]) === true || node.arguments[1]?.type === 'UnaryExpression'
           && node.arguments[1].operator === '!' && literal(node.arguments[1].argument) === 0))
     if (reads.length !== 1 || reads[0]!.start >= call.start) continue
+    const passThroughCall = onStartedName !== undefined
+      ? '__cxManager.startEmptyTurn(__cxThread,__cxOptions,__cxOnStarted)'
+      : '__cxManager.startEmptyTurn(__cxThread,__cxOptions)'
+    const onStartedArg = onStartedName !== undefined ? `,${plan.text(call.arguments[2])}` : ''
     plan.replace(
       call,
-      `(async (__cxManager,__cxThread,__cxOptions,__cxHost)=>{
+      `(async (__cxManager,__cxThread,__cxOptions,__cxHost,__cxOnStarted)=>{
       const __cxToken=__cxOptions.__cordisxOperationToken;
-      if(__cxToken===void 0)return __cxManager.startEmptyTurn(__cxThread,__cxOptions);
+      if(__cxToken===void 0)return ${passThroughCall};
       const __cxTier=__cxOptions.__cordisxServiceTier;
       if(!${tokenValid}||__cxHost!=='local'||__cxOptions.turnTrigger!==${JSON.stringify(trigger)}
         ||typeof __cxManager.startTurn!=='function'
@@ -146,7 +189,7 @@ export function interruptedResumeRpcDispatch(plan: ResumePlan): void {
         ||(__cxOptions.continuationInput!==void 0&&(!Array.isArray(__cxOptions.continuationInput)
           ||__cxOptions.continuationInput.length!==0)))
         throw new Error('Interrupted resume RPC admission invalid');
-      return __cxManager.startTurn(__cxThread,{
+      const __cxResult=await __cxManager.startTurn(__cxThread,{
         context:{writingBlockContextPrepared:__cxOptions.writingBlockContextPrepared,
           ...(__cxTier===void 0?{}:{__cordisxServiceTier:__cxTier})},
         request:{threadId:__cxThread,input:[],turnTrigger:__cxOptions.turnTrigger,
@@ -154,7 +197,16 @@ export function interruptedResumeRpcDispatch(plan: ResumePlan): void {
           ...(__cxTier===void 0?{}:{serviceTier:__cxTier==='priority'?'priority':null}),
           config:{'cordisx.operation_token':__cxToken},
           responsesapiClientMetadata:{'cordisx.operation_token':__cxToken}}});
-    })(${plan.text(manager)},${plan.text(thread)},${plan.text(call.arguments[1])},${plan.text(host)})`,
+      if(typeof __cxOnStarted==='function'&&__cxResult?.turn?.id!=null){
+        try{
+          const __cxDisposable=__cxOnStarted(__cxResult.turn.id);
+          const __cxDispose=Symbol.dispose??Symbol.for('Symbol.dispose');
+          if(__cxDisposable!=null&&typeof __cxDisposable[__cxDispose]==='function')
+            __cxDisposable[__cxDispose]();
+        }catch{}
+      }
+      return __cxResult;
+    })(${plan.text(manager)},${plan.text(thread)},${plan.text(call.arguments[1])},${plan.text(host)}${onStartedArg})`,
     )
     plan.capabilities.push('interrupted-resume-rpc-dispatch')
     plan.claimCapability('interrupted-resume-rpc-dispatch', fn)
