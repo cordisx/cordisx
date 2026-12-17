@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "browser-cdp",
   "name": "@cordisx/plugin-browser-cdp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "kind": "plugin",
   "displayName": "CDP 浏览器",
   "displayNameEn": "CDP Browser",
