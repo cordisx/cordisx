@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
   BrowserMeshNodeSummary,
   BrowserViewportMode,
@@ -9,6 +9,11 @@ import type {
 } from '../types.js'
 import { type NavigableUrlErrorReason, parseNavigableUrl, urlsEffectivelyMatch } from '../url-utils.js'
 import type { BrowserCdpApiClient } from './browser-cdp-api.js'
+import {
+  loadAutoConnectDefaultBrowser,
+  saveAutoConnectDefaultBrowser,
+  subscribeAutoConnectDefaultBrowser,
+} from './browser-cdp-pane-utils.js'
 import type { BrowserAddressBannerState } from './BrowserAddressBanner.js'
 
 interface ErrorWithCode {
@@ -40,6 +45,16 @@ export function findManagedFallbackProfile(
   const pickFrom = (list: readonly PublicBrowserProfile[]) =>
     list.find(p => p.enabled && p.mode === 'managed-launch' && p.id === 'managed-isolated-chrome')
       ?? list.find(p => p.enabled && p.mode === 'managed-launch')
+  return pickFrom(nodeFilteredProfiles) ?? pickFrom(allProfiles)
+}
+
+export function findDefaultAutoDiscoverProfile(
+  nodeFilteredProfiles: readonly PublicBrowserProfile[],
+  allProfiles: readonly PublicBrowserProfile[],
+): PublicBrowserProfile | undefined {
+  const pickFrom = (list: readonly PublicBrowserProfile[]) =>
+    list.find(p => p.enabled && p.mode === 'auto-discover' && p.id === 'local-chrome-discover')
+      ?? list.find(p => p.enabled && p.mode === 'auto-discover')
   return pickFrom(nodeFilteredProfiles) ?? pickFrom(allProfiles)
 }
 
@@ -97,8 +112,8 @@ export function classifyBrowserOpenError(
       kind: 'approval-declined',
       title: zh ? '本机 Chrome 远程调试未获允许' : 'Local Chrome remote debugging was not allowed',
       detail: zh
-        ? 'Chrome 的「要允许远程调试吗？」授权被拒绝或已超时。可点击重试并在弹窗中选择「允许」，或直接用隔离托管 Chrome 打开此链接。'
-        : 'Chrome declined or timed out the remote debugging prompt. Retry and click Allow, or open this URL with managed isolated Chrome.',
+        ? 'Chrome 的「要允许远程调试吗？」授权被拒绝或已超时。可重试并在弹窗中点击「允许」，或改用隔离托管 Chrome。'
+        : 'Chrome declined or timed out the remote debugging prompt. Retry and click Allow, or switch to managed Chrome.',
       pendingUrl,
       canRetry: true,
       canUseManagedFallback,
@@ -116,8 +131,8 @@ export function classifyBrowserOpenError(
       kind: 'no-chrome-found',
       title: zh ? '未检测到可连接的本机 Chrome' : 'No connectable local Chrome detected',
       detail: zh
-        ? '请先在 Chrome 打开 chrome://inspect/#remote-debugging 启用远程调试，或直接用隔离托管 Chrome 打开此链接。'
-        : 'Enable chrome://inspect/#remote-debugging in Chrome first, or open this URL directly with managed isolated Chrome.',
+        ? '请先在 Chrome 打开 chrome://inspect/#remote-debugging 启用远程调试，或直接使用隔离托管 Chrome。'
+        : 'Enable chrome://inspect/#remote-debugging in Chrome first, or use managed isolated Chrome.',
       pendingUrl,
       canRetry: true,
       canUseManagedFallback,
@@ -128,8 +143,8 @@ export function classifyBrowserOpenError(
 
   return {
     kind: 'connect-error',
-    title: zh ? '无法打开页面' : 'Unable to open page',
-    detail: message || (zh ? '连接浏览器失败，请重试或改用隔离托管 Chrome 打开。' : 'Failed to connect browser.'),
+    title: zh ? '无法连接浏览器' : 'Unable to connect browser',
+    detail: message || (zh ? '连接浏览器失败，请重试或管理设备与账号。' : 'Failed to connect browser.'),
     pendingUrl,
     canRetry: true,
     canUseManagedFallback,
@@ -141,11 +156,14 @@ export function classifyBrowserOpenError(
 export interface UseBrowserAddressOpenOptions {
   readonly api: BrowserCdpApiClient
   readonly zh: boolean
+  readonly initialSession: PublicBrowserSessionSummary | undefined
   readonly session: PublicBrowserSessionSummary | undefined
+  readonly paneParams: Readonly<Record<string, unknown>>
   readonly targets: readonly CdpTargetInfo[]
   readonly profiles: readonly PublicBrowserProfile[]
   readonly nodeFilteredProfiles: readonly PublicBrowserProfile[]
   readonly nodes: readonly BrowserMeshNodeSummary[]
+  readonly selectedNode: BrowserMeshNodeSummary | undefined
   readonly localNodeId: string | undefined
   readonly selectedSource: string
   readonly urlInput: string
@@ -172,11 +190,14 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
   const {
     api,
     zh,
+    initialSession,
     session,
+    paneParams,
     targets,
     profiles,
     nodeFilteredProfiles,
     nodes,
+    selectedNode,
     localNodeId,
     selectedSource,
     urlInput,
@@ -193,17 +214,35 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
 
   const [connecting, setConnecting] = useState(false)
   const [addressBanner, setAddressBanner] = useState<BrowserAddressBannerState | undefined>(undefined)
+  const [autoConnectDefault, setAutoConnectDefault] = useState<boolean>(() => loadAutoConnectDefaultBrowser())
   const attemptIdRef = useRef(0)
+  const autoConnectAttemptedRef = useRef(false)
 
-  const bindSessionWithTargetUrl = useCallback(
+  useEffect(() => {
+    return subscribeAutoConnectDefaultBrowser(() => {
+      setAutoConnectDefault(loadAutoConnectDefaultBrowser())
+    })
+  }, [])
+
+  const handleToggleAutoConnectDefault = useCallback(() => {
+    setAutoConnectDefault(current => {
+      const next = !current
+      saveAutoConnectDefaultBrowser(next)
+      return next
+    })
+  }, [])
+
+  const bindConnectedSession = useCallback(
     async (
       baseSession: PublicBrowserSessionSummary,
-      targetUrl: string,
       attemptId: number,
-      preferNewTarget: boolean,
+      targetUrl?: string,
+      preferNewTarget = false,
     ): Promise<boolean> => {
       let nextTargets: readonly CdpTargetInfo[]
-      if (!preferNewTarget && urlsEffectivelyMatch(baseSession.activeUrl, targetUrl)) {
+      if (!targetUrl) {
+        nextTargets = await api.listTargets(baseSession.sessionId).catch(() => [])
+      } else if (!preferNewTarget && urlsEffectivelyMatch(baseSession.activeUrl, targetUrl)) {
         nextTargets = await api.listTargets(baseSession.sessionId).catch(() => [])
       } else {
         nextTargets = await api.createTarget(baseSession.sessionId, targetUrl).catch(async () => {
@@ -216,20 +255,24 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
         })
       }
       if (attemptIdRef.current !== attemptId) return false
-      const matchedByUrl = nextTargets.find(t => urlsEffectivelyMatch(t.url, targetUrl))
+      const matchedByUrl = targetUrl ? nextTargets.find(t => urlsEffectivelyMatch(t.url, targetUrl)) : undefined
       const activeTarget = matchedByUrl
+        ?? nextTargets.find(t => t.targetId === baseSession.activeTargetId)
         ?? nextTargets.find(t => t.active)
         ?? nextTargets[nextTargets.length - 1]
+      const resolvedUrl = activeTarget?.url && activeTarget.url !== 'about:blank'
+        ? activeTarget.url
+        : (targetUrl ?? activeTarget?.url ?? baseSession.activeUrl)
       const boundSession: PublicBrowserSessionSummary = {
         ...baseSession,
         activeTargetId: activeTarget?.targetId ?? baseSession.activeTargetId,
-        activeUrl: activeTarget?.url && activeTarget.url !== 'about:blank' ? activeTarget.url : targetUrl,
+        activeUrl: resolvedUrl,
         activeTitle: activeTarget?.title ?? baseSession.activeTitle,
       }
       setTargets(nextTargets)
       setSession(boundSession)
       if (boundSession.viewportMode) setViewportMode(boundSession.viewportMode)
-      setUrlInput(boundSession.activeUrl ?? targetUrl)
+      setUrlInput(boundSession.activeUrl ?? targetUrl ?? '')
       syncBoundPane(boundSession, activeTarget, boundSession.viewportMode)
       setAddressBanner(undefined)
       return true
@@ -237,11 +280,17 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
     [api, setSession, setTargets, setUrlInput, setViewportMode, syncBoundPane],
   )
 
-  const openUrlWithoutSession = useCallback(
+  const connectOrOpenWithoutSession = useCallback(
     async (
-      targetUrl: string,
-      overrideProfile?: PublicBrowserProfile,
+      targetUrl: string | undefined,
+      opts: {
+        readonly overrideProfile?: PublicBrowserProfile | undefined
+        readonly forceRetry?: boolean | undefined
+        readonly silentWhenNoChrome?: boolean | undefined
+        readonly skipIfAlreadyConnected?: boolean | undefined
+      } = {},
     ) => {
+      const { overrideProfile, forceRetry = true, silentWhenNoChrome = false, skipIfAlreadyConnected = false } = opts
       const attemptId = ++attemptIdRef.current
       setConnecting(true)
 
@@ -259,7 +308,7 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
 
       const managedFallback = findManagedFallbackProfile(effectiveNodeProfiles, effectiveProfiles)
 
-      let targetSource = overrideProfile
+      const targetSource = overrideProfile
         ? `profile:${overrideProfile.id}`
         : selectedSource
           || (effectiveNodeProfiles.find(p => p.enabled) ?? effectiveNodeProfiles[0]
@@ -268,18 +317,20 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
 
       if (!targetSource) {
         setConnecting(false)
-        setAddressBanner({
-          kind: 'connect-error',
-          title: zh ? '尚未配置可用的浏览器实例' : 'No browser profile available',
-          detail: zh
-            ? '请前往「管理设备与账号」启用或添加浏览器配置，然后再打开此链接。'
-            : 'Open "Manage devices & accounts" to enable or add a browser profile first.',
-          pendingUrl: targetUrl,
-          canRetry: true,
-          canUseManagedFallback: Boolean(managedFallback),
-          managedProfileName: managedFallback?.name,
-          showManageAction: true,
-        })
+        if (!silentWhenNoChrome) {
+          setAddressBanner({
+            kind: 'connect-error',
+            title: zh ? '尚未配置可用的浏览器实例' : 'No browser profile available',
+            detail: zh
+              ? '请前往「管理设备与账号」启用或添加浏览器配置，然后再重试连接。'
+              : 'Open "Manage devices & accounts" to enable or add a browser profile first.',
+            pendingUrl: targetUrl,
+            canRetry: true,
+            canUseManagedFallback: Boolean(managedFallback),
+            managedProfileName: managedFallback?.name,
+            showManageAction: true,
+          })
+        }
         return
       }
 
@@ -290,18 +341,20 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
 
       if (targetProfile && !targetProfile.enabled) {
         setConnecting(false)
-        setAddressBanner({
-          kind: 'connect-error',
-          title: zh ? `「${targetProfile.name}」当前未启用` : `"${targetProfile.name}" is disabled`,
-          detail: zh
-            ? '你可以在「管理设备与账号」中启用该配置，或直接改用隔离托管 Chrome 打开此链接。'
-            : 'Enable this profile in "Manage devices & accounts", or open this URL with managed Chrome instead.',
-          pendingUrl: targetUrl,
-          canRetry: false,
-          canUseManagedFallback: Boolean(managedFallback && managedFallback.id !== targetProfile.id),
-          managedProfileName: managedFallback?.name,
-          showManageAction: true,
-        })
+        if (!silentWhenNoChrome) {
+          setAddressBanner({
+            kind: 'connect-error',
+            title: zh ? `「${targetProfile.name}」当前未启用` : `"${targetProfile.name}" is disabled`,
+            detail: zh
+              ? '你可以在「管理设备与账号」中启用该配置，或直接使用隔离托管 Chrome。'
+              : 'Enable this profile in "Manage devices & accounts", or use managed Chrome instead.',
+            pendingUrl: targetUrl,
+            canRetry: false,
+            canUseManagedFallback: Boolean(managedFallback && managedFallback.id !== targetProfile.id),
+            managedProfileName: managedFallback?.name,
+            showManageAction: true,
+          })
+        }
         return
       }
 
@@ -309,7 +362,7 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
 
       try {
         if (isAutoDiscover && targetProfile) {
-          // 1. Reuse an already-connected local auto-discover session immediately (zero approval prompt)
+          // 1. Check existing active connected auto-discover session
           const existingSessions = await api.listSessions().catch(() => [])
           if (attemptIdRef.current !== attemptId) return
           const reusable = existingSessions.find(
@@ -317,67 +370,86 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
               item.status === 'connected' && (item.profileId === targetProfile.id || item.mode === 'auto-discover'),
           )
           if (reusable) {
+            if (skipIfAlreadyConnected && !targetUrl) {
+              // On blank New Tab mount, Chrome is already connected — keep New Tab ready without hijacking an open page
+              return
+            }
             setAddressBanner({
               kind: 'loading',
-              title: zh ? `正在已连接的本机 Chrome 中打开 ${targetUrl}` : `Opening ${targetUrl} in connected Chrome`,
+              title: targetUrl
+                ? (zh ? '正在已连接的本机 Chrome 中打开页面' : 'Opening page in connected Chrome')
+                : (zh ? '正在连接已打开的本机 Chrome' : 'Connecting to active Chrome'),
               pendingUrl: targetUrl,
+              showManageAction: false,
             })
-            await bindSessionWithTargetUrl(reusable, targetUrl, attemptId, true)
+            await bindConnectedSession(reusable, attemptId, targetUrl, Boolean(targetUrl))
             return
           }
 
           // 2. Discover running local Chrome endpoints before dialing
           let discoveredEndpointId: string | undefined
           if (typeof api.discoverLocal === 'function') {
-            setAddressBanner({
-              kind: 'loading',
-              title: zh ? `正在检测本机 Chrome 并准备打开 ${targetUrl}` : `Detecting local Chrome for ${targetUrl}`,
-              pendingUrl: targetUrl,
-              canUseManagedFallback: Boolean(managedFallback),
-              managedProfileName: managedFallback?.name,
-            })
+            if (!silentWhenNoChrome) {
+              setAddressBanner({
+                kind: 'loading',
+                title: zh ? '正在检测本机 Chrome' : 'Detecting local Chrome',
+                detail: zh
+                  ? '正在查找已开启远程调试的默认 Chrome 实例…'
+                  : 'Scanning for local Chrome with remote debugging…',
+                pendingUrl: targetUrl,
+                canUseManagedFallback: Boolean(managedFallback),
+                managedProfileName: managedFallback?.name,
+                showManageAction: true,
+              })
+            }
             const foundEndpoints = await api.discoverLocal().catch(() => [])
             if (attemptIdRef.current !== attemptId) return
             setDiscovered(foundEndpoints)
             discoveredEndpointId = foundEndpoints[0]?.id
 
             const hasCustomDiscoverPaths = Boolean(targetProfile.autoDiscoverPaths?.length)
-            if (!discoveredEndpointId && !hasCustomDiscoverPaths) {
-              setAddressBanner({
-                kind: 'no-chrome-found',
-                title: zh ? '未检测到可连接的本机 Chrome' : 'No connectable local Chrome detected',
-                detail: zh
-                  ? '请先在 Chrome 打开 chrome://inspect/#remote-debugging 启用远程调试，或直接用隔离托管 Chrome 打开此链接。'
-                  : 'Enable chrome://inspect/#remote-debugging in Chrome first, or open this URL directly with managed isolated Chrome.',
-                pendingUrl: targetUrl,
-                canRetry: true,
-                canUseManagedFallback: Boolean(managedFallback),
-                managedProfileName: managedFallback?.name,
-                showManageAction: true,
-              })
+            if (!discoveredEndpointId && (!hasCustomDiscoverPaths || silentWhenNoChrome)) {
+              if (!silentWhenNoChrome) {
+                setAddressBanner({
+                  kind: 'no-chrome-found',
+                  title: zh ? '未检测到可连接的本机 Chrome' : 'No connectable local Chrome detected',
+                  detail: zh
+                    ? '请先在 Chrome 打开 chrome://inspect/#remote-debugging 启用远程调试，或直接使用隔离托管 Chrome。'
+                    : 'Enable chrome://inspect/#remote-debugging in Chrome first, or use managed isolated Chrome.',
+                  pendingUrl: targetUrl,
+                  canRetry: true,
+                  canUseManagedFallback: Boolean(managedFallback),
+                  managedProfileName: managedFallback?.name,
+                  showManageAction: true,
+                })
+              }
               return
             }
+          } else if (silentWhenNoChrome) {
+            return
           }
 
-          // 3. Connect to discovered endpoint while displaying actionable Chrome approval hint + 1-click managed fallback
+          // 3. Connect to discovered endpoint while showing centered full-pane Chrome approval guidance
           setAddressBanner({
             kind: 'approval-pending',
-            title: zh ? `正在连接本机 Chrome 并打开 ${targetUrl}` : `Connecting local Chrome to open ${targetUrl}`,
+            title: zh ? '正在连接默认 Chrome' : 'Connecting to default Chrome',
             detail: zh
-              ? '请在 Chrome 弹出的「要允许远程调试吗？」中点击「允许」，或改用下方隔离托管浏览器打开'
-              : 'Click "Allow" in Chrome\'s "Allow remote debugging?" dialog, or open with managed isolated Chrome below.',
+              ? '检测到已打开的本机 Chrome，请在弹出的「要允许远程调试吗？」中点击「允许」。'
+              : 'Local Chrome detected. Click "Allow" in Chrome\'s "Allow remote debugging?" dialog.',
+            statusHint: zh ? '允许后自动继续' : 'Continues automatically once allowed',
             pendingUrl: targetUrl,
             canUseManagedFallback: Boolean(managedFallback),
             managedProfileName: managedFallback?.name,
+            showManageAction: true,
           })
           const created = await api.startSession({
             ...(discoveredEndpointId ? { discoveredEndpointId } : {}),
             profileId: targetProfile.id,
-            forceRetry: true,
-            initialUrl: targetUrl,
+            forceRetry,
+            ...(targetUrl ? { initialUrl: targetUrl } : {}),
           })
           if (attemptIdRef.current !== attemptId) return
-          await bindSessionWithTargetUrl(created, targetUrl, attemptId, false)
+          await bindConnectedSession(created, attemptId, targetUrl, false)
           return
         }
 
@@ -386,32 +458,34 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
           ?? (isDiscoveredSource ? (zh ? '本机 Chrome' : 'Local Chrome') : targetProfileId ?? 'Chrome')
         setAddressBanner({
           kind: isDiscoveredSource ? 'approval-pending' : 'loading',
-          title: zh
-            ? `正在启动/连接「${profileLabel}」并打开 ${targetUrl}`
-            : `Starting/connecting "${profileLabel}" and opening ${targetUrl}`,
+          title: zh ? `正在启动/连接「${profileLabel}」` : `Starting/connecting "${profileLabel}"`,
           detail: isDiscoveredSource
             ? (zh
-              ? '请在 Chrome 弹出的「要允许远程调试吗？」中点击「允许」，或改用下方隔离托管浏览器打开'
-              : 'Click "Allow" in Chrome\'s "Allow remote debugging?" dialog, or open with managed isolated Chrome below.')
-            : undefined,
+              ? '请在 Chrome 弹出的「要允许远程调试吗？」中点击「允许」。'
+              : 'Click "Allow" in Chrome\'s "Allow remote debugging?" dialog.')
+            : (targetUrl
+              ? (zh ? '启动完成后将自动打开目标页面。' : 'Target page will open automatically once ready.')
+              : undefined),
+          statusHint: isDiscoveredSource ? (zh ? '允许后自动继续' : 'Continues automatically once allowed') : undefined,
           pendingUrl: targetUrl,
           canUseManagedFallback: isDiscoveredSource ? Boolean(managedFallback) : false,
           managedProfileName: managedFallback?.name,
+          showManageAction: isDiscoveredSource,
         })
 
         const created = isDiscoveredSource
           ? await api.startSession({
             discoveredEndpointId: targetSource.slice('discovered:'.length),
-            forceRetry: true,
-            initialUrl: targetUrl,
+            forceRetry,
+            ...(targetUrl ? { initialUrl: targetUrl } : {}),
           })
           : await api.startSession({
             profileId: targetProfileId,
-            forceRetry: true,
-            initialUrl: targetUrl,
+            forceRetry,
+            ...(targetUrl ? { initialUrl: targetUrl } : {}),
           })
         if (attemptIdRef.current !== attemptId) return
-        await bindSessionWithTargetUrl(created, targetUrl, attemptId, false)
+        await bindConnectedSession(created, attemptId, targetUrl, false)
       } catch (err) {
         if (attemptIdRef.current !== attemptId) return
         setAddressBanner(
@@ -431,7 +505,7 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
     },
     [
       api,
-      bindSessionWithTargetUrl,
+      bindConnectedSession,
       nodeFilteredProfiles,
       profiles,
       selectedSource,
@@ -440,6 +514,47 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
       zh,
     ],
   )
+
+  // Strictly 1-shot default auto-connect when enabled (default true):
+  // - Only fires when a local Chrome instance is discovered and no session/explicit-attach is active.
+  // - Uses `forceRetry: false` so CdpConnectionPool's 60s decline cooldown blocks any popup storm.
+  // - Never loops on failure or React re-renders (`autoConnectAttemptedRef`).
+  const isSpecialView = paneParams.view === 'manage' || paneParams.view === 'history'
+  const hasAttachParam = typeof paneParams.sessionId === 'string'
+    || typeof paneParams.discoveredEndpointId === 'string'
+  const isLocalNodeSelected = !selectedNode || selectedNode.isSelf
+  const defaultAutoProfile = findDefaultAutoDiscoverProfile(nodeFilteredProfiles, profiles)
+  const isDefaultAutoSelected = Boolean(
+    defaultAutoProfile
+      && isLocalNodeSelected
+      && (!selectedSource || selectedSource === `profile:${defaultAutoProfile.id}`),
+  )
+
+  useEffect(() => {
+    if (!autoConnectDefault) return
+    if (initialSession || session || isSpecialView || hasAttachParam) return
+    if (autoConnectAttemptedRef.current) return
+    if (!isDefaultAutoSelected || !defaultAutoProfile) return
+    if (typeof api.discoverLocal !== 'function') return
+
+    autoConnectAttemptedRef.current = true
+    void connectOrOpenWithoutSession(undefined, {
+      overrideProfile: defaultAutoProfile,
+      forceRetry: false,
+      silentWhenNoChrome: true,
+      skipIfAlreadyConnected: true,
+    })
+  }, [
+    api.discoverLocal,
+    autoConnectDefault,
+    connectOrOpenWithoutSession,
+    defaultAutoProfile,
+    hasAttachParam,
+    initialSession,
+    isDefaultAutoSelected,
+    isSpecialView,
+    session,
+  ])
 
   const handleNavigate = useCallback(
     async (action: 'goto' | 'back' | 'forward' | 'reload', url?: string) => {
@@ -451,7 +566,7 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
           return
         }
         setUrlInput(parsed.url)
-        await openUrlWithoutSession(parsed.url)
+        await connectOrOpenWithoutSession(parsed.url, { forceRetry: true })
         return
       }
 
@@ -502,8 +617,8 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
     },
     [
       api,
+      connectOrOpenWithoutSession,
       nodeFilteredProfiles,
-      openUrlWithoutSession,
       profiles,
       session,
       setSession,
@@ -519,15 +634,21 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
   const handleUseManagedFallback = useCallback(() => {
     const managedFallback = findManagedFallbackProfile(nodeFilteredProfiles, profiles)
     if (!managedFallback) return
-    const pendingRaw = addressBanner?.pendingUrl ?? urlInput
-    const parsed = parseNavigableUrl(pendingRaw)
-    if (!parsed.ok) {
-      setAddressBanner(buildInvalidUrlBanner(parsed.reason, zh))
-      return
+    const pendingRaw = (addressBanner?.pendingUrl ?? urlInput).trim()
+    let targetUrl: string | undefined
+    if (pendingRaw) {
+      const parsed = parseNavigableUrl(pendingRaw)
+      if (!parsed.ok) {
+        setAddressBanner(buildInvalidUrlBanner(parsed.reason, zh))
+        return
+      }
+      targetUrl = parsed.url
+      setUrlInput(parsed.url)
     }
     setSelectedSource(`profile:${managedFallback.id}`)
     if (
-      !managedFallback.targetNodeId || managedFallback.targetNodeId === 'self'
+      !managedFallback.targetNodeId
+      || managedFallback.targetNodeId === 'self'
       || managedFallback.targetNodeId === localNodeId
     ) {
       const selfNode = nodes.find(node => node.isSelf)
@@ -535,14 +656,13 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
     } else if (nodes.some(node => node.nodeId === managedFallback.targetNodeId)) {
       setSelectedNodeId(managedFallback.targetNodeId)
     }
-    setUrlInput(parsed.url)
-    void openUrlWithoutSession(parsed.url, managedFallback)
+    void connectOrOpenWithoutSession(targetUrl, { overrideProfile: managedFallback, forceRetry: true })
   }, [
     addressBanner?.pendingUrl,
+    connectOrOpenWithoutSession,
     localNodeId,
     nodeFilteredProfiles,
     nodes,
-    openUrlWithoutSession,
     profiles,
     setSelectedNodeId,
     setSelectedSource,
@@ -552,12 +672,16 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
   ])
 
   const handleRetryAddressOpen = useCallback(() => {
-    const target = addressBanner?.pendingUrl ?? urlInput
-    void handleNavigate('goto', target)
-  }, [addressBanner?.pendingUrl, handleNavigate, urlInput])
+    const target = (addressBanner?.pendingUrl ?? urlInput).trim()
+    if (target) {
+      void handleNavigate('goto', target)
+      return
+    }
+    void connectOrOpenWithoutSession(undefined, { forceRetry: true })
+  }, [addressBanner?.pendingUrl, connectOrOpenWithoutSession, handleNavigate, urlInput])
 
   const handleDismissAddressBanner = useCallback(() => {
-    // Supersede any in-flight open attempt when dismissing/canceling
+    // Supersede any in-flight open/connect attempt when dismissing back to New Tab
     attemptIdRef.current += 1
     setConnecting(false)
     setAddressBanner(undefined)
@@ -589,6 +713,8 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
   return {
     connecting,
     setConnecting,
+    autoConnectDefault,
+    handleToggleAutoConnectDefault,
     addressBanner,
     setAddressBanner,
     handleNavigate,

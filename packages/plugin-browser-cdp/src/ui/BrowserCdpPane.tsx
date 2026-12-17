@@ -474,6 +474,8 @@ export function BrowserCdpPane({
   const {
     connecting,
     setConnecting,
+    autoConnectDefault,
+    handleToggleAutoConnectDefault,
     addressBanner,
     setAddressBanner,
     handleNavigate,
@@ -485,11 +487,14 @@ export function BrowserCdpPane({
   } = useBrowserAddressOpen({
     api,
     zh,
+    initialSession,
     session,
+    paneParams: context.pane.params,
     targets,
     profiles,
     nodeFilteredProfiles,
     nodes,
+    selectedNode,
     localNodeId,
     selectedSource,
     urlInput,
@@ -836,6 +841,7 @@ export function BrowserCdpPane({
         connecting={connecting}
         mode={mode}
         viewportMode={viewportMode}
+        autoConnectDefault={autoConnectDefault}
         zoomPercent={zoomPercent}
         isFullscreen={isFullscreen}
         historyEntries={historyEntries}
@@ -871,6 +877,7 @@ export function BrowserCdpPane({
             context.updatePane({ params: { ...context.pane.params, viewportMode: nextMode } })
           }
         }}
+        onToggleAutoConnectDefault={handleToggleAutoConnectDefault}
         onOpenManageTab={handleOpenManageTab}
         onNavigateToSettings={handleNavigateToSettings}
       />
@@ -895,7 +902,7 @@ export function BrowserCdpPane({
                   <BrowserAddressBanner
                     zh={zh}
                     banner={addressBanner}
-                    overlay={true}
+                    layout="overlay"
                     onUseManagedFallback={handleUseManagedFallback}
                     onRetry={handleRetryAddressOpen}
                     onOpenManage={handleOpenManageTab}
@@ -945,23 +952,23 @@ export function BrowserCdpPane({
                 : null}
             </>
           )
+          : addressBanner
+          ? (
+            <BrowserAddressBanner
+              zh={zh}
+              banner={addressBanner}
+              layout="full-pane"
+              onUseManagedFallback={handleUseManagedFallback}
+              onRetry={handleRetryAddressOpen}
+              onOpenManage={handleOpenManageTab}
+              onDismiss={handleDismissAddressBanner}
+            />
+          )
           : (
             <BrowserCdpNewTabView
               zh={zh}
               openWindows={openWindows}
               connecting={connecting}
-              banner={addressBanner
-                ? (
-                  <BrowserAddressBanner
-                    zh={zh}
-                    banner={addressBanner}
-                    onUseManagedFallback={handleUseManagedFallback}
-                    onRetry={handleRetryAddressOpen}
-                    onOpenManage={handleOpenManageTab}
-                    onDismiss={handleDismissAddressBanner}
-                  />
-                )
-                : null}
               onAttachWindow={win => void handleAttachOpenWindow(win)}
               onLoadThumbnail={newTabMediaLoaders.onLoadThumbnail}
               onLoadFavicon={newTabMediaLoaders.onLoadFavicon}

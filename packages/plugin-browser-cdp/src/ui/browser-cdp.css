@@ -564,7 +564,100 @@
   border-top: 1px solid var(--cxb-border);
 }
 
-/* Inline address-bar status & actionable guidance banner (New Tab + live stage) */
+/* Full-pane centered state (when !session) + compact stage overlay notice (when session active) */
+.cxb-address-fullpane {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 20px;
+  background: var(--cxb-surface);
+  color: var(--cxb-text);
+  user-select: text;
+}
+
+.cxb-address-fullpane-body {
+  width: 100%;
+  max-width: 380px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.cxb-address-fullpane-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: 1px solid var(--cxb-border);
+  background: var(--cxb-surface-elevated);
+  color: var(--cxb-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  margin-bottom: 2px;
+}
+
+.cxb-address-fullpane-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--cxb-text);
+  word-break: break-word;
+}
+
+.cxb-address-url-pill {
+  max-width: 100%;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--cxb-border);
+  background: var(--cxb-surface-elevated);
+  color: var(--cxb-text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cxb-address-fullpane-detail {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--cxb-text-muted);
+  word-break: break-word;
+}
+
+.cxb-address-fullpane-hint {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--cxb-text-muted);
+  opacity: 0.85;
+}
+
+.cxb-address-fullpane-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.cxb-address-fullpane-subactions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
 .cxb-address-banner {
   width: 100%;
   max-width: 640px;

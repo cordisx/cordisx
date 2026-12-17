@@ -488,6 +488,50 @@ export function computeDragCommentTarget(
   }
 }
 
+export const AUTO_CONNECT_DEFAULT_BROWSER_STORAGE_KEY = 'cordisx:browser-cdp:auto-connect-default:v1'
+
+const autoConnectListeners = new Set<() => void>()
+
+export function loadAutoConnectDefaultBrowser(): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return true
+    const raw = window.localStorage.getItem(AUTO_CONNECT_DEFAULT_BROWSER_STORAGE_KEY)
+    if (raw === null) return true
+    return raw !== 'false'
+  } catch {
+    return true
+  }
+}
+
+export function saveAutoConnectDefaultBrowser(enabled: boolean): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(AUTO_CONNECT_DEFAULT_BROWSER_STORAGE_KEY, enabled ? 'true' : 'false')
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  for (const listener of autoConnectListeners) {
+    listener()
+  }
+}
+
+export function subscribeAutoConnectDefaultBrowser(listener: () => void): () => void {
+  autoConnectListeners.add(listener)
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === AUTO_CONNECT_DEFAULT_BROWSER_STORAGE_KEY) listener()
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', onStorage)
+  }
+  return () => {
+    autoConnectListeners.delete(listener)
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('storage', onStorage)
+    }
+  }
+}
+
 export {
   isLocalOrPrivateHostname,
   type NavigableUrlErrorReason,

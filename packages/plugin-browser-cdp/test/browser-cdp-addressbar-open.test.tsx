@@ -7,6 +7,10 @@ import { BrowserCdpSessionService } from '../src/session-service.js'
 import type { CdpClient } from '../src/cdp-client.js'
 import type { ConversationPaneRenderContext, PublicBrowserProfile } from '../src/types.js'
 import { normalizeNavigableUrl, parseNavigableUrl } from '../src/url-utils.js'
+import {
+  AUTO_CONNECT_DEFAULT_BROWSER_STORAGE_KEY,
+  saveAutoConnectDefaultBrowser,
+} from '../src/ui/browser-cdp-pane-utils.js'
 import { type BrowserCdpApiClient, BrowserCdpPane, type BrowserProfilesResponse } from '../src/ui/index.js'
 
 const DEFAULT_TEST_PROFILES: readonly PublicBrowserProfile[] = [
@@ -139,12 +143,13 @@ async function typeAndPressEnter(container: HTMLElement, value: string): Promise
   })
 }
 
-describe('BrowserCdpPane address bar URL normalization & direct-open UX', () => {
+describe('BrowserCdpPane address bar URL normalization, auto-connect default browser & full-pane centered state', () => {
   let container: HTMLElement
   let root: Root
   let sharedRuntime: SharedReactRuntime
 
   beforeEach(() => {
+    window.localStorage.removeItem(AUTO_CONNECT_DEFAULT_BROWSER_STORAGE_KEY)
     document.body.innerHTML = '<div id="root"></div>'
     ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
     container = document.getElementById('root')!
@@ -158,6 +163,7 @@ describe('BrowserCdpPane address bar URL normalization & direct-open UX', () => 
     })
     sharedRuntime.dispose()
     document.body.innerHTML = ''
+    window.localStorage.removeItem(AUTO_CONNECT_DEFAULT_BROWSER_STORAGE_KEY)
   })
 
   it('normalizes public domains to https://, localhost/private IPs to http://, and rejects empty/invalid/unsupported inputs', () => {
@@ -184,6 +190,132 @@ describe('BrowserCdpPane address bar URL normalization & direct-open UX', () => 
     expect(parseNavigableUrl('not a valid url')).toEqual({ ok: false, reason: 'invalid' })
     expect(parseNavigableUrl('justaword')).toEqual({ ok: false, reason: 'invalid' })
     expect(parseNavigableUrl('https://')).toEqual({ ok: false, reason: 'invalid' })
+  })
+
+  it('autoConnectDefaultBrowser defaults to true (1-shot connect on discovered local Chrome, zero loop on decline), exposes toolbar toggle, and respects false', async () => {
+    let rejectConnect!: (err: Error) => void
+    const startSession = vi.fn(
+      () =>
+        new Promise<Awaited<ReturnType<BrowserCdpApiClient['startSession']>>>((_resolve, reject) => {
+          rejectConnect = reject
+        }),
+    )
+    const api = createMockApi({
+      discoverLocal: vi.fn(async () => [
+        {
+          id: 'ep-local-chrome',
+          browserName: 'Google Chrome',
+          browserVersion: 'Chrome/144',
+          source: 'devtools-active-port' as const,
+          label: 'Google Chrome · Chrome/144',
+          targetCount: 2,
+          discoveredAt: new Date().toISOString(),
+        },
+      ]),
+      startSession,
+    })
+
+    await act(async () => {
+      root.render(
+        React.createElement(BrowserCdpPane, {
+          context: makeContext(),
+          apiClient: api,
+          disableWebSocket: true,
+          initialProfiles: DEFAULT_TEST_PROFILES,
+        }),
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    // 1. Default auto-connect fires ONCE with forceRetry: false (respects CdpConnectionPool 60s decline cooldown)
+    expect(startSession).toHaveBeenCalledTimes(1)
+    expect(startSession).toHaveBeenCalledWith({
+      discoveredEndpointId: 'ep-local-chrome',
+      profileId: 'local-chrome-discover',
+      forceRetry: false,
+    })
+
+    // Full-pane centered approval state replaces BrowserCdpNewTabView completely (zero competing empty hint below!)
+    const pendingState = container.querySelector('[data-browser-address-state="full-pane"]')
+    expect(pendingState).not.toBeNull()
+    expect(pendingState?.getAttribute('data-banner-kind')).toBe('approval-pending')
+    expect(pendingState?.textContent).toContain('要允许远程调试吗？')
+    expect(pendingState?.textContent).toContain('允许后自动继续')
+    expect(container.querySelector('[data-browser-new-tab="true"]')).toBeNull()
+    expect(container.textContent).not.toContain('在上方地址栏输入网址并回车即可')
+
+    // 2. When Chrome declines (CDP_APPROVAL_DECLINED), stops cleanly with ZERO retry loop & shows centered guidance
+    const declinedErr = Object.assign(new Error('CDP_APPROVAL_DECLINED'), {
+      code: 'CDP_APPROVAL_DECLINED',
+      status: 409,
+    })
+    await act(async () => {
+      rejectConnect(declinedErr)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(startSession).toHaveBeenCalledTimes(1)
+    const declinedState = container.querySelector('[data-browser-address-state="full-pane"]')
+    expect(declinedState?.getAttribute('data-banner-kind')).toBe('approval-declined')
+    expect(declinedState?.textContent).toContain('本机 Chrome 远程调试未获允许')
+    expect(container.querySelector('[data-browser-new-tab="true"]')).toBeNull()
+
+    // 3. Clicking 返回 cleanly returns to BrowserCdpNewTabView
+    const backBtn = declinedState!.querySelector('[data-action="dismiss-address-banner"]') as HTMLButtonElement
+    expect(backBtn).not.toBeNull()
+    expect(backBtn.textContent).toContain('返回')
+    await act(async () => {
+      backBtn.click()
+    })
+    expect(container.querySelector('[data-browser-address-state="full-pane"]')).toBeNull()
+    expect(container.querySelector('[data-browser-new-tab="true"]')).not.toBeNull()
+
+    // 4. Open toolbar [⋮] menu -> toggle 自动连接默认浏览器 OFF (persisted in localStorage)
+    const settingsBtn = container.querySelector('[data-action="browser-settings-menu"]') as HTMLButtonElement
+    await act(async () => {
+      settingsBtn.click()
+    })
+    const autoConnectSwitch = document.body.querySelector(
+      '[data-action="toggle-auto-connect-default"]',
+    ) as HTMLButtonElement
+    expect(autoConnectSwitch).not.toBeNull()
+    expect(autoConnectSwitch.getAttribute('aria-checked')).toBe('true')
+    await act(async () => {
+      autoConnectSwitch.click()
+    })
+    expect(autoConnectSwitch.getAttribute('aria-checked')).toBe('false')
+    expect(window.localStorage.getItem(AUTO_CONNECT_DEFAULT_BROWSER_STORAGE_KEY)).toBe('false')
+
+    // 5. Fresh pane mounted when autoConnectDefault is false does NOT auto-connect on mount
+    const apiDisabled = createMockApi({
+      discoverLocal: vi.fn(async () => [
+        {
+          id: 'ep-local-chrome',
+          browserName: 'Google Chrome',
+          source: 'devtools-active-port' as const,
+          label: 'Google Chrome',
+          targetCount: 1,
+          discoveredAt: new Date().toISOString(),
+        },
+      ]),
+    })
+    await act(async () => {
+      root.render(
+        React.createElement(BrowserCdpPane, {
+          key: 'auto-connect-off-pane',
+          context: makeContext(),
+          apiClient: apiDisabled,
+          disableWebSocket: true,
+          initialProfiles: DEFAULT_TEST_PROFILES,
+        }),
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(apiDisabled.startSession).not.toHaveBeenCalled()
+    expect(apiDisabled.discoverLocal).not.toHaveBeenCalled()
+    expect(container.querySelector('[data-browser-new-tab="true"]')).not.toBeNull()
   })
 
   it('auto-starts managed profile on Enter when !session with bare domain (github.com) and full URL (https://example.com)', async () => {
@@ -213,19 +345,21 @@ describe('BrowserCdpPane address bar URL normalization & direct-open UX', () => 
       )
     })
 
-    // 1. Type bare domain `github.com` and press Enter -> immediately shows inline loading status on New Tab
+    // 1. Bare domain `github.com` -> replaces New Tab with full-pane centered loading state + URL pill
     await typeAndPressEnter(container, 'github.com')
-    const loadingBanner = container.querySelector('[data-browser-address-banner="true"]')
-    expect(loadingBanner).not.toBeNull()
-    expect(loadingBanner?.getAttribute('data-banner-kind')).toBe('loading')
-    expect(loadingBanner?.textContent).toContain('正在启动/连接「隔离托管 Chrome 实例」并打开 https://github.com/')
+    const loadingState = container.querySelector('[data-browser-address-state="full-pane"]')
+    expect(loadingState).not.toBeNull()
+    expect(loadingState?.getAttribute('data-banner-kind')).toBe('loading')
+    expect(loadingState?.textContent).toContain('正在启动/连接「隔离托管 Chrome 实例」')
+    expect(loadingState?.querySelector('[data-address-target-url="true"]')?.textContent).toBe('https://github.com/')
+    expect(container.querySelector('[data-browser-new-tab="true"]')).toBeNull()
     expect(startSession).toHaveBeenCalledWith({
       profileId: 'managed-isolated-chrome',
       forceRetry: true,
       initialUrl: 'https://github.com/',
     })
 
-    // Resolve managed session startup -> transitions smoothly into connected canvas with bound URL & title
+    // Resolve managed session startup -> transitions cleanly into live canvas
     await act(async () => {
       resolveStart({
         sessionId: 'bs-managed-1',
@@ -258,12 +392,11 @@ describe('BrowserCdpPane address bar URL normalization & direct-open UX', () => 
         { targetId: 't-ex', type: 'page', title: 'Example Domain', url: 'https://example.com/', active: true },
       ]),
     })
-    const contextFull = makeContext({ profileId: 'managed-isolated-chrome' })
     await act(async () => {
       root.render(
         React.createElement(BrowserCdpPane, {
           key: 'full-url-tab',
-          context: contextFull,
+          context: makeContext({ profileId: 'managed-isolated-chrome' }),
           apiClient: apiFull,
           disableWebSocket: true,
           initialProfiles: DEFAULT_TEST_PROFILES,
@@ -300,17 +433,17 @@ describe('BrowserCdpPane address bar URL normalization & direct-open UX', () => 
         { targetId: 't-baidu', type: 'page', title: '百度一下', url: url ?? '', active: true },
       ]),
     })
-    const context = makeContext()
 
     await act(async () => {
       root.render(
         React.createElement(BrowserCdpPane, {
-          context,
+          context: makeContext(),
           apiClient: api,
           disableWebSocket: true,
           initialProfiles: DEFAULT_TEST_PROFILES,
         }),
       )
+      await Promise.resolve()
     })
 
     await typeAndPressEnter(container, 'baidu.com/s?wd=1')
@@ -320,44 +453,63 @@ describe('BrowserCdpPane address bar URL normalization & direct-open UX', () => 
     expect(container.querySelector('canvas')).not.toBeNull()
   })
 
-  it('shows actionable New Tab banner when auto-discover finds no Chrome endpoint, and 1-click fallback launches managed Chrome with the pending URL', async () => {
+  it('replaces New Tab with full-pane centered guidance when auto-discover finds no Chrome, supports 返回 back to New Tab, and launches managed Chrome on fallback click', async () => {
     const api = createMockApi({
       discoverLocal: vi.fn(async () => []),
       listTargets: vi.fn(async () => [
         { targetId: 't-gh', type: 'page', title: 'GitHub', url: 'https://github.com/', active: true },
       ]),
     })
-    const context = makeContext()
 
     await act(async () => {
       root.render(
         React.createElement(BrowserCdpPane, {
-          context,
+          context: makeContext(),
           apiClient: api,
           disableWebSocket: true,
           initialProfiles: DEFAULT_TEST_PROFILES,
         }),
       )
+      await Promise.resolve()
     })
+
+    // On initial mount with no running Chrome, stays calmly on New Tab view
+    expect(container.querySelector('[data-browser-new-tab="true"]')).not.toBeNull()
+    expect(container.querySelector('[data-browser-address-state="full-pane"]')).toBeNull()
 
     await typeAndPressEnter(container, 'github.com')
 
-    // Actionable banner MUST be visible directly on the New Tab view (never silent!)
-    const banner = container.querySelector('[data-browser-address-banner="true"]')
-    expect(banner).not.toBeNull()
-    expect(banner?.getAttribute('data-banner-kind')).toBe('no-chrome-found')
-    expect(banner?.textContent).toContain('未检测到可连接的本机 Chrome')
+    // Full-pane centered state REPLACES BrowserCdpNewTabView (no split-brain empty hint below!)
+    const fullPane = container.querySelector('[data-browser-address-state="full-pane"]')
+    expect(fullPane).not.toBeNull()
+    expect(fullPane?.getAttribute('data-banner-kind')).toBe('no-chrome-found')
+    expect(fullPane?.textContent).toContain('未检测到可连接的本机 Chrome')
+    expect(fullPane?.querySelector('[data-address-target-url="true"]')?.textContent).toBe('https://github.com/')
+    expect(container.querySelector('[data-browser-new-tab="true"]')).toBeNull()
+    expect(container.textContent).not.toContain('在上方地址栏输入网址并回车即可')
     expect(api.startSession).not.toHaveBeenCalled()
 
-    const fallbackBtn = banner!.querySelector('[data-action="fallback-managed-chrome"]') as HTMLButtonElement
+    // Buttons prioritized: primary 重试连接, secondary 管理设备与账号, subtle fallback 使用隔离托管 Chrome, 返回
+    expect(fullPane!.querySelector('[data-action="retry-address-open"]')).not.toBeNull()
+    expect(fullPane!.querySelector('[data-action="banner-manage-devices-accounts"]')).not.toBeNull()
+    const fallbackBtn = fullPane!.querySelector('[data-action="fallback-managed-chrome"]') as HTMLButtonElement
     expect(fallbackBtn).not.toBeNull()
-    expect(fallbackBtn.textContent).toContain('用隔离托管 Chrome 打开此链接')
-    expect(banner!.querySelector('[data-action="banner-manage-devices-accounts"]')).not.toBeNull()
-    expect(banner!.querySelector('[data-action="retry-address-open"]')).not.toBeNull()
+    expect(fallbackBtn.textContent).toContain('使用隔离托管 Chrome')
+    const backBtn = fullPane!.querySelector('[data-action="dismiss-address-banner"]') as HTMLButtonElement
+    expect(backBtn).not.toBeNull()
 
-    // Clicking 1-click fallback immediately launches managed Chrome with the normalized pending URL!
+    // Clicking 返回 cleanly restores New Tab view
     await act(async () => {
-      fallbackBtn.click()
+      backBtn.click()
+    })
+    expect(container.querySelector('[data-browser-new-tab="true"]')).not.toBeNull()
+    expect(container.querySelector('[data-browser-address-state="full-pane"]')).toBeNull()
+
+    // Pressing Enter again and clicking 使用隔离托管 Chrome launches managed Chrome with the pending URL
+    await typeAndPressEnter(container, 'github.com')
+    const fallbackBtn2 = container.querySelector('[data-action="fallback-managed-chrome"]') as HTMLButtonElement
+    await act(async () => {
+      fallbackBtn2.click()
       await Promise.resolve()
       await Promise.resolve()
     })
@@ -371,112 +523,9 @@ describe('BrowserCdpPane address bar URL normalization & direct-open UX', () => 
     expect(container.querySelector('[data-browser-address-banner="true"]')).toBeNull()
   })
 
-  it('shows Chrome approval hint while auto-discover connects, handles CDP_APPROVAL_DECLINED with actionable banner, and launches managed Chrome on 1-click fallback', async () => {
-    let rejectLocalConnect!: (err: Error) => void
-    const startSession = vi.fn(async (input: Parameters<BrowserCdpApiClient['startSession']>[0]) => {
-      if (input.profileId === 'managed-isolated-chrome') {
-        return {
-          sessionId: 'bs-managed-fallback',
-          profileId: 'managed-isolated-chrome',
-          profileName: '隔离托管 Chrome 实例',
-          mode: 'managed-launch' as const,
-          status: 'connected' as const,
-          activeTargetId: 't-ex',
-          activeUrl: input.initialUrl ?? 'https://example.com/',
-          activeTitle: 'Example Domain',
-          targetNodeId: 'node-mac-1',
-          createdAt: new Date().toISOString(),
-        }
-      }
-      return await new Promise<Awaited<ReturnType<BrowserCdpApiClient['startSession']>>>((_resolve, reject) => {
-        rejectLocalConnect = reject
-      })
-    })
+  it('allows switching to managed Chrome mid-flight while local Chrome approval is pending and shows compact overlay notice on live-session navigation errors', async () => {
+    saveAutoConnectDefaultBrowser(false)
 
-    const api = createMockApi({
-      discoverLocal: vi.fn(async () => [
-        {
-          id: 'ep-local-chrome',
-          browserName: 'Google Chrome',
-          browserVersion: 'Chrome/144',
-          source: 'devtools-active-port' as const,
-          label: 'Google Chrome · Chrome/144',
-          targetCount: 2,
-          discoveredAt: new Date().toISOString(),
-        },
-      ]),
-      startSession,
-      listTargets: vi.fn(async () => [
-        { targetId: 't-ex', type: 'page', title: 'Example Domain', url: 'https://example.com/', active: true },
-      ]),
-    })
-    const context = makeContext()
-
-    await act(async () => {
-      root.render(
-        React.createElement(BrowserCdpPane, {
-          context,
-          apiClient: api,
-          disableWebSocket: true,
-          initialProfiles: DEFAULT_TEST_PROFILES,
-        }),
-      )
-    })
-
-    await typeAndPressEnter(container, 'https://example.com')
-
-    // 1. While waiting for Chrome's "Allow remote debugging?" dialog, shows clear approval hint + 1-click managed fallback
-    const pendingBanner = container.querySelector('[data-browser-address-banner="true"]')
-    expect(pendingBanner).not.toBeNull()
-    expect(pendingBanner?.getAttribute('data-banner-kind')).toBe('approval-pending')
-    expect(pendingBanner?.textContent).toContain('要允许远程调试吗？')
-    expect(pendingBanner?.querySelector('[data-action="fallback-managed-chrome"]')?.textContent).toContain(
-      '改用隔离托管 Chrome 打开',
-    )
-    expect(startSession).toHaveBeenCalledWith({
-      discoveredEndpointId: 'ep-local-chrome',
-      profileId: 'local-chrome-discover',
-      forceRetry: true,
-      initialUrl: 'https://example.com/',
-    })
-
-    // 2. Reject with CDP_APPROVAL_DECLINED -> renders actionable declined banner with 1-click managed Chrome button
-    const declinedErr = Object.assign(
-      new Error('Chrome remote debugging connection was declined or timed out.'),
-      { code: 'CDP_APPROVAL_DECLINED', status: 409 },
-    )
-    await act(async () => {
-      rejectLocalConnect(declinedErr)
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    const declinedBanner = container.querySelector('[data-browser-address-banner="true"]')
-    expect(declinedBanner).not.toBeNull()
-    expect(declinedBanner?.getAttribute('data-banner-kind')).toBe('approval-declined')
-    expect(declinedBanner?.textContent).toContain('本机 Chrome 远程调试未获允许')
-
-    const fallbackBtn = declinedBanner!.querySelector('[data-action="fallback-managed-chrome"]') as HTMLButtonElement
-    expect(fallbackBtn).not.toBeNull()
-    expect(fallbackBtn.textContent).toContain('用隔离托管 Chrome 打开此链接')
-
-    // 3. Clicking 1-click fallback immediately launches managed Chrome with the pending URL!
-    await act(async () => {
-      fallbackBtn.click()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    expect(startSession).toHaveBeenCalledWith({
-      profileId: 'managed-isolated-chrome',
-      forceRetry: true,
-      initialUrl: 'https://example.com/',
-    })
-    expect(container.querySelector('canvas')).not.toBeNull()
-    expect(container.querySelector('[data-browser-address-banner="true"]')).toBeNull()
-  })
-
-  it('allows 1-click switch to managed Chrome immediately while local Chrome approval is still pending', async () => {
     let resolveLocalConnect!: (value: Awaited<ReturnType<BrowserCdpApiClient['startSession']>>) => void
     const startSession = vi.fn(async (input: Parameters<BrowserCdpApiClient['startSession']>[0]) => {
       if (input.profileId === 'managed-isolated-chrome') {
@@ -497,6 +546,9 @@ describe('BrowserCdpPane address bar URL normalization & direct-open UX', () => 
         resolveLocalConnect = resolve
       })
     })
+    const navigate = vi.fn(async () => {
+      throw new Error('Target crashed')
+    })
     const api = createMockApi({
       discoverLocal: vi.fn(async () => [
         {
@@ -509,16 +561,16 @@ describe('BrowserCdpPane address bar URL normalization & direct-open UX', () => 
         },
       ]),
       startSession,
+      navigate,
       listTargets: vi.fn(async () => [
         { targetId: 't-local', type: 'page', title: 'Local Dev', url: 'http://localhost:57870/', active: true },
       ]),
     })
-    const context = makeContext()
 
     await act(async () => {
       root.render(
         React.createElement(BrowserCdpPane, {
-          context,
+          context: makeContext(),
           apiClient: api,
           disableWebSocket: true,
           initialProfiles: DEFAULT_TEST_PROFILES,
@@ -527,9 +579,11 @@ describe('BrowserCdpPane address bar URL normalization & direct-open UX', () => 
     })
 
     await typeAndPressEnter(container, 'localhost:57870')
+    expect(container.querySelector('[data-browser-address-state="full-pane"]')).not.toBeNull()
+    expect(container.querySelector('[data-browser-new-tab="true"]')).toBeNull()
+
     const switchBtn = container.querySelector('[data-action="fallback-managed-chrome"]') as HTMLButtonElement
     expect(switchBtn).not.toBeNull()
-
     await act(async () => {
       switchBtn.click()
       await Promise.resolve()
@@ -543,7 +597,7 @@ describe('BrowserCdpPane address bar URL normalization & direct-open UX', () => 
     })
     expect(container.querySelector('canvas')).not.toBeNull()
 
-    // Late settlement of the superseded auto-discover promise must be ignored
+    // Late settlement of superseded auto-discover promise must be ignored
     await act(async () => {
       resolveLocalConnect({
         sessionId: 'bs-stale',
@@ -558,18 +612,23 @@ describe('BrowserCdpPane address bar URL normalization & direct-open UX', () => 
       })
       await Promise.resolve()
     })
-    const inputEl = container.querySelector('.cxb-url-input input') as HTMLInputElement
-    expect(inputEl.value).toBe('http://localhost:57870/')
+    expect((container.querySelector('.cxb-url-input input') as HTMLInputElement).value).toBe('http://localhost:57870/')
+
+    // On an active session, a navigation error shows a compact overlay notice WITHOUT removing the live canvas!
+    await typeAndPressEnter(container, 'example.com')
+    expect(container.querySelector('canvas')).not.toBeNull()
+    const overlay = container.querySelector('[data-browser-address-state="overlay"]')
+    expect(overlay).not.toBeNull()
+    expect(overlay?.textContent).toContain('Target crashed')
   })
 
-  it('shows clear inline feedback for empty or invalid address bar input and clears it when typing', async () => {
+  it('shows centered full-pane feedback for empty or invalid address bar input and clears it when typing', async () => {
     const api = createMockApi()
-    const context = makeContext()
 
     await act(async () => {
       root.render(
         React.createElement(BrowserCdpPane, {
-          context,
+          context: makeContext(),
           apiClient: api,
           disableWebSocket: true,
           initialProfiles: DEFAULT_TEST_PROFILES,
@@ -578,17 +637,18 @@ describe('BrowserCdpPane address bar URL normalization & direct-open UX', () => 
     })
 
     await typeAndPressEnter(container, '   ')
-    let banner = container.querySelector('[data-browser-address-banner="true"]')
-    expect(banner?.getAttribute('data-banner-kind')).toBe('invalid-url')
-    expect(banner?.textContent).toContain('请输入要打开的网址')
+    let stateEl = container.querySelector('[data-browser-address-state="full-pane"]')
+    expect(stateEl?.getAttribute('data-banner-kind')).toBe('invalid-url')
+    expect(stateEl?.textContent).toContain('请输入要打开的网址')
+    expect(container.querySelector('[data-browser-new-tab="true"]')).toBeNull()
     expect(api.startSession).not.toHaveBeenCalled()
 
     await typeAndPressEnter(container, 'javascript:alert(1)')
-    banner = container.querySelector('[data-browser-address-banner="true"]')
-    expect(banner?.getAttribute('data-banner-kind')).toBe('invalid-url')
-    expect(banner?.textContent).toContain('暂不支持此链接协议')
+    stateEl = container.querySelector('[data-browser-address-state="full-pane"]')
+    expect(stateEl?.getAttribute('data-banner-kind')).toBe('invalid-url')
+    expect(stateEl?.textContent).toContain('暂不支持此链接协议')
 
-    // Editing URL input clears the invalid-url inline banner
+    // Editing URL input clears the invalid-url state and restores New Tab
     const input = container.querySelector('.cxb-url-input input') as HTMLInputElement
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
@@ -596,6 +656,7 @@ describe('BrowserCdpPane address bar URL normalization & direct-open UX', () => 
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
     expect(container.querySelector('[data-browser-address-banner="true"]')).toBeNull()
+    expect(container.querySelector('[data-browser-new-tab="true"]')).not.toBeNull()
   })
 
   it('normalizes localhost:57870 and 127.0.0.1:57870 cleanly in BrowserCdpSessionService.startSession(initialUrl) & navigate()', async () => {

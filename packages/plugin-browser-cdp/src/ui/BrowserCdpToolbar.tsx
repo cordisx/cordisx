@@ -25,6 +25,7 @@ import {
   MonitorIcon,
   MoreVerticalIcon,
   PlusIcon,
+  RadarIcon,
   ReloadIcon,
   ResizeViewportIcon,
   SettingsIcon,
@@ -45,6 +46,7 @@ export interface BrowserCdpToolbarProps {
   readonly connecting?: boolean | undefined
   readonly mode: 'review' | 'interact'
   readonly viewportMode: BrowserViewportMode
+  readonly autoConnectDefault?: boolean | undefined
   readonly zoomPercent: number
   readonly isFullscreen: boolean
   readonly historyEntries: readonly BrowserHistoryEntry[]
@@ -60,6 +62,7 @@ export interface BrowserCdpToolbarProps {
   readonly onUrlInputChange: (value: string) => void
   readonly onModeChange: (mode: 'review' | 'interact') => void
   readonly onToggleViewportMode: () => void
+  readonly onToggleAutoConnectDefault?: (() => void) | undefined
   readonly onOpenManageTab: () => void
   readonly onNavigateToSettings: (path: string) => void
 }
@@ -104,6 +107,7 @@ export function BrowserCdpToolbar({
   connecting = false,
   mode,
   viewportMode,
+  autoConnectDefault = true,
   zoomPercent,
   isFullscreen,
   historyEntries,
@@ -119,6 +123,7 @@ export function BrowserCdpToolbar({
   onUrlInputChange,
   onModeChange,
   onToggleViewportMode,
+  onToggleAutoConnectDefault,
   onOpenManageTab,
   onNavigateToSettings,
 }: BrowserCdpToolbarProps) {
@@ -620,6 +625,27 @@ export function BrowserCdpToolbar({
                     onChange={() => onToggleViewportMode()}
                   />
                 </div>
+
+                {onToggleAutoConnectDefault
+                  ? (
+                    <div
+                      className="cxb-browser-menu-toggle"
+                      onMouseEnter={() => setHistorySubmenuOpen(false)}
+                    >
+                      <span className="cxb-browser-menu-toggle-lead">
+                        <RadarIcon size={16} />
+                        <span>{zh ? '自动连接默认浏览器' : 'Auto-connect default browser'}</span>
+                      </span>
+                      <Switch
+                        size="small"
+                        checked={autoConnectDefault}
+                        aria-label={zh ? '自动连接默认浏览器' : 'Auto-connect default browser'}
+                        data-action="toggle-auto-connect-default"
+                        onChange={() => onToggleAutoConnectDefault()}
+                      />
+                    </div>
+                  )
+                  : null}
 
                 <div className="cxb-browser-menu-divider" />
 

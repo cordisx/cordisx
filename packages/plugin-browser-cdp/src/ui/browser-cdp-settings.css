@@ -333,34 +333,11 @@
 
 .cxb-newtab--empty {
   align-items: center;
-  justify-content: flex-start;
-  padding: 16px;
-  gap: 12px;
+  justify-content: center;
+  padding: 20px 16px;
+  gap: 10px;
   text-align: center;
   color: var(--cxb-text-muted);
-}
-
-.cxb-newtab-banner-slot {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 12px var(--cx-column-inset, 12px) 4px;
-  display: flex;
-  justify-content: center;
-  flex: none;
-}
-
-.cxb-newtab--empty .cxb-newtab-banner-slot {
-  padding: 0;
-}
-
-.cxb-newtab-empty-body {
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  width: 100%;
 }
 
 .cxb-newtab-empty-icon {
