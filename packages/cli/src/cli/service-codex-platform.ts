@@ -16,11 +16,11 @@ import type {
 } from '../renderer/platform/platform-service.js'
 import type {
   CordisXPlatformCapability,
-  CordisXSessionSummary,
   CordisXTaskControlInput,
   CordisXTurnControlInput,
   CordisXTurnSubmitInput,
 } from '../contracts.js'
+import type { CordisXExternalProviderAvailabilityStatus } from '../capability-availability-contracts.js'
 import type { CodexAppServerRpc } from '../providers/codex-app-server.js'
 import type {
   AnyLocalRuntimeConfig,
@@ -67,11 +67,13 @@ import { type LocalHistoryDiscoveryOptions, LocalMultiRuntimeHistoryCatalog } fr
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import { projectPlatformModelListResponse } from '../launcher/model-preferences-store.js'
 import { createServiceCodexCatalog, type ServiceCodexCatalogProvider as Provider } from './service-codex-catalog.js'
+import { LocalRuntimeRealtimeAttachments, notifyTaskControlCatalogChange } from './service-codex-realtime.js'
 import {
-  LocalRuntimeRealtimeAttachments,
-  notifyTaskControlCatalogChange,
-  notifyTaskCreatedCatalogChange,
-} from './service-codex-realtime.js'
+  collectServicePlatformProviderStatuses,
+  RecentLiveSummaryStore,
+  SERVICE_CODEX_NATIVE_METHODS as methods,
+  ServicePlatformFleetListeners,
+} from './service-codex-platform-providers.js'
 
 export type { ServicePlatformContinuationAuthority } from './service-codex-platform-continuation.js'
 
@@ -104,21 +106,6 @@ type Backend = {
   readonly exactArchiveLookup?: boolean
   readonly subscribeNotifications?: ((listener: (method: string, params: unknown) => void) => () => void) | undefined
 }
-const methods = new Set([
-  'thread/list',
-  'thread/read',
-  'thread/settings/update',
-  'thread/start',
-  'thread/fork',
-  'thread/resume',
-  'thread/archive',
-  'thread/unarchive',
-  'thread/delete',
-  'thread/name/set',
-  'turn/start',
-  'turn/steer',
-  'turn/interrupt',
-])
 
 /** A service-owned Platform router borrowing the Channel's already-running Codex backend. */
 export function createServiceCodexPlatform(input: {
@@ -158,6 +145,9 @@ export function createServiceCodexPlatform(input: {
   close(): Promise<void>
   sshWorkspaceStatuses(): SshWorkspacesSnapshot
   getFleet(): ProviderFleet | undefined
+  providerStatuses(): readonly CordisXExternalProviderAvailabilityStatus[]
+  ensureReady(): Promise<void>
+  subscribeFleetReady(listener: (fleet: ProviderFleet) => Promise<void> | void): () => void
   readonly realtimeHub?: SessionRealtimeHub
   readonly reviewedExecution?: import('../session-execution-review.js').SessionExecutionReviewer
   readonly webContinuation?: import('./service-reviewed-continuation.js').ServiceWebContinuation
@@ -185,22 +175,14 @@ export function createServiceCodexPlatform(input: {
     detach: () => void
   }>()
   const realtimeAttachments = new LocalRuntimeRealtimeAttachments()
+  const fleetListeners = new ServicePlatformFleetListeners()
   let transition = Promise.resolve()
   let closed = false
-  const recentLiveSummaries = new Map<string, CordisXSessionSummary>()
-  const rememberLiveSummary = (summary: CordisXSessionSummary, notifyCreated = false) => {
-    input.realtimeHub?.rememberSessionProvider(summary.ref.remoteSessionId, summary.ref.providerId)
-    if (notifyCreated) notifyTaskCreatedCatalogChange(input.realtimeHub, summary)
-    const key = `${summary.ref.providerId}\0${summary.ref.remoteSessionId}`
-    recentLiveSummaries.delete(key)
-    recentLiveSummaries.set(key, {
-      ...summary,
-      ...(summary.updatedAt ? {} : { updatedAt: new Date().toISOString() }),
-    })
-    if (recentLiveSummaries.size > 128) {
-      recentLiveSummaries.delete(recentLiveSummaries.keys().next().value!)
-    }
-  }
+  const recentLiveSummaries = new RecentLiveSummaryStore(input.realtimeHub)
+  const rememberLiveSummary = (
+    summary: Parameters<RecentLiveSummaryStore['remember']>[0],
+    notifyCreated = false,
+  ) => recentLiveSummaries.remember(summary, notifyCreated)
 
   const continuationAuthority = input.continuation ?? input.webContinuation?.authority
   const continuationService = continuationAuthority && input.localRuntime && input.backend.instance
@@ -330,6 +312,7 @@ export function createServiceCodexPlatform(input: {
   }
   const ensure = async (): Promise<ProviderFleet> => {
     let result!: ProviderFleet
+    let fleetChanged = false
     const task = transition.then(async () => {
       if (closed) throw new Error('SERVICE_RUNTIME_UNAVAILABLE')
       const providers = await catalog()
@@ -409,6 +392,7 @@ export function createServiceCodexPlatform(input: {
       )
       const key = JSON.stringify([providers.map(provider => provider.providerId).sort(), admittedLocals, instance])
       if (!fleet || key !== providerIds) {
+        fleetChanged = true
         const configs: CodexProviderConfig[] = providers.map((provider): LocalCodexProviderConfig => ({
           id: provider.providerId,
           kind: 'local-codex',
@@ -555,6 +539,7 @@ export function createServiceCodexPlatform(input: {
     })
     transition = task.catch(() => undefined)
     await task
+    if (fleetChanged) void fleetListeners.notify(result)
     return result
   }
   const external = input.externalTasks && new ServiceExternalTaskPages({
@@ -968,9 +953,23 @@ export function createServiceCodexPlatform(input: {
     ...(input.realtimeHub ? { realtimeHub: input.realtimeHub } : {}),
     ...(localHistory ? { localHistory } : {}),
     getFleet: () => fleet,
+    providerStatuses: () =>
+      collectServicePlatformProviderStatuses({
+        closed,
+        fleet,
+        localRuntimeConfigs,
+        localHistory,
+      }),
+    ensureReady: async () => {
+      if (closed) return
+      await localHistory?.ensureFresh().catch(() => undefined)
+      await ensure().catch(() => undefined)
+    },
+    subscribeFleetReady: listener => fleetListeners.subscribe(listener),
     sshWorkspaceStatuses: () => paired.statuses(),
     close: async () => {
       closed = true
+      fleetListeners.clear()
       await realtimeAttachments.close()
       ownedLocalHistory?.close()
       external?.close()

@@ -6,6 +6,7 @@ import type { PluginManagementBinding } from '../management-binding.js'
 import { HostThemeProjection } from '../host-theme.js'
 import { ManagerApp } from './ManagerApp.js'
 import { createManagerMarketplaceStore } from './model/marketplace-store.js'
+import { installMeshDeviceSidebarFilter } from './model/mesh-sidebar-filter.js'
 import type { ManagerRoute } from './model/routes.js'
 import type { HostManagerNavigationController } from './navigation-controller.js'
 import { standaloneStartupFor } from './standalone-startup-contract.js'
@@ -55,6 +56,7 @@ export function installStandaloneManager(document: Document, model: ManagerModel
   const theme = new HostThemeProjection(document)
   const detachTheme = theme.attach(rootSeat)
   const marketplace = createManagerMarketplaceStore(document, options.pluginManagement)
+  const disposeMeshSidebarFilter = installMeshDeviceSidebarFilter({ document })
   const root = createRoot(rootSeat)
   let disposed = false
   let unstage: (() => void) | undefined
@@ -65,6 +67,7 @@ export function installStandaloneManager(document: Document, model: ManagerModel
     disposed = true
     detachEmbeddedBridge?.()
     unstage?.()
+    disposeMeshSidebarFilter()
     root.unmount()
     marketplace.dispose()
     detachTheme()

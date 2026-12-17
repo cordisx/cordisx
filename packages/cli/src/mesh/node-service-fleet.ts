@@ -19,7 +19,8 @@ import { createDesktopCuaCapabilityAdapter, type DesktopCuaAdapterOptions } from
 import type { MeshGossipEngine } from './gossip-engine.js'
 import type { FetchLike, MeshPeerHttpClient } from './http-client.js'
 import type { MeshLocalTaskBridge } from './http-routes.js'
-import type { LoadedMeshIdentity } from './identity-store.js'
+import { inferLocalProviderRuntimeId } from './http-routes-support.js'
+import { detectLocalMeshCapabilities, type LoadedMeshIdentity, resolveDefaultCordisxVersion } from './identity-store.js'
 import type { MeshModelProxyUpstreamAuthResolver } from './model-proxy.js'
 import { MeshPeerRegistry } from './peer-registry.js'
 import {
@@ -27,12 +28,15 @@ import {
   isValidMeshZoneId,
   MESH_DEFAULT_ZONE_ID,
   type MeshEndpoint,
+  type MeshInstalledRuntime,
   type MeshInvitePayload,
   type MeshNodeCapabilities,
   type MeshNodeDescriptor,
   type MeshNodeHealth,
   type MeshPeerLinkPolicy,
+  type MeshRuntimeId,
   type MeshZoneId,
+  parseMeshProviderId,
 } from './protocol-v1.js'
 
 export class MeshSessionZoneIndex {
@@ -73,6 +77,9 @@ export interface MeshNodeServiceOptions {
   readonly homeDir: string
   readonly cordisxVersion?: string
   readonly capabilities?: MeshNodeCapabilities
+  readonly getInstalledRuntimes?: () => readonly MeshInstalledRuntime[] | Promise<readonly MeshInstalledRuntime[]>
+  readonly peerDiscoveryBaseBackoffMs?: number
+  readonly peerDiscoveryMaxBackoffMs?: number
   readonly getEndpoints?: () => readonly MeshEndpoint[]
   readonly getActiveSessionCount?: () => number
   readonly getHealth?: () => MeshNodeHealth
@@ -128,6 +135,66 @@ export function createNodeCapabilityManager(
     manager.registerHandler(adbAdapter)
   }
   return manager
+}
+
+const VALID_MESH_RUNTIMES = new Set<MeshRuntimeId>([
+  'codex',
+  'claude-code',
+  'agy',
+  'dsh',
+  'aiden',
+  'cli-proxy-api',
+])
+
+export async function resolveNodeCapabilitiesWithRuntimes(input: {
+  readonly baseCapabilities?: MeshNodeCapabilities
+  readonly getInstalledRuntimes?: () => readonly MeshInstalledRuntime[] | Promise<readonly MeshInstalledRuntime[]>
+  readonly taskBridge?: MeshLocalTaskBridge
+  readonly cordisxVersion?: string
+  readonly manager: MeshCapabilityManager
+}): Promise<MeshNodeCapabilities> {
+  const base = input.baseCapabilities ?? detectLocalMeshCapabilities()
+  const versionLabel = input.cordisxVersion?.trim() || resolveDefaultCordisxVersion()
+  const byRuntime = new Map<MeshRuntimeId, MeshInstalledRuntime>()
+
+  const upsert = (entry: MeshInstalledRuntime) => {
+    if (!VALID_MESH_RUNTIMES.has(entry.runtime)) return
+    const existing = byRuntime.get(entry.runtime)
+    if (!existing || (!existing.available && entry.available)) {
+      byRuntime.set(entry.runtime, {
+        runtime: entry.runtime,
+        version: entry.version?.trim() || versionLabel,
+        available: entry.available,
+      })
+    }
+  }
+
+  for (const rt of base.installedRuntimes) upsert(rt)
+
+  if (input.getInstalledRuntimes) {
+    try {
+      for (const rt of await input.getInstalledRuntimes()) upsert(rt)
+    } catch {
+      // Optional runtime probe failure must not block self descriptor generation.
+    }
+  }
+
+  for (const status of input.taskBridge?.providerStatuses?.() ?? []) {
+    if (parseMeshProviderId(status.providerId) !== null) continue
+    const runtime = inferLocalProviderRuntimeId(status.providerId) as MeshRuntimeId
+    if (!VALID_MESH_RUNTIMES.has(runtime)) continue
+    upsert({
+      runtime,
+      version: versionLabel,
+      available: status.state === 'ready',
+    })
+  }
+
+  const mergedBase: MeshNodeCapabilities = {
+    ...base,
+    installedRuntimes: [...byRuntime.values()].sort((a, b) => a.runtime.localeCompare(b.runtime)),
+  }
+  return await enrichNodeCapabilitiesWithDevices(mergedBase, input.manager)
 }
 
 export async function enrichNodeCapabilitiesWithDevices(
@@ -202,6 +269,13 @@ interface PublishedPeerProviders {
   readonly connections: Map<string, MeshPeerProviderConnection>
   publication?: ProviderFleetPublication
   suspended: boolean
+  observedStateHash: string
+}
+
+interface PeerDiscoveryBackoff {
+  attempts: number
+  nextRetryAtMs: number
+  observedStateHash: string
 }
 
 export interface MeshFleetCoordinatorHost {
@@ -213,6 +287,9 @@ export interface MeshFleetCoordinatorHost {
   readonly getFleet: () => ProviderFleet | undefined
   readonly getRealtimeHub: () => SessionRealtimeHub | undefined
   readonly isClosed: () => boolean
+  readonly now?: () => number
+  readonly discoveryBaseBackoffMs?: number
+  readonly discoveryMaxBackoffMs?: number
 }
 
 /**
@@ -221,9 +298,17 @@ export interface MeshFleetCoordinatorHost {
  */
 export class MeshPeerFleetCoordinator {
   private readonly publishedByPeer = new Map<string, PublishedPeerProviders>()
+  private readonly discoveryBackoffs = new Map<string, PeerDiscoveryBackoff>()
+  private readonly now: () => number
+  private readonly baseBackoffMs: number
+  private readonly maxBackoffMs: number
   private fleetSyncQueue: Promise<void> = Promise.resolve()
 
-  constructor(private readonly host: MeshFleetCoordinatorHost) {}
+  constructor(private readonly host: MeshFleetCoordinatorHost) {
+    this.now = host.now ?? Date.now
+    this.baseBackoffMs = Math.max(50, host.discoveryBaseBackoffMs ?? 5_000)
+    this.maxBackoffMs = Math.max(this.baseBackoffMs, host.discoveryMaxBackoffMs ?? 60_000)
+  }
 
   listActivePeerConnections(): readonly MeshPeerProviderConnection[] {
     const out: MeshPeerProviderConnection[] = []
@@ -325,40 +410,88 @@ export class MeshPeerFleetCoordinator {
         }
       }
 
+      const hub = this.host.getRealtimeHub()
       for (const [nodeId, pub] of [...this.publishedByPeer]) {
         const active = activePeerMap.get(nodeId)
         if (!active || active.rt.registry.isRevokedSync(nodeId)) {
           this.publishedByPeer.delete(nodeId)
+          this.discoveryBackoffs.delete(nodeId)
+          const firstProviderId = pub.connections.values().next().value?.providerId
           for (const conn of pub.connections.values()) {
             await pub.publication?.disposeProvider(conn.providerId).catch(() => false)
             await conn.close().catch(() => undefined)
           }
           await pub.publication?.dispose().catch(() => undefined)
+          if (firstProviderId) {
+            hub?.notifyCatalogChanged({ providerId: firstProviderId, sessionId: nodeId, reason: 'deleted' })
+          }
         }
       }
 
+      const nowMs = this.now()
       for (const { peer, rt } of activePeerMap.values()) {
         const existing = this.publishedByPeer.get(peer.nodeId)
         if (peer.health === 'offline') {
+          this.discoveryBackoffs.delete(peer.nodeId)
           if (existing && !existing.suspended) {
             existing.suspended = true
+            let firstProviderId: string | undefined
             for (const conn of existing.connections.values()) {
+              firstProviderId ??= conn.providerId
               conn.updatePeerState(peer)
               await existing.publication?.suspendProvider(conn.providerId).catch(() => false)
+            }
+            if (firstProviderId) {
+              hub?.notifyCatalogChanged({ providerId: firstProviderId, sessionId: peer.nodeId, reason: 'status' })
             }
           }
           continue
         }
 
-        if (existing && !existing.suspended && existing.connections.size > 0) {
+        const hasActiveConnections = Boolean(existing && !existing.suspended && existing.connections.size > 0)
+        if (hasActiveConnections && existing) {
           for (const conn of existing.connections.values()) {
             conn.updatePeerState(peer)
           }
+          if (existing.observedStateHash === peer.observedStateHash) {
+            continue
+          }
+        }
+
+        const backoff = this.discoveryBackoffs.get(peer.nodeId)
+        if (
+          backoff
+          && backoff.observedStateHash === peer.observedStateHash
+          && nowMs < backoff.nextRetryAtMs
+        ) {
           continue
         }
 
         const remoteProviders = await this.discoverPeerProviders(peer, rt)
-        if (remoteProviders.length === 0) continue
+        if (remoteProviders.length === 0) {
+          const attempts = (backoff && backoff.observedStateHash === peer.observedStateHash ? backoff.attempts : 0) + 1
+          const delay = Math.min(this.maxBackoffMs, this.baseBackoffMs * (2 ** Math.min(attempts - 1, 5)))
+          this.discoveryBackoffs.set(peer.nodeId, {
+            attempts,
+            nextRetryAtMs: nowMs + delay,
+            observedStateHash: peer.observedStateHash,
+          })
+          continue
+        }
+
+        this.discoveryBackoffs.delete(peer.nodeId)
+
+        if (hasActiveConnections && existing) {
+          const currentIds = [...existing.connections.keys()].sort()
+          const nextIds = [...new Set(remoteProviders.map(p => p.providerId))].sort()
+          if (
+            currentIds.length === nextIds.length
+            && currentIds.every((id, index) => id === nextIds[index])
+          ) {
+            existing.observedStateHash = peer.observedStateHash
+            continue
+          }
+        }
 
         if (existing?.publication) {
           await existing.publication.dispose().catch(() => undefined)
@@ -369,7 +502,6 @@ export class MeshPeerFleetCoordinator {
 
         const connections = new Map<string, MeshPeerProviderConnection>()
         const entries: { readonly connection: MeshPeerProviderConnection; readonly displayName: string }[] = []
-        const hub = this.host.getRealtimeHub()
         const zoneId = rt.isLegacyDefault ? undefined : rt.zoneId
         for (const remote of remoteProviders) {
           const conn = new MeshPeerProviderConnection({
@@ -396,7 +528,12 @@ export class MeshPeerFleetCoordinator {
             connections,
             publication,
             suspended: false,
+            observedStateHash: peer.observedStateHash,
           })
+          const firstProviderId = entries[0]?.connection.providerId
+          if (firstProviderId) {
+            hub?.notifyCatalogChanged({ providerId: firstProviderId, sessionId: peer.nodeId, reason: 'updated' })
+          }
         } catch {
           for (const conn of connections.values()) {
             await conn.close().catch(() => undefined)
@@ -409,6 +546,7 @@ export class MeshPeerFleetCoordinator {
   }
 
   async close(): Promise<void> {
+    this.discoveryBackoffs.clear()
     for (const [, pub] of this.publishedByPeer) {
       await pub.publication?.dispose().catch(() => undefined)
       for (const conn of pub.connections.values()) {
