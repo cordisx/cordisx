@@ -322,3 +322,113 @@ it('uses the native manager RPC startTurn only for a marked explicit resume afte
   expect(manager.startTurn).not.toHaveBeenCalled()
   expect(manager.startEmptyTurn).not.toHaveBeenCalled()
 })
+
+const rpc261212 = `globalThis.rpc=async function(e,t,r,{onStarted:a,...s}){
+  const n=e.manager;
+  const c=await n.getFollowUpContext(r,!0);
+  return await n.startEmptyTurn(r,{...s,writingBlockContextPrepared:null!=c,
+    additionalContext:{...s.additionalContext,writingBlocks:c?.writingBlocks}},a);
+};`
+
+it('supports Codex 26.1212+ destructured {onStarted, ...rest} RPC dispatch and forwards onStarted on both branches', async () => {
+  const transformed = transform(rpc261212)
+  expect(transformed.capabilities).toEqual(['interrupted-resume-rpc-dispatch'])
+  const manager = {
+    getFollowUpContext: vi.fn(async () => ({ writingBlocks: ['native-block'] })),
+    startTurn: vi.fn(async (_thread: string, operation: unknown) => ({ turn: { id: 'turn-42' }, operation })),
+    startEmptyTurn: vi.fn(async () => 'native-empty'),
+  }
+  const world: any = {}
+  runInNewContext(transformed.source, world)
+  const vmDispose: symbol = runInNewContext("Symbol.dispose ?? Symbol.for('Symbol.dispose')", world)
+
+  // Managed startTurn branch invokes onStarted(turn.id) and disposes returned Disposable
+  const dispose = vi.fn()
+  const onStarted = vi.fn(() => ({ [vmDispose]: dispose }))
+  const options = {
+    onStarted,
+    turnTrigger: 'resume_interrupted_task',
+    collaborationMode: { mode: 'default' },
+    additionalContext: { native: 'kept' },
+    __cordisxOperationToken: 'exact-operation-token',
+    __cordisxServiceTier: 'priority',
+  }
+  const result = await world.rpc({ manager }, 'local', 'thread', options)
+  expect(manager.startTurn).toHaveBeenCalledOnce()
+  expect(manager.startEmptyTurn).not.toHaveBeenCalled()
+  expect(onStarted).toHaveBeenCalledExactlyOnceWith('turn-42')
+  expect(dispose).toHaveBeenCalledOnce()
+  expect(result.operation).toMatchObject({
+    context: { writingBlockContextPrepared: true, __cordisxServiceTier: 'priority' },
+    request: {
+      threadId: 'thread',
+      input: [],
+      turnTrigger: 'resume_interrupted_task',
+      serviceTier: 'priority',
+      config: { 'cordisx.operation_token': 'exact-operation-token' },
+      responsesapiClientMetadata: { 'cordisx.operation_token': 'exact-operation-token' },
+    },
+  })
+
+  // Throwing onStarted callback is swallowed like native startEmptyTurn
+  const failingOnStarted = vi.fn(() => {
+    throw new Error('observer error')
+  })
+  await expect(world.rpc({ manager }, 'local', 'thread', { ...options, onStarted: failingOnStarted }))
+    .resolves.toMatchObject({ turn: { id: 'turn-42' } })
+  expect(failingOnStarted).toHaveBeenCalledExactlyOnceWith('turn-42')
+
+  // Missing turn.id does not invoke onStarted
+  const skippedOnStarted = vi.fn()
+  manager.startTurn.mockResolvedValueOnce({ turn: null, operation: null } as any)
+  await world.rpc({ manager }, 'local', 'thread', { ...options, onStarted: skippedOnStarted })
+  expect(skippedOnStarted).not.toHaveBeenCalled()
+
+  // Native pass-through branch forwards all 3 args (thread, opts, onStarted)
+  manager.startTurn.mockClear()
+  const nativeOnStarted = vi.fn()
+  await expect(
+    world.rpc({ manager }, 'local', 'thread', { turnTrigger: 'app_update_resume', onStarted: nativeOnStarted }),
+  ).resolves.toBe('native-empty')
+  expect(manager.startTurn).not.toHaveBeenCalled()
+  expect(manager.startEmptyTurn).toHaveBeenCalledExactlyOnceWith(
+    'thread',
+    expect.objectContaining({ turnTrigger: 'app_update_resume', writingBlockContextPrepared: true }),
+    nativeOnStarted,
+  )
+
+  // Production analysis pairs 26.1212 RPC dispatch and sets __cordisxNativeInterruptedResumeCarrierReady
+  const scripts = [...resources(), { url: 'app://-/assets/resume-261212.js', source: rpc261212 }]
+  const module = bundle.modules.find(m => m.id === 'submission')!
+  const analyzed = module.analyze({
+    appVersion: '26.1212.41730',
+    buildNumber: '42668',
+    resources: scripts,
+    transforms: [],
+  })
+  const rpcTransform = analyzed.transforms.find(t => t.url === 'app://-/assets/resume-261212.js')!
+  const prodWorld: any = {}
+  runInNewContext(rpcTransform.transform(rpc261212).source, prodWorld)
+  expect(prodWorld.__cordisxNativeInterruptedResumeCarrierReady).toBe(true)
+})
+
+it('supports shorthand {onStarted, ...rest} and rejects unaudited destructured RPC dispatch shapes', () => {
+  const shorthand = `globalThis.rpc=async function(e,t,r,{onStarted,...s}){
+    const n=e.manager;
+    const c=await n.getFollowUpContext(r,!0);
+    return await n.startEmptyTurn(r,{...s,writingBlockContextPrepared:null!=c,additionalContext:s.additionalContext},onStarted);
+  };`
+  expect(transform(shorthand).capabilities).toEqual(['interrupted-resume-rpc-dispatch'])
+
+  for (
+    const unaudited of [
+      rpc261212.replace('{onStarted:a,...s}', '{otherKey:a,...s}'),
+      rpc261212.replace('{onStarted:a,...s}', '{onStarted:a,extra:b,...s}'),
+      rpc261212.replace('{onStarted:a,...s}', '{onStarted:a}'),
+      rpc261212.replace('},a);', '});'),
+      rpc261212.replace('},a);', '},otherArg);'),
+    ]
+  ) {
+    expect(transform(unaudited).capabilities).toEqual([])
+  }
+})
