@@ -217,6 +217,7 @@ export function BrowserCdpToolbar({
           style={{ padding: 0, overflow: 'visible' }}
           trigger={
             <IconButton
+              size="medium"
               icon={<GlobeIcon size={16} />}
               label={zh ? '账号与设备' : 'Account & device'}
               description={`${activeAccountLabel} · ${activeDeviceLabel}`}
@@ -379,6 +380,7 @@ export function BrowserCdpToolbar({
         />
 
         <IconButton
+          size="medium"
           icon={<ArrowLeftIcon size={16} />}
           label={zh ? '后退' : 'Back'}
           disabled={!session}
@@ -386,6 +388,7 @@ export function BrowserCdpToolbar({
           onClick={() => onNavigate('back')}
         />
         <IconButton
+          size="medium"
           icon={<ArrowRightIcon size={16} />}
           label={zh ? '前进' : 'Forward'}
           disabled={!session}
@@ -393,6 +396,7 @@ export function BrowserCdpToolbar({
           onClick={() => onNavigate('forward')}
         />
         <IconButton
+          size="medium"
           icon={<ReloadIcon size={16} />}
           label={zh ? '重新加载页面' : 'Reload page'}
           disabled={!session}
@@ -422,6 +426,7 @@ export function BrowserCdpToolbar({
 
       <div className="cxb-toolbar-cluster">
         <IconButton
+          size="medium"
           icon={<CommentIcon size={16} />}
           label={zh ? '批注模式' : 'Annotate mode'}
           title={isAnnotating
@@ -450,6 +455,7 @@ export function BrowserCdpToolbar({
           style={{ padding: 0, overflow: 'visible' }}
           trigger={
             <IconButton
+              size="medium"
               icon={<MoreVerticalIcon size={16} />}
               label={zh ? '更多选项' : 'More options'}
               aria-haspopup="menu"

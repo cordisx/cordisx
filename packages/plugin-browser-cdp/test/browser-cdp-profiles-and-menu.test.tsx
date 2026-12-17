@@ -6,13 +6,18 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installSharedReactRuntime, type SharedReactRuntime } from '../../cli/src/renderer/react-runtime.js'
-import type { BrowserMeshNodeSummary, PublicBrowserProfile } from '../src/types.js'
+import type { BrowserMeshNodeSummary, ConversationPaneRenderContext, PublicBrowserProfile } from '../src/types.js'
 import {
   dispatchOpenBrowserHistoryTabCommand,
   dispatchOpenBrowserManageTabCommand,
 } from '../src/ui/browser-cdp-pane-utils.js'
 import { BrowserCdpToolbar, type BrowserCdpToolbarProps } from '../src/ui/BrowserCdpToolbar.js'
-import { type BrowserCdpApiClient, BrowserProfilesPage, type BrowserProfilesResponse } from '../src/ui/index.js'
+import {
+  type BrowserCdpApiClient,
+  BrowserCdpPane,
+  BrowserProfilesPage,
+  type BrowserProfilesResponse,
+} from '../src/ui/index.js'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 
@@ -242,9 +247,119 @@ describe('BrowserCdpToolbar divider restraint, singleton pane commands, and Brow
       'utf8',
     )
     const searchCss = readFileSync(path.join(REPO_ROOT, 'packages/cli/src/renderer/host-ui/search.css'), 'utf8')
+    const detailsCss = readFileSync(
+      path.join(REPO_ROOT, 'packages/cli/src/renderer/manager/manager-details.css'),
+      'utf8',
+    )
     expect(actionGroupCss).toContain('.cxh-action-slot:has(> .cxr-ui-icon-button[data-size="medium"])')
     expect(actionGroupCss).toContain('--cx-action-size: var(--cx-header-control-size, 32px)')
     expect(searchCss).toContain('.cxr-ui-filter-toolbar > .cxh-search-toolbar-actions')
     expect(searchCss).toContain('--cx-action-size: var(--cx-header-control-size, 32px)')
+    expect(detailsCss).toContain('word-break: break-all')
+    expect(detailsCss).toContain('overflow-wrap: anywhere')
+  })
+
+  it('gives all 6 BrowserCdpToolbar IconButtons uniform medium (32px) sizing and 16x16 SVG icons', async () => {
+    await act(async () => {
+      root.render(React.createElement(BrowserCdpToolbar, createBaseToolbarProps()))
+    })
+
+    const actions = [
+      'browser-instance-menu',
+      'nav-back',
+      'nav-forward',
+      'nav-reload',
+      'toggle-annotate-mode',
+      'browser-settings-menu',
+    ]
+    for (const action of actions) {
+      const btn = container.querySelector(`[data-action="${action}"]`) as HTMLButtonElement | null
+      expect(btn).not.toBeNull()
+      expect(btn!.getAttribute('data-size')).toBe('medium')
+      const svg = btn!.querySelector('svg')
+      expect(svg?.getAttribute('width')).toBe('16')
+      expect(svg?.getAttribute('height')).toBe('16')
+    }
+  })
+
+  it('does not auto-dial discoveredEndpointId passively on mount and calls startSession at most once on explicit connect', async () => {
+    const startSession = vi.fn(async () => {
+      throw new Error('CDP_APPROVAL_DECLINED')
+    })
+    const listProfiles = vi.fn(async (): Promise<BrowserProfilesResponse> => ({
+      profiles: SAMPLE_PROFILES,
+      lockedIds: [],
+      canManagePlatform: true,
+      canLaunchPrivileged: true,
+      canManageProfiles: true,
+      canComment: true,
+      canInteract: true,
+      meshAttached: false,
+    }))
+    const listMeshNodes = vi.fn(async () => [
+      { nodeId: 'self', displayName: '本机', isSelf: true },
+    ])
+    const api = {
+      listProfiles,
+      listMeshNodes,
+      listOpenWindows: vi.fn(async () => []),
+      listSessions: vi.fn(async () => []),
+      startSession,
+    } as unknown as BrowserCdpApiClient
+
+    const updatePane = vi.fn()
+    const passiveContext: ConversationPaneRenderContext = {
+      pane: {
+        paneId: 'pane-passive',
+        type: 'browser-cdp',
+        title: 'Google Chrome',
+        params: { discoveredEndpointId: 'ep-chrome-144' },
+        scope: 'conversation',
+      },
+      activeConversationId: 'conv-1',
+      locale: 'zh-CN',
+      updatePane,
+      closePane: vi.fn(),
+      submitReviewComment: vi.fn(async () => {}),
+    }
+
+    // 1. Passive persisted tab without explicitConnect MUST NOT dial DevToolsActivePort on mount.
+    await act(async () => {
+      root.render(
+        React.createElement(BrowserCdpPane, { context: passiveContext, apiClient: api, disableWebSocket: true }),
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(startSession).toHaveBeenCalledTimes(0)
+
+    // 2. Explicit launcher click (explicitConnect: true) dials EXACTLY ONCE even across async profile/node re-renders,
+    //    and clears discoveredEndpointId/explicitConnect on failure without looping.
+    const explicitContext: ConversationPaneRenderContext = {
+      ...passiveContext,
+      pane: {
+        ...passiveContext.pane,
+        paneId: 'pane-explicit',
+        params: { discoveredEndpointId: 'ep-chrome-144', explicitConnect: true },
+      },
+    }
+    await act(async () => {
+      root.render(
+        React.createElement(BrowserCdpPane, {
+          key: 'explicit',
+          context: explicitContext,
+          apiClient: api,
+          disableWebSocket: true,
+        }),
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(startSession).toHaveBeenCalledTimes(1)
+    expect(startSession).toHaveBeenCalledWith({ discoveredEndpointId: 'ep-chrome-144', forceRetry: true })
+    expect(updatePane).toHaveBeenCalledWith({ params: {} })
   })
 })

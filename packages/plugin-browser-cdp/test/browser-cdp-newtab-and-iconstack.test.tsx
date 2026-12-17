@@ -320,7 +320,7 @@ describe('BrowserCdpPane composite iconStack, fit-pane ResizeObserver & 2-path N
     expect(container.textContent).not.toContain('自动发现本机 Chrome')
     expect(container.textContent).not.toContain('已打开的窗口')
     expect(container.querySelector('[data-browser-new-tab="true"]')).not.toBeNull()
-    expect(container.querySelector('.cxb-newtab-search-input input')).not.toBeNull()
+    expect(container.querySelector('.cxh-sidebar-search-bar.cxb-newtab-search-bar input')).not.toBeNull()
     expect(container.querySelector('.cxb-newtab-row-badge')).toBeNull()
     const ghRow = container.querySelector('[data-open-window-item="session:bs-live:t-gh"]') as HTMLButtonElement
     expect(ghRow).not.toBeNull()

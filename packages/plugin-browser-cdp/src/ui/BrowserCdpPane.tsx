@@ -18,7 +18,6 @@ import { BrowserCdpHistoryView } from './BrowserCdpHistoryView.js'
 import { BrowserCdpInteractBar, BrowserCdpNewTabView } from './BrowserCdpInteractBar.js'
 import {
   attachOpenBrowserWindow,
-  attachPersistedBrowserSession,
   buildBoundPaneUpdate,
   buildBrowserIconStack,
   clampAnchor,
@@ -39,7 +38,11 @@ import { BrowserCdpToolbar } from './BrowserCdpToolbar.js'
 import { BrowserCommentPopover } from './BrowserCommentPopover.js'
 import { clampBrowserZoom } from './browser-history-store.js'
 import { BrowserProfilesPage } from './BrowserProfilesPage.js'
-import { useBrowserPaneHistoryAndFullscreen, useBrowserScreencastCanvas } from './use-browser-pane-controls.js'
+import {
+  useBrowserInitialAttach,
+  useBrowserPaneHistoryAndFullscreen,
+  useBrowserScreencastCanvas,
+} from './use-browser-pane-controls.js'
 
 export type BrowserPaneInteractionMode = 'review' | 'interact'
 
@@ -141,6 +144,7 @@ export function BrowserCdpPane({
   const [targets, setTargets] = useState<readonly CdpTargetInfo[]>(initialTargets ?? [])
   const [urlInput, setUrlInput] = useState(initialSession?.activeUrl ?? '')
   const [connecting, setConnecting] = useState(false)
+  const connectingRef = useRef(false)
   const [stageSize, setStageSize] = useState<{ readonly width: number; readonly height: number }>({
     width: 720,
     height: 480,
@@ -467,45 +471,25 @@ export function BrowserCdpPane({
     [activeProfile, context, faviconDataUrl, selectedNode, viewportMode, zh],
   )
 
-  const p = context.pane.params
-  const paramSessionId = typeof p.sessionId === 'string' ? p.sessionId : undefined
-  const paramDiscoveredEndpointId = typeof p.discoveredEndpointId === 'string' ? p.discoveredEndpointId : undefined
-  const paramTargetId = typeof p.targetId === 'string' ? p.targetId : undefined
-  const paramUrl = typeof p.url === 'string' ? p.url : undefined
-  const paramCreateNewTarget = p.createNewTarget === true
-
-  useEffect(() => {
-    if (initialSession || session || (!paramSessionId && !paramDiscoveredEndpointId)) return
-    let active = true
-    void attachPersistedBrowserSession(api, {
-      sessionId: paramSessionId,
-      discoveredEndpointId: paramDiscoveredEndpointId,
-      targetId: paramTargetId,
-      url: paramUrl,
-      createNewTarget: paramCreateNewTarget,
-    })
-      .then(attached => {
-        if (!active || !attached) return
-        setTargets(attached.targets)
-        setSession(attached.session)
-        setUrlInput(attached.session.activeUrl ?? '')
-        syncBoundPane(attached.session, attached.activeTarget)
-      })
-      .catch(() => {})
-    return () => {
-      active = false
-    }
-  }, [
+  useBrowserInitialAttach({
     api,
     initialSession,
-    paramCreateNewTarget,
-    paramDiscoveredEndpointId,
-    paramSessionId,
-    paramTargetId,
-    paramUrl,
     session,
-    syncBoundPane,
-  ])
+    params: context.pane.params,
+    onAttached: (attachedSession, attachedTargets, activeTarget) => {
+      setTargets(attachedTargets)
+      setSession(attachedSession)
+      setUrlInput(attachedSession.activeUrl ?? '')
+      syncBoundPane(attachedSession, activeTarget)
+    },
+    onExplicitConnectFailed: message => {
+      const cleaned = { ...context.pane.params }
+      delete cleaned.discoveredEndpointId
+      delete cleaned.explicitConnect
+      context.updatePane({ params: cleaned })
+      showToast(message)
+    },
+  })
 
   useEffect(() => {
     if (!session) return
@@ -515,6 +499,8 @@ export function BrowserCdpPane({
 
   const handleAttachOpenWindow = useCallback(
     async (win: PublicOpenBrowserWindow) => {
+      if (connectingRef.current) return
+      connectingRef.current = true
       setConnecting(true)
       try {
         const attached = await attachOpenBrowserWindow(api, win)
@@ -526,6 +512,7 @@ export function BrowserCdpPane({
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Failed to attach browser window')
       } finally {
+        connectingRef.current = false
         setConnecting(false)
       }
     },
@@ -535,17 +522,21 @@ export function BrowserCdpPane({
   const handleNavigate = useCallback(
     async (action: 'goto' | 'back' | 'forward' | 'reload', url?: string) => {
       if (!session) {
-        if (action !== 'goto') return
+        if (action !== 'goto' || connectingRef.current) return
         const targetUrl = normalizeNavigableUrl(url ?? urlInput)
         if (!targetUrl) return
         const targetSource = selectedSource
           || (nodeFilteredProfiles[0] ? `profile:${nodeFilteredProfiles[0].id}` : '')
         if (!targetSource) return
+        connectingRef.current = true
         setConnecting(true)
         try {
           const created = targetSource.startsWith('discovered:')
-            ? await api.startSession({ discoveredEndpointId: targetSource.slice('discovered:'.length) })
-            : await api.startSession({ profileId: targetSource.replace(/^profile:/u, '') })
+            ? await api.startSession({
+              discoveredEndpointId: targetSource.slice('discovered:'.length),
+              forceRetry: true,
+            })
+            : await api.startSession({ profileId: targetSource.replace(/^profile:/u, ''), forceRetry: true })
           const nextTargets = await api.createTarget(created.sessionId, targetUrl).catch(async () => {
             await api.navigate(created.sessionId, { action: 'goto', url: targetUrl, targetId: created.activeTargetId })
             return await api.listTargets(created.sessionId).catch(() => [])
@@ -565,6 +556,7 @@ export function BrowserCdpPane({
         } catch (err) {
           showToast(err instanceof Error ? err.message : 'Failed to open URL')
         } finally {
+          connectingRef.current = false
           setConnecting(false)
         }
         return

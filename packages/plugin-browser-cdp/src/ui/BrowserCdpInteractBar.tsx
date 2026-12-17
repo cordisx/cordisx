@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Button, Input } from 'cordisx/ui'
+import { Button, Input, SidebarSearchBar } from 'cordisx/ui'
 import type { PublicOpenBrowserWindow } from '../types.js'
 import {
   ChevronDownIcon,
@@ -7,9 +7,7 @@ import {
   GlobeIcon,
   GripVerticalIcon,
   MonitorIcon,
-  SearchIcon,
   SendIcon,
-  XIcon,
 } from './browser-cdp-icons.js'
 
 const COLLAPSED_STORAGE_KEY = 'cordisx:browser-cdp:newtab-collapsed:v1'
@@ -189,40 +187,17 @@ export function BrowserCdpNewTabView({
 
   return (
     <div className="cxb-newtab" data-browser-new-tab="true">
-      {/* Pinned/Sticky centered top search bar (NO redundant heading) */}
-      <div className="cxb-newtab-search-bar">
-        <div className="cxb-newtab-search-field">
-          <SearchIcon size={14} className="cxb-newtab-search-icon" />
-          <Input
-            size="small"
-            type="text"
-            className="cxb-newtab-search-input"
-            value={filterQuery}
-            placeholder={zh ? '搜索窗口标题、网址或设备…' : 'Search window title, URL, or device…'}
-            aria-label={zh ? '搜索窗口标题、网址或设备' : 'Search window title, URL, or device'}
-            onChange={setFilterQuery}
-            onKeyDown={event => {
-              if (event.key === 'Escape' && filterQuery) {
-                event.preventDefault()
-                setFilterQuery('')
-              }
-            }}
-          />
-          {filterQuery
-            ? (
-              <button
-                type="button"
-                className="cxb-newtab-search-clear"
-                aria-label={zh ? '清除搜索' : 'Clear search'}
-                data-action="clear-newtab-search"
-                onClick={() => setFilterQuery('')}
-              >
-                <XIcon size={13} />
-              </button>
-            )
-            : null}
-        </div>
-      </div>
+      {/* Universal flush Host SidebarSearchBar (borderless, bottom hairline, 12px inset) */}
+      <SidebarSearchBar
+        open={true}
+        autoFocus={false}
+        className="cxb-newtab-search-bar"
+        value={filterQuery}
+        onChange={setFilterQuery}
+        placeholder={zh ? '搜索窗口标题、网址或设备…' : 'Search window title, URL, or device…'}
+        aria-label={zh ? '搜索窗口标题、网址或设备' : 'Search window title, URL, or device'}
+        clearLabel={zh ? '清除搜索' : 'Clear search'}
+      />
 
       {/* Independently scrollable device-grouped window cards */}
       <div className="cxb-newtab-scroll">

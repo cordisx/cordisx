@@ -21,6 +21,7 @@ import type {
   ViewportBox,
 } from './types.js'
 import { CdpClient, type CdpClientOptions, type ScreencastHandle, type ScreencastOptions } from './cdp-client.js'
+import { CdpConnectionPool, type DevToolsDeclineRecord } from './cdp-connection-pool.js'
 import { type DiscoverChromeOptions, discoverRunningChromeEndpoints, toPublicDiscoveredEndpoint } from './discovery.js'
 import {
   captureCachedTargetThumbnail,
@@ -35,10 +36,13 @@ import { ManagedBrowserProcessManager } from './process-manager.js'
 import { BrowserProfileStore } from './profile-store.js'
 import { authorizeBrowserCapability, type BrowserPolicyLike } from './rbac.js'
 import { captureAnnotatedRegion, inspectPoint, performLightInteraction } from './review-inspector.js'
+import { dispatchBrowserCdpMeshAction } from './session-mesh-actions.js'
 
 interface ActiveBrowserSession {
   readonly sessionId: string
   readonly ownerAccountId: string
+  readonly wsUrl: string
+  readonly isDevToolsActivePort: boolean
   readonly profileId?: string | undefined
   readonly profileName: string
   readonly mode: BrowserProfileMode
@@ -101,6 +105,8 @@ export interface BrowserCdpSessionServiceOptions {
   readonly discoverFn?: ((options?: DiscoverChromeOptions) => Promise<readonly DiscoveredChromeEndpoint[]>) | undefined
   readonly fetchFn?: ((input: string, init?: RequestInit) => Promise<Response>) | undefined
   readonly onVisualEffect?: BrowserVisualEffectEmitter | undefined
+  readonly devToolsDeclineCooldownMs?: number | undefined
+  readonly now?: (() => number) | undefined
 }
 
 function makeError(code: string, message: string, status = 400): Error & { code: string; status: number } {
@@ -145,6 +151,12 @@ export class BrowserCdpSessionService {
   private readonly observabilityHooks?: BrowserCdpObservabilityHooks | undefined
   private readonly emitVisualEffect: BrowserVisualEffectEmitter
   private readonly sessions = new Map<string, ActiveBrowserSession>()
+  private readonly connectionPool: CdpConnectionPool<
+    ActiveBrowserSession & {
+      readonly isConnected: () => boolean
+      readonly toSummary: () => PublicBrowserSessionSummary
+    }
+  >
   private readonly discoveredCache = new Map<string, DiscoveredChromeEndpoint>()
   private readonly faviconCache: FaviconCache = new Map()
   private readonly thumbnailCache: ThumbnailCache = new Map()
@@ -158,10 +170,18 @@ export class BrowserCdpSessionService {
     this.discoverFn = options.discoverFn ?? discoverRunningChromeEndpoints
     this.fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init))
     this.emitVisualEffect = options.onVisualEffect ?? defaultEmitVisualEffect
+    this.connectionPool = new CdpConnectionPool({
+      cooldownMs: options.devToolsDeclineCooldownMs,
+      now: options.now,
+    })
 
     this.meshBridge.registerCapabilityHandler(async (action, params) => {
       return await this.executeMeshCapabilityAction(action, params)
     })
+  }
+
+  getDevToolsDeclineState(wsUrl: string): DevToolsDeclineRecord | undefined {
+    return this.connectionPool.getDeclineState(wsUrl)
   }
 
   private emitActivity(
@@ -253,6 +273,8 @@ export class BrowserCdpSessionService {
     readonly discoveredEndpointId?: string | undefined
     readonly conversationId?: string | undefined
     readonly paneId?: string | undefined
+    readonly passive?: boolean | undefined
+    readonly forceRetry?: boolean | undefined
   }): Promise<PublicBrowserSessionSummary> {
     const viewDecision = authorizeBrowserCapability(input.policy, 'view')
     if (!viewDecision.allowed) {
@@ -261,6 +283,7 @@ export class BrowserCdpSessionService {
 
     let profile: BrowserProfile | undefined
     let wsUrl: string
+    let isDevToolsActivePort = false
     let mode: BrowserProfileMode = 'auto-discover'
     let profileName = 'Chrome CDP'
     let managedInstanceId: string | undefined
@@ -279,6 +302,7 @@ export class BrowserCdpSessionService {
         )
       }
       wsUrl = endpoint.wsUrl
+      isDevToolsActivePort = endpoint.source === 'devtools-active-port'
       mode = 'auto-discover'
       profileName = endpoint.browserName
     } else {
@@ -299,10 +323,17 @@ export class BrowserCdpSessionService {
       targetNodeId = profile.targetNodeId
 
       if (profile.mode === 'auto-discover') {
-        const endpoints = await this.discoverFn({
+        const passiveFound = await this.discoverFn({
           extraUserDataDirs: profile.autoDiscoverPaths,
           probePorts: profile.autoDiscoverPorts,
+          probeNetwork: false,
         })
+        const endpoints = passiveFound.length > 0
+          ? passiveFound
+          : await this.discoverFn({
+            extraUserDataDirs: profile.autoDiscoverPaths,
+            probePorts: profile.autoDiscoverPorts,
+          })
         for (const ep of endpoints) {
           this.discoveredCache.set(ep.id, ep)
         }
@@ -315,6 +346,7 @@ export class BrowserCdpSessionService {
           )
         }
         wsUrl = first.wsUrl
+        isDevToolsActivePort = first.source === 'devtools-active-port'
       } else if (profile.mode === 'manual-cdp') {
         if (!profile.cdpUrl) {
           throw makeError('CDP_URL_REQUIRED', `Profile "${profile.id}" has no configured cdpUrl.`, 400)
@@ -331,71 +363,87 @@ export class BrowserCdpSessionService {
       }
     }
 
-    const sessionId = `bs-${randomUUID().slice(0, 12)}`
-    const client = this.cdpClientFactory(wsUrl)
-    try {
-      await client.connect()
-    } catch (err) {
-      if (managedInstanceId) {
-        await this.processManager.stop(managedInstanceId).catch(() => {})
-      }
-      throw makeError('CDP_CONNECT_FAILED', err instanceof Error ? err.message : 'Failed to connect CDP', 502)
-    }
+    const { session } = await this.connectionPool.acquire({
+      wsUrl,
+      isDevToolsActivePort,
+      passive: input.passive,
+      forceRetry: input.forceRetry,
+      connect: async () => {
+        const sessionId = `bs-${randomUUID().slice(0, 12)}`
+        const client = this.cdpClientFactory(wsUrl)
+        try {
+          await client.connect()
+        } catch (err) {
+          if (managedInstanceId) {
+            await this.processManager.stop(managedInstanceId).catch(() => {})
+          }
+          throw makeError('CDP_CONNECT_FAILED', err instanceof Error ? err.message : 'Failed to connect CDP', 502)
+        }
 
-    const version = await client.getBrowserVersion().catch(() => ({ product: undefined }))
-    let targets = await client.listTargets().catch(() => [])
-    if (targets.length === 0) {
-      const createdId = await client.createTarget(profile?.launchConfig?.startUrl ?? 'about:blank').catch(() =>
-        undefined
-      )
-      if (createdId) {
-        targets = await client.listTargets(createdId).catch(() => [])
-      }
-    }
-    const primary = targets[0]
-    if (primary) {
-      await client.attachToTarget(primary.targetId).catch(() => {})
-    }
+        const version = await client.getBrowserVersion().catch(() => ({ product: undefined }))
+        let targets = await client.listTargets().catch(() => [])
+        if (targets.length === 0) {
+          const createdId = await client.createTarget(profile?.launchConfig?.startUrl ?? 'about:blank').catch(() =>
+            undefined
+          )
+          if (createdId) {
+            targets = await client.listTargets(createdId).catch(() => [])
+          }
+        }
+        const primary = targets[0]
+        if (primary) {
+          await client.attachToTarget(primary.targetId).catch(() => {})
+        }
 
-    const session: ActiveBrowserSession = {
-      sessionId,
-      ownerAccountId: input.accountId,
-      profileId: profile?.id,
-      profileName,
-      mode,
-      status: 'connected',
-      client,
-      activeTargetId: primary?.targetId,
-      activeUrl: primary?.url,
-      activeTitle: primary?.title,
-      targetNodeId: targetNodeId ?? this.meshBridge.localNodeId,
-      meshDeviceId: `browser:${sessionId}`,
-      meshZoneIds,
-      meshAccessLevel,
-      browserVersion: version.product,
-      managedInstanceId,
-      managedPid,
-      viewportMode: profile?.viewportMode ?? 'fit-pane',
-      viewportRebinders: new Set(),
-      createdAt: new Date().toISOString(),
-      conversationId: input.conversationId?.trim() || undefined,
-      paneId: input.paneId?.trim() || undefined,
-    }
-    this.sessions.set(sessionId, session)
-    this.syncMeshProjection(session)
-    this.emitActivity(session, {
-      action: 'pane_open',
-      summary: `Opened browser session "${profileName}"`,
-      url: session.activeUrl,
-      metadata: { mode, profileId: profile?.id },
-    })
+        const created: ActiveBrowserSession = {
+          sessionId,
+          ownerAccountId: input.accountId,
+          wsUrl,
+          isDevToolsActivePort,
+          profileId: profile?.id,
+          profileName,
+          mode,
+          status: 'connected',
+          client,
+          activeTargetId: primary?.targetId,
+          activeUrl: primary?.url,
+          activeTitle: primary?.title,
+          targetNodeId: targetNodeId ?? this.meshBridge.localNodeId,
+          meshDeviceId: `browser:${sessionId}`,
+          meshZoneIds,
+          meshAccessLevel,
+          browserVersion: version.product,
+          managedInstanceId,
+          managedPid,
+          viewportMode: profile?.viewportMode ?? 'fit-pane',
+          viewportRebinders: new Set(),
+          createdAt: new Date().toISOString(),
+          conversationId: input.conversationId?.trim() || undefined,
+          paneId: input.paneId?.trim() || undefined,
+        }
+        this.sessions.set(sessionId, created)
+        this.syncMeshProjection(created)
+        this.emitActivity(created, {
+          action: 'pane_open',
+          summary: `Opened browser session "${profileName}"`,
+          url: created.activeUrl,
+          metadata: { mode, profileId: profile?.id },
+        })
 
-    client.once('close', () => {
-      if (session.status !== 'closed') {
-        session.status = 'closed'
-        this.meshBridge.unregisterBrowserEndpoint(sessionId)
-        this.sessions.delete(sessionId)
-      }
+        client.once('close', () => {
+          this.connectionPool.releaseSession(wsUrl, sessionId)
+          if (created.status !== 'closed') {
+            created.status = 'closed'
+            this.meshBridge.unregisterBrowserEndpoint(sessionId)
+            this.sessions.delete(sessionId)
+          }
+        })
+
+        return Object.assign(created, {
+          isConnected: () => created.client.isConnected,
+          toSummary: () => toPublicSession(created),
+        })
+      },
     })
 
     return toPublicSession(session)
@@ -405,6 +453,7 @@ export class BrowserCdpSessionService {
     const session = this.sessions.get(sessionId)
     if (!session) return false
     session.status = 'closed'
+    this.connectionPool.releaseSession(session.wsUrl, sessionId)
     this.sessions.delete(sessionId)
     this.meshBridge.unregisterBrowserEndpoint(sessionId)
     this.emitActivity(session, {
@@ -619,7 +668,9 @@ export class BrowserCdpSessionService {
       })),
       localNodeId: this.meshBridge.localNodeId ?? 'self',
       allowLocalDiscovery,
-      discoverFn: () => this.discoverFn(),
+      connectedWsUrls: this.connectionPool.getConnectedWsUrls(),
+      passive: true,
+      discoverFn: () => this.discoverFn({ probeNetwork: false }),
       cacheDiscovered: ep => this.discoveredCache.set(ep.id, ep),
       fetchFn: this.fetchFn,
     })
@@ -832,151 +883,21 @@ export class BrowserCdpSessionService {
     return await session.client.startScreencast(targetId, sessionId, wrappedOnFrame, options)
   }
 
+  getFirstSessionId(): string | undefined {
+    return this.sessions.keys().next().value
+  }
+
   private async executeMeshCapabilityAction(
     action: string,
     params: Readonly<Record<string, unknown>>,
   ): Promise<unknown> {
-    if (action === 'list-sessions') {
-      return { sessions: this.listSessions() }
-    }
-    if (action === 'launch-session') {
-      const profileId = typeof params.profileId === 'string' && params.profileId.trim()
-        ? params.profileId.trim()
-        : undefined
-      const discoveredEndpointId = typeof params.discoveredEndpointId === 'string'
-          && params.discoveredEndpointId.trim()
-        ? params.discoveredEndpointId.trim()
-        : undefined
-      const session = await this.startSession({
-        accountId: typeof params.accountId === 'string' && params.accountId.trim()
-          ? params.accountId.trim()
-          : 'mesh-remote',
-        policy: { isAdmin: true, can: () => true },
-        profileId,
-        discoveredEndpointId,
-      })
-      return { session }
-    }
-    const sessionId = typeof params.sessionId === 'string'
-      ? params.sessionId
-      : [...this.sessions.keys()][0]
-    if (!sessionId) {
-      throw makeError('SESSION_NOT_FOUND', 'No active browser session for Mesh capability call.', 404)
-    }
-    const targetId = typeof params.targetId === 'string' ? params.targetId : undefined
-
-    switch (action) {
-      case 'list-targets':
-        return { targets: await this.listTargets(sessionId) }
-      case 'activate-target':
-        if (!targetId) throw makeError('TARGET_ID_REQUIRED', 'targetId is required for activate-target.', 400)
-        return { targets: await this.activateTarget(sessionId, targetId) }
-      case 'create-target':
-        return {
-          targets: await this.createTarget(sessionId, typeof params.url === 'string' ? params.url : 'about:blank'),
-        }
-      case 'close-target':
-        if (!targetId) throw makeError('TARGET_ID_REQUIRED', 'targetId is required for close-target.', 400)
-        return { targets: await this.closeTarget(sessionId, targetId) }
-      case 'inspect-point':
-        return await this.inspect(sessionId, {
-          x: Number(params.x ?? 0),
-          y: Number(params.y ?? 0),
-          targetId,
-          actor: 'ai',
-        })
-      case 'screenshot':
-        return await this.screenshot(sessionId, {
-          box: params.box as ViewportBox | undefined,
-          format: params.format === 'jpeg' || params.format === 'webp' ? params.format : 'png',
-          targetId,
-        })
-      case 'navigate':
-        return await this.navigate(sessionId, {
-          action: 'goto',
-          url: String(params.url ?? ''),
-          targetId,
-        })
-      case 'go-back':
-        return await this.navigate(sessionId, { action: 'back', targetId })
-      case 'go-forward':
-        return await this.navigate(sessionId, { action: 'forward', targetId })
-      case 'reload':
-        return await this.navigate(sessionId, { action: 'reload', targetId })
-      case 'click':
-        await this.interact(
-          sessionId,
-          {
-            kind: 'click',
-            x: Number(params.x ?? 0),
-            y: Number(params.y ?? 0),
-            button: params.button === 'right' || params.button === 'middle' ? params.button : 'left',
-            clickCount: typeof params.clickCount === 'number' ? params.clickCount : 1,
-          },
-          targetId,
-          { actor: 'ai' },
-        )
-        return { ok: true }
-      case 'hover':
-        await this.interact(
-          sessionId,
-          { kind: 'hover', x: Number(params.x ?? 0), y: Number(params.y ?? 0) },
-          targetId,
-          { actor: 'ai' },
-        )
-        return { ok: true }
-      case 'scroll':
-        await this.interact(
-          sessionId,
-          {
-            kind: 'scroll',
-            x: Number(params.x ?? 0),
-            y: Number(params.y ?? 0),
-            deltaX: Number(params.deltaX ?? 0),
-            deltaY: Number(params.deltaY ?? 0),
-          },
-          targetId,
-          { actor: 'ai' },
-        )
-        return { ok: true }
-      case 'press-key': {
-        const allowedKeys = new Set([
-          'Enter',
-          'Escape',
-          'Tab',
-          'Backspace',
-          'ArrowUp',
-          'ArrowDown',
-          'ArrowLeft',
-          'ArrowRight',
-        ])
-        const key = typeof params.key === 'string' ? params.key : ''
-        if (!allowedKeys.has(key)) {
-          throw makeError('INVALID_KEY', `Unsupported press-key value "${key}".`, 400)
-        }
-        await this.interact(
-          sessionId,
-          { kind: 'pressKey', key: key as Extract<BrowserLightInteractAction, { kind: 'pressKey' }>['key'] },
-          targetId,
-          { actor: 'ai' },
-        )
-        return { ok: true }
-      }
-      case 'insert-text':
-        await this.interact(sessionId, { kind: 'insertText', text: String(params.text ?? '') }, targetId, {
-          actor: 'ai',
-        })
-        return { ok: true }
-      case 'stop-session':
-        return { stopped: await this.stopSession(sessionId) }
-      default:
-        throw makeError('UNKNOWN_MESH_ACTION', `Unsupported browser-cdp Mesh action "${action}".`, 400)
-    }
+    return await dispatchBrowserCdpMeshAction(this, action, params)
   }
 
   async close(): Promise<void> {
     const ids = [...this.sessions.keys()]
     await Promise.all(ids.map(id => this.stopSession(id)))
+    this.connectionPool.clear()
     await this.processManager.stopAll()
     this.meshBridge.dispose()
   }

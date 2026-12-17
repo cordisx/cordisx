@@ -21,6 +21,11 @@ export interface DiscoverChromeOptions {
   readonly probePorts?: readonly number[] | undefined
   readonly probeHost?: string | undefined
   readonly timeoutMs?: number | undefined
+  /**
+   * When `false`, reads local `DevToolsActivePort` files strictly from disk without issuing
+   * any HTTP or WebSocket probes to Chrome (safe for passive UI/launcher polling on Chrome 144+).
+   */
+  readonly probeNetwork?: boolean | undefined
   readonly readFileFn?: ((filePath: string, encoding: 'utf8') => Promise<string>) | undefined
   readonly fetchFn?: ((input: string, init?: RequestInit) => Promise<Response>) | undefined
 }
@@ -174,6 +179,7 @@ export async function discoverRunningChromeEndpoints(
   const homeDir = options.homeDir ?? os.homedir()
   const host = options.probeHost ?? '127.0.0.1'
   const timeoutMs = options.timeoutMs ?? 1200
+  const probeNetwork = options.probeNetwork !== false
   const readFileFn = options.readFileFn ?? ((p: string, enc: 'utf8') => readFile(p, enc))
   const fetchFn = options.fetchFn ?? ((input: string, init?: RequestInit) => fetch(input, init))
 
@@ -199,6 +205,24 @@ export async function discoverRunningChromeEndpoints(
       }
       const parsed = parseDevToolsActivePort(content)
       if (!parsed) return
+      if (!probeNetwork) {
+        const wsUrl = `ws://${host}:${parsed.port}${parsed.wsPath}`
+        const endpoint: DiscoveredChromeEndpoint = {
+          id: stableEndpointId(host, parsed.port, parsed.wsPath),
+          browserName: candidate.browserName,
+          source: 'devtools-active-port',
+          userDataDir: candidate.userDataDir,
+          host,
+          port: parsed.port,
+          wsPath: parsed.wsPath,
+          wsUrl,
+          targetCount: 0,
+          discoveredAt: new Date().toISOString(),
+        }
+        seenPorts.add(endpoint.port)
+        discovered.set(endpoint.id, endpoint)
+        return
+      }
       const endpoint = await verifyCdpPort({
         host,
         port: parsed.port,
@@ -215,6 +239,10 @@ export async function discoverRunningChromeEndpoints(
       }
     }),
   )
+
+  if (!probeNetwork) {
+    return [...discovered.values()]
+  }
 
   const probePorts = options.probePorts ?? [9222]
   await Promise.all(

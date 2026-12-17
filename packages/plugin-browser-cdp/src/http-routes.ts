@@ -249,6 +249,8 @@ export async function handleBrowserCdpHttpRequest(context: BrowserCdpHttpRouteCo
         discoveredEndpointId: typeof body.discoveredEndpointId === 'string' ? body.discoveredEndpointId : undefined,
         conversationId: actionCtx.conversationId,
         paneId: actionCtx.paneId,
+        passive: body.passive === true,
+        forceRetry: body.forceRetry === true,
       })
       sendJson(response, 201, { session })
       return true

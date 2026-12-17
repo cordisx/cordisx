@@ -236,6 +236,7 @@ export function normalizeCertifiedPermissionProjectionV1(
     || !isHttpsUri(source)
     || (profile.authority === 'cordisx.host.official-provenance/v1'
       && !/^https:\/\/github\.com\/cordisx\/(?!\.\.?$)[A-Za-z0-9_.-]+$/u.test(source)
+      && !/^https:\/\/github\.com\/cordisx\/cordisx\/tree\/main\/packages\/(?!\.\.?$)[A-Za-z0-9_.-]+$/u.test(source)
       && (
         (typeof __CORDISX_STANDALONE_PUBLIC_TRUST__ !== 'undefined' && __CORDISX_STANDALONE_PUBLIC_TRUST__)
         || source !== INTERNAL_MARKETPLACE_SOURCE

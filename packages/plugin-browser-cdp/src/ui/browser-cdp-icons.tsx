@@ -10,7 +10,7 @@ function BaseIcon({ size = 16, children, style, ...props }: IconProps) {
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.4"
+      strokeWidth="1.35"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -25,8 +25,8 @@ function BaseIcon({ size = 16, children, style, ...props }: IconProps) {
 export function GlobeIcon(props: IconProps) {
   return (
     <BaseIcon {...props}>
-      <circle cx="8" cy="8" r="6" />
-      <path d="M2.2 8h11.6M8 2a9 9 0 0 1 0 12M8 2a9 9 0 0 0 0 12" />
+      <circle cx="8" cy="8" r="5.25" />
+      <path d="M2.9 8h10.2M8 2.75a7.8 7.8 0 0 1 0 10.5M8 2.75a7.8 7.8 0 0 0 0 10.5" />
     </BaseIcon>
   )
 }
