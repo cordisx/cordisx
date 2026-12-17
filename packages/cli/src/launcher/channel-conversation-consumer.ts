@@ -53,6 +53,7 @@ import {
   channelDispatchHandoff,
   claimChannelDispatch,
   classifyChannelInput,
+  hasEarlierQueuedChannelDispatch,
 } from './channel-conversation-dispatch.js'
 import { ensureChannelLogicalPersona } from './channel-logical-persona.js'
 import {
@@ -803,6 +804,7 @@ export class ChannelConversationConsumer {
         await steerChannelQueued(steerOwner, job, record, native)
         return
       }
+      if (hasEarlierQueuedChannelDispatch(state, job)) return
       if (job.sessionId && (!this.taskSettings.ready(job.sessionId) || this.sessionClaims.has(job.sessionId))) return
       if (
         job.sessionId && ['dispatching', 'unknown'].includes(state.continuations[job.sessionId]?.intent?.state ?? '')
