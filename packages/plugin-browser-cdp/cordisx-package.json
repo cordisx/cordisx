@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/plugin-package.v13.schema.json",
   "schemaVersion": 13,
   "id": "browser-cdp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "entry": "./dist/runtime/module.js",
   "readme": "./README.md",
   "canonicalSource": "https://github.com/cordisx/cordisx/tree/main/packages/plugin-browser-cdp",
