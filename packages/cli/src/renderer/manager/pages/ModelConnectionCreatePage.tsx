@@ -5,6 +5,7 @@ import type { CatalogClientState } from '../../model-catalog-client.js'
 import { managerCopy } from '../../ui-copy.js'
 import { ConnectionEditor } from './model-catalog/ConnectionEditor.js'
 import css from './model-catalog/model-catalog.css?inline'
+import editorCss from './model-catalog/model-service-editor.css?inline'
 
 const empty: CatalogClientState = { epoch: '', sequence: 0, views: [], connected: false, loading: false }
 const noop = () => () => {}
@@ -20,7 +21,7 @@ export function ModelConnectionCreatePage({ registry, locale, close, responsesOn
   const available = !!client && state.connected && state.canCreateConnection === true
   return (
     <section className="cxr-page" data-model-connection-create="true">
-      <style>{css}</style>
+      <style>{`${css}\n${editorCss}`}</style>
       {!available
         ? (
           <EmptyState

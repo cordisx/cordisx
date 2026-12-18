@@ -14,6 +14,7 @@ import { modelProviderCopy } from '../../model-provider-copy.js'
 import css from '../../model-providers.css?inline'
 import pageCss from './model-services.css?inline'
 import catalogCss from './model-catalog/model-catalog.css?inline'
+import editorCss from './model-catalog/model-service-editor.css?inline'
 import detailCss from './model-service-detail.css?inline'
 import {
   CatalogBinding,
@@ -255,7 +256,7 @@ export function ModelServicesPage({
         hidden={secondaryPage !== undefined}
       >
         <EmptyStateIllustrationStyles />
-        <style>{`${css}\n${pageCss}\n${catalogCss}\n${detailCss}`}</style>
+        <style>{`${css}\n${pageCss}\n${catalogCss}\n${editorCss}\n${detailCss}`}</style>
         <ManagerBrowseSearch
           kind="model-services"
           locale={locale}

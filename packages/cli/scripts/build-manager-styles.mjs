@@ -52,6 +52,7 @@ export { PERMISSION_AUTHORIZATION_STYLES } from './src/renderer/permission-autho
     'src/renderer/model-providers.css',
     'src/renderer/manager/pages/model-services.css',
     'src/renderer/manager/pages/model-catalog/model-catalog.css',
+    'src/renderer/manager/pages/model-catalog/model-service-editor.css',
     'src/renderer/manager/pages/model-service-detail.css',
   ].map(file => readFile(path.join(root, file), 'utf8')))
   await mkdir(path.dirname(output), { recursive: true })

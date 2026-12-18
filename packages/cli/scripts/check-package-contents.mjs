@@ -83,6 +83,7 @@ try {
     'renderer/manager/manager-settings-search.css',
     'renderer/manager/pages/model-services.css',
     'renderer/manager/pages/model-catalog/model-catalog.css',
+    'renderer/manager/pages/model-catalog/model-service-editor.css',
     'pane-effects/ui/pane-action-overlay.css',
   ]
   const extractedRoot = path.join(packRoot, 'extracted')

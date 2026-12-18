@@ -42,6 +42,7 @@ it('builds the Host and model-service styles in their existing cascade order', a
       '../model-providers.css',
       'pages/model-services.css',
       'pages/model-catalog/model-catalog.css',
+      'pages/model-catalog/model-service-editor.css',
     ].map(file => readFile(path.join(root, file), 'utf8')))
     let previous = -1
     for (const css of ordered) {
