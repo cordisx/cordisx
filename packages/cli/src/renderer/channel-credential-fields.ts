@@ -1,5 +1,6 @@
+import type { SemanticIconKey } from '../icon-theme-contracts.js'
 import type { ChannelCredentialRef } from '../launcher/channel-credential-drafts.js'
-import type { HostDraftFieldDefinition } from './host-ui/HostDraftFields.js'
+import type { SchemaFormFieldGroupV1, SchemaFormFieldV1 } from '../ui.js'
 
 export interface ChannelCredentialValues {
   appId: string
@@ -7,53 +8,89 @@ export interface ChannelCredentialValues {
   secret: string
 }
 
+export const CHANNEL_CREDENTIAL_CONTROL_IDS = {
+  appId: 'channel-credential-appId',
+  tenantId: 'channel-credential-tenantId',
+  secret: 'channel-credential-secret',
+} as const satisfies Readonly<Record<keyof ChannelCredentialValues, string>>
+
+export const CHANNEL_CREDENTIAL_FIELD_ICONS = {
+  appId: 'navigation.plugins',
+  tenantId: 'content.layers',
+  secret: 'content.key',
+} as const satisfies Readonly<Record<keyof ChannelCredentialValues, SemanticIconKey>>
+
 export function invalidChannelTenant(value: string): boolean {
   return value !== '' && !value.trim() || value.length > 512 || /[\u0000-\u001f]/u.test(value)
 }
 
-export function channelCredentialFields(input: {
+export function channelFieldErrorsRecord(errors: ReadonlyMap<string, string>): Readonly<Record<string, string>> {
+  const record: Record<string, string> = {}
+  for (const [id, message] of errors) {
+    const key = id.startsWith('channel-') ? id.slice('channel-'.length) : id
+    record[key] = message
+  }
+  return record
+}
+
+export function channelCredentialSchemaFields(input: {
   readonly account?: ChannelCredentialRef
-  readonly values: ChannelCredentialValues
   readonly zh: boolean
   readonly busy?: boolean
   readonly optionalSecret?: boolean
-  readonly change: (id: keyof ChannelCredentialValues, value: string) => void
-}): HostDraftFieldDefinition[] {
-  return (['appId', 'tenantId', 'secret'] as const).map(id => ({
-    id: `channel-${id}`,
-    controlId: `channel-credential-${id}`,
-    initialValue: id === 'secret' ? '' : input.account?.[id === 'appId' ? 'accountId' : 'tenantId'] ?? input.values[id],
-    fieldActions: 'static',
-    ...(id === 'secret' ? { transientSecret: true } : {}),
-    field: {
-      namespace: 'channel',
-      path: [id],
+  readonly includeSecret?: boolean
+  readonly group?: SchemaFormFieldGroupV1
+}): SchemaFormFieldV1[] {
+  const hasAccount = input.account !== undefined
+  const boundTenant = hasAccount && input.account.tenantId !== ''
+  const groupProp = input.group === undefined ? {} : { group: input.group }
+  const fields: SchemaFormFieldV1[] = [
+    {
+      key: 'appId',
       type: 'string',
-      value: id === 'secret' ? '' : input.values[id],
-      role: id === 'secret' ? 'password' : 'text',
-      label: id === 'appId'
-        ? 'App ID'
-        : id === 'secret'
-        ? 'App Secret (App Key)'
+      label: 'App ID',
+      required: !hasAccount,
+      readOnly: hasAccount,
+      copyable: hasAccount,
+      disabled: input.busy === true || hasAccount,
+      ...groupProp,
+    },
+    {
+      key: 'tenantId',
+      type: 'string',
+      label: boundTenant
+        ? (input.zh ? '租户 ID' : 'Tenant ID')
         : input.zh
         ? '租户 ID（留空尝试自动查询）'
         : 'Tenant ID (leave blank to try automatic lookup)',
-      required: id !== 'tenantId' && !(id === 'secret' && input.optionalSecret),
-      ...(id === 'tenantId' && (input.account === undefined || !input.account.tenantId)
-        ? {
+      ...(boundTenant
+        ? {}
+        : {
           description: input.zh
             ? '填写应用所属企业的 tenant_key（例如该应用可信事件的 header.tenant_key），不是 App ID。留空时需要应用已开通并发布 tenant:tenant:readonly；在开放平台的应用「权限管理」中申请，发布并等待审核后重试。'
             : 'Enter the application tenant’s tenant_key (for example, header.tenant_key in a trusted event for this app), not its App ID. Automatic lookup requires tenant:tenant:readonly: request it in the application’s Permissions page, publish the change, wait for approval, and retry.',
-        }
-        : {}),
-      ...(id === 'secret' && input.optionalSecret
+        }),
+      readOnly: boundTenant,
+      copyable: boundTenant,
+      disabled: input.busy === true || boundTenant,
+      ...groupProp,
+    },
+  ]
+  if (input.includeSecret !== false) {
+    fields.push({
+      key: 'secret',
+      type: 'string',
+      secret: true,
+      label: 'App Secret (App Key)',
+      required: input.optionalSecret !== true,
+      ...(input.optionalSecret === true
         ? { description: input.zh ? '留空保留当前密钥' : 'Leave blank to keep the current secret' }
         : {}),
-      disabled: input.busy === true || input.account !== undefined && id !== 'secret'
-          && !(id === 'tenantId' && !input.account.tenantId),
-    },
-    onChange: value => input.change(id, typeof value === 'string' ? value : ''),
-  }))
+      disabled: input.busy === true,
+      ...groupProp,
+    })
+  }
+  return fields
 }
 
 export function validateChannelCredentialValues(values: ChannelCredentialValues, zh: boolean): Map<string, string> {

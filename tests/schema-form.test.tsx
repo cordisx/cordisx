@@ -3,11 +3,14 @@ import Schema from '@deepseek-ai/schemastery'
 import { beforeEach, expect, it } from 'vitest'
 import { dom, edit, input, root } from './helpers/host-react-form.js'
 let SchemaForm: typeof import('../packages/cli/src/renderer/host-ui/SchemaForm.js').SchemaForm
+let HostSchemaFormPage: typeof import('../packages/cli/src/renderer/host-ui/SchemaForm.js').HostSchemaFormPage
 let schemaFormSnapshot: typeof import('../packages/cli/src/renderer/host-ui/SchemaForm.js').schemaFormSnapshot
 
 // TDesign detects browser event support at import time; initialize the DOM first.
 beforeEach(async () => {
-  ;({ SchemaForm, schemaFormSnapshot } = await import('../packages/cli/src/renderer/host-ui/SchemaForm.js'))
+  ;({ SchemaForm, HostSchemaFormPage, schemaFormSnapshot } = await import(
+    '../packages/cli/src/renderer/host-ui/SchemaForm.js'
+  ))
 })
 
 it('uses configuration field rows and validates bounds without losing invalid drafts', async () => {
@@ -676,4 +679,41 @@ it('supports group header actions, group lead, field badges/actions/trailers, cu
       lockedTheme: 'dark',
     },
   ])
+})
+
+it('supports HostSchemaFormPage externalStyles, custom controlIds, immediate fieldErrors, and transientSecretPaths', async () => {
+  await act(async () =>
+    root.render(
+      <HostSchemaFormPage
+        externalStyles
+        footer={<div className="cxf-form-actions" />}
+        form={{
+          identity: 'host-channel-extras',
+          fields: [
+            { key: 'tenantId', type: 'string', label: 'Tenant ID' },
+            { key: 'secret', type: 'string', label: 'App Secret', secret: true },
+          ],
+          value: { tenantId: 'wrong', secret: '' },
+          locale: 'en',
+          controlIds: {
+            tenantId: 'custom-tenant-control',
+            secret: 'custom-secret-control',
+          },
+          fieldErrors: {
+            tenantId: 'Tenant mismatch error',
+          },
+          transientSecretPaths: ['secret'],
+          onChange: () => {},
+        }}
+      />,
+    )
+  )
+  expect(dom.window.document.querySelector('[data-schema-form="host-channel-extras"] style')).toBeNull()
+  expect(dom.window.document.querySelector('#custom-tenant-control input')).not.toBeNull()
+  const tenantError = dom.window.document.querySelector<HTMLElement>('#custom-tenant-control-error')!
+  expect(tenantError.hidden).toBe(false)
+  expect(tenantError.textContent).toBe('Tenant mismatch error')
+  expect(
+    dom.window.document.querySelector('#custom-secret-control')?.getAttribute('data-channel-credential-capture'),
+  ).toBe('true')
 })

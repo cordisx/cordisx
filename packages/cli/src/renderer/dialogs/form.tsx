@@ -1,15 +1,13 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ConfigProvider } from 'tdesign-react/es/config-provider/index.js'
-import { HOST_FORM_REACT_STYLES } from '../host-ui/HostForm.styles.js'
-import { hasExternalHostStyles, HOST_TDESIGN_REACT_STYLES } from '../host-ui/tdesign-styles.js'
+import type { SchemaFormFieldV1 } from '../../ui.js'
 import { DialogCenter, type DialogEntry } from './model.js'
 
-const LazyHostDraftFields = lazy(async () => ({
-  default: (await import('../host-ui/HostDraftFields.js')).HostDraftFields,
+const LazySchemaForm = lazy(async () => ({
+  default: (await import('../host-ui/SchemaForm.js')).SchemaForm,
 }))
 
-function FormBody({ entry, center, container }: { entry: DialogEntry; center: DialogCenter; container: HTMLElement }) {
+function FormBody({ entry, center }: { entry: DialogEntry; center: DialogCenter }) {
   const form = entry.form!
   const [values, setValues] = useState<Record<string, string | number | boolean>>(() =>
     Object.fromEntries(
@@ -21,7 +19,7 @@ function FormBody({ entry, center, container }: { entry: DialogEntry; center: Di
       ),
     )
   )
-  const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map())
+  const [errors, setErrors] = useState<Readonly<Record<string, string>>>({})
   useEffect(() => {
     entry.handle.update({
       ...form,
@@ -37,7 +35,7 @@ function FormBody({ entry, center, container }: { entry: DialogEntry; center: Di
           id: 'submit',
           label: form.submitLabel,
           onAction: async signal => {
-            const next = new Map<string, string>()
+            const next: Record<string, string> = {}
             for (const field of form.fields) {
               const value = values[field.id]
               const measure = typeof value === 'string' ? value.trim().length : value
@@ -46,10 +44,10 @@ function FormBody({ entry, center, container }: { entry: DialogEntry; center: Di
                 || field.required && (value === '' || value === false || typeof value === 'string' && !value.trim())
                 || typeof measure === 'number'
                   && (field.min !== undefined && measure < field.min || field.max !== undefined && measure > field.max)
-              ) next.set(field.id, center.copy.cancel === '取消' ? '请检查此项' : 'Please check this value')
+              ) next[field.id] = center.copy.cancel === '取消' ? '请检查此项' : 'Please check this value'
             }
             setErrors(next)
-            if (next.size) return
+            if (Object.keys(next).length > 0) return
             await form.submit(values, signal)
             if (!signal.aborted) center.finish(entry, { status: 'completed', actionId: 'submit' })
           },
@@ -58,50 +56,64 @@ function FormBody({ entry, center, container }: { entry: DialogEntry; center: Di
     })
   }, [values, form, entry, center])
   const locale = center.copy.cancel === '取消' ? 'zh-CN' : 'en-US'
+  const fields = useMemo<readonly SchemaFormFieldV1[]>(
+    () =>
+      form.fields.map(field => ({
+        key: field.id,
+        type: field.type,
+        label: field.label,
+        required: field.required ?? false,
+        ...(field.min === undefined ? {} : { min: field.min }),
+        ...(field.max === undefined ? {} : { max: field.max }),
+      })),
+    [form.fields],
+  )
   return (
-    <ConfigProvider notSet globalConfig={{ attach: () => container }}>
-      <Suspense fallback={null}>
-        <LazyHostDraftFields
-          locale={locale}
-          errors={errors}
-          definitions={form.fields.map(field => ({
-            id: field.id,
-            initialValue: field.initialValue ?? (field.type === 'boolean' ? false : field.type === 'number' ? 0 : ''),
-            fieldActions: 'static',
-            field: {
-              namespace: 'dialog',
-              path: [field.id],
-              type: field.type,
-              label: field.label,
-              value: values[field.id],
-              disabled: false,
-              required: field.required ?? false,
-              ...(field.min === undefined ? {} : { min: field.min }),
-              ...(field.max === undefined ? {} : { max: field.max }),
-            },
-            onChange: value => setValues(previous => ({ ...previous, [field.id]: value as string | number | boolean })),
-          }))}
-        />
-      </Suspense>
-    </ConfigProvider>
+    <Suspense fallback={null}>
+      <LazySchemaForm
+        identity={`dialog-form-${entry.options.kind}`}
+        fields={fields}
+        value={values}
+        locale={locale}
+        fieldErrors={errors}
+        onChange={next => {
+          const updated: Record<string, string | number | boolean> = {}
+          const cleared: string[] = []
+          for (const field of form.fields) {
+            const candidate = next.value[field.id]
+            const resolved = typeof candidate === 'string' || typeof candidate === 'number'
+                || typeof candidate === 'boolean'
+              ? candidate
+              : values[field.id]!
+            updated[field.id] = resolved
+            if (resolved !== values[field.id]) cleared.push(field.id)
+          }
+          setValues(updated)
+          if (cleared.length > 0) {
+            setErrors(current => {
+              let changed = false
+              const copy = { ...current }
+              for (const id of cleared) {
+                if (id in copy) {
+                  delete copy[id]
+                  changed = true
+                }
+              }
+              return changed ? copy : current
+            })
+          }
+        }}
+      />
+    </Suspense>
   )
 }
 export function mountDialogForm(container: HTMLElement, entry: DialogEntry, center: DialogCenter) {
-  container.classList.add('cxh-tdesign-root')
-  const style = hasExternalHostStyles(container.ownerDocument)
-    ? undefined
-    : container.ownerDocument.createElement('style')
-  if (style !== undefined) {
-    style.textContent = HOST_TDESIGN_REACT_STYLES + HOST_FORM_REACT_STYLES
-    container.append(style)
-  }
   const seat = container.ownerDocument.createElement('div')
   container.append(seat)
   const root = createRoot(seat)
-  root.render(<FormBody entry={entry} center={center} container={container} />)
+  root.render(<FormBody entry={entry} center={center} />)
   return () => {
     root.unmount()
-    style?.remove()
     seat.remove()
   }
 }
