@@ -97,6 +97,24 @@ export function useCachedStageRect(stageRef: RefObject<HTMLDivElement | null>) {
 }
 
 const WS_HOVER_THROTTLE_MS = 85
+const WHEEL_REMAINDER_RESET_MS = 150
+
+/**
+ * Lightly damps unintentional trackpad micro cross-axis jitter during dominant-axis scrolling
+ * while preserving intentional diagonal scrolling.
+ */
+export function dampMicroCrossAxisDelta(
+  dx: number,
+  dy: number,
+): { readonly dx: number; readonly dy: number; readonly dampedX: boolean; readonly dampedY: boolean } {
+  if (Math.abs(dx) <= 1 && Math.abs(dy) >= 8) {
+    return { dx: 0, dy, dampedX: dx !== 0, dampedY: false }
+  }
+  if (Math.abs(dy) <= 1 && Math.abs(dx) >= 8) {
+    return { dx, dy: 0, dampedX: false, dampedY: dy !== 0 }
+  }
+  return { dx, dy, dampedX: false, dampedY: false }
+}
 
 /**
  * Throttled (~85ms) WebSocket hover sender for dynamic remote page cursor tracking.
@@ -233,7 +251,31 @@ export function useBrowserStageWheel(options: {
     let httpInFlight = false
     let rafId: number | undefined
     let fallbackTimer: number | undefined
+    let remResetTimer: number | undefined
+    let remX = 0
+    let remY = 0
+    let lastWheelAt = 0
     let pending: { x: number; y: number; deltaX: number; deltaY: number } | undefined
+
+    const resetRemainders = () => {
+      remX = 0
+      remY = 0
+      if (remResetTimer !== undefined) {
+        window.clearTimeout(remResetTimer)
+        remResetTimer = undefined
+      }
+    }
+
+    const scheduleRemainderReset = () => {
+      if (remResetTimer !== undefined) {
+        window.clearTimeout(remResetTimer)
+      }
+      remResetTimer = window.setTimeout(() => {
+        remResetTimer = undefined
+        remX = 0
+        remY = 0
+      }, WHEEL_REMAINDER_RESET_MS)
+    }
 
     const scheduleFlush = () => {
       if (disposed || rafId !== undefined || fallbackTimer !== undefined) return
@@ -258,8 +300,15 @@ export function useBrowserStageWheel(options: {
 
       const batch = pending
       pending = undefined
-      const deltaX = Math.round(batch.deltaX)
-      const deltaY = Math.round(batch.deltaY)
+      const damped = dampMicroCrossAxisDelta(batch.deltaX, batch.deltaY)
+      if (damped.dampedX) remX = 0
+      if (damped.dampedY) remY = 0
+      const totalX = damped.dx + remX
+      const totalY = damped.dy + remY
+      const deltaX = Math.trunc(totalX) || 0
+      const deltaY = Math.trunc(totalY) || 0
+      remX = totalX - deltaX
+      remY = totalY - deltaY
       if (deltaX === 0 && deltaY === 0) return
 
       if (wsOpen && ws) {
@@ -305,10 +354,23 @@ export function useBrowserStageWheel(options: {
     const onWheel = (event: WheelEvent) => {
       event.preventDefault()
       onWheelActivityRef.current?.()
+      const now = Date.now()
+      if (lastWheelAt > 0 && now - lastWheelAt >= WHEEL_REMAINDER_RESET_MS) {
+        remX = 0
+        remY = 0
+      }
+      lastWheelAt = now
+      scheduleRemainderReset()
       const coords = mapRef.current(event.clientX, event.clientY)
       const factor = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? Math.max(240, frameHeightRef.current) : 1
-      const dx = event.deltaX * factor
-      const dy = event.deltaY * factor
+      const rawDx = event.deltaX * factor
+      const rawDy = event.deltaY * factor
+      if (rawDx === 0 && rawDy === 0) return
+      const damped = dampMicroCrossAxisDelta(rawDx, rawDy)
+      if (damped.dampedX) remX = 0
+      if (damped.dampedY) remY = 0
+      const dx = damped.dx
+      const dy = damped.dy
       if (dx === 0 && dy === 0) return
       if (pending) {
         pending.x = coords.x
@@ -324,6 +386,7 @@ export function useBrowserStageWheel(options: {
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => {
       disposed = true
+      resetRemainders()
       if (rafId !== undefined && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(rafId)
       }

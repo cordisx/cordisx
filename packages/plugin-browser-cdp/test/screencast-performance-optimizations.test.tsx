@@ -249,55 +249,82 @@ describe('Browser CDP live screencast end-to-end performance optimizations', () 
       `ws://127.0.0.1:${port}/api/browser-cdp/stream?sessionId=${session.sessionId}&targetId=t-1&width=800&height=600&dpr=2&binary=1`,
     )
     binaryWs.binaryType = 'arraybuffer'
+    let autoAckBootstrap = true
+    const onBootstrapAck = (data: WebSocket.RawData, isBinary: boolean) => {
+      if (!isBinary || !autoAckBootstrap) return
+      const bytes = ArrayBuffer.isView(data)
+        ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+        : data instanceof Uint8Array
+        ? data
+        : new Uint8Array(data as ArrayBuffer)
+      const parsed = decodeBinaryScreencastFrame(bytes)
+      if (parsed && binaryWs.readyState === WebSocket.OPEN) {
+        binaryWs.send(JSON.stringify({ type: 'ack', seq: parsed.seq }))
+      }
+    }
+    binaryWs.on('message', onBootstrapAck)
     await new Promise<void>(resolve => binaryWs.once('open', resolve))
     cleanups.push(async () => {
       if (binaryWs.readyState === WebSocket.OPEN) binaryWs.close()
     })
-    await new Promise(r => setTimeout(r, 45))
+    await new Promise(r => setTimeout(r, 55))
+    autoAckBootstrap = false
+    binaryWs.off('message', onBootstrapAck)
 
     const startCall = mock.calls.find(c => c.method === 'Page.startScreencast')
     expect(startCall?.params.quality).toBe(STREAM_JPEG_QUALITY)
     expect(startCall?.params.maxWidth).toBe(Math.round(800 * STREAM_MAX_DPR))
     expect(startCall?.params.maxHeight).toBe(Math.round(600 * STREAM_MAX_DPR))
 
-    // Receive binary frame and verify Page.screencastFrameAck waits for client { type: 'ack', seq }
-    const binaryFramePromise = new Promise<Uint8Array>(resolve => {
-      const onMessage = (data: WebSocket.RawData, isBinary: boolean) => {
-        if (!isBinary) return
-        const bytes = ArrayBuffer.isView(data)
-          ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
-          : data instanceof Uint8Array
-          ? data
-          : new Uint8Array(data as ArrayBuffer)
-        const parsed = decodeBinaryScreencastFrame(bytes)
-        if (parsed && Buffer.from(parsed.imageBytes).toString('utf8') === 'binary-frame-payload') {
-          binaryWs.off('message', onMessage)
-          resolve(bytes)
+    // Receive binary frames and verify pipelined 2-frame client-ack window:
+    // Frame 1 resolves immediately so Chrome keeps 60fps cadence; Frame 2 waits for client ack (or 120ms timeout).
+    const awaitBinaryPayload = (expectedText: string) =>
+      new Promise<Uint8Array>(resolve => {
+        const onMessage = (data: WebSocket.RawData, isBinary: boolean) => {
+          if (!isBinary) return
+          const bytes = ArrayBuffer.isView(data)
+            ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+            : data instanceof Uint8Array
+            ? data
+            : new Uint8Array(data as ArrayBuffer)
+          const parsed = decodeBinaryScreencastFrame(bytes)
+          if (parsed && Buffer.from(parsed.imageBytes).toString('utf8') === expectedText) {
+            binaryWs.off('message', onMessage)
+            resolve(bytes)
+          }
         }
-      }
-      binaryWs.on('message', onMessage)
-    })
+        binaryWs.on('message', onMessage)
+      })
+
+    const frame1Promise = awaitBinaryPayload('binary-frame-payload')
     mock.pushLiveFrame(201, 'binary-frame-payload', 800, 600)
-    const rawBinary = await binaryFramePromise
-    const decoded = decodeBinaryScreencastFrame(rawBinary)
-    expect(decoded).toBeDefined()
-    expect(decoded!.deviceWidth).toBe(800)
-    expect(decoded!.deviceHeight).toBe(600)
-    expect(Buffer.from(decoded!.imageBytes).toString('utf8')).toBe('binary-frame-payload')
+    const rawBinary1 = await frame1Promise
+    const decoded1 = decodeBinaryScreencastFrame(rawBinary1)
+    expect(decoded1).toBeDefined()
+    expect(decoded1!.deviceWidth).toBe(800)
+    expect(decoded1!.deviceHeight).toBe(600)
+    expect(Buffer.from(decoded1!.imageBytes).toString('utf8')).toBe('binary-frame-payload')
 
-    // Ack must NOT have fired yet before client ack (within 25ms < 120ms safety timeout)
-    await new Promise(r => setTimeout(r, 25))
-    expect(mock.calls.some(c => c.method === 'Page.screencastFrameAck' && c.params.sessionId === 201)).toBe(false)
-
-    // Client sends { type: 'ack', seq } -> Page.screencastFrameAck fires immediately!
-    binaryWs.send(JSON.stringify({ type: 'ack', seq: decoded!.seq }))
+    // 1st frame in pipelined 2-frame window acks Chrome immediately without stalling on client ack
     await new Promise(r => setTimeout(r, 25))
     expect(mock.calls.some(c => c.method === 'Page.screencastFrameAck' && c.params.sessionId === 201)).toBe(true)
 
-    // Safety timeout: if client drops ack on frame 202, Page.screencastFrameAck still fires within <= 160ms
-    mock.pushLiveFrame(202, 'unacked-frame', 800, 600)
-    await new Promise(r => setTimeout(r, 170))
+    // 2nd unacked frame fills the 2-frame window -> Page.screencastFrameAck MUST wait for client ack!
+    const frame2Promise = awaitBinaryPayload('binary-frame-payload-2')
+    mock.pushLiveFrame(202, 'binary-frame-payload-2', 800, 600)
+    await frame2Promise
+    await new Promise(r => setTimeout(r, 25))
+    expect(mock.calls.some(c => c.method === 'Page.screencastFrameAck' && c.params.sessionId === 202)).toBe(false)
+
+    // Client sends { type: 'ack', seq } for frame 1 -> opens slot -> Page.screencastFrameAck(202) fires immediately!
+    binaryWs.send(JSON.stringify({ type: 'ack', seq: decoded1!.seq }))
+    await new Promise(r => setTimeout(r, 25))
     expect(mock.calls.some(c => c.method === 'Page.screencastFrameAck' && c.params.sessionId === 202)).toBe(true)
+
+    // Safety timeout: if client drops acks on a full 2-frame window (202 still in-flight + 203), Page.screencastFrameAck still fires within <= 160ms
+    mock.pushLiveFrame(203, 'unacked-frame', 800, 600)
+    await new Promise(r => setTimeout(r, 170))
+    expect(mock.calls.some(c => c.method === 'Page.screencastFrameAck' && c.params.sessionId === 203)).toBe(true)
 
     // 2. Multiplexed WS wheel + click + key + mousedown/mouseup, with cursor probe suppressed during scroll & drag
     const evalCountBeforeWheel = mock.calls.filter(c => c.method === 'Runtime.evaluate').length
@@ -315,14 +342,15 @@ describe('Browser CDP live screencast end-to-end performance optimizations', () 
 
     // Wait out 250ms scroll cooldown, then verify drag suppresses Runtime.evaluate too
     await new Promise(r => setTimeout(r, 270))
+    const evalCountBeforeDrag = mock.calls.filter(c => c.method === 'Runtime.evaluate').length
     binaryWs.send(JSON.stringify({ type: 'mousedown', x: 100, y: 100 }))
     binaryWs.send(JSON.stringify({ type: 'hover', x: 110, y: 110 }))
     await new Promise(r => setTimeout(r, 30))
-    expect(mock.calls.filter(c => c.method === 'Runtime.evaluate').length).toBe(evalCountBeforeWheel)
+    expect(mock.calls.filter(c => c.method === 'Runtime.evaluate').length).toBe(evalCountBeforeDrag)
     binaryWs.send(JSON.stringify({ type: 'mouseup', x: 110, y: 110 }))
     binaryWs.send(JSON.stringify({ type: 'hover', x: 120, y: 120 }))
     await new Promise(r => setTimeout(r, 40))
-    expect(mock.calls.filter(c => c.method === 'Runtime.evaluate').length).toBe(evalCountBeforeWheel + 1)
+    expect(mock.calls.filter(c => c.method === 'Runtime.evaluate').length).toBe(evalCountBeforeDrag + 1)
 
     // 3. Pause / Resume screencast over WS stops & restarts Page.startScreencast
     const stopsBefore = mock.calls.filter(c => c.method === 'Page.stopScreencast').length

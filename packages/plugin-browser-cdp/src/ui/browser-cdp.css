@@ -500,6 +500,8 @@
   background: var(--cxb-surface);
   overflow: hidden;
   user-select: none;
+  overscroll-behavior: contain;
+  touch-action: none;
 }
 
 .cxb-stage[data-mode="review"] {
