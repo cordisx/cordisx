@@ -127,6 +127,7 @@ export function ModelUsagePage({
   const [data, setData] = useState<UsageOverviewResponse | null>(null)
   const [calendarByDay, setCalendarByDay] = useState<readonly UsageOverviewDayBucket[] | null>(null)
   const [calendarHydrating, setCalendarHydrating] = useState(false)
+  const [calendarIndexingInProgress, setCalendarIndexingInProgress] = useState(false)
   const [loading, setLoading] = useState(true)
   const [nodeProgress, setNodeProgress] = useState<NodeProgressState>({ active: false, completed: 0, total: 0 })
   const [error, setError] = useState(false)
@@ -190,7 +191,11 @@ export function ModelUsagePage({
         },
       })
       if (seq !== calendarSeq.current || controller.signal.aborted) return
-      calendarCacheRef.current.set(filterKey, finalCalendar.byDay)
+      const stillIndexing = Boolean(finalCalendar.coverage.indexingInProgress)
+      setCalendarIndexingInProgress(stillIndexing)
+      if (!stillIndexing) {
+        calendarCacheRef.current.set(filterKey, finalCalendar.byDay)
+      }
       setCalendarByDay(finalCalendar.byDay)
     } catch {
       // Background 365-day hydration never breaks active overview rendering.
@@ -278,7 +283,11 @@ export function ModelUsagePage({
       })
       if (seq !== requestSeq.current || controller.signal.aborted) return
       if (range === 'all') {
-        calendarCacheRef.current.set(filterKey, finalRes.byDay)
+        const stillIndexing = Boolean(finalRes.coverage.indexingInProgress)
+        setCalendarIndexingInProgress(stillIndexing)
+        if (!stillIndexing) {
+          calendarCacheRef.current.set(filterKey, finalRes.byDay)
+        }
         setCalendarByDay(finalRes.byDay)
         setCalendarHydrating(false)
       }
@@ -308,6 +317,31 @@ export function ModelUsagePage({
       calendarAbortRef.current?.abort()
     }
   }, [fetchOverview])
+
+  const indexingInProgress = Boolean(data?.coverage.indexingInProgress || calendarIndexingInProgress)
+  const sqliteFallbackSources = data?.coverage.sqliteFallbackSources ?? 0
+
+  useEffect(() => {
+    if (!indexingInProgress) return undefined
+    const timer = window.setTimeout(() => {
+      if (document.visibilityState === 'hidden') return
+      if (data?.coverage.indexingInProgress) {
+        calendarCacheRef.current.delete(filterKey)
+        void fetchOverview(false)
+      } else if (calendarIndexingInProgress) {
+        calendarCacheRef.current.delete(filterKey)
+        void hydrateCalendar(false)
+      }
+    }, 3_000)
+    return () => window.clearTimeout(timer)
+  }, [
+    calendarIndexingInProgress,
+    data?.coverage.indexingInProgress,
+    fetchOverview,
+    filterKey,
+    hydrateCalendar,
+    indexingInProgress,
+  ])
 
   const conversationsEntry = useMemo(
     () => snapshot.settingsNavigationItems?.find(item => item.owner === 'conversations' && !item.disabled),
@@ -478,10 +512,14 @@ export function ModelUsagePage({
   }, [locale, summary])
 
   const showColdSkeleton = loading && data === null
-  const showProgressPill = showColdSkeleton || (nodeProgress.active && nodeProgress.total > 1)
+  const showProgressPill = showColdSkeleton
+    || (nodeProgress.active && nodeProgress.total > 1)
+    || indexingInProgress
   const progressText = showColdSkeleton
     ? t('usage.loading')
-    : `${t('usage.progress.nodes')} ${nodeProgress.completed}/${nodeProgress.total} ${t('usage.progress.devicesUnit')}`
+    : nodeProgress.active && nodeProgress.total > 1
+    ? `${t('usage.progress.nodes')} ${nodeProgress.completed}/${nodeProgress.total} ${t('usage.progress.devicesUnit')}`
+    : t('usage.progress.indexing')
 
   return (
     <div ref={rootRef} className="cxmu-page cxr-settings-column cxh-tdesign-root" data-model-usage-page="true">
@@ -512,6 +550,7 @@ export function ModelUsagePage({
                 className="cxmu-progress-pill"
                 role="status"
                 data-usage-loading={showColdSkeleton ? 'true' : undefined}
+                data-usage-indexing={indexingInProgress ? 'true' : undefined}
                 data-usage-progress-pill="true"
               >
                 <span className="cxmu-progress-dot" aria-hidden="true" />
@@ -754,8 +793,13 @@ export function ModelUsagePage({
               locale={locale}
             />
 
-            <p className="cxmu-footnote">
+            <p className="cxmu-footnote" data-usage-footnote="true">
               {okNodeCount > 1 ? t('usage.footnote.multiNode') : t('usage.footnote')}
+              {sqliteFallbackSources > 0
+                ? ` ${t('usage.footnote.sqliteFallbackPrefix')}${sqliteFallbackSources.toLocaleString()}${
+                  t('usage.footnote.sqliteFallbackSuffix')
+                }`
+                : ''}
             </p>
           </>
         )

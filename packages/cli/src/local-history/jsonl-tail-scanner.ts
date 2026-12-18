@@ -1,4 +1,5 @@
 import { open } from 'node:fs/promises'
+import { scanZstdJsonLinesForward } from './zstd-jsonl-scanner.js'
 
 export interface JsonLineWithOffsets {
   readonly record: Record<string, unknown>
@@ -13,6 +14,8 @@ export interface HeadScanOptions {
 }
 
 export interface ForwardScanOptions {
+  /** Optional byte offset to resume scanning an appended plain `.jsonl` file from. */
+  readonly startOffset?: number
   readonly chunkBytes?: number
   readonly maxLineBytes?: number
   readonly maxScannedBytes?: number
@@ -32,7 +35,9 @@ export interface ForwardScanOptions {
 export interface ForwardScanSummary {
   readonly fileSize: number
   readonly mtimeMs: number
+  readonly ino?: number
   readonly scannedBytes: number
+  readonly lastNewlineOffset?: number
   readonly reachedEnd: boolean
 }
 
@@ -324,24 +329,40 @@ export async function scanJsonLinesForward(
   filePath: string,
   options: ForwardScanOptions,
 ): Promise<ForwardScanSummary> {
+  if (filePath.toLowerCase().endsWith('.zst')) {
+    return await scanZstdJsonLinesForward(filePath, options)
+  }
+
   const chunkBytes = options.chunkBytes ?? 512 * 1024
   const maxLineBytes = options.maxLineBytes ?? 8 * 1024 * 1024
-  const maxScannedBytes = options.maxScannedBytes ?? 2 * 1024 * 1024 * 1024
+  const maxScannedBytes = options.maxScannedBytes ?? 16 * 1024 * 1024 * 1024
 
   const fh = await open(filePath, 'r')
   try {
     const stat = await fh.stat()
     const fileSize = stat.size
     const mtimeMs = stat.mtimeMs
-    if (fileSize <= 0) {
-      return { fileSize: 0, mtimeMs, scannedBytes: 0, reachedEnd: true }
+    const ino = stat.ino
+    const startPos = options.startOffset !== undefined && options.startOffset > 0
+      ? Math.min(fileSize, Math.floor(options.startOffset))
+      : 0
+    if (fileSize <= 0 || startPos >= fileSize) {
+      return {
+        fileSize,
+        mtimeMs,
+        ino,
+        scannedBytes: 0,
+        lastNewlineOffset: startPos,
+        reachedEnd: true,
+      }
     }
 
-    const scratch = Buffer.allocUnsafe(Math.min(chunkBytes, fileSize))
-    let pos = 0
+    const scratch = Buffer.allocUnsafe(Math.min(chunkBytes, fileSize - startPos))
+    let pos = startPos
     let scannedBytes = 0
+    let lastNewlineOffset = startPos
     let carry: Buffer = Buffer.alloc(0)
-    let carryStartOffset = 0
+    let carryStartOffset = startPos
     let carryOversized = false
     let stopped = false
 
@@ -383,6 +404,7 @@ export async function scanJsonLinesForward(
 
         const part = slice.subarray(cursor, nl)
         const lineEndOffset = pos + nl + 1
+        lastNewlineOffset = lineEndOffset
         if (carryOversized) {
           carryOversized = false
           carry = Buffer.alloc(0)
@@ -409,7 +431,9 @@ export async function scanJsonLinesForward(
     return {
       fileSize,
       mtimeMs,
+      ino,
       scannedBytes,
+      lastNewlineOffset,
       reachedEnd: !stopped && pos >= fileSize,
     }
   } finally {

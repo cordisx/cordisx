@@ -22,6 +22,7 @@ export const MODEL_USAGE_COPY = {
   'usage.progress.nodes': { en: 'Aggregated', 'zh-CN': '已汇总' },
   'usage.progress.devicesUnit': { en: 'devices…', 'zh-CN': '台设备…' },
   'usage.progress.revalidating': { en: 'Updating…', 'zh-CN': '更新中…' },
+  'usage.progress.indexing': { en: 'Indexing session history in background…', 'zh-CN': '正在后台索引历史会话…' },
   'usage.progress.calendarHydrating': { en: 'Syncing 365d activity…', 'zh-CN': '补充全年记录…' },
   'usage.mesh.partialTitle': { en: 'Some devices were skipped:', 'zh-CN': '部分设备未计入汇总：' },
   'usage.mesh.statusOffline': { en: 'offline', 'zh-CN': '离线' },
@@ -128,6 +129,14 @@ export const MODEL_USAGE_COPY = {
       'Aggregated across selected Mesh devices (deduplicated per device; cached input and reasoning tokens are included in input/output totals). Cost estimates use public API rates and configured pricing rules; unpriced models show —.',
     'zh-CN':
       '统计已汇总所选配对设备的会话记录（各设备独立去重，缓存与推理 Token 已包含在输入/输出总量中）。费用预估按官方公开单价及已配置的计价规则计算，未收录单价的模型显示 —。',
+  },
+  'usage.footnote.sqliteFallbackPrefix': {
+    en: 'Includes SQLite summary totals from ',
+    'zh-CN': '含 ',
+  },
+  'usage.footnote.sqliteFallbackSuffix': {
+    en: ' offline archived sessions.',
+    'zh-CN': ' 个离线归档会话的 SQLite 汇总统计。',
   },
   // Pricing rules secondary page
   'usage.pricing.tabsLabel': { en: 'Pricing rule sections', 'zh-CN': '计价规则分类' },

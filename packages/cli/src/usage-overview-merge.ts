@@ -134,6 +134,8 @@ export function mergeUsageOverviewResponses(input: {
   let observedSources = 0
   let scannedFiles = 0
   let skippedSources = 0
+  let sqliteFallbackSources = 0
+  let anyIndexingInProgress = false
   const hasFailedNode = nodeStatuses.some(entry => entry.status !== 'ok')
   let anyPartial = hasFailedNode
   const runtimeSet = new Set<string>()
@@ -207,6 +209,8 @@ export function mergeUsageOverviewResponses(input: {
     observedSources += res.coverage.observedSources
     scannedFiles += res.coverage.scannedFiles
     skippedSources += res.coverage.skippedSources
+    sqliteFallbackSources += res.coverage.sqliteFallbackSources ?? 0
+    if (res.coverage.indexingInProgress) anyIndexingInProgress = true
     if (res.coverage.partial) anyPartial = true
     for (const rt of res.coverage.runtimes) runtimeSet.add(rt)
 
@@ -361,7 +365,9 @@ export function mergeUsageOverviewResponses(input: {
     observedSources,
     scannedFiles,
     skippedSources,
-    partial: anyPartial,
+    partial: anyPartial || anyIndexingInProgress,
+    ...(anyIndexingInProgress ? { indexingInProgress: true } : {}),
+    ...(sqliteFallbackSources > 0 ? { sqliteFallbackSources } : {}),
     runtimes: [...runtimeSet].sort(),
   }
 

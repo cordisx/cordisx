@@ -103,6 +103,8 @@ export interface UsageOverviewCoverage {
   readonly scannedFiles: number
   readonly skippedSources: number
   readonly partial: boolean
+  readonly indexingInProgress?: boolean
+  readonly sqliteFallbackSources?: number
   readonly runtimes: readonly string[]
 }
 

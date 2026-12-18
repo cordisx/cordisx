@@ -4,52 +4,43 @@ import os from 'node:os'
 import path from 'node:path'
 import { updateHomeConfigAtomic } from '../config/home-config.js'
 import {
-  canonicalUsageModelName,
-  formatUsageRuntimeLabel,
   normalizeUsageFilterList,
   type UsageOfficialPricingOverride,
-  type UsageOverviewCoverage,
-  type UsageOverviewDayBucket,
-  type UsageOverviewModelRow,
-  type UsageOverviewProjectRow,
-  type UsageOverviewProviderRow,
   type UsageOverviewQuery,
-  type UsageOverviewRange,
   type UsageOverviewResponse,
-  type UsageOverviewSessionRow,
-  type UsageOverviewSummary,
   type UsagePlatformPricingRule,
   type UsagePricingApiResponse,
   type UsagePricingSettings,
 } from '../usage-overview-contracts.js'
+import { CodexSqliteUsageFallbackReader } from './codex-sqlite-usage-fallback.js'
 import { LocalMultiRuntimeHistoryCatalog } from './multi-runtime-catalog.js'
 import type { LocalIndexedSession, LocalTranscriptFormat } from './types.js'
+import { aggregateUsageOverview, cutoffMsForRange } from './usage-overview-compute.js'
+import { type UsageDiskCacheEntry, UsageOverviewDiskCache } from './usage-overview-disk-cache.js'
 import {
   indexedSessionToScanMeta,
   MAX_USAGE_SCAN_FILE_BYTES,
-  scanTranscriptUsage,
-  type SessionUsageBucket,
+  scanTranscriptUsageDetailed,
   type SessionUsageObservation,
   statTranscriptTarget,
+  type TranscriptTargetStat,
 } from './usage-overview-scanner.js'
 import {
-  CostEstimateAccumulator,
   GLOBAL_PLATFORM_PRICING_REGISTRY,
   HomeUsagePricingLoader,
-  lookupOfficialModelPricing,
   OFFICIAL_MODEL_PRICING_CATALOG,
   type PlatformPricingRegistry,
-  resolvePlatformModelPricing,
 } from './usage-pricing.js'
 
+export { aggregateUsageOverview } from './usage-overview-compute.js'
+
 const HOUR_MS = 3_600_000
-const DAY_MS = 24 * HOUR_MS
 const DEFAULT_RESPONSE_TTL_MS = 15_000
 const DEFAULT_MAX_SCAN_MS = 4_000
-const DEFAULT_MAX_FILES = 5_000
-const DEFAULT_MAX_CACHE_ENTRIES = 5_000
-const TOP_SESSIONS_LIMIT = 20
-const ROLLOUT_UUID_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/iu
+const DEFAULT_MAX_FILES = 50_000
+const DEFAULT_MAX_CACHE_ENTRIES = 50_000
+const BACKGROUND_FLUSH_INTERVAL = 100
+const ROLLOUT_UUID_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$/iu
 
 export interface UsageOverviewServiceOptions {
   readonly localHistory?: LocalMultiRuntimeHistoryCatalog
@@ -58,6 +49,8 @@ export interface UsageOverviewServiceOptions {
   readonly antigravityHome?: string
   readonly aidenHome?: string
   readonly homeDir?: string
+  /** Optional explicit persistent index cache file path (overrides default derived from `homeDir`). */
+  readonly cachePath?: string
   readonly officialPricingOverrides?: readonly UsageOfficialPricingOverride[]
   readonly platformPricingRules?: readonly UsagePlatformPricingRule[]
   readonly pricingRegistry?: PlatformPricingRegistry
@@ -76,499 +69,15 @@ interface CandidateTarget {
   readonly sortTimestampMs: number
 }
 
-function cutoffMsForRange(range: UsageOverviewRange, nowMs: number): number | undefined {
-  if (range === '24h') return nowMs - DAY_MS
-  if (range === '7d') return nowMs - 7 * DAY_MS
-  if (range === '30d') return nowMs - 30 * DAY_MS
-  return undefined
+function stripRolloutSuffix(filename: string): string {
+  if (filename.toLowerCase().endsWith('.jsonl.zst')) return filename.slice(0, -'.jsonl.zst'.length)
+  if (filename.toLowerCase().endsWith('.jsonl')) return filename.slice(0, -'.jsonl'.length)
+  return filename
 }
 
-function shiftedDateKey(ms: number, tzOffsetMinutes: number): string {
-  return new Date(ms - tzOffsetMinutes * 60_000).toISOString().slice(0, 10)
-}
-
-function buildDateSequence(startDate: string, endDate: string): string[] {
-  const startMs = Date.parse(`${startDate}T00:00:00.000Z`)
-  const endMs = Date.parse(`${endDate}T00:00:00.000Z`)
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return []
-  const days = Math.floor((endMs - startMs) / DAY_MS)
-  if (days > 90) return []
-  const dates: string[] = []
-  for (let offset = 0; offset <= days; offset += 1) {
-    dates.push(new Date(startMs + offset * DAY_MS).toISOString().slice(0, 10))
-  }
-  return dates
-}
-
-function bucketMatchesRange(bucket: SessionUsageBucket, cutoffMs: number | undefined): boolean {
-  if (cutoffMs === undefined) return true
-  return bucket.maxTimestampMs >= cutoffMs
-}
-
-function safeRate(numerator: number, denominator: number): number {
-  if (denominator <= 0 || numerator <= 0) return 0
-  return Math.min(1, numerator / denominator)
-}
-
-/**
- * Pure multi-dimensional usage aggregation over deduplicated session observations.
- * Guarantees `totalTokens === inputTokens + outputTokens` without double-counting
- * cached input or reasoning output subsets.
- */
-export function aggregateUsageOverview(input: {
-  readonly observations: readonly SessionUsageObservation[]
-  readonly query: UsageOverviewQuery
-  readonly coverage: UsageOverviewCoverage
-  readonly nowMs: number
-  readonly officialPricingOverrides?: readonly UsageOfficialPricingOverride[]
-  readonly platformPricingRules?: readonly UsagePlatformPricingRule[]
-}): UsageOverviewResponse {
-  const { observations, query, coverage, nowMs, officialPricingOverrides = [], platformPricingRules = [] } = input
-  const cutoffMs = cutoffMsForRange(query.range, nowMs)
-  const tzOffsetMinutes = query.tzOffsetMinutes ?? 0
-  const runtimeFilter = new Set(normalizeUsageFilterList(query.runtime, query.runtimes))
-  const providerFilter = new Set(normalizeUsageFilterList(query.providerId, query.providerIds))
-  const modelFilter = new Set(normalizeUsageFilterList(query.model, query.models))
-
-  // Deduplicate observations by canonical key, preferring the entry with higher total tokens or newer timestamp.
-  const dedupedByKey = new Map<string, SessionUsageObservation>()
-  const totalTokensOf = (obs: SessionUsageObservation) =>
-    obs.buckets.reduce((sum, b) => sum + b.inputTokens + b.outputTokens, 0)
-  for (const obs of observations) {
-    const existing = dedupedByKey.get(obs.canonicalKey)
-    if (!existing) {
-      dedupedByKey.set(obs.canonicalKey, obs)
-    } else {
-      const nextTokens = totalTokensOf(obs)
-      const prevTokens = totalTokensOf(existing)
-      if (nextTokens > prevTokens || (nextTokens === prevTokens && obs.updatedAtMs > existing.updatedAtMs)) {
-        dedupedByKey.set(obs.canonicalKey, obs)
-      }
-    }
-  }
-
-  // Track available filters from the full time-range pool (before runtime/provider/model cross-filtering).
-  const filterRuntimes = new Map<string, number>()
-  const filterProviders = new Map<string, { readonly label: string; tokens: number }>()
-  const filterModels = new Map<string, number>()
-
-  let totalInput = 0
-  let totalCached = 0
-  let totalOutput = 0
-  let totalReasoning = 0
-  let totalTurns = 0
-  let totalToolCalls = 0
-  let sessionCount = 0
-  const summaryOfficialCost = new CostEstimateAccumulator()
-  const summaryPlatformCost = new CostEstimateAccumulator()
-
-  interface DayAcc {
-    inputTokens: number
-    cachedInputTokens: number
-    outputTokens: number
-    turns: number
-    sessions: Set<string>
-    officialCost: CostEstimateAccumulator
-    platformCost: CostEstimateAccumulator
-  }
-  const byDayMap = new Map<string, DayAcc>()
-
-  interface ModelAcc {
-    providerIds: Set<string>
-    inputTokens: number
-    cachedInputTokens: number
-    outputTokens: number
-    reasoningTokens: number
-    turns: number
-    sessions: Set<string>
-    officialCost: CostEstimateAccumulator
-    platformCost: CostEstimateAccumulator
-  }
-  const byModelMap = new Map<string, ModelAcc>()
-
-  interface ProviderAcc {
-    label: string
-    runtime?: string
-    inputTokens: number
-    cachedInputTokens: number
-    outputTokens: number
-    reasoningTokens: number
-    turns: number
-    sessions: Set<string>
-    officialCost: CostEstimateAccumulator
-    platformCost: CostEstimateAccumulator
-  }
-  const byProviderMap = new Map<string, ProviderAcc>()
-
-  interface ProjectAcc {
-    project: string
-    cwd: string
-    inputTokens: number
-    cachedInputTokens: number
-    outputTokens: number
-    turns: number
-    sessions: Set<string>
-    officialCost: CostEstimateAccumulator
-    platformCost: CostEstimateAccumulator
-  }
-  const byProjectMap = new Map<string, ProjectAcc>()
-
-  const sessionRows: UsageOverviewSessionRow[] = []
-
-  for (const obs of dedupedByKey.values()) {
-    const inRangeBuckets = obs.buckets.filter(b => bucketMatchesRange(b, cutoffMs))
-    if (inRangeBuckets.length === 0) continue
-
-    for (const b of inRangeBuckets) {
-      const bTotal = b.inputTokens + b.outputTokens
-      if (obs.runtime) {
-        filterRuntimes.set(obs.runtime, (filterRuntimes.get(obs.runtime) ?? 0) + bTotal)
-      }
-      const existingProv = filterProviders.get(obs.providerId)
-      if (existingProv) {
-        existingProv.tokens += bTotal
-      } else {
-        filterProviders.set(obs.providerId, { label: obs.providerLabel, tokens: bTotal })
-      }
-      filterModels.set(b.model, (filterModels.get(b.model) ?? 0) + bTotal)
-    }
-
-    if (runtimeFilter.size > 0 && (!obs.runtime || !runtimeFilter.has(obs.runtime))) continue
-    if (providerFilter.size > 0 && !providerFilter.has(obs.providerId)) continue
-    const matchingBuckets = modelFilter.size > 0
-      ? inRangeBuckets.filter(b => modelFilter.has(b.model))
-      : inRangeBuckets
-    if (matchingBuckets.length === 0) continue
-
-    sessionCount += 1
-    let sessInput = 0
-    let sessCached = 0
-    let sessOutput = 0
-    let sessReasoning = 0
-    let sessTurns = 0
-    let sessTools = 0
-    let sessMaxMs = 0
-    const sessModelTokens = new Map<string, number>()
-    const sessOfficialCost = new CostEstimateAccumulator()
-    const sessPlatformCost = new CostEstimateAccumulator()
-
-    let provAcc = byProviderMap.get(obs.providerId)
-    if (!provAcc) {
-      provAcc = {
-        label: obs.providerLabel,
-        ...(obs.runtime ? { runtime: obs.runtime } : {}),
-        inputTokens: 0,
-        cachedInputTokens: 0,
-        outputTokens: 0,
-        reasoningTokens: 0,
-        turns: 0,
-        sessions: new Set(),
-        officialCost: new CostEstimateAccumulator(),
-        platformCost: new CostEstimateAccumulator(),
-      }
-      byProviderMap.set(obs.providerId, provAcc)
-    }
-
-    const projectKey = obs.project
-      ? `name:${obs.project.toLowerCase()}`
-      : obs.cwd && obs.cwd !== '/'
-      ? `cwd:${obs.cwd}`
-      : 'unassigned'
-    let projAcc = byProjectMap.get(projectKey)
-    if (!projAcc) {
-      projAcc = {
-        project: obs.project,
-        cwd: obs.cwd,
-        inputTokens: 0,
-        cachedInputTokens: 0,
-        outputTokens: 0,
-        turns: 0,
-        sessions: new Set(),
-        officialCost: new CostEstimateAccumulator(),
-        platformCost: new CostEstimateAccumulator(),
-      }
-      byProjectMap.set(projectKey, projAcc)
-    }
-
-    for (const b of matchingBuckets) {
-      const bTotal = b.inputTokens + b.outputTokens
-      const officialRate = lookupOfficialModelPricing(b.model, officialPricingOverrides)
-      const platformRate = resolvePlatformModelPricing(obs.providerId, b.model, platformPricingRules, officialRate)
-
-      sessInput += b.inputTokens
-      sessCached += b.cachedInputTokens
-      sessOutput += b.outputTokens
-      sessReasoning += b.reasoningTokens
-      sessTurns += b.turns
-      sessTools += b.toolCalls
-      if (b.maxTimestampMs > sessMaxMs) sessMaxMs = b.maxTimestampMs
-      sessModelTokens.set(b.model, (sessModelTokens.get(b.model) ?? 0) + bTotal)
-
-      summaryOfficialCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, officialRate)
-      summaryPlatformCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, platformRate)
-      sessOfficialCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, officialRate)
-      sessPlatformCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, platformRate)
-      provAcc.officialCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, officialRate)
-      provAcc.platformCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, platformRate)
-      projAcc.officialCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, officialRate)
-      projAcc.platformCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, platformRate)
-
-      const bucketDate = shiftedDateKey(b.maxTimestampMs, tzOffsetMinutes)
-      let day = byDayMap.get(bucketDate)
-      if (!day) {
-        day = {
-          inputTokens: 0,
-          cachedInputTokens: 0,
-          outputTokens: 0,
-          turns: 0,
-          sessions: new Set(),
-          officialCost: new CostEstimateAccumulator(),
-          platformCost: new CostEstimateAccumulator(),
-        }
-        byDayMap.set(bucketDate, day)
-      }
-      day.inputTokens += b.inputTokens
-      day.cachedInputTokens += b.cachedInputTokens
-      day.outputTokens += b.outputTokens
-      day.turns += b.turns
-      day.sessions.add(obs.canonicalKey)
-      day.officialCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, officialRate)
-      day.platformCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, platformRate)
-
-      let modelAcc = byModelMap.get(b.model)
-      if (!modelAcc) {
-        modelAcc = {
-          providerIds: new Set(),
-          inputTokens: 0,
-          cachedInputTokens: 0,
-          outputTokens: 0,
-          reasoningTokens: 0,
-          turns: 0,
-          sessions: new Set(),
-          officialCost: new CostEstimateAccumulator(),
-          platformCost: new CostEstimateAccumulator(),
-        }
-        byModelMap.set(b.model, modelAcc)
-      }
-      modelAcc.providerIds.add(obs.providerId)
-      modelAcc.inputTokens += b.inputTokens
-      modelAcc.cachedInputTokens += b.cachedInputTokens
-      modelAcc.outputTokens += b.outputTokens
-      modelAcc.reasoningTokens += b.reasoningTokens
-      modelAcc.turns += b.turns
-      modelAcc.sessions.add(obs.canonicalKey)
-      modelAcc.officialCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, officialRate)
-      modelAcc.platformCost.add(b.inputTokens, b.cachedInputTokens, b.outputTokens, platformRate)
-    }
-
-    totalInput += sessInput
-    totalCached += sessCached
-    totalOutput += sessOutput
-    totalReasoning += sessReasoning
-    totalTurns += sessTurns
-    totalToolCalls += sessTools
-
-    provAcc.inputTokens += sessInput
-    provAcc.cachedInputTokens += sessCached
-    provAcc.outputTokens += sessOutput
-    provAcc.reasoningTokens += sessReasoning
-    provAcc.turns += sessTurns
-    provAcc.sessions.add(obs.canonicalKey)
-
-    projAcc.inputTokens += sessInput
-    projAcc.cachedInputTokens += sessCached
-    projAcc.outputTokens += sessOutput
-    projAcc.turns += sessTurns
-    projAcc.sessions.add(obs.canonicalKey)
-
-    let dominantModel = obs.defaultModel
-    let dominantTokens = -1
-    for (const [m, toks] of sessModelTokens) {
-      if (toks > dominantTokens) {
-        dominantTokens = toks
-        dominantModel = m
-      }
-    }
-
-    sessionRows.push({
-      sessionId: obs.sessionId,
-      providerId: obs.providerId,
-      providerLabel: obs.providerLabel,
-      ...(obs.runtime ? { runtime: obs.runtime } : {}),
-      title: obs.title,
-      model: dominantModel,
-      canonicalModel: canonicalUsageModelName(dominantModel).name,
-      project: obs.project,
-      cwd: obs.cwd,
-      totalTokens: sessInput + sessOutput,
-      inputTokens: sessInput,
-      cachedInputTokens: sessCached,
-      outputTokens: sessOutput,
-      reasoningTokens: sessReasoning,
-      turns: sessTurns,
-      toolCalls: sessTools,
-      updatedAt: new Date(sessMaxMs || obs.updatedAtMs).toISOString(),
-      officialCost: sessOfficialCost.finalize(),
-      platformCost: sessPlatformCost.finalize(),
-    })
-  }
-
-  const totalTokens = totalInput + totalOutput
-  const summary: UsageOverviewSummary = {
-    totalTokens,
-    inputTokens: totalInput,
-    cachedInputTokens: totalCached,
-    outputTokens: totalOutput,
-    reasoningTokens: totalReasoning,
-    cacheHitRate: safeRate(totalCached, totalInput),
-    sessionCount,
-    turnCount: totalTurns,
-    toolCallCount: totalToolCalls,
-    avgTokensPerTurn: totalTurns > 0 ? Math.round(totalTokens / totalTurns) : 0,
-    officialCost: summaryOfficialCost.finalize(),
-    platformCost: summaryPlatformCost.finalize(),
-  }
-
-  // Build chronological day buckets (filled continuously for bounded windows).
-  const observedDates = [...byDayMap.keys()].sort()
-  let orderedDates: string[]
-  if (cutoffMs !== undefined) {
-    const startDate = shiftedDateKey(cutoffMs, tzOffsetMinutes)
-    const endDate = shiftedDateKey(nowMs, tzOffsetMinutes)
-    const seq = buildDateSequence(startDate, endDate)
-    const union = new Set([...seq, ...observedDates])
-    orderedDates = [...union].sort()
-  } else if (observedDates.length >= 2) {
-    const seq = buildDateSequence(observedDates[0]!, observedDates.at(-1)!)
-    orderedDates = seq.length > 0 ? seq : observedDates
-  } else {
-    orderedDates = observedDates
-  }
-
-  const byDay: UsageOverviewDayBucket[] = orderedDates.map(date => {
-    const acc = byDayMap.get(date)
-    if (!acc) {
-      return {
-        date,
-        totalTokens: 0,
-        inputTokens: 0,
-        cachedInputTokens: 0,
-        outputTokens: 0,
-        turns: 0,
-        sessions: 0,
-        officialCost: null,
-        platformCost: null,
-      }
-    }
-    return {
-      date,
-      totalTokens: acc.inputTokens + acc.outputTokens,
-      inputTokens: acc.inputTokens,
-      cachedInputTokens: acc.cachedInputTokens,
-      outputTokens: acc.outputTokens,
-      turns: acc.turns,
-      sessions: acc.sessions.size,
-      officialCost: acc.officialCost.finalize(),
-      platformCost: acc.platformCost.finalize(),
-    }
-  })
-
-  const byModel: UsageOverviewModelRow[] = [...byModelMap.entries()]
-    .map(([model, acc]) => {
-      const rowTotal = acc.inputTokens + acc.outputTokens
-      return {
-        model,
-        canonicalModel: canonicalUsageModelName(model).name,
-        providerIds: [...acc.providerIds].sort(),
-        totalTokens: rowTotal,
-        inputTokens: acc.inputTokens,
-        cachedInputTokens: acc.cachedInputTokens,
-        outputTokens: acc.outputTokens,
-        reasoningTokens: acc.reasoningTokens,
-        cacheHitRate: safeRate(acc.cachedInputTokens, acc.inputTokens),
-        turns: acc.turns,
-        sessions: acc.sessions.size,
-        share: safeRate(rowTotal, totalTokens),
-        officialCost: acc.officialCost.finalize(),
-        platformCost: acc.platformCost.finalize(),
-      }
-    })
-    .sort((a, b) => b.totalTokens - a.totalTokens || b.turns - a.turns || a.model.localeCompare(b.model))
-
-  const byProvider: UsageOverviewProviderRow[] = [...byProviderMap.entries()]
-    .map(([providerId, acc]) => {
-      const rowTotal = acc.inputTokens + acc.outputTokens
-      return {
-        providerId,
-        label: acc.label,
-        ...(acc.runtime ? { runtime: acc.runtime } : {}),
-        totalTokens: rowTotal,
-        inputTokens: acc.inputTokens,
-        cachedInputTokens: acc.cachedInputTokens,
-        outputTokens: acc.outputTokens,
-        reasoningTokens: acc.reasoningTokens,
-        cacheHitRate: safeRate(acc.cachedInputTokens, acc.inputTokens),
-        turns: acc.turns,
-        sessions: acc.sessions.size,
-        share: safeRate(rowTotal, totalTokens),
-        officialCost: acc.officialCost.finalize(),
-        platformCost: acc.platformCost.finalize(),
-      }
-    })
-    .sort((a, b) => b.totalTokens - a.totalTokens || b.turns - a.turns || a.providerId.localeCompare(b.providerId))
-
-  const byProject: UsageOverviewProjectRow[] = [...byProjectMap.entries()]
-    .map(([, acc]) => {
-      const rowTotal = acc.inputTokens + acc.outputTokens
-      return {
-        project: acc.project,
-        cwd: acc.cwd,
-        totalTokens: rowTotal,
-        inputTokens: acc.inputTokens,
-        cachedInputTokens: acc.cachedInputTokens,
-        outputTokens: acc.outputTokens,
-        cacheHitRate: safeRate(acc.cachedInputTokens, acc.inputTokens),
-        turns: acc.turns,
-        sessions: acc.sessions.size,
-        share: safeRate(rowTotal, totalTokens),
-        officialCost: acc.officialCost.finalize(),
-        platformCost: acc.platformCost.finalize(),
-      }
-    })
-    .sort((a, b) => b.totalTokens - a.totalTokens || b.turns - a.turns || a.project.localeCompare(b.project))
-
-  const topSessions = sessionRows
-    .sort((a, b) => b.totalTokens - a.totalTokens || b.updatedAt.localeCompare(a.updatedAt))
-    .slice(0, TOP_SESSIONS_LIMIT)
-
-  const availableRuntimes = [...filterRuntimes.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([id]) => ({ id, label: formatUsageRuntimeLabel(id) }))
-
-  const providers = [...filterProviders.entries()]
-    .sort((a, b) => b[1].tokens - a[1].tokens || a[0].localeCompare(b[0]))
-    .map(([id, info]) => ({ id, label: info.label }))
-
-  const models = [...filterModels.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([m]) => m)
-
-  return {
-    range: query.range,
-    generatedAt: new Date(nowMs).toISOString(),
-    coverage,
-    summary,
-    byDay,
-    byModel,
-    byProvider,
-    byProject,
-    topSessions,
-    availableFilters: {
-      providers,
-      models,
-      ...(availableRuntimes.length > 0 ? { runtimes: availableRuntimes } : {}),
-    },
-  }
+function isRolloutFilename(name: string): boolean {
+  const lower = name.toLowerCase()
+  return lower.endsWith('.jsonl') || lower.endsWith('.jsonl.zst')
 }
 
 async function walkJsonlFiles(dir: string, limit: number, maxDepth = 4): Promise<string[]> {
@@ -579,6 +88,15 @@ async function walkJsonlFiles(dir: string, limit: number, maxDepth = 4): Promise
   } catch {
     return []
   }
+
+  // Deduplicate coexisting `.jsonl` and `.jsonl.zst` in the same directory — always prefer `.jsonl`.
+  const plainBasenames = new Set<string>()
+  for (const entry of entries) {
+    if (!entry.isSymbolicLink() && entry.isFile() && entry.name.toLowerCase().endsWith('.jsonl')) {
+      plainBasenames.add(entry.name.toLowerCase())
+    }
+  }
+
   const results: string[] = []
   for (const entry of entries) {
     if (results.length >= limit) break
@@ -587,7 +105,11 @@ async function walkJsonlFiles(dir: string, limit: number, maxDepth = 4): Promise
     if (entry.isDirectory()) {
       const nested = await walkJsonlFiles(full, limit - results.length, maxDepth - 1)
       results.push(...nested)
-    } else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
+    } else if (entry.isFile() && isRolloutFilename(entry.name)) {
+      const lower = entry.name.toLowerCase()
+      if (lower.endsWith('.jsonl.zst') && plainBasenames.has(lower.slice(0, -'.zst'.length))) {
+        continue
+      }
       results.push(full)
     }
   }
@@ -599,6 +121,7 @@ function resolveDefaultHomes(options: UsageOverviewServiceOptions): {
   readonly claudeHome?: string
   readonly antigravityHome?: string
   readonly aidenHome?: string
+  readonly isolatedExplicitHomes: boolean
 } {
   const isolatedExplicitHomes = options.env === undefined
     && (options.codexHome !== undefined || options.claudeHome !== undefined
@@ -609,6 +132,7 @@ function resolveDefaultHomes(options: UsageOverviewServiceOptions): {
       ...(options.claudeHome ? { claudeHome: options.claudeHome } : {}),
       ...(options.antigravityHome ? { antigravityHome: options.antigravityHome } : {}),
       ...(options.aidenHome ? { aidenHome: options.aidenHome } : {}),
+      isolatedExplicitHomes: true,
     }
   }
   const env = options.env ?? process.env
@@ -629,7 +153,47 @@ function resolveDefaultHomes(options: UsageOverviewServiceOptions): {
     ...(claudeHome ? { claudeHome } : {}),
     ...(antigravityHome ? { antigravityHome } : {}),
     ...(aidenHome ? { aidenHome } : {}),
+    isolatedExplicitHomes: false,
   }
+}
+
+function resolveDiskCachePath(
+  options: UsageOverviewServiceOptions,
+  isolatedExplicitHomes: boolean,
+): string | undefined {
+  if (options.cachePath) return options.cachePath
+  if (options.homeDir) {
+    return path.join(options.homeDir, 'cache', 'usage-overview-index-v1.json')
+  }
+  if (options.env?.CORDISX_HOME) {
+    return path.join(options.env.CORDISX_HOME, 'cache', 'usage-overview-index-v1.json')
+  }
+  if (isolatedExplicitHomes) {
+    // Keep isolated test instances strictly in-memory so they NEVER touch real `~/.cordisx`.
+    return undefined
+  }
+  const env = options.env ?? process.env
+  const userHome = env.HOME || env.USERPROFILE || os.homedir()
+  return path.join(userHome, '.cordisx', 'cache', 'usage-overview-index-v1.json')
+}
+
+function canResumeCodexIncrementally(
+  format: LocalTranscriptFormat,
+  fileInfo: TranscriptTargetStat,
+  cached: UsageDiskCacheEntry | undefined,
+): cached is UsageDiskCacheEntry & { readonly trackerState: NonNullable<UsageDiskCacheEntry['trackerState']> } {
+  if (format !== 'codex-rollout' || fileInfo.compressed) return false
+  if (!cached || !cached.trackerState) return false
+  if (fileInfo.size <= cached.size) return false
+  if (cached.byteOffset <= 0 || cached.byteOffset !== cached.size) return false
+  if (cached.ino !== undefined && cached.ino > 0 && fileInfo.ino > 0 && cached.ino !== fileInfo.ino) {
+    return false
+  }
+  return true
+}
+
+function yieldEventLoop(): Promise<void> {
+  return new Promise(resolve => setImmediate(resolve))
 }
 
 export class UsageOverviewService {
@@ -647,15 +211,15 @@ export class UsageOverviewService {
   private readonly maxScanMs: number
   private readonly maxFiles: number
 
-  private readonly fileCache = new Map<
-    string,
-    { readonly sig: string; readonly observation: SessionUsageObservation | undefined }
-  >()
+  private readonly diskCache: UsageOverviewDiskCache
+  private readonly sqliteFallback: CodexSqliteUsageFallbackReader
   private readonly responseCache = new Map<
     string,
     { readonly expiresAt: number; readonly response: UsageOverviewResponse }
   >()
   private readonly inFlight = new Map<string, Promise<UsageOverviewResponse>>()
+  private backgroundIndexTask: Promise<void> | undefined
+  private closed = false
 
   constructor(options: UsageOverviewServiceOptions = {}) {
     this.now = options.now ?? Date.now
@@ -671,11 +235,20 @@ export class UsageOverviewService {
     this.staticPlatformRules = options.platformPricingRules ? [...options.platformPricingRules] : []
     this.pricingRegistry = options.pricingRegistry ?? GLOBAL_PLATFORM_PRICING_REGISTRY
 
+    const cachePath = resolveDiskCachePath(options, homes.isolatedExplicitHomes)
+    this.diskCache = new UsageOverviewDiskCache(cachePath, {
+      maxEntries: Math.max(DEFAULT_MAX_CACHE_ENTRIES, this.maxFiles),
+    })
+    this.sqliteFallback = new CodexSqliteUsageFallbackReader(this.codexHome)
+
     if (options.localHistory) {
       this.history = options.localHistory
     } else {
       this.ownedHistory = new LocalMultiRuntimeHistoryCatalog({
-        ...homes,
+        ...(homes.codexHome ? { codexHome: homes.codexHome } : {}),
+        ...(homes.claudeHome ? { claudeHome: homes.claudeHome } : {}),
+        ...(homes.antigravityHome ? { antigravityHome: homes.antigravityHome } : {}),
+        ...(homes.aidenHome ? { aidenHome: homes.aidenHome } : {}),
         prewarm: false,
         now: this.now,
       })
@@ -705,15 +278,24 @@ export class UsageOverviewService {
     })
     this.inFlight.set(cacheKey, promise)
     const result = await promise
-    this.responseCache.set(cacheKey, {
-      expiresAt: this.now() + this.responseTtlMs,
-      response: result,
-    })
-    if (this.responseCache.size > 64) {
-      const oldestKey = this.responseCache.keys().next().value
-      if (oldestKey !== undefined) this.responseCache.delete(oldestKey)
+    if (!result.coverage.indexingInProgress) {
+      this.responseCache.set(cacheKey, {
+        expiresAt: this.now() + this.responseTtlMs,
+        response: result,
+      })
+      if (this.responseCache.size > 64) {
+        const oldestKey = this.responseCache.keys().next().value
+        if (oldestKey !== undefined) this.responseCache.delete(oldestKey)
+      }
     }
     return result
+  }
+
+  /** Resolves when any in-flight background indexing pass finishes (no-op if idle). */
+  async waitForBackgroundIndexing(): Promise<void> {
+    if (this.backgroundIndexTask) {
+      await this.backgroundIndexTask
+    }
   }
 
   private async collectCandidates(): Promise<{
@@ -741,8 +323,8 @@ export class UsageOverviewService {
       })
     }
 
-    // Also include unindexed Codex rollouts in `sessions/` and `archived_sessions/`,
-    // deduplicating against already-indexed sessions so archive copies are never double-counted.
+    // Also include unindexed Codex rollouts (`.jsonl` and `.jsonl.zst`) in `sessions/` and
+    // `archived_sessions/`, deduplicating against already-indexed sessions.
     if (this.codexHome && existsSync(this.codexHome)) {
       const extraFiles: string[] = []
       for (const subdir of ['sessions', 'archived_sessions']) {
@@ -753,8 +335,10 @@ export class UsageOverviewService {
       if (extraFiles.length > 0) runtimeSet.add('codex')
       for (const file of extraFiles) {
         if (targetsByPath.has(file)) continue
+        const plainTwin = file.toLowerCase().endsWith('.zst') ? file.slice(0, -'.zst'.length) : undefined
+        if (plainTwin && targetsByPath.has(plainTwin)) continue
         const uuidMatch = ROLLOUT_UUID_RE.exec(file)
-        const sessionId = uuidMatch?.[1] ?? path.basename(file, '.jsonl')
+        const sessionId = uuidMatch?.[1] ?? stripRolloutSuffix(path.basename(file))
         if (seenCodexIds.has(sessionId)) continue
         seenCodexIds.add(sessionId)
         const st = await stat(file).catch(() => undefined)
@@ -779,28 +363,124 @@ export class UsageOverviewService {
     return { targets, runtimes: [...runtimeSet].sort() }
   }
 
+  private async scanAndCacheTarget(
+    target: CandidateTarget,
+    fileInfo: TranscriptTargetStat,
+    cached: UsageDiskCacheEntry | undefined,
+  ): Promise<SessionUsageObservation | undefined> {
+    const resume = canResumeCodexIncrementally(target.format, fileInfo, cached)
+      ? {
+        startOffset: cached.byteOffset,
+        ...(cached.observation ? { baseObservation: cached.observation } : {}),
+        resumeState: cached.trackerState,
+      }
+      : undefined
+
+    const scanned = await scanTranscriptUsageDetailed(
+      target.format,
+      fileInfo.resolvedPath,
+      target.meta,
+      resume,
+    )
+    const cacheKey = `${target.format}:${fileInfo.resolvedPath}`
+    this.diskCache.set(cacheKey, {
+      sig: fileInfo.sig,
+      size: fileInfo.size,
+      mtimeMs: fileInfo.mtimeMs,
+      ino: fileInfo.ino,
+      byteOffset: scanned.byteOffset,
+      ...(scanned.observation ? { observation: scanned.observation } : {}),
+      ...(scanned.trackerState ? { trackerState: scanned.trackerState } : {}),
+    })
+    return scanned.observation
+  }
+
+  private startBackgroundIndexing(targets: readonly CandidateTarget[]): void {
+    if (this.closed || this.backgroundIndexTask) return
+    const snapshot = targets.slice(0, this.maxFiles)
+    const task = (async () => {
+      await yieldEventLoop()
+      let scannedInBg = 0
+      for (const target of snapshot) {
+        if (this.closed) return
+        const fileInfo = await statTranscriptTarget(target.format, target.transcriptPath)
+        if (!fileInfo || fileInfo.size > MAX_USAGE_SCAN_FILE_BYTES) continue
+        const cacheKey = `${target.format}:${fileInfo.resolvedPath}`
+        const cached = this.diskCache.get(cacheKey)
+        if (cached && cached.sig === fileInfo.sig) continue
+        try {
+          await this.scanAndCacheTarget(target, fileInfo, cached)
+          scannedInBg += 1
+          if (scannedInBg % BACKGROUND_FLUSH_INTERVAL === 0) {
+            this.responseCache.clear()
+            await this.diskCache.flush()
+          }
+        } catch {
+          // Skip unreadable or corrupt file without aborting background indexing.
+        }
+        await yieldEventLoop()
+      }
+      if (!this.closed) {
+        await this.diskCache.flush()
+        this.responseCache.clear()
+      }
+    })().finally(() => {
+      if (this.backgroundIndexTask === task) {
+        this.backgroundIndexTask = undefined
+      }
+    })
+    this.backgroundIndexTask = task
+  }
+
   private async computeOverview(query: UsageOverviewQuery): Promise<UsageOverviewResponse> {
+    await this.diskCache.ensureLoaded()
     const startMs = this.now()
     const deadline = startMs + this.maxScanMs
     const cutoffMs = cutoffMsForRange(query.range, startMs)
-    const { targets, runtimes } = await this.collectCandidates()
+    const [{ targets, runtimes }, sqliteIndex] = await Promise.all([
+      this.collectCandidates(),
+      this.sqliteFallback.load(),
+    ])
 
     const observations: SessionUsageObservation[] = []
+    const observedCodexIds = new Set<string>()
+    const emittedFallbackIds = new Set<string>()
     let scannedFiles = 0
     let skippedSources = 0
+    let sqliteFallbackSources = 0
     let budgetExceeded = false
+    const limit = Math.min(targets.length, this.maxFiles)
+    if (targets.length > this.maxFiles) {
+      skippedSources += targets.length - this.maxFiles
+    }
 
-    for (let index = 0; index < targets.length; index += 1) {
-      if (index >= this.maxFiles || (index > 0 && this.now() > deadline)) {
-        skippedSources += targets.length - index
-        budgetExceeded = true
-        break
-      }
+    for (let index = 0; index < limit; index += 1) {
       const target = targets[index]!
       const fileInfo = await statTranscriptTarget(target.format, target.transcriptPath)
       if (!fileInfo) {
-        skippedSources += 1
+        if (target.format === 'codex-rollout') {
+          const fallback = sqliteIndex.fallbacksById.get(target.meta.sessionId)
+          if (
+            fallback
+            && !observedCodexIds.has(target.meta.sessionId)
+            && !emittedFallbackIds.has(target.meta.sessionId)
+          ) {
+            emittedFallbackIds.add(target.meta.sessionId)
+            if (cutoffMs === undefined || fallback.observation.updatedAtMs >= cutoffMs) {
+              observations.push(fallback.observation)
+              sqliteFallbackSources += 1
+            }
+          } else if (!sqliteIndex.allThreadIds.has(target.meta.sessionId)) {
+            skippedSources += 1
+          }
+        } else {
+          skippedSources += 1
+        }
         continue
+      }
+
+      if (target.format === 'codex-rollout') {
+        observedCodexIds.add(target.meta.sessionId)
       }
       if (fileInfo.size > MAX_USAGE_SCAN_FILE_BYTES) {
         skippedSources += 1
@@ -811,20 +491,21 @@ export class UsageOverviewService {
         continue
       }
 
-      const cacheKey = `${target.format}:${target.transcriptPath}`
-      const cached = this.fileCache.get(cacheKey)
+      const cacheKey = `${target.format}:${fileInfo.resolvedPath}`
+      const cached = this.diskCache.get(cacheKey)
       let observation: SessionUsageObservation | undefined
       if (cached && cached.sig === fileInfo.sig) {
         observation = cached.observation
       } else {
+        const overBudget = (scannedFiles > 0 && (this.now() > deadline || this.maxScanMs <= 0))
+          || (this.backgroundIndexTask !== undefined && scannedFiles >= 1)
+        if (overBudget) {
+          budgetExceeded = true
+          break
+        }
         scannedFiles += 1
         try {
-          observation = await scanTranscriptUsage(target.format, target.transcriptPath, target.meta)
-          this.fileCache.set(cacheKey, { sig: fileInfo.sig, observation })
-          if (this.fileCache.size > DEFAULT_MAX_CACHE_ENTRIES) {
-            const oldestKey = this.fileCache.keys().next().value
-            if (oldestKey !== undefined) this.fileCache.delete(oldestKey)
-          }
+          observation = await this.scanAndCacheTarget(target, fileInfo, cached)
         } catch {
           skippedSources += 1
           continue
@@ -836,6 +517,28 @@ export class UsageOverviewService {
       }
     }
 
+    // Include root SQLite threads that had no `rollout_path` at all (strictly deduped).
+    if (!budgetExceeded) {
+      for (const [sessionId, fallback] of sqliteIndex.fallbacksById) {
+        if (fallback.rolloutPath) continue
+        if (observedCodexIds.has(sessionId) || emittedFallbackIds.has(sessionId)) continue
+        emittedFallbackIds.add(sessionId)
+        if (cutoffMs === undefined || fallback.observation.updatedAtMs >= cutoffMs) {
+          observations.push(fallback.observation)
+          sqliteFallbackSources += 1
+        }
+      }
+    }
+
+    if (budgetExceeded) {
+      this.startBackgroundIndexing(targets)
+    }
+
+    if (scannedFiles > 0) {
+      await this.diskCache.flush()
+    }
+
+    const indexingInProgress = budgetExceeded || this.backgroundIndexTask !== undefined
     const loadedPricing = await this.homePricingLoader.load()
     const officialPricingOverrides: readonly UsageOfficialPricingOverride[] = [
       ...loadedPricing.officialOverrides,
@@ -846,6 +549,9 @@ export class UsageOverviewService {
       ...loadedPricing.platformRules,
       ...this.staticPlatformRules,
     ]
+    const finalRuntimes = sqliteFallbackSources > 0 && !runtimes.includes('codex')
+      ? [...runtimes, 'codex'].sort()
+      : runtimes
 
     return aggregateUsageOverview({
       observations,
@@ -857,14 +563,17 @@ export class UsageOverviewService {
         observedSources: observations.length,
         scannedFiles,
         skippedSources,
-        partial: true || budgetExceeded || skippedSources > 0,
-        runtimes,
+        partial: budgetExceeded || skippedSources > 0 || indexingInProgress,
+        indexingInProgress,
+        ...(sqliteFallbackSources > 0 ? { sqliteFallbackSources } : {}),
+        runtimes: finalRuntimes,
       },
     })
   }
 
   invalidateCache(): void {
     this.responseCache.clear()
+    this.sqliteFallback.clear()
     this.homePricingLoader.invalidate()
   }
 
@@ -903,7 +612,9 @@ export class UsageOverviewService {
   }
 
   close(): void {
-    this.fileCache.clear()
+    this.closed = true
+    this.diskCache.close()
+    this.sqliteFallback.clear()
     this.responseCache.clear()
     this.inFlight.clear()
     this.ownedHistory?.close()
