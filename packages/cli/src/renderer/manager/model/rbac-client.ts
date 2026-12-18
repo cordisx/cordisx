@@ -101,7 +101,7 @@ export function canAccessManagerRoute(
   }
   if (
     route.kind === 'mesh' || route.kind === 'mesh-topology' || route.kind === 'mesh-node'
-    || route.kind === 'mesh-add'
+    || route.kind === 'mesh-add' || route.kind === 'mesh-discovery-settings'
   ) {
     return policy.can('host.mesh.manage') || policy.can('host.settings.platform')
   }

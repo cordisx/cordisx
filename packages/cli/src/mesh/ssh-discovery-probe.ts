@@ -15,7 +15,7 @@ export const RUNNING_STATUS_VALUES = new Set(['ready', 'running', 'healthy', 'on
  *   3. Running `service-owner` processes (`/proc/<pid>/cmdline` + `environ` on Linux, `ps eww` on macOS)
  * and emits structured delimited sections for every discovered instance.
  */
-export const REMOTE_CORDISX_PROBE_SCRIPT = [
+export const REMOTE_CORDISX_BASE_PROBE_SCRIPT = [
   'PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.nvm/current/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"',
   'export PATH',
   'printf \'__CX_OS__=%s\\n\' "$(uname -s 2>/dev/null || true)"',
@@ -35,6 +35,9 @@ export const REMOTE_CORDISX_PROBE_SCRIPT = [
   '  "$BIN" mesh status --json 2>/dev/null || true',
   "  printf '\\n__CX_MESH_END__\\n'",
   'fi',
+].join('\n')
+
+export const REMOTE_CORDISX_PROCESS_PROBE_SCRIPT = [
   'CX_SEEN_HOMES=""',
   'CX_INST_COUNT=0',
   'cx_resolve_exec() {',
@@ -142,6 +145,15 @@ export const REMOTE_CORDISX_PROBE_SCRIPT = [
   '  done',
   'fi',
 ].join('\n')
+
+export const REMOTE_CORDISX_PROBE_SCRIPT = [
+  REMOTE_CORDISX_BASE_PROBE_SCRIPT,
+  REMOTE_CORDISX_PROCESS_PROBE_SCRIPT,
+].join('\n')
+
+export function getRemoteCordisxProbeScript(enableProcessDiscovery = true): string {
+  return enableProcessDiscovery ? REMOTE_CORDISX_PROBE_SCRIPT : REMOTE_CORDISX_BASE_PROBE_SCRIPT
+}
 
 export type SshProbeState = 'ready' | 'service-stopped' | 'not-installed' | 'ssh-unreachable'
 
@@ -727,6 +739,7 @@ export function parseRemoteCordisxProbeInstances(
 export function buildSshProbeArgs(
   hostAlias: string,
   connectTimeoutSec = DEFAULT_CONNECT_TIMEOUT_SEC,
+  enableProcessDiscovery = true,
 ): readonly string[] {
   if (!isSafeSshHostAlias(hostAlias)) {
     throw new Error(`Unsafe SSH host alias "${hostAlias}"`)
@@ -741,7 +754,7 @@ export function buildSshProbeArgs(
     'NumberOfPasswordPrompts=0',
     '--',
     hostAlias,
-    REMOTE_CORDISX_PROBE_SCRIPT,
+    getRemoteCordisxProbeScript(enableProcessDiscovery),
   ]
 }
 

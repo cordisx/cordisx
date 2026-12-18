@@ -4,12 +4,12 @@ import type { ManagerRoute, ManagerRouter } from '../model/routes.js'
 
 export type MeshManagerRoute = Extract<
   ManagerRoute,
-  { readonly kind: 'mesh' | 'mesh-topology' | 'mesh-add' | 'mesh-node' }
+  { readonly kind: 'mesh' | 'mesh-topology' | 'mesh-add' | 'mesh-discovery-settings' | 'mesh-node' }
 >
 
 export function isMeshManagerRoute(route: ManagerRoute): route is MeshManagerRoute {
   return route.kind === 'mesh' || route.kind === 'mesh-topology' || route.kind === 'mesh-add'
-    || route.kind === 'mesh-node'
+    || route.kind === 'mesh-discovery-settings' || route.kind === 'mesh-node'
 }
 
 export function MeshRouteContent({
@@ -23,7 +23,13 @@ export function MeshRouteContent({
   readonly router: Pick<ManagerRouter, 'navigate'>
   readonly notifications?: NotificationCenter | undefined
 }) {
-  const { MeshAddNodePage, MeshClusterPage, MeshTopologyPage, MeshNodeDetailPage } = MANAGER_LAZY_PAGES
+  const {
+    MeshAddNodePage,
+    MeshClusterPage,
+    MeshDiscoverySettingsPage,
+    MeshTopologyPage,
+    MeshNodeDetailPage,
+  } = MANAGER_LAZY_PAGES
   const notifProps = notifications === undefined ? {} : { notifications }
   const openMeshNode =
     (from: 'mesh' | 'mesh-topology') => (nodeId: string, displayName?: string, tab?: 'overview' | 'sync') =>
@@ -64,6 +70,17 @@ export function MeshRouteContent({
         {...(current.from ? { from: current.from } : {})}
         onBack={() => router.navigate({ kind: parent })}
         onOpenNode={openMeshNode(parent)}
+        {...notifProps}
+      />
+    )
+  }
+  if (current.kind === 'mesh-discovery-settings') {
+    const parentFrom = current.from === 'mesh' ? 'mesh' : 'mesh-topology'
+    return (
+      <MeshDiscoverySettingsPage
+        locale={locale}
+        from={parentFrom}
+        onBack={() => router.navigate({ kind: 'mesh-add', from: parentFrom })}
         {...notifProps}
       />
     )

@@ -1,11 +1,108 @@
-/* Dedicated Mesh Add / Pair Node secondary page (/manager/mesh/add & /manager/mesh/topology/add). */
-.cxm-add-page {
+/* Dedicated Mesh Add / Pair Node (/manager/mesh/add, /manager/mesh/topology/add)
+ * and Auto-Discovery Settings (/manager/mesh/topology/add/settings) secondary pages. */
+.cxm-add-page,
+.cxm-discovery-settings-page {
   display: flex;
   width: 100%;
   min-width: 0;
   flex-direction: column;
   gap: 16px;
   padding-block: 6px 28px;
+}
+
+/* Standard CordisX action button geometry & monochrome tokens (matching HostForm action buttons). */
+.cxm-add-page .cxm-action-btn.t-button,
+.cxm-discovery-settings-page .cxm-action-btn.t-button {
+  display: inline-flex;
+  height: 32px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: var(--cx-action-radius, 8px);
+  padding: 0 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    opacity 140ms ease;
+}
+
+.cxm-add-page .cxm-action-btn.t-button .t-button__text,
+.cxm-discovery-settings-page .cxm-action-btn.t-button .t-button__text {
+  margin-left: 0;
+}
+
+.cxm-add-page .cxm-action-btn.t-button--variant-outline,
+.cxm-discovery-settings-page .cxm-action-btn.t-button--variant-outline {
+  border-color: var(--cx-border);
+  background: transparent;
+  color: var(--cx-text);
+}
+
+.cxm-add-page
+  .cxm-action-btn.t-button--variant-outline:hover:not(:disabled, .t-is-disabled),
+.cxm-discovery-settings-page
+  .cxm-action-btn.t-button--variant-outline:hover:not(:disabled, .t-is-disabled) {
+  border-color: color-mix(in srgb, var(--cx-text) 24%, var(--cx-border));
+  background: var(--cx-hover);
+  color: var(--cx-text);
+}
+
+.cxm-add-page
+  .cxm-action-btn.t-button--variant-outline:is(:disabled, .t-is-disabled),
+.cxm-discovery-settings-page
+  .cxm-action-btn.t-button--variant-outline:is(:disabled, .t-is-disabled) {
+  border-color: color-mix(in srgb, var(--cx-border) 72%, transparent);
+  background: transparent;
+  color: var(--cx-muted);
+  opacity: 0.45;
+}
+
+.cxm-add-page
+  .cxm-action-btn.t-button--theme-primary:not(:disabled, .t-is-disabled),
+.cxm-discovery-settings-page
+  .cxm-action-btn.t-button--theme-primary:not(:disabled, .t-is-disabled) {
+  border-color: transparent;
+  background: var(--cx-primary);
+  color: var(--cx-primary-text);
+  font-weight: 600;
+}
+
+.cxm-add-page
+  .cxm-action-btn.t-button--theme-primary:hover:not(:disabled, .t-is-disabled),
+.cxm-discovery-settings-page
+  .cxm-action-btn.t-button--theme-primary:hover:not(:disabled, .t-is-disabled) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--cx-primary) 88%, var(--cx-text));
+  color: var(--cx-primary-text);
+}
+
+.cxm-add-page
+  .cxm-action-btn.t-button--theme-primary:is(:disabled, .t-is-disabled),
+.cxm-discovery-settings-page
+  .cxm-action-btn.t-button--theme-primary:is(:disabled, .t-is-disabled) {
+  border-color: color-mix(in srgb, var(--cx-border) 82%, transparent);
+  background: color-mix(in srgb, var(--cx-text) 6%, var(--cx-surface));
+  color: color-mix(in srgb, var(--cx-muted) 72%, transparent);
+  box-shadow: none;
+  font-weight: 500;
+}
+
+.cxm-discovery-settings-page .cxm-action-btn--subtle.t-button--variant-text {
+  border-color: transparent;
+  padding: 0 10px;
+  background: transparent;
+  color: var(--cx-muted);
+}
+
+.cxm-discovery-settings-page
+  .cxm-action-btn--subtle.t-button--variant-text:hover:not(:disabled, .t-is-disabled) {
+  background: var(--cx-hover);
+  color: var(--cx-text);
 }
 
 .cxm-add-bar {
@@ -25,10 +122,6 @@
   gap: 8px;
 }
 
-.cxm-add-bar-trailing .t-button {
-  border-radius: var(--cx-action-radius, 8px);
-}
-
 .cxm-add-zone-select {
   min-width: 156px;
 }
@@ -44,70 +137,49 @@
   gap: 16px;
 }
 
-.cxm-probe-ports-bar {
+/* Settings chip-list control rendered inside SchemaForm */
+.cxm-discovery-settings-page .cxf-custom-field-control {
+  width: 100%;
+  min-width: 0;
+}
+
+.cxm-chip-field {
   display: flex;
+  width: 100%;
   min-width: 0;
   flex-direction: column;
   gap: 10px;
-  border: 1px solid var(--cx-border);
-  border-radius: 10px;
-  padding: 11px 14px;
-  background: var(--cx-surface-raised, var(--cx-surface));
 }
 
-.cxm-probe-ports-head {
+.cxm-chip-field-input-row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cxm-chip-field-input {
+  min-width: 200px;
+  flex: 1 1 240px;
+}
+
+.cxm-chip-list {
   display: flex;
   min-width: 0;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
+  gap: 6px;
 }
 
-.cxm-probe-ports-label {
+.cxm-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  color: var(--cx-text);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.4;
-}
-
-.cxm-probe-ports-input-row {
-  display: flex;
-  min-width: 0;
-  flex: 1 1 220px;
-  max-width: 340px;
-  align-items: center;
-  gap: 6px;
-}
-
-.cxm-probe-ports-input {
-  min-width: 0;
-  flex: 1;
-}
-
-.cxm-probe-ports-input-row .t-button {
-  flex: none;
+  gap: 4px;
+  border: 1px solid color-mix(in srgb, var(--cx-border) 92%, transparent);
   border-radius: var(--cx-action-radius, 8px);
-}
-
-.cxm-probe-ports-chips {
-  display: flex;
-  min-width: 0;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.cxm-probe-port-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  border: 1px solid color-mix(in srgb, var(--cx-border) 90%, transparent);
-  border-radius: 999px;
-  padding: 1px 4px 1px 9px;
+  padding: 2px 4px 2px 9px;
   background: color-mix(in srgb, var(--cx-text) 4.5%, var(--cx-surface));
   color: var(--cx-text);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -115,36 +187,41 @@
   line-height: 1.4;
 }
 
-.cxm-probe-port-value {
+.cxm-chip-value {
   font-variant-numeric: tabular-nums;
 }
 
-.cxm-probe-port-remove.t-button {
-  width: 18px;
-  min-width: 18px;
-  height: 18px;
+.cxm-chip-remove.t-button {
+  display: inline-grid;
+  width: 20px;
+  min-width: 20px;
+  height: 20px;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
   padding: 0;
-  border-radius: 999px;
+  background: transparent;
   color: var(--cx-muted);
   font-size: 13px;
   line-height: 1;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
-.cxm-probe-port-remove.t-button:hover {
+.cxm-chip-remove.t-button:hover:not(:disabled, .t-is-disabled) {
   background: color-mix(in srgb, var(--cx-text) 10%, transparent);
   color: var(--cx-text);
 }
 
-.cxm-probe-ports-hint {
+.cxm-chip-empty-hint {
   color: var(--cx-muted);
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
-.cxm-probe-ports-error {
+.cxm-chip-error {
   color: var(--cx-danger, #e34d59);
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 .cxm-discovery-group {
@@ -216,10 +293,6 @@
   gap: 8px;
 }
 
-.cxm-discovery-row-control .t-button {
-  border-radius: var(--cx-action-radius, 8px);
-}
-
 .cxm-discovery-reason {
   color: var(--cx-muted);
   font-size: 12px;
@@ -246,10 +319,6 @@
   font-size: 13px;
 }
 
-.cxm-discovery-error .t-button {
-  border-radius: var(--cx-action-radius, 8px);
-}
-
 .cxm-manual-stack {
   display: flex;
   min-width: 0;
@@ -263,10 +332,6 @@
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-}
-
-.cxm-manual-actions .t-button {
-  border-radius: var(--cx-action-radius, 8px);
 }
 
 .cxm-invite-output {
@@ -285,7 +350,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cxm-discovery-row {
+  .cxm-discovery-row,
+  .cxm-chip-remove.t-button,
+  .cxm-add-page .cxm-action-btn.t-button,
+  .cxm-discovery-settings-page .cxm-action-btn.t-button {
     transition: none;
   }
 }

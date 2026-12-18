@@ -91,6 +91,9 @@ function rememberableSettingsRoute(snapshot: ManagerSnapshot, route: ManagerRout
   if (route.kind === 'mesh-node' || route.kind === 'mesh-add') {
     return route.from === 'mesh-topology' ? { kind: 'mesh-topology' } : { kind: 'mesh' }
   }
+  if (route.kind === 'mesh-discovery-settings') {
+    return route.from === 'mesh' ? { kind: 'mesh' } : { kind: 'mesh-topology' }
+  }
   const page = primaryFor(route)
   return page === 'about' ? { kind: 'primary', page: 'model-services' } : { kind: 'primary', page }
 }

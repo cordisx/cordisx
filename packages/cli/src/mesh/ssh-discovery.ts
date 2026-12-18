@@ -32,9 +32,12 @@ import {
   buildHttpEndpointUrl,
   buildSshProbeArgs,
   deduplicateSshHostProbes,
+  getRemoteCordisxProbeScript,
   normalizeCordisxHome,
   parseRemoteCordisxProbeInstances,
+  REMOTE_CORDISX_BASE_PROBE_SCRIPT,
   REMOTE_CORDISX_PROBE_SCRIPT,
+  REMOTE_CORDISX_PROCESS_PROBE_SCRIPT,
   type SshCordisxProbeResult,
   type SshDiscoverySource,
   type SshProbeExecOutput,
@@ -43,12 +46,25 @@ import {
   type SshProbeState,
 } from './ssh-discovery-probe.js'
 import {
+  DEFAULT_SSH_DISCOVERY_SETTINGS,
+  matchesIgnoredSshHost,
   MeshSshDiscoverySettingsStore,
+  type ParseIgnoredHostsResult,
   type ParseProbePortsResult,
+  type ParseProbeTimeoutResult,
+  parseSshIgnoredHostsInput,
   parseSshProbePortsInput,
+  parseSshProbeTimeoutMsInput,
+  sanitizeSshIgnoredHosts,
   sanitizeSshProbePorts,
+  sanitizeSshProbeTimeoutMs,
+  SSH_DISCOVERY_DEFAULT_PROBE_TIMEOUT_MS,
+  SSH_DISCOVERY_MAX_IGNORED_HOSTS,
   SSH_DISCOVERY_MAX_PROBE_PORTS,
+  SSH_DISCOVERY_MAX_PROBE_TIMEOUT_MS,
+  SSH_DISCOVERY_MIN_PROBE_TIMEOUT_MS,
   type SshDiscoverySettings,
+  type SshDiscoverySettingsPatch,
 } from './ssh-discovery-settings.js'
 
 export {
@@ -56,30 +72,46 @@ export {
   buildSshEndpointUrl,
   buildSshProbeArgs,
   deduplicateSshHostProbes,
+  DEFAULT_SSH_DISCOVERY_SETTINGS,
   type EnableSshHostInput,
   type EnableSshHostResult,
+  getRemoteCordisxProbeScript,
   type HttpMeshPortProbeResult,
   type HttpMeshPortProbeRunner,
   isSafeSshHostAlias,
+  matchesIgnoredSshHost,
   MeshSshDiscoverySettingsStore,
   mintRemoteSshMeshInvite,
   normalizeCordisxHome,
+  type ParseIgnoredHostsResult,
   type ParseProbePortsResult,
+  type ParseProbeTimeoutResult,
   parseRemoteCordisxProbeInstances,
   parseSshConfigHosts,
+  parseSshIgnoredHostsInput,
   parseSshProbePortsInput,
+  parseSshProbeTimeoutMsInput,
   probeHttpMeshPort,
   probeSshHostCordisxInstances,
+  REMOTE_CORDISX_BASE_PROBE_SCRIPT,
   REMOTE_CORDISX_PROBE_SCRIPT,
+  REMOTE_CORDISX_PROCESS_PROBE_SCRIPT,
   type RemoteSshInviteInput,
   type RemoteSshInviteResult,
   type RemoteSshInviteRunner,
+  sanitizeSshIgnoredHosts,
   sanitizeSshProbePorts,
+  sanitizeSshProbeTimeoutMs,
+  SSH_DISCOVERY_DEFAULT_PROBE_TIMEOUT_MS,
+  SSH_DISCOVERY_MAX_IGNORED_HOSTS,
   SSH_DISCOVERY_MAX_PROBE_PORTS,
+  SSH_DISCOVERY_MAX_PROBE_TIMEOUT_MS,
+  SSH_DISCOVERY_MIN_PROBE_TIMEOUT_MS,
   type SshConfigHostEntry,
   type SshCordisxProbeResult,
   SshDiscoveryError,
   type SshDiscoverySettings,
+  type SshDiscoverySettingsPatch,
   type SshDiscoverySource,
   type SshProbeExecOutput,
   type SshProbeReasonCode,
@@ -130,6 +162,9 @@ export interface SshDiscoveryOptions {
   readonly cordisxHomeDir?: string
   readonly sshConfigPath?: string
   readonly probePorts?: readonly number[]
+  readonly enableCustomPortProbe?: boolean
+  readonly enableProcessDiscovery?: boolean
+  readonly ignoredHosts?: readonly string[]
   readonly maxConcurrency?: number
   readonly connectTimeoutSec?: number
   readonly timeoutMs?: number
@@ -199,18 +234,25 @@ function candidateSortRank(candidate: SshDiscoveryCandidate): number {
   return 5
 }
 
-async function resolveEffectiveProbePorts(options: {
-  readonly probePorts?: readonly number[]
-  readonly cordisxHomeDir?: string
-  readonly service?: MeshNodeService
-}): Promise<readonly number[]> {
-  if (options.probePorts !== undefined) {
-    return sanitizeSshProbePorts(options.probePorts)
-  }
+async function resolveEffectiveDiscoverySettings(
+  options: SshDiscoveryOptions,
+): Promise<SshDiscoverySettings> {
   const storeHome = options.cordisxHomeDir ?? options.service?.identityStore.homeDir
-  if (!storeHome) return []
-  const loaded = await new MeshSshDiscoverySettingsStore(storeHome).load()
-  return loaded.probePorts
+  const loaded = storeHome
+    ? await new MeshSshDiscoverySettingsStore(storeHome).load()
+    : { ...DEFAULT_SSH_DISCOVERY_SETTINGS }
+  return {
+    probePorts: options.probePorts !== undefined ? sanitizeSshProbePorts(options.probePorts) : loaded.probePorts,
+    enableCustomPortProbe: options.enableCustomPortProbe ?? loaded.enableCustomPortProbe,
+    enableProcessDiscovery: options.enableProcessDiscovery ?? loaded.enableProcessDiscovery,
+    ignoredHosts: options.ignoredHosts !== undefined
+      ? sanitizeSshIgnoredHosts(options.ignoredHosts)
+      : loaded.ignoredHosts,
+    probeTimeoutMs: options.timeoutMs !== undefined
+      ? sanitizeSshProbeTimeoutMs(options.timeoutMs)
+      : loaded.probeTimeoutMs,
+    ...(loaded.updatedAt ? { updatedAt: loaded.updatedAt } : {}),
+  }
 }
 
 export async function discoverSshMeshCandidates(
@@ -222,12 +264,25 @@ export async function discoverSshMeshCandidates(
     ...(options.homeDir ? { homeDir: options.homeDir } : {}),
     ...(options.sshConfigPath ? { sshConfigPath: options.sshConfigPath } : {}),
   })
-  const probePorts = await resolveEffectiveProbePorts(options)
+  const settings = await resolveEffectiveDiscoverySettings(options)
+  const probePorts = settings.probePorts
+  const activeCustomPorts = settings.enableCustomPortProbe ? probePorts : []
+  const effectiveTimeoutMs = options.timeoutMs ?? settings.probeTimeoutMs
+  const effectiveConnectTimeoutSec = options.connectTimeoutSec
+    ?? Math.max(1, Math.min(DEFAULT_CONNECT_TIMEOUT_SEC, Math.floor(effectiveTimeoutMs / 1000)))
+  const effectiveHttpProbeTimeoutMs = options.httpProbeTimeoutMs ?? Math.min(1_500, effectiveTimeoutMs)
+  const activeEntries = parsed.entries.filter(entry => !matchesIgnoredSshHost(entry, settings.ignoredHosts))
 
   const cacheTtlMs = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS
-  const cacheKey = `${parsed.sshConfigPath}:${options.connectTimeoutSec ?? DEFAULT_CONNECT_TIMEOUT_SEC}:${
-    probePorts.join(',')
-  }`
+  const cacheKey = [
+    parsed.sshConfigPath,
+    String(effectiveConnectTimeoutSec),
+    String(effectiveTimeoutMs),
+    settings.enableCustomPortProbe ? '1' : '0',
+    settings.enableProcessDiscovery ? '1' : '0',
+    activeCustomPorts.join(','),
+    settings.ignoredHosts.map(h => h.toLowerCase()).join(','),
+  ].join('|')
   const mtimeMs = parsed.configExists
     ? await stat(parsed.sshConfigPath).then(s => s.mtimeMs).catch(() => 0)
     : 0
@@ -247,14 +302,15 @@ export async function discoverSshMeshCandidates(
     cached = true
   } else {
     const hostProbeLists = await mapWithConcurrency(
-      parsed.entries,
+      activeEntries,
       options.maxConcurrency ?? DEFAULT_PROBE_CONCURRENCY,
       async entry => ({
         hostAlias: entry.hostAlias,
-        probes: await probeHostWithCustomPorts(entry, probePorts, {
-          ...(options.connectTimeoutSec !== undefined ? { connectTimeoutSec: options.connectTimeoutSec } : {}),
-          ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-          ...(options.httpProbeTimeoutMs !== undefined ? { httpProbeTimeoutMs: options.httpProbeTimeoutMs } : {}),
+        probes: await probeHostWithCustomPorts(entry, activeCustomPorts, {
+          connectTimeoutSec: effectiveConnectTimeoutSec,
+          timeoutMs: effectiveTimeoutMs,
+          httpProbeTimeoutMs: effectiveHttpProbeTimeoutMs,
+          enableProcessDiscovery: settings.enableProcessDiscovery,
           now,
           ...(options.fetch ? { fetch: options.fetch } : {}),
           ...(options.runSshProbe ? { runSshProbe: options.runSshProbe } : {}),
@@ -285,7 +341,7 @@ export async function discoverSshMeshCandidates(
   }
 
   const candidates: SshDiscoveryCandidate[] = []
-  for (const entry of parsed.entries) {
+  for (const entry of activeEntries) {
     const hostProbes = deduplicateSshHostProbes(
       probesByAlias.get(entry.hostAlias) ?? [{
         hostAlias: entry.hostAlias,

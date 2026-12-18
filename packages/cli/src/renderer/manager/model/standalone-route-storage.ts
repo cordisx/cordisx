@@ -71,6 +71,15 @@ function safeRoute(value: unknown): ManagerRoute | undefined {
       : { kind: 'mesh-add', from: 'mesh' }
   }
   if (
+    route.kind === 'mesh-discovery-settings'
+    && (keysAre(route, ['kind'])
+      || (keysAre(route, ['kind', 'from']) && (route.from === 'mesh' || route.from === 'mesh-topology')))
+  ) {
+    return route.from === 'mesh'
+      ? { kind: 'mesh-discovery-settings', from: 'mesh' }
+      : { kind: 'mesh-discovery-settings', from: 'mesh-topology' }
+  }
+  if (
     (route.kind === 'marketplace-sources' || route.kind === 'notification-rules'
       || route.kind === 'chat-execution'
       || route.kind === 'pane-observability'

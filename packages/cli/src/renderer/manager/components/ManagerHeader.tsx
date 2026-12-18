@@ -4,6 +4,7 @@ import { projectPermissionCapabilityName } from '../../../permission-locales.js'
 import type { ManagerModel, ManagerSnapshot } from '../../manager.js'
 import { BrandMark } from '../../host-ui/BrandMark.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
+import { IconButton } from '../../host-ui/IconButton.js'
 import { HostBrandIcon } from '../../host-ui/HostBrandIcon.js'
 import { HostBreadcrumbs, type HostBreadcrumbSegment } from '../../host-ui/HostBreadcrumbs.js'
 import { managerCopy, productLocale } from '../../ui-copy.js'
@@ -135,6 +136,9 @@ function title(
   }
   if (route.kind === 'mesh-add') {
     return productLocale(locale) === 'zh-CN' ? '添加与配对节点' : 'Add & pair node'
+  }
+  if (route.kind === 'mesh-discovery-settings') {
+    return productLocale(locale) === 'zh-CN' ? '自动发现设置' : 'Auto-discovery settings'
   }
   if (route.kind === 'guest-share') return ''
   if (route.kind === 'unavailable') return managerCopy(locale, 'manager.content.failed')
@@ -375,6 +379,31 @@ function ManagerBreadcrumbs({ route, navigate, heading, model, snapshot }: {
       />
     )
   }
+  if (route.kind === 'mesh-discovery-settings') {
+    const fromMesh = route.from === 'mesh'
+    const rootKind = fromMesh ? 'mesh' : 'mesh-topology'
+    const addLabel = productLocale(snapshot.localization.locale) === 'zh-CN' ? '添加与配对节点' : 'Add & pair node'
+    return (
+      <HostBreadcrumbs
+        segments={[
+          {
+            key: rootKind,
+            label: managerCopy(
+              snapshot.localization.locale,
+              fromMesh ? 'manager.nav.mesh' : 'manager.nav.mesh-topology',
+            ),
+            onActivate: () => navigate({ kind: rootKind }),
+          },
+          {
+            key: 'mesh-add',
+            label: addLabel,
+            onActivate: () => navigate({ kind: 'mesh-add', from: rootKind }),
+          },
+          { key: 'settings', label: heading },
+        ]}
+      />
+    )
+  }
   if (route.kind === 'marketplace-source-edit') {
     return (
       <HostBreadcrumbs
@@ -564,6 +593,8 @@ export function ManagerHeader({
     ? router.route.from === 'mesh-topology'
       ? <HostIcon token="host:nodes" surfaceToken="host:nodes" />
       : <HostIcon token="host:cluster" surfaceToken="host:cluster" />
+    : router.route.kind === 'mesh-discovery-settings'
+    ? <HostIcon token="settings" />
     : router.route.kind === 'primary'
     ? router.route.page === 'about'
       ? <BrandMark />
@@ -643,6 +674,22 @@ export function ManagerHeader({
           {actionsEnabled && router.route.kind === 'primary' && router.route.page === 'model-services'
               && modelServicesSecondaryPage === undefined
             ? <ChatCreationDefaultsAction router={router} locale={snapshot.localization.locale} />
+            : null}
+          {actionsEnabled && router.route.kind === 'mesh-add'
+            ? (
+              <IconButton
+                icon="settings"
+                label={productLocale(snapshot.localization.locale) === 'zh-CN'
+                  ? '自动发现设置'
+                  : 'Auto-discovery settings'}
+                data-mesh-discovery-settings-action="true"
+                onClick={() =>
+                  router.navigate({
+                    kind: 'mesh-discovery-settings',
+                    from: router.route.kind === 'mesh-add' && router.route.from === 'mesh' ? 'mesh' : 'mesh-topology',
+                  })}
+              />
+            )
             : null}
           {!standaloneMode && !workspaceMode && surface === 'modal'
             ? (

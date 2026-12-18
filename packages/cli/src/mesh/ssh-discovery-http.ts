@@ -4,8 +4,8 @@ import {
   buildHttpEndpointUrl,
   buildSshProbeArgs,
   deduplicateSshHostProbes,
+  getRemoteCordisxProbeScript,
   parseRemoteCordisxProbeInstances,
-  REMOTE_CORDISX_PROBE_SCRIPT,
   spawnSshCommand,
   type SshCordisxProbeResult,
   type SshProbeRunner,
@@ -120,6 +120,7 @@ export async function probeSshHostCordisxInstances(
   options: {
     readonly connectTimeoutSec?: number
     readonly timeoutMs?: number
+    readonly enableProcessDiscovery?: boolean
     readonly now?: () => number
     readonly runSshProbe?: SshProbeRunner
   } = {},
@@ -137,7 +138,13 @@ export async function probeSshHostCordisxInstances(
       probeDurationMs: 0,
     }]
   }
-  const args = buildSshProbeArgs(entry.hostAlias, options.connectTimeoutSec ?? DEFAULT_CONNECT_TIMEOUT_SEC)
+  const enableProcessDiscovery = options.enableProcessDiscovery ?? true
+  const script = getRemoteCordisxProbeScript(enableProcessDiscovery)
+  const args = buildSshProbeArgs(
+    entry.hostAlias,
+    options.connectTimeoutSec ?? DEFAULT_CONNECT_TIMEOUT_SEC,
+    enableProcessDiscovery,
+  )
   const timeoutMs = options.timeoutMs ?? 12_000
   const runner = options.runSshProbe
     ?? (input => spawnSshCommand({ args: input.args, timeoutMs: input.timeoutMs }))
@@ -147,7 +154,7 @@ export async function probeSshHostCordisxInstances(
       hostAlias: entry.hostAlias,
       entry,
       args,
-      script: REMOTE_CORDISX_PROBE_SCRIPT,
+      script,
       timeoutMs,
     })
     return parseRemoteCordisxProbeInstances(
@@ -176,6 +183,7 @@ export async function probeHostWithCustomPorts(
     readonly connectTimeoutSec?: number
     readonly timeoutMs?: number
     readonly httpProbeTimeoutMs?: number
+    readonly enableProcessDiscovery?: boolean
     readonly now: () => number
     readonly fetch?: FetchLike
     readonly runSshProbe?: SshProbeRunner
@@ -197,6 +205,9 @@ export async function probeHostWithCustomPorts(
     probeSshHostCordisxInstances(entry, {
       ...(options.connectTimeoutSec !== undefined ? { connectTimeoutSec: options.connectTimeoutSec } : {}),
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      ...(options.enableProcessDiscovery !== undefined
+        ? { enableProcessDiscovery: options.enableProcessDiscovery }
+        : {}),
       now: options.now,
       ...(options.runSshProbe ? { runSshProbe: options.runSshProbe } : {}),
     }),
