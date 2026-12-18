@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isAdminPrincipal, isGuestPrincipal, type ManagerPrincipal } from '../cli/manager-auth-principal.js'
 import { managerWebBody, managerWebJson, managerWebObject } from '../cli/manager-web-http.js'
+import { MAX_CHANNEL_MEDIA_HTTP_BODY_BYTES } from './channel-chat-types.js'
 import type {
   MeshDesiredStateCoreSlice,
   MeshDesiredStateLayerSlice,
@@ -461,7 +462,23 @@ export async function parseMeshLocalManagerHttpRequest(
       managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
       return { ok: false }
     }
-    const body = managerWebObject(await managerWebBody(request))
+    const isChannelMessageSend = method === 'POST'
+      && /^\/api\/mesh\/nodes\/[^/]+\/channels\/connections\/[^/]+\/conversations\/[^/]+\/messages$/u.test(pathname)
+    let rawParsed: unknown
+    try {
+      rawParsed = await managerWebBody(
+        request,
+        isChannelMessageSend ? MAX_CHANNEL_MEDIA_HTTP_BODY_BYTES : undefined,
+      )
+    } catch (error) {
+      if (error instanceof Error && error.message === 'REQUEST_TOO_LARGE') {
+        managerWebJson(response, 413, { ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'PAYLOAD_TOO_LARGE' })
+        return { ok: false }
+      }
+      managerWebJson(response, 400, { ok: false, code: 'INVALID_JSON', error: 'INVALID_REQUEST' })
+      return { ok: false }
+    }
+    const body = managerWebObject(rawParsed)
     if (!body) {
       managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
       return { ok: false }

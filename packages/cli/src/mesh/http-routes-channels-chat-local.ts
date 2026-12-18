@@ -2,14 +2,18 @@ import type { ServerResponse } from 'node:http'
 import { isAdminPrincipal, isGuestPrincipal, type ManagerPrincipal } from '../cli/manager-auth-principal.js'
 import {
   isValidMeshConversationId,
+  isValidMeshMessageId,
   type MeshChannelBindingsResponse,
   type MeshChannelConversationsResponse,
+  type MeshChannelMessageReactionResponse,
   type MeshChannelMessagesResponse,
   type MeshChannelSendMessageResponse,
   parseMeshChannelBindingsQuery,
   parseMeshChannelConversationsQuery,
   parseMeshChannelMessagesQuery,
+  parseMeshChannelReactionBody,
   parseMeshChannelSendMessageBody,
+  sanitizeMeshChannelCapabilities,
   sanitizeMeshChannelResolvedSource,
 } from './channel-chat-types.js'
 import {
@@ -33,10 +37,13 @@ import { canMeshEdgeControl, isValidMeshNodeId, type MeshZoneId } from './protoc
 
 const DEFAULT_CHAT_READ_PEER_TIMEOUT_MS = 12_000
 const DEFAULT_CHAT_SEND_PEER_TIMEOUT_MS = 20_000
+const DEFAULT_CHAT_MEDIA_SEND_PEER_TIMEOUT_MS = 60_000
 
 const LOCAL_CONVERSATIONS_RE = /^\/api\/mesh\/nodes\/([^/]+)\/channels\/connections\/([^/]+)\/conversations$/u
 const LOCAL_MESSAGES_RE =
   /^\/api\/mesh\/nodes\/([^/]+)\/channels\/connections\/([^/]+)\/conversations\/([^/]+)\/messages$/u
+const LOCAL_REACTIONS_RE =
+  /^\/api\/mesh\/nodes\/([^/]+)\/channels\/connections\/([^/]+)\/conversations\/([^/]+)\/messages\/([^/]+)\/reactions$/u
 const LOCAL_BINDINGS_RE =
   /^\/api\/mesh\/nodes\/([^/]+)\/channels\/connections\/([^/]+)\/conversations\/([^/]+)\/bindings$/u
 const LOCAL_SETTINGS_RE =
@@ -79,22 +86,29 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
 
   const convsMatch = LOCAL_CONVERSATIONS_RE.exec(pathname)
   const msgsMatch = LOCAL_MESSAGES_RE.exec(pathname)
+  const reactionsMatch = LOCAL_REACTIONS_RE.exec(pathname)
   const bindingsMatch = LOCAL_BINDINGS_RE.exec(pathname)
   const settingsMatch = LOCAL_SETTINGS_RE.exec(pathname)
-  if (!convsMatch && !msgsMatch && !bindingsMatch && !settingsMatch) return false
+  if (!convsMatch && !msgsMatch && !reactionsMatch && !bindingsMatch && !settingsMatch) return false
 
   if (isGuestPrincipal(principal)) {
     writeJson(response, 403, { ok: false, error: 'FORBIDDEN' })
     return true
   }
 
-  const isWrite = (msgsMatch !== null && method === 'POST') || (settingsMatch !== null && method === 'PATCH')
+  const isWrite = (msgsMatch !== null && method === 'POST')
+    || (reactionsMatch !== null && method === 'POST')
+    || (settingsMatch !== null && method === 'PATCH')
   const isRead = !isWrite
   if ((convsMatch || bindingsMatch) && method !== 'GET') {
     writeJson(response, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' })
     return true
   }
   if (msgsMatch && method !== 'GET' && method !== 'POST') {
+    writeJson(response, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' })
+    return true
+  }
+  if (reactionsMatch && method !== 'POST') {
     writeJson(response, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' })
     return true
   }
@@ -118,7 +132,7 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
     }
   }
 
-  const rawNodeId = (convsMatch ?? msgsMatch ?? bindingsMatch ?? settingsMatch)![1]!
+  const rawNodeId = (convsMatch ?? msgsMatch ?? reactionsMatch ?? bindingsMatch ?? settingsMatch)![1]!
   const nodeId = safeDecodeChatSegment(rawNodeId)?.trim() ?? ''
   let zoneId: MeshZoneId | undefined
   try {
@@ -146,7 +160,7 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
     return true
   }
 
-  const rawToken = (convsMatch ?? msgsMatch ?? bindingsMatch ?? settingsMatch)![2]!
+  const rawToken = (convsMatch ?? msgsMatch ?? reactionsMatch ?? bindingsMatch ?? settingsMatch)![2]!
   const connectionToken = safeDecodeChatSegment(rawToken)
   if (!connectionToken || !isValidMeshChannelToken(connectionToken)) {
     writeJson(response, 400, {
@@ -159,8 +173,8 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
   }
 
   let conversationId: string | undefined
-  if (msgsMatch || bindingsMatch || settingsMatch) {
-    const decoded = safeDecodeChatSegment((msgsMatch ?? bindingsMatch ?? settingsMatch)![3]!)
+  if (msgsMatch || reactionsMatch || bindingsMatch || settingsMatch) {
+    const decoded = safeDecodeChatSegment((msgsMatch ?? reactionsMatch ?? bindingsMatch ?? settingsMatch)![3]!)
     if (!decoded || !isValidMeshConversationId(decoded)) {
       writeJson(response, 400, {
         ok: false,
@@ -171,6 +185,20 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
       return true
     }
     conversationId = decoded
+  }
+
+  let messageId: string | undefined
+  if (reactionsMatch) {
+    const decoded = safeDecodeChatSegment(reactionsMatch[4]!)
+    if (!decoded || !isValidMeshMessageId(decoded)) {
+      writeJson(response, 400, {
+        ok: false,
+        code: 'INVALID_REQUEST',
+        error: 'Invalid messageId',
+      })
+      return true
+    }
+    messageId = decoded
   }
 
   const parsedConvs = convsMatch ? parseMeshChannelConversationsQuery(searchParams) : undefined
@@ -199,7 +227,13 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
 
   const parsedSend = msgsMatch && isWrite ? parseMeshChannelSendMessageBody(body ?? {}) : undefined
   if (parsedSend && !parsedSend.ok) {
-    writeJson(response, 400, { ok: false, code: parsedSend.code, error: parsedSend.message })
+    writeJson(response, parsedSend.status ?? 400, { ok: false, code: parsedSend.code, error: parsedSend.message })
+    return true
+  }
+
+  const parsedReaction = reactionsMatch ? parseMeshChannelReactionBody(body ?? {}) : undefined
+  if (parsedReaction && !parsedReaction.ok) {
+    writeJson(response, 400, { ok: false, code: parsedReaction.code, error: parsedReaction.message })
     return true
   }
 
@@ -313,11 +347,13 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
         })
         return true
       }
+      const capabilities = sanitizeMeshChannelCapabilities(res.capabilities)
       writeJson(response, 200, {
         ok: true,
         items: sanitizeMessageList(res.items, self.nodeId),
         ...(res.nextCursor ? { nextCursor: res.nextCursor } : {}),
         source: sanitizeMeshChannelResolvedSource(res.source),
+        ...(capabilities !== undefined ? { capabilities } : {}),
       })
       return true
     }
@@ -331,6 +367,19 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
         return true
       }
       const res = await bridge.sendMessage(connectionToken, conversationId, parsedSend.data)
+      writeJson(response, res.ok ? 200 : mapChatErrorStatus(res.code, true), res)
+      return true
+    }
+    if (reactionsMatch && parsedReaction?.ok && conversationId && messageId) {
+      if (!bridge.reactToMessage) {
+        writeJson(response, 501, {
+          ok: false,
+          code: 'CHANNEL_UNSUPPORTED',
+          error: 'Channel message reactions are not supported on this node',
+        })
+        return true
+      }
+      const res = await bridge.reactToMessage(connectionToken, conversationId, messageId, parsedReaction.data)
       writeJson(response, res.ok ? 200 : mapChatErrorStatus(res.code, true), res)
       return true
     }
@@ -498,11 +547,13 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
       timeoutMs: DEFAULT_CHAT_READ_PEER_TIMEOUT_MS,
     })
     if (res.ok && res.data && res.data.ok) {
+      const capabilities = sanitizeMeshChannelCapabilities(res.data.capabilities)
       writeJson(response, 200, {
         ok: true,
         items: sanitizeMessageList(res.data.items, nodeId),
         ...(typeof res.data.nextCursor === 'string' && res.data.nextCursor ? { nextCursor: res.data.nextCursor } : {}),
         source: sanitizeMeshChannelResolvedSource(res.data.source),
+        ...(capabilities !== undefined ? { capabilities } : {}),
       })
       return true
     }
@@ -529,13 +580,40 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
       body: forwardPayload,
       principalAssertion: assertion,
       authOverride: resolved.runtime.auth,
-      timeoutMs: DEFAULT_CHAT_SEND_PEER_TIMEOUT_MS,
+      timeoutMs: parsedSend.data.attachments && parsedSend.data.attachments.length > 0
+        ? DEFAULT_CHAT_MEDIA_SEND_PEER_TIMEOUT_MS
+        : DEFAULT_CHAT_SEND_PEER_TIMEOUT_MS,
     })
     if (res.ok && res.data && res.data.ok) {
       writeJson(response, 200, res.data)
       return true
     }
     const failed = normalizePeerFailure(res, 'Failed to send message to remote channel')
+    writeJson(response, failed.httpStatus, { ok: false, code: failed.code, error: failed.error })
+    return true
+  }
+
+  if (reactionsMatch && parsedReaction?.ok && messageId) {
+    const encodedMsg = encodeURIComponent(messageId)
+    const peerPath =
+      `/mesh/v1/channels/connections/${encodedToken}/conversations/${encodedConv}/messages/${encodedMsg}/reactions`
+    const forwardPayload: Record<string, unknown> = { ...parsedReaction.data }
+    if (effectiveZone) forwardPayload.zoneId = effectiveZone
+    if (resolved.delegated) forwardPayload.targetNodeId = nodeId
+    const res = await service.httpClient.requestPeerJson<MeshChannelMessageReactionResponse>({
+      peer: resolved.transportPeer.descriptor,
+      method: 'POST',
+      pathAndQuery: peerPath,
+      body: forwardPayload,
+      principalAssertion: assertion,
+      authOverride: resolved.runtime.auth,
+      timeoutMs: DEFAULT_CHAT_SEND_PEER_TIMEOUT_MS,
+    })
+    if (res.ok && res.data && res.data.ok) {
+      writeJson(response, 200, res.data)
+      return true
+    }
+    const failed = normalizePeerFailure(res, 'Failed to update reaction on remote channel')
     writeJson(response, failed.httpStatus, { ok: false, code: failed.code, error: failed.error })
     return true
   }

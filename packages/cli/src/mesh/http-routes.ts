@@ -3,6 +3,7 @@ import type { CordisXModelDescriptor, CordisXSessionSummary, CordisXTaskCreateIn
 import type { ManagerPrincipal } from '../cli/manager-auth-principal.js'
 import type { UsageOverviewService } from '../local-history/usage-overview-service.js'
 import type { MeshTasksModelsWireResponse } from '../providers/mesh-peer-provider.js'
+import { MAX_CHANNEL_MEDIA_HTTP_BODY_BYTES } from './channel-chat-types.js'
 import { handleMeshCapabilityPeerRoutes } from './http-routes-capabilities.js'
 import { handleMeshChannelPeerRoutes } from './http-routes-channels.js'
 import { handleMeshUsagePeerRoutes } from './http-routes-usage.js'
@@ -102,7 +103,11 @@ export async function handleMeshPeerHttpRoutes(input: {
     return true
   }
 
-  const rawBody = method === 'GET' || method === 'HEAD' ? Buffer.alloc(0) : await readRawBody(request)
+  const isChannelMessageSend = method === 'POST'
+    && /^\/mesh\/v1\/channels\/connections\/[^/]+\/conversations\/[^/]+\/messages$/u.test(url.pathname)
+  const rawBody = method === 'GET' || method === 'HEAD'
+    ? Buffer.alloc(0)
+    : await readRawBody(request, isChannelMessageSend ? MAX_CHANNEL_MEDIA_HTTP_BODY_BYTES : undefined)
   if (!rawBody) {
     writeJson(response, 413, { ok: false, error: 'PAYLOAD_TOO_LARGE' })
     return true

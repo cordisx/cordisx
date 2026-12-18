@@ -5,6 +5,8 @@ import {
   type MeshChannelBindingsResponse,
   type MeshChannelConversationKind,
   type MeshChannelConversationsResponse,
+  type MeshChannelMessageReactionRequest,
+  type MeshChannelMessageReactionResponse,
   type MeshChannelMessageSourceMode,
   type MeshChannelMessagesResponse,
   type MeshChannelSendMessageRequest,
@@ -173,6 +175,12 @@ export interface MeshLocalChannelBridge {
     conversationId: string,
     input: MeshChannelSendMessageRequest,
   ): Promise<MeshChannelSendMessageResponse>
+  reactToMessage?(
+    connectionToken: string,
+    conversationId: string,
+    messageId: string,
+    input: MeshChannelMessageReactionRequest,
+  ): Promise<MeshChannelMessageReactionResponse>
   getConversationSettings?(
     connectionToken: string,
     conversationId: string,
