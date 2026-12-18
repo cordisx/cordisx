@@ -92,6 +92,7 @@ export interface BrowserCdpApiClient {
       readonly width?: number | undefined
       readonly height?: number | undefined
       readonly dpr?: number | undefined
+      readonly binary?: boolean | undefined
     },
   ): string
 }
@@ -356,6 +357,7 @@ export function createBrowserCdpApiClient(options: {
       if (opts.width) params.set('width', String(Math.round(opts.width)))
       if (opts.height) params.set('height', String(Math.round(opts.height)))
       if (opts.dpr) params.set('dpr', String(Math.round(opts.dpr * 100) / 100))
+      if (opts.binary) params.set('binary', '1')
       return `${protocol}//${host}${base}/stream?${params.toString()}`
     },
   }

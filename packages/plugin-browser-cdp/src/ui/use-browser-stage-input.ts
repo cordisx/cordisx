@@ -1,0 +1,397 @@
+import { type MutableRefObject, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
+import type { BrowserLightInteractAction, PublicBrowserSessionSummary } from '../types.js'
+import type { BrowserCdpApiClient } from './browser-cdp-api.js'
+
+export interface CachedStageRect {
+  readonly left: number
+  readonly top: number
+  readonly width: number
+  readonly height: number
+}
+
+/**
+ * Caches the stage element's bounding rect via `ResizeObserver` + window resize/scroll
+ * invalidation so 120Hz `pointermove` events do not trigger synchronous `getBoundingClientRect`
+ * layout thrashing on every tick.
+ */
+export function useCachedStageRect(stageRef: RefObject<HTMLDivElement | null>) {
+  const [stageSize, setStageSize] = useState<{ readonly width: number; readonly height: number }>({
+    width: 720,
+    height: 480,
+  })
+  const cachedRectRef = useRef<CachedStageRect | null>(null)
+
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el) return
+
+    const updateSizeIfChanged = (width: number, height: number) => {
+      const nextW = Math.round(width)
+      const nextH = Math.round(height)
+      if (nextW <= 0 || nextH <= 0) return
+      setStageSize(prev => (prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }))
+    }
+
+    const invalidateRect = () => {
+      cachedRectRef.current = null
+    }
+
+    const initialRect = el.getBoundingClientRect()
+    if (initialRect.width > 0 && initialRect.height > 0) {
+      cachedRectRef.current = {
+        left: initialRect.left,
+        top: initialRect.top,
+        width: initialRect.width,
+        height: initialRect.height,
+      }
+      updateSizeIfChanged(initialRect.width, initialRect.height)
+    }
+
+    let observer: ResizeObserver | undefined
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(entries => {
+        cachedRectRef.current = null
+        const rect = entries[0]?.contentRect
+        if (rect && rect.width > 0 && rect.height > 0) {
+          updateSizeIfChanged(rect.width, rect.height)
+        }
+      })
+      observer.observe(el)
+    }
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', invalidateRect, { passive: true })
+      window.addEventListener('scroll', invalidateRect, { capture: true, passive: true })
+    }
+
+    return () => {
+      cachedRectRef.current = null
+      observer?.disconnect()
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('resize', invalidateRect)
+        window.removeEventListener('scroll', invalidateRect, true)
+      }
+    }
+  }, [stageRef])
+
+  const getStageRect = useCallback((): CachedStageRect | null => {
+    const cached = cachedRectRef.current
+    if (cached && cached.width > 0 && cached.height > 0) return cached
+    const el = stageRef.current
+    if (!el) return null
+    const rect = el.getBoundingClientRect()
+    if (rect.width > 0 && rect.height > 0) {
+      const next: CachedStageRect = {
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+      }
+      cachedRectRef.current = next
+      return next
+    }
+    return null
+  }, [stageRef])
+
+  return { stageSize, getStageRect }
+}
+
+const WS_HOVER_THROTTLE_MS = 85
+
+/**
+ * Throttled (~85ms) WebSocket hover sender for dynamic remote page cursor tracking.
+ * Sends lightweight `{ type: 'hover', x, y, targetId }` frames over the existing
+ * `/api/browser-cdp/stream` WebSocket without spamming HTTP requests, and automatically
+ * suppresses hover RPCs during active wheel scrolling or pointer dragging.
+ */
+export function useBrowserWsHoverSender(options: {
+  readonly wsRef: MutableRefObject<WebSocket | null>
+  readonly session?: PublicBrowserSessionSummary | undefined
+  readonly resetRemoteCursor: () => void
+  readonly suppressHoverUntilRef?: MutableRefObject<number> | undefined
+  readonly pointerDownRef?: MutableRefObject<boolean> | undefined
+}) {
+  const { wsRef, session, resetRemoteCursor, suppressHoverUntilRef, pointerDownRef } = options
+  const lastSentAtRef = useRef(0)
+  const trailingTimerRef = useRef<number | undefined>(undefined)
+  const pendingCoordsRef = useRef<{ readonly x: number; readonly y: number } | undefined>(undefined)
+
+  useEffect(() => {
+    return () => {
+      if (trailingTimerRef.current !== undefined) {
+        window.clearTimeout(trailingTimerRef.current)
+        trailingTimerRef.current = undefined
+      }
+      pendingCoordsRef.current = undefined
+    }
+  }, [session?.sessionId, session?.activeTargetId])
+
+  const isSuppressed = useCallback(() => {
+    if (pointerDownRef?.current) return true
+    if (suppressHoverUntilRef && Date.now() < suppressHoverUntilRef.current) return true
+    return false
+  }, [pointerDownRef, suppressHoverUntilRef])
+
+  const emitNow = useCallback(
+    (x: number, y: number) => {
+      if (isSuppressed()) return
+      const ws = wsRef.current
+      if (!ws || ws.readyState !== WebSocket.OPEN) return
+      lastSentAtRef.current = Date.now()
+      ws.send(
+        JSON.stringify({
+          type: 'hover',
+          x,
+          y,
+          ...(session?.activeTargetId ? { targetId: session.activeTargetId } : {}),
+        }),
+      )
+    },
+    [isSuppressed, session?.activeTargetId, wsRef],
+  )
+
+  const sendHover = useCallback(
+    (x: number, y: number, inViewport: boolean) => {
+      if (!session || !inViewport) {
+        if (trailingTimerRef.current !== undefined) {
+          window.clearTimeout(trailingTimerRef.current)
+          trailingTimerRef.current = undefined
+        }
+        pendingCoordsRef.current = undefined
+        resetRemoteCursor()
+        return
+      }
+      if (isSuppressed()) return
+      const elapsed = Date.now() - lastSentAtRef.current
+      if (elapsed >= WS_HOVER_THROTTLE_MS) {
+        if (trailingTimerRef.current !== undefined) {
+          window.clearTimeout(trailingTimerRef.current)
+          trailingTimerRef.current = undefined
+        }
+        pendingCoordsRef.current = undefined
+        emitNow(x, y)
+        return
+      }
+      pendingCoordsRef.current = { x, y }
+      if (trailingTimerRef.current === undefined) {
+        trailingTimerRef.current = window.setTimeout(() => {
+          trailingTimerRef.current = undefined
+          const next = pendingCoordsRef.current
+          pendingCoordsRef.current = undefined
+          if (next) emitNow(next.x, next.y)
+        }, WS_HOVER_THROTTLE_MS - elapsed)
+      }
+    },
+    [emitNow, isSuppressed, resetRemoteCursor, session],
+  )
+
+  const cancelHover = useCallback(() => {
+    if (trailingTimerRef.current !== undefined) {
+      window.clearTimeout(trailingTimerRef.current)
+      trailingTimerRef.current = undefined
+    }
+    pendingCoordsRef.current = undefined
+    resetRemoteCursor()
+  }, [resetRemoteCursor])
+
+  return { sendHover, cancelHover }
+}
+
+/**
+ * Registers a non-passive (`{ passive: false }`) wheel listener on the browser stage so scrolling
+ * the remote page calls `preventDefault()` without fighting outer scroll containers.
+ * Coalesces deltas per `requestAnimationFrame` (~16ms) and multiplexes them directly over the
+ * open `/api/browser-cdp/stream` WebSocket, falling back cleanly to HTTP `POST /interact` only
+ * when the WebSocket is unavailable.
+ */
+export function useBrowserStageWheel(options: {
+  readonly api: BrowserCdpApiClient
+  readonly stageRef: RefObject<HTMLDivElement | null>
+  readonly wsRef?: MutableRefObject<WebSocket | null> | undefined
+  readonly session?: PublicBrowserSessionSummary | undefined
+  readonly mode: 'review' | 'interact'
+  readonly frameDimensions: { readonly width: number; readonly height: number }
+  readonly onWheelActivity?: (() => void) | undefined
+  readonly mapPointerToViewport: (
+    clientX: number,
+    clientY: number,
+  ) => { readonly x: number; readonly y: number; readonly localX: number; readonly localY: number }
+}): void {
+  const { api, stageRef, wsRef, session, mode, frameDimensions, onWheelActivity, mapPointerToViewport } = options
+  const mapRef = useRef(mapPointerToViewport)
+  mapRef.current = mapPointerToViewport
+  const onWheelActivityRef = useRef(onWheelActivity)
+  onWheelActivityRef.current = onWheelActivity
+  const frameHeightRef = useRef(frameDimensions.height)
+  frameHeightRef.current = frameDimensions.height
+
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el || !session || mode !== 'interact') return
+
+    let disposed = false
+    let httpInFlight = false
+    let rafId: number | undefined
+    let fallbackTimer: number | undefined
+    let pending: { x: number; y: number; deltaX: number; deltaY: number } | undefined
+
+    const scheduleFlush = () => {
+      if (disposed || rafId !== undefined || fallbackTimer !== undefined) return
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(() => {
+          rafId = undefined
+          flush()
+        })
+      } else {
+        fallbackTimer = window.setTimeout(() => {
+          fallbackTimer = undefined
+          flush()
+        }, 16)
+      }
+    }
+
+    const flush = () => {
+      if (disposed || !pending) return
+      const ws = wsRef?.current
+      const wsOpen = Boolean(ws && ws.readyState === WebSocket.OPEN)
+      if (!wsOpen && httpInFlight) return
+
+      const batch = pending
+      pending = undefined
+      const deltaX = Math.round(batch.deltaX)
+      const deltaY = Math.round(batch.deltaY)
+      if (deltaX === 0 && deltaY === 0) return
+
+      if (wsOpen && ws) {
+        try {
+          ws.send(
+            JSON.stringify({
+              type: 'wheel',
+              x: batch.x,
+              y: batch.y,
+              deltaX,
+              deltaY,
+              ...(session.activeTargetId ? { targetId: session.activeTargetId } : {}),
+            }),
+          )
+          return
+        } catch {
+          // Fall back to HTTP below if WS send throws.
+        }
+      }
+
+      httpInFlight = true
+      void api
+        .interact(
+          session.sessionId,
+          {
+            kind: 'scroll',
+            x: batch.x,
+            y: batch.y,
+            deltaX,
+            deltaY,
+          },
+          session.activeTargetId,
+        )
+        .catch(() => {})
+        .finally(() => {
+          httpInFlight = false
+          if (!disposed && pending) {
+            scheduleFlush()
+          }
+        })
+    }
+
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault()
+      onWheelActivityRef.current?.()
+      const coords = mapRef.current(event.clientX, event.clientY)
+      const factor = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? Math.max(240, frameHeightRef.current) : 1
+      const dx = event.deltaX * factor
+      const dy = event.deltaY * factor
+      if (dx === 0 && dy === 0) return
+      if (pending) {
+        pending.x = coords.x
+        pending.y = coords.y
+        pending.deltaX += dx
+        pending.deltaY += dy
+      } else {
+        pending = { x: coords.x, y: coords.y, deltaX: dx, deltaY: dy }
+      }
+      scheduleFlush()
+    }
+
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => {
+      disposed = true
+      if (rafId !== undefined && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId)
+      }
+      if (fallbackTimer !== undefined) window.clearTimeout(fallbackTimer)
+      el.removeEventListener('wheel', onWheel)
+    }
+  }, [api, mode, session?.sessionId, session?.activeTargetId, stageRef, wsRef])
+}
+
+/**
+ * Dispatch a click over the open stream WebSocket, falling back cleanly to HTTP `POST /interact`.
+ */
+export function dispatchBrowserClickInput(options: {
+  readonly ws: WebSocket | null
+  readonly api: BrowserCdpApiClient
+  readonly session: PublicBrowserSessionSummary
+  readonly x: number
+  readonly y: number
+  readonly button?: 'left' | 'right' | 'middle' | undefined
+  readonly clickCount?: number | undefined
+  readonly onError?: ((err: unknown) => void) | undefined
+}): void {
+  const { ws, api, session, x, y, button = 'left', clickCount = 1, onError } = options
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    try {
+      ws.send(
+        JSON.stringify({
+          type: 'click',
+          x,
+          y,
+          button,
+          clickCount,
+          ...(session.activeTargetId ? { targetId: session.activeTargetId } : {}),
+        }),
+      )
+      return
+    } catch {
+      // Fall back to HTTP below.
+    }
+  }
+  void api
+    .interact(session.sessionId, { kind: 'click', x, y, button, clickCount }, session.activeTargetId)
+    .catch(err => onError?.(err))
+}
+
+/**
+ * Dispatch a navigation key press over the open stream WebSocket, falling back cleanly to HTTP `POST /interact`.
+ */
+export function dispatchBrowserKeyInput(options: {
+  readonly ws: WebSocket | null
+  readonly api: BrowserCdpApiClient
+  readonly session: PublicBrowserSessionSummary
+  readonly key: Extract<BrowserLightInteractAction, { kind: 'pressKey' }>['key']
+}): void {
+  const { ws, api, session, key } = options
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    try {
+      ws.send(
+        JSON.stringify({
+          type: 'key',
+          key,
+          ...(session.activeTargetId ? { targetId: session.activeTargetId } : {}),
+        }),
+      )
+      return
+    } catch {
+      // Fall back to HTTP below.
+    }
+  }
+  void api.interact(session.sessionId, { kind: 'pressKey', key }, session.activeTargetId).catch(() => {})
+}

@@ -16,7 +16,14 @@ export function emitBrowserInteractionVisualEffect(
   actor: 'ai' | 'user',
 ): void {
   if (actor !== 'ai') return
-  if (action.kind === 'scroll' || action.kind === 'hover') return
+  if (
+    action.kind === 'scroll'
+    || action.kind === 'hover'
+    || action.kind === 'mouseDown'
+    || action.kind === 'mouseUp'
+  ) {
+    return
+  }
 
   const base = {
     ...(session.targetNodeId ? { nodeId: session.targetNodeId } : {}),

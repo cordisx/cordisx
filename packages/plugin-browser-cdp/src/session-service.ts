@@ -797,40 +797,43 @@ export class BrowserCdpSessionService {
     const resolvedTargetId = targetId ?? session.activeTargetId
     if (!resolvedTargetId) throw makeError('NO_ACTIVE_TARGET', 'No active page target in browser session.', 409)
     await performLightInteraction(session.client, resolvedTargetId, action)
-    const normalizedAction = action.kind === 'pressKey'
-      ? 'press_key'
-      : action.kind === 'insertText'
-      ? 'insert_text'
-      : action.kind
-    const summary = action.kind === 'click'
-      ? `Clicked browser viewport at (${Math.round(action.x)}, ${Math.round(action.y)})`
-      : action.kind === 'hover'
-      ? `Hovered browser viewport at (${Math.round(action.x)}, ${Math.round(action.y)})`
-      : action.kind === 'scroll'
-      ? `Scrolled browser viewport (Δx=${Math.round(action.deltaX)}, Δy=${Math.round(action.deltaY)})`
-      : action.kind === 'pressKey'
-      ? `Pressed key "${action.key}" in browser`
-      : `Typed ${action.text.length} character(s) into focused browser element`
-    this.emitActivity(
-      session,
-      {
-        action: normalizedAction,
-        summary,
-        url: session.activeUrl,
-        metadata: action.kind === 'insertText'
-          ? { length: action.text.length }
-          : action.kind === 'pressKey'
-          ? { key: action.key }
-          : action.kind === 'scroll'
-          ? { x: action.x, y: action.y, deltaX: action.deltaX, deltaY: action.deltaY }
-          : { x: action.x, y: action.y },
-      },
-      context,
-    )
+    if (
+      action.kind !== 'scroll'
+      && action.kind !== 'hover'
+      && action.kind !== 'mouseDown'
+      && action.kind !== 'mouseUp'
+    ) {
+      const normalizedAction = action.kind === 'pressKey'
+        ? 'press_key'
+        : action.kind === 'insertText'
+        ? 'insert_text'
+        : action.kind
+      const summary = action.kind === 'click'
+        ? `Clicked browser viewport at (${Math.round(action.x)}, ${Math.round(action.y)})`
+        : action.kind === 'pressKey'
+        ? `Pressed key "${action.key}" in browser`
+        : `Typed ${action.text.length} character(s) into focused browser element`
+      this.emitActivity(
+        session,
+        {
+          action: normalizedAction,
+          summary,
+          url: session.activeUrl,
+          metadata: action.kind === 'insertText'
+            ? { length: action.text.length }
+            : action.kind === 'pressKey'
+            ? { key: action.key }
+            : { x: action.x, y: action.y },
+        },
+        context,
+      )
+    }
     emitBrowserInteractionVisualEffect(this.emitVisualEffect, session, action, context?.actor ?? 'user')
     if (action.kind !== 'hover') {
       for (const sc of session.activeScreencasts) {
-        if (sc.targetId === resolvedTargetId) void sc.captureNow().catch(() => {})
+        if (sc.targetId === resolvedTargetId) {
+          void sc.captureNow({ onlyIfIdle: true, liveIdleThresholdMs: 350 }).catch(() => {})
+        }
       }
     }
   }
@@ -842,19 +845,22 @@ export class BrowserCdpSessionService {
       readonly y: number
       readonly targetId?: string | undefined
       readonly dispatchMouseMove?: boolean | undefined
+      readonly skipCursorProbe?: boolean | undefined
     },
-  ): Promise<SafeBrowserCursor> {
+  ): Promise<SafeBrowserCursor | undefined> {
     const session = this.sessions.get(sessionId)
     if (!session || session.status === 'closed') return 'default'
     const resolvedTargetId = input.targetId ?? session.activeTargetId
     if (!resolvedTargetId) return 'default'
     if (input.dispatchMouseMove) {
-      await performLightInteraction(session.client, resolvedTargetId, {
+      // Fire-and-forget mouseMoved so hover never blocks cursor resolution or subsequent input events.
+      void performLightInteraction(session.client, resolvedTargetId, {
         kind: 'hover',
         x: input.x,
         y: input.y,
       }).catch(() => {})
     }
+    if (input.skipCursorProbe) return undefined
     return await session.client.queryCursorAtPoint(resolvedTargetId, input.x, input.y)
   }
 

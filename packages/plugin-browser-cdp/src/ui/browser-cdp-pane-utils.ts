@@ -498,6 +498,7 @@ export function mapStagePointerToViewport(
   clientY: number,
   frameWidth: number,
   frameHeight: number,
+  cachedRect?: Pick<DOMRectReadOnly, 'left' | 'top' | 'width' | 'height'> | null,
 ): {
   readonly x: number
   readonly y: number
@@ -506,7 +507,9 @@ export function mapStagePointerToViewport(
   readonly inViewport: boolean
 } {
   if (!stage) return { x: 0, y: 0, localX: 0, localY: 0, inViewport: false }
-  const rect = stage.getBoundingClientRect()
+  const rect = cachedRect && cachedRect.width > 0 && cachedRect.height > 0
+    ? cachedRect
+    : stage.getBoundingClientRect()
   const rawLocalX = clientX - rect.left
   const rawLocalY = clientY - rect.top
   const localX = Math.max(0, Math.min(rect.width, rawLocalX))
