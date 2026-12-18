@@ -8,7 +8,58 @@ function joinClassName(...values: (string | undefined)[]): string {
 }
 
 function hasRenderableSlot(node: React.ReactNode): boolean {
-  return node !== undefined && node !== null && typeof node !== 'boolean'
+  if (node === undefined || node === null || typeof node === 'boolean' || node === '') return false
+  if (Array.isArray(node)) return node.some(hasRenderableSlot)
+  return true
+}
+
+const WRAP_COLLAPSE_HYSTERESIS_PX = 24
+
+function detectInputWrapped(input: HTMLTextAreaElement, view: Window): boolean {
+  const metrics = view.getComputedStyle(input)
+  const parsedLineHeight = Number.parseFloat(metrics.lineHeight)
+  const fontSize = Number.parseFloat(metrics.fontSize) || 14
+  const lineHeight = Number.isFinite(parsedLineHeight) && parsedLineHeight > 0 ? parsedLineHeight : fontSize * 1.5
+  const padding = (Number.parseFloat(metrics.paddingTop) || 0) + (Number.parseFloat(metrics.paddingBottom) || 0)
+  const borders = (Number.parseFloat(metrics.borderTopWidth) || 0) + (Number.parseFloat(metrics.borderBottomWidth) || 0)
+  const singleLineHeight = lineHeight + padding + borders
+  const styleHeight = Number.parseFloat(input.style.height) || 0
+  const rectHeight = input.getBoundingClientRect().height
+  const measuredHeight = Math.max(input.scrollHeight + borders, rectHeight, styleHeight)
+  return measuredHeight > singleLineHeight + lineHeight * 0.45
+}
+
+function readInputContentWidth(input: HTMLTextAreaElement, view: Window): number {
+  const metrics = view.getComputedStyle(input)
+  const padInline = (Number.parseFloat(metrics.paddingLeft) || 0) + (Number.parseFloat(metrics.paddingRight) || 0)
+  return Math.max(0, input.clientWidth - padInline)
+}
+
+function measureSingleLineTextWidth(
+  input: HTMLTextAreaElement,
+  view: Window,
+  text: string,
+  canvasRef: React.RefObject<HTMLCanvasElement | null>,
+): number | null {
+  try {
+    let canvas = canvasRef.current
+    if (canvas === null) {
+      canvas = input.ownerDocument.createElement('canvas')
+      canvasRef.current = canvas
+    }
+    const context = canvas.getContext('2d')
+    if (context === null) return null
+    const metrics = view.getComputedStyle(input)
+    const font = metrics.font && metrics.font.trim() !== ''
+      ? metrics.font
+      : `${metrics.fontStyle || 'normal'} ${metrics.fontWeight || '400'} ${metrics.fontSize || '14px'} ${
+        metrics.fontFamily || 'sans-serif'
+      }`
+    context.font = font
+    return context.measureText(text).width
+  } catch {
+    return null
+  }
 }
 
 function SendArrowIcon(): React.ReactElement {
@@ -48,6 +99,7 @@ export function MessageComposer({
   value,
   onValueChange,
   onSubmit,
+  layout = 'stacked',
   placeholder,
   'aria-label': ariaLabel = 'Message',
   'aria-describedby': ariaDescribedBy,
@@ -87,6 +139,129 @@ export function MessageComposer({
 }: MessageComposerProps): React.ReactElement {
   const cardRef = React.useRef<HTMLDivElement>(null)
   const composingRef = React.useRef(false)
+  const measureCanvasRef = React.useRef<HTMLCanvasElement | null>(null)
+  const wrapGeometryRef = React.useRef<
+    {
+      readonly inlineContentWidth: number
+      readonly cardWidth: number
+    } | null
+  >(null)
+  const [isWrapped, setIsWrapped] = React.useState(false)
+
+  const hasTopSlot = hasRenderableSlot(topSlot)
+  const hasFooterSlot = hasRenderableSlot(footerSlot)
+  const normalizedMinRows = Math.max(1, Number.isFinite(minRows) ? Math.trunc(minRows) : 1)
+  const hasInlineReplacements = inlineReplacements !== undefined && inlineReplacements.length > 0
+  const explicitStacked = layout !== 'auto'
+    || value.includes('\n')
+    || hasTopSlot
+    || hasFooterSlot
+    || normalizedMinRows > 1
+  const resolvedLayout: 'inline' | 'stacked' = layout === 'auto' && !explicitStacked && !isWrapped
+    ? 'inline'
+    : 'stacked'
+
+  const autoLayoutStateRef = React.useRef({
+    layout,
+    value,
+    explicitStacked,
+    isWrapped,
+    hasInlineReplacements,
+  })
+  autoLayoutStateRef.current = {
+    layout,
+    value,
+    explicitStacked,
+    isWrapped,
+    hasInlineReplacements,
+  }
+
+  const evaluateWrap = React.useCallback(() => {
+    const state = autoLayoutStateRef.current
+    if (state.layout !== 'auto' || state.value.length === 0) {
+      wrapGeometryRef.current = null
+      setIsWrapped(false)
+      return
+    }
+    if (state.explicitStacked) return
+    const card = cardRef.current
+    const view = card?.ownerDocument.defaultView
+    if (card === null || view === null || view === undefined) return
+    const input = card.querySelector<HTMLTextAreaElement>('.cxr-markdown-editor__input')
+    if (input === null) return
+
+    const wrappedNow = detectInputWrapped(input, view)
+    if (!state.isWrapped) {
+      if (wrappedNow) {
+        wrapGeometryRef.current = {
+          inlineContentWidth: readInputContentWidth(input, view),
+          cardWidth: card.clientWidth,
+        }
+        setIsWrapped(true)
+      }
+      return
+    }
+
+    if (wrappedNow || state.hasInlineReplacements) return
+    const saved = wrapGeometryRef.current
+    if (saved === null || saved.inlineContentWidth <= 0) {
+      wrapGeometryRef.current = null
+      setIsWrapped(false)
+      return
+    }
+    const widthDelta = Math.max(0, card.clientWidth - saved.cardWidth)
+    const availableInlineWidth = saved.inlineContentWidth + widthDelta
+    const textWidth = measureSingleLineTextWidth(input, view, state.value, measureCanvasRef)
+    if (textWidth !== null && textWidth <= availableInlineWidth - WRAP_COLLAPSE_HYSTERESIS_PX) {
+      wrapGeometryRef.current = null
+      setIsWrapped(false)
+    }
+  }, [])
+
+  React.useLayoutEffect(() => {
+    if (layout !== 'auto') {
+      wrapGeometryRef.current = null
+      setIsWrapped(false)
+      return
+    }
+    evaluateWrap()
+  }, [layout, value, explicitStacked, hasInlineReplacements, evaluateWrap])
+
+  React.useEffect(() => {
+    if (layout !== 'auto') return
+    const card = cardRef.current
+    const view = card?.ownerDocument.defaultView
+    if (card === null || view === null || view === undefined) return
+
+    const Resize = view.ResizeObserver
+    let observedInput: HTMLTextAreaElement | null = null
+    const resizeObserver = Resize === undefined ? undefined : new Resize(() => {
+      evaluateWrap()
+    })
+    resizeObserver?.observe(card)
+
+    const syncObservedInput = () => {
+      const nextInput = card.querySelector<HTMLTextAreaElement>('.cxr-markdown-editor__input')
+      if (nextInput === observedInput) return
+      if (observedInput !== null) resizeObserver?.unobserve(observedInput)
+      observedInput = nextInput
+      if (observedInput !== null) resizeObserver?.observe(observedInput)
+    }
+    syncObservedInput()
+
+    const Mutation = view.MutationObserver
+    const mutationObserver = Mutation === undefined ? undefined : new Mutation(() => {
+      syncObservedInput()
+      evaluateWrap()
+    })
+    mutationObserver?.observe(card, { childList: true })
+
+    return () => {
+      resizeObserver?.disconnect()
+      mutationObserver?.disconnect()
+    }
+  }, [layout, evaluateWrap])
+
   React.useEffect(() => {
     const card = cardRef.current
     if (card === null) return
@@ -142,6 +317,7 @@ export function MessageComposer({
   return (
     <div
       className={joinClassName('cxr-message-composer', className)}
+      data-composer-layout={resolvedLayout}
       data-disabled={editorDisabled ? 'true' : undefined}
       data-submitting={submitting ? 'true' : undefined}
       data-drag-active={dragActive ? 'true' : undefined}
@@ -156,7 +332,7 @@ export function MessageComposer({
         onDragLeave={onDragLeave}
         onDrop={onDrop}
       >
-        {hasRenderableSlot(topSlot) ? <div className="cxr-message-composer__top">{topSlot}</div> : null}
+        {hasTopSlot ? <div className="cxr-message-composer__top">{topSlot}</div> : null}
 
         <LazyPublicMarkdownEditor
           embedded
@@ -209,7 +385,7 @@ export function MessageComposer({
         </div>
       </div>
 
-      {hasRenderableSlot(footerSlot) ? <div className="cxr-message-composer__footer">{footerSlot}</div> : null}
+      {hasFooterSlot ? <div className="cxr-message-composer__footer">{footerSlot}</div> : null}
     </div>
   )
 }

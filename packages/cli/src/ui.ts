@@ -586,6 +586,7 @@ export interface MarkdownEditorProps {
 }
 
 export type MessageComposerSubmitShortcut = 'enter' | 'mod-enter'
+export type MessageComposerLayout = 'stacked' | 'auto'
 
 /** Shared Shikitor-backed chat composer primitive matching the native Conversations composer. */
 export interface MessageComposerProps {
@@ -595,6 +596,15 @@ export interface MessageComposerProps {
   readonly onValueChange: (value: string) => void
   /** Invoked when the user submits via keyboard shortcut or the primary ↑ send button. */
   readonly onSubmit: () => void | Promise<void>
+  /**
+   * Composer layout mode.
+   * - `'stacked'` (default): always renders the standard 2-row stacked card layout.
+   * - `'auto'`: starts on a compact single-line horizontal row (`leadingActions | editor | trailingActions + send`)
+   *   when single-line with no `topSlot`/`footerSlot`, and expands into the stacked multi-line layout
+   *   without unmounting the editor when a newline is inserted, text wraps past 1 line, or `topSlot`/`footerSlot` appears.
+   * @default 'stacked'
+   */
+  readonly layout?: MessageComposerLayout
   /** Placeholder copy displayed when the editor is empty. */
   readonly placeholder?: string
   /** Accessible label for the underlying Shikitor MarkdownEditor. @default 'Message' */

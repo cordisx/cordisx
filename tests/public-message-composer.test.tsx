@@ -146,6 +146,8 @@ describe('public MessageComposer', () => {
     expect(css).toContain('var(--cx-border')
     expect(css).toContain('.cxr-message-composer__card:focus-within')
     expect(css).toContain('.cxr-message-composer__send')
+    expect(css).toContain('.cxr-message-composer[data-composer-layout="inline"]')
+    expect(css).toContain('display: contents;')
     expect(css).toContain('@media (prefers-reduced-motion: reduce)')
     expect(css).toContain('@media (forced-colors: active)')
   })
@@ -361,5 +363,187 @@ describe('public MessageComposer', () => {
     })
     expect(ui.view.document.querySelector('.cxr-message-composer__send')).toBeNull()
     expect(ui.view.document.querySelector('[data-testid="custom-stop"]')?.textContent).toBe('Stop')
+  })
+
+  it('keeps default layout stacked and supports auto inline/stacked transitions without remounting the editor', async () => {
+    const defaultUi = await mount({ value: '' })
+    const defaultRoot = defaultUi.view.document.querySelector('.cxr-message-composer')!
+    expect(defaultRoot.getAttribute('data-composer-layout')).toBe('stacked')
+    await act(async () => {
+      root!.unmount()
+    })
+    root = undefined
+    dom?.window.close()
+    dom = undefined
+    editors.splice(0)
+    vi.clearAllMocks()
+
+    const ui = await mount({
+      layout: 'auto',
+      value: '',
+      leadingActions: <button type="button" data-testid="attach-btn">+</button>,
+    })
+    const composerRoot = ui.view.document.querySelector('.cxr-message-composer')!
+    const initialTextarea = ui.input
+
+    // Starts in single-line inline mode when empty or single-line
+    expect(composerRoot.getAttribute('data-composer-layout')).toBe('inline')
+    expect(shikitor.create).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      ui.editorRef.current!.focus()
+      ui.editorRef.current!.setSelection(0, 0)
+    })
+    expect(ui.view.document.activeElement).toBe(initialTextarea)
+
+    await ui.render({ value: 'Hello single line' })
+    expect(composerRoot.getAttribute('data-composer-layout')).toBe('inline')
+    expect(ui.input).toBe(initialTextarea)
+    expect(shikitor.create).toHaveBeenCalledTimes(1)
+    expect(editors[0].dispose).not.toHaveBeenCalled()
+
+    // Expands to stacked when newline is inserted, without remounting or losing focus
+    await ui.render({ value: 'Hello\nsecond line' })
+    expect(composerRoot.getAttribute('data-composer-layout')).toBe('stacked')
+    expect(ui.input).toBe(initialTextarea)
+    expect(ui.view.document.activeElement).toBe(initialTextarea)
+    expect(shikitor.create).toHaveBeenCalledTimes(1)
+    expect(editors[0].dispose).not.toHaveBeenCalled()
+
+    // Returns to inline when cleared, still without remounting
+    await ui.render({ value: '' })
+    expect(composerRoot.getAttribute('data-composer-layout')).toBe('inline')
+    expect(ui.input).toBe(initialTextarea)
+    expect(ui.view.document.activeElement).toBe(initialTextarea)
+    expect(shikitor.create).toHaveBeenCalledTimes(1)
+    expect(editors[0].dispose).not.toHaveBeenCalled()
+
+    // Expands to stacked when topSlot (e.g. attachments / quote strip) appears, returns when removed
+    await ui.render({ topSlot: <div data-testid="attachment-chip">photo.png</div> })
+    expect(composerRoot.getAttribute('data-composer-layout')).toBe('stacked')
+    expect(ui.input).toBe(initialTextarea)
+    expect(shikitor.create).toHaveBeenCalledTimes(1)
+
+    await ui.render({ topSlot: undefined })
+    expect(composerRoot.getAttribute('data-composer-layout')).toBe('inline')
+    expect(ui.input).toBe(initialTextarea)
+    expect(shikitor.create).toHaveBeenCalledTimes(1)
+
+    // Expands to stacked when footerSlot appears, returns when removed
+    await ui.render({ footerSlot: <div data-testid="footer-info">Workspace</div> })
+    expect(composerRoot.getAttribute('data-composer-layout')).toBe('stacked')
+    expect(ui.input).toBe(initialTextarea)
+
+    await ui.render({ footerSlot: undefined })
+    expect(composerRoot.getAttribute('data-composer-layout')).toBe('inline')
+    expect(ui.input).toBe(initialTextarea)
+    expect(shikitor.create).toHaveBeenCalledTimes(1)
+    expect(editors[0].dispose).not.toHaveBeenCalled()
+  })
+
+  it('expands layout="auto" to stacked when single-line text wraps visually and collapses back when cleared', async () => {
+    const resizeCallbacks: ResizeObserverCallback[] = []
+    class MockResizeObserver {
+      readonly callback: ResizeObserverCallback
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback
+        resizeCallbacks.push(callback)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+
+    const ui = await mount({ layout: 'auto', value: '' })
+    Object.defineProperty(ui.view, 'ResizeObserver', {
+      configurable: true,
+      value: MockResizeObserver,
+    })
+    // Re-trigger effect with ResizeObserver present by toggling layout
+    await ui.render({ layout: 'stacked' })
+    await ui.render({ layout: 'auto', value: 'A very long single-line message that wraps onto two lines' })
+
+    const composerRoot = ui.view.document.querySelector('.cxr-message-composer')!
+    const initialTextarea = ui.input
+    expect(composerRoot.getAttribute('data-composer-layout')).toBe('inline')
+
+    // Simulate soft-wrap: scrollHeight grows past 1 line (line-height ~21px -> 46px)
+    Object.defineProperty(initialTextarea, 'scrollHeight', { configurable: true, value: 48 })
+    await act(async () => {
+      for (const callback of resizeCallbacks) callback([], {} as ResizeObserver)
+    })
+    expect(composerRoot.getAttribute('data-composer-layout')).toBe('stacked')
+    expect(ui.input).toBe(initialTextarea)
+    expect(shikitor.create).toHaveBeenCalledTimes(1)
+    expect(editors[0].dispose).not.toHaveBeenCalled()
+
+    // Clearing value collapses cleanly back to inline without remounting
+    Object.defineProperty(initialTextarea, 'scrollHeight', { configurable: true, value: 24 })
+    await ui.render({ value: '' })
+    expect(composerRoot.getAttribute('data-composer-layout')).toBe('inline')
+    expect(ui.input).toBe(initialTextarea)
+    expect(shikitor.create).toHaveBeenCalledTimes(1)
+  })
+
+  it('delivers clipboard image onPaste and drag/drop events from inside Shikitor MarkdownEditor', async () => {
+    const pastedFiles: File[] = []
+    const onPaste = vi.fn((event: React.ClipboardEvent<HTMLDivElement>) => {
+      for (const file of Array.from(event.clipboardData?.files ?? [])) {
+        pastedFiles.push(file)
+      }
+    })
+    const onDragEnter = vi.fn()
+    const onDragOver = vi.fn()
+    const onDragLeave = vi.fn()
+    const onDrop = vi.fn()
+
+    const ui = await mount({
+      layout: 'auto',
+      value: '',
+      onPaste,
+      onDragEnter,
+      onDragOver,
+      onDragLeave,
+      onDrop,
+    })
+
+    await act(async () => {
+      ui.editorRef.current!.focus()
+    })
+    expect(ui.view.document.activeElement).toBe(ui.input)
+
+    const imageFile = new ui.view.File([new Uint8Array([137, 80, 78, 71])], 'screenshot.png', {
+      type: 'image/png',
+    })
+    const pasteEvent = new ui.view.Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(pasteEvent, 'clipboardData', {
+      value: {
+        files: [imageFile],
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => imageFile }],
+        getData: () => '',
+      },
+    })
+
+    await act(async () => {
+      ui.input.dispatchEvent(pasteEvent)
+    })
+    expect(onPaste).toHaveBeenCalledTimes(1)
+    expect(pastedFiles).toHaveLength(1)
+    expect(pastedFiles[0].name).toBe('screenshot.png')
+    expect(pastedFiles[0].type).toBe('image/png')
+
+    for (
+      const [type, spy] of [
+        ['dragenter', onDragEnter],
+        ['dragover', onDragOver],
+        ['dragleave', onDragLeave],
+        ['drop', onDrop],
+      ] as const
+    ) {
+      await act(async () => {
+        ui.input.dispatchEvent(new ui.view.Event(type, { bubbles: true, cancelable: true }))
+      })
+      expect(spy).toHaveBeenCalledTimes(1)
+    }
   })
 })
