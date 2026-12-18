@@ -164,6 +164,7 @@ describe('shared modal chrome and JSX', () => {
   })
   it('validates a Host-rendered form before submitting the draft', async () => {
     const submit = vi.fn(async () => {})
+    await import('../packages/cli/src/renderer/host-ui/SchemaForm.js')
     await act(async () => {
       void binding.api.form({
         kind: 'name',
@@ -173,7 +174,7 @@ describe('shared modal chrome and JSX', () => {
         submit,
       })
     })
-    expect(dom.window.document.querySelector('.cxf-form-grid')).not.toBeNull()
+    await expect.poll(() => dom.window.document.querySelector('.cxf-form-grid'), { timeout: 10_000 }).not.toBeNull()
     expect(dom.window.document.querySelector('[aria-invalid=true]')).toBeNull()
     expect(dom.window.document.querySelector('.cxf-error')?.hasAttribute('hidden')).toBe(true)
     await click('[data-action=submit]')
