@@ -21,6 +21,7 @@ interface SharedRuntime {
     readonly NavTree?: unknown
     readonly NavTreeGroup?: unknown
     readonly NavTreeItem?: unknown
+    readonly MessageComposer?: unknown
     readonly Dialog?: unknown
     readonly Disclosure?: unknown
     readonly FieldList?: unknown
@@ -91,6 +92,7 @@ describe('shared React plugin runtime', () => {
     expect(typeof window.__cordisxSharedReactRuntime?.ui.NavTree).toBe('function')
     expect(typeof window.__cordisxSharedReactRuntime?.ui.NavTreeGroup).toBe('function')
     expect(typeof window.__cordisxSharedReactRuntime?.ui.NavTreeItem).toBe('function')
+    expect(typeof window.__cordisxSharedReactRuntime?.ui.MessageComposer).toBe('function')
     expect(typeof window.__cordisxSharedReactRuntime?.ui.Dialog).toBe('function')
     expect(typeof window.__cordisxSharedReactRuntime?.ui.Disclosure).toBe('function')
     expect(typeof window.__cordisxSharedReactRuntime?.ui.FieldList).toBe('function')
@@ -112,6 +114,9 @@ describe('shared React plugin runtime', () => {
     )
     expect(cordisXSharedModuleSource(CORDISX_UI_MODULE)).toContain(
       'export const SearchField = runtime.ui.SearchField;',
+    )
+    expect(cordisXSharedModuleSource(CORDISX_UI_MODULE)).toContain(
+      'export const MessageComposer = runtime.ui.MessageComposer;',
     )
     for (
       const name of [

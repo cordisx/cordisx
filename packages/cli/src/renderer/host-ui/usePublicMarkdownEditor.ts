@@ -11,6 +11,42 @@ import {
 } from './markdown-editor-inline-replacements.js'
 import { acquireMarkdownEditorStyles, syncMarkdownEditorMetrics } from './public-markdown-editor-style.js'
 
+function resolveMaxHeightPx(
+  maxHeight: number | string | undefined,
+  input: HTMLTextAreaElement,
+  view: Window,
+  lineHeight: number,
+  padding: number,
+  borders: number,
+  minimum: number,
+): number {
+  const defaultMaximum = Math.max(minimum, lineHeight * 6 + padding + borders)
+  if (maxHeight === undefined) return defaultMaximum
+  if (typeof maxHeight === 'number') {
+    return Number.isFinite(maxHeight) && maxHeight > 0 ? Math.max(minimum, maxHeight) : defaultMaximum
+  }
+  const trimmed = maxHeight.trim()
+  if (trimmed === '') return defaultMaximum
+  const pxMatch = /^(\d+(?:\.\d+)?)px$/iu.exec(trimmed)
+  if (pxMatch?.[1] !== undefined) return Math.max(minimum, Number.parseFloat(pxMatch[1]))
+  const remMatch = /^(\d+(?:\.\d+)?)rem$/iu.exec(trimmed)
+  if (remMatch?.[1] !== undefined) {
+    const rootFontSize = Number.parseFloat(view.getComputedStyle(input.ownerDocument.documentElement).fontSize) || 16
+    return Math.max(minimum, Number.parseFloat(remMatch[1]) * rootFontSize)
+  }
+  const emMatch = /^(\d+(?:\.\d+)?)em$/iu.exec(trimmed)
+  if (emMatch?.[1] !== undefined) {
+    const fontSize = Number.parseFloat(view.getComputedStyle(input).fontSize) || 16
+    return Math.max(minimum, Number.parseFloat(emMatch[1]) * fontSize)
+  }
+  const previousMaxHeight = input.style.maxHeight
+  input.style.maxHeight = trimmed
+  const computed = view.getComputedStyle(input).maxHeight
+  input.style.maxHeight = previousMaxHeight
+  const computedPx = /^(\d+(?:\.\d+)?)px$/iu.exec(computed.trim())
+  return computedPx?.[1] !== undefined ? Math.max(minimum, Number.parseFloat(computedPx[1])) : defaultMaximum
+}
+
 /** Retain the resident textarea's native editing/IME while Shikitor paints Markdown. */
 export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
   const inputRef = React.useRef<HTMLTextAreaElement>(null)
@@ -65,13 +101,24 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
         outputLines !== null && editor?.element.classList.contains('shikitor--inline-replacement-active')
           ? outputLines.getBoundingClientRect().height
           : 0
+      const minRows = Math.max(
+        1,
+        Number.isFinite(latest.current.minRows) ? Math.trunc(latest.current.minRows!) : 1,
+      )
+      const minimum = lineHeight * minRows + padding + borders
       const content = renderedOutputHeight > 0
-        ? Math.max(renderedOutputHeight + padding, lineHeight + padding)
+        ? Math.max(renderedOutputHeight + padding, lineHeight * minRows + padding)
         : input.scrollHeight
-      const maximum = lineHeight * 6 + padding + borders
-      input.style.height = `${
-        Math.ceil(Math.min(Math.max(content + borders, lineHeight + padding + borders), maximum))
-      }px`
+      const maximum = resolveMaxHeightPx(
+        latest.current.maxHeight,
+        input,
+        view,
+        lineHeight,
+        padding,
+        borders,
+        minimum,
+      )
+      input.style.height = `${Math.ceil(Math.min(Math.max(content + borders, minimum), maximum))}px`
       input.style.overflowY = content + borders > maximum + 1 ? 'auto' : 'hidden'
       if (editor !== undefined) syncMarkdownEditorMetrics(input, editor)
     }
@@ -257,7 +304,7 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
     if (editor !== undefined && editor.value !== props.value) editor.value = props.value
     syncInlineRef.current?.()
     measureRef.current?.()
-  }, [props.value, props.inlineReplacements])
+  }, [props.value, props.inlineReplacements, props.minRows, props.maxHeight])
   React.useEffect(() => {
     const editor = editorRef.current
     if (editor === undefined) return

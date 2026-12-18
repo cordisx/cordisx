@@ -44,6 +44,9 @@ import identityCss from './host-ui/account-identity.css?inline'
 import brandLoaderCss from './host-ui/brand-loader.css?inline'
 import { LoadingState } from './host-ui/BrandLoader.js'
 import { IdentityVisual } from './host-ui/PublicIdentityVisual.js'
+import { LazyPublicMarkdownEditor } from './host-ui/LazyMarkdownEditor.js'
+import { MessageComposer } from './host-ui/MessageComposer.js'
+import messageComposerCss from './host-ui/message-composer.css?inline'
 import type { PublicMarkdownEditor as PublicMarkdownEditorComponent } from './host-ui/PublicMarkdownEditor.js'
 import type {
   PublicMarkdownViewer as PublicMarkdownViewerComponent,
@@ -60,14 +63,7 @@ import { HOST_DIALOG_STYLES } from './host-ui/HostDialog.js'
 import { HostIcon } from './host-ui/HostIcon.js'
 import type { PublicBrandIcon as PublicBrandIconComponent } from './host-ui/PublicBrandIcon.js'
 import { Disclosure, FieldList, PUBLIC_INFORMATION_STYLES, StatusBadge } from './host-ui/PublicInformation.js'
-import type {
-  BrandIconProps,
-  DisclosureProps,
-  FieldListProps,
-  MarkdownEditorHandle,
-  MarkdownEditorProps,
-  StatusBadgeProps,
-} from '../ui.js'
+import type { BrandIconProps, DisclosureProps, FieldListProps, StatusBadgeProps } from '../ui.js'
 
 declare const __CORDISX_STANDALONE_EXTERNAL_STYLES__: boolean | undefined
 
@@ -271,6 +267,7 @@ ${SESSION_EXECUTION_POLICY_CONTROL_STYLES}
 ${HOST_DIALOG_STYLES}
 ${searchableMenuCss}
 ${publicFormControlsCss}
+${messageComposerCss}
 `
 
 function joinClassName(...values: (string | undefined)[]): string {
@@ -330,71 +327,6 @@ function LazyPublicMarkdownViewer(props: PublicMarkdownViewerProps): React.React
       }),
     },
     React.createElement(LazyMarkdownViewerImpl, props),
-  )
-}
-
-const LazyMarkdownEditorImpl = React.lazy(async () => ({
-  default: (await import('./host-ui/PublicMarkdownEditor.js')).PublicMarkdownEditor,
-}))
-
-function LazyPublicMarkdownEditor({ ref, ...props }: MarkdownEditorProps): React.ReactElement {
-  const innerRef = React.useRef<MarkdownEditorHandle | null>(null)
-  const pendingFocus = React.useRef<FocusOptions | undefined | null>(null)
-  const pendingSelection = React.useRef<readonly [number, number] | null>(null)
-  const attachInnerRef = React.useCallback((handle: MarkdownEditorHandle | null) => {
-    innerRef.current = handle
-    if (handle === null) return
-    if (pendingSelection.current !== null) {
-      const [start, end] = pendingSelection.current
-      pendingSelection.current = null
-      handle.setSelection(start, end)
-    }
-    if (pendingFocus.current !== null) {
-      const focusOpts = pendingFocus.current
-      pendingFocus.current = null
-      handle.focus(focusOpts)
-    }
-  }, [])
-  React.useImperativeHandle(ref, (): MarkdownEditorHandle => ({
-    focus(options) {
-      if (innerRef.current !== null) innerRef.current.focus(options)
-      else pendingFocus.current = options
-    },
-    getSelection() {
-      if (innerRef.current !== null) return innerRef.current.getSelection()
-      if (pendingSelection.current !== null) {
-        return { start: pendingSelection.current[0], end: pendingSelection.current[1] }
-      }
-      return { start: 0, end: 0 }
-    },
-    setSelection(start, end) {
-      if (innerRef.current !== null) innerRef.current.setSelection(start, end)
-      else pendingSelection.current = [start, end]
-    },
-  }), [])
-  return React.createElement(
-    React.Suspense,
-    {
-      fallback: React.createElement(
-        'div',
-        {
-          className: ['cxr-markdown-editor', props.className].filter(Boolean).join(' '),
-          'data-embedded': props.embedded ? 'true' : undefined,
-          style: props.style,
-        },
-        React.createElement('textarea', {
-          className: 'cxr-markdown-editor__input',
-          value: props.value,
-          rows: 1,
-          disabled: props.disabled,
-          maxLength: props.maxLength,
-          placeholder: props.placeholder,
-          'aria-label': props['aria-label'],
-          readOnly: true,
-        }),
-      ),
-    },
-    React.createElement(LazyMarkdownEditorImpl, { ...props, ref: attachInnerRef }),
   )
 }
 
@@ -779,6 +711,7 @@ export interface SharedReactRuntime {
     Icon: typeof Icon
     MarkdownEditor: typeof PublicMarkdownEditorComponent
     MarkdownViewer: typeof PublicMarkdownViewerComponent
+    MessageComposer: typeof MessageComposer
     SearchField: typeof SearchField
     SidebarSearchBar: typeof SidebarSearchBar
     NavTree: typeof NavTree
@@ -914,6 +847,7 @@ export function installSharedReactRuntime(
       Icon,
       MarkdownEditor: LazyPublicMarkdownEditor,
       MarkdownViewer: LazyPublicMarkdownViewer,
+      MessageComposer,
       SearchField,
       SidebarSearchBar,
       NavTree,

@@ -84,6 +84,7 @@ const UI_EXPORTS = [
   'Icon',
   'MarkdownEditor',
   'MarkdownViewer',
+  'MessageComposer',
   'PanZoomCanvas',
   'SearchField',
   'SidebarSearchBar',

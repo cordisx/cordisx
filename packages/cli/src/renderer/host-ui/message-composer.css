@@ -1,0 +1,217 @@
+/* Shared Host MessageComposer styling with 1:1 visual parity with native Conversations. */
+
+.cxr-message-composer {
+  --cxr-composer-radius: 16px;
+  --cxr-composer-pad-inline-start: 14px;
+  --cxr-composer-pad-inline-end: 12px;
+  --cxr-composer-control-size: 28px;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+}
+
+.cxr-message-composer__card {
+  position: relative;
+  z-index: 2;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 12px var(--cxr-composer-pad-inline-end) 8px
+    var(--cxr-composer-pad-inline-start);
+  border: 1px solid
+    var(--cx-border, color-mix(in srgb, currentColor 14%, transparent));
+  border-radius: var(--cxr-composer-radius);
+  background: var(
+    --cx-surface-raised,
+    color-mix(in srgb, currentColor 2.5%, transparent)
+  );
+  color: var(--cx-text, inherit);
+  box-shadow: 0 2px 6px
+    color-mix(in srgb, var(--cx-shadow, #000) 10%, transparent);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.cxr-message-composer__card:focus-within {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-text, currentColor) 32%,
+    transparent
+  );
+  box-shadow: 0 2px 10px
+    color-mix(in srgb, var(--cx-shadow, #000) 12%, transparent);
+}
+
+.cxr-message-composer[data-disabled="true"] .cxr-message-composer__card {
+  opacity: 0.78;
+}
+
+.cxr-message-composer[data-drag-active="true"] .cxr-message-composer__card {
+  border-color: var(--cx-primary, currentColor);
+  box-shadow: 0 0 0 2px
+    color-mix(in srgb, var(--cx-primary, currentColor) 18%, transparent);
+}
+
+.cxr-message-composer__top {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cxr-message-composer__editor {
+  width: 100%;
+  min-width: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.cxr-message-composer__editor .cxr-markdown-editor__input {
+  padding: 2px 0;
+  border-radius: 6px;
+}
+
+.cxr-message-composer__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+  min-width: 0;
+}
+
+.cxr-message-composer__leading {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cxr-message-composer__trailing {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-inline-start: auto;
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+.cxr-message-composer__send {
+  appearance: none;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--cxr-composer-control-size);
+  min-width: var(--cxr-composer-control-size);
+  height: var(--cxr-composer-control-size);
+  min-height: var(--cxr-composer-control-size);
+  flex: none;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--cx-primary, #3d4755);
+  color: var(--cx-primary-text, #ffffff);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    opacity 140ms ease,
+    transform 120ms ease;
+}
+
+.cxr-message-composer__send:hover:not(:disabled) {
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, #3d4755) 88%,
+    var(--cx-text, #000)
+  );
+}
+
+.cxr-message-composer__send:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.cxr-message-composer__send:focus {
+  outline: none;
+}
+
+.cxr-message-composer__send:focus-visible {
+  outline: 2px solid var(--cx-focus, var(--cx-primary, currentColor));
+  outline-offset: 2px;
+}
+
+.cxr-message-composer__send:disabled {
+  cursor: not-allowed;
+  opacity: var(--cx-disabled, 0.42);
+}
+
+.cxr-message-composer__send-icon {
+  width: 15px;
+  height: 15px;
+  display: block;
+  flex: none;
+}
+
+.cxr-message-composer__spinner {
+  animation: cxr-message-composer-spin 0.85s linear infinite;
+}
+
+@keyframes cxr-message-composer-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.cxr-message-composer__footer {
+  position: relative;
+  z-index: 1;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  margin: calc(var(--cxr-composer-radius) * -1) 0 0;
+  padding: calc(var(--cxr-composer-radius) + 5px)
+    var(--cxr-composer-pad-inline-end) 5px var(--cxr-composer-pad-inline-start);
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, currentColor) 85%, transparent);
+  border-top: 0;
+  border-radius: 0 0 var(--cxr-composer-radius) var(--cxr-composer-radius);
+  background: color-mix(
+    in srgb,
+    var(--cx-surface, Canvas) 62%,
+    var(--cx-surface-raised, Canvas)
+  );
+  box-shadow: inset 0 7px 9px -6px
+    color-mix(in srgb, var(--cx-shadow, #000) 24%, transparent);
+}
+
+@media (forced-colors: active) {
+  .cxr-message-composer__card:focus-within {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+  }
+
+  .cxr-message-composer__footer {
+    border-color: CanvasText;
+    box-shadow: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cxr-message-composer__card,
+  .cxr-message-composer__send,
+  .cxr-message-composer__spinner {
+    transition: none;
+    animation: none;
+  }
+}

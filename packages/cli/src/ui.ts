@@ -556,6 +556,10 @@ export interface MarkdownEditorProps {
   readonly placeholder?: string
   readonly disabled?: boolean
   readonly maxLength?: number
+  /** Minimum visible rows for auto-grow measurement. @default 1 */
+  readonly minRows?: number
+  /** Maximum height for auto-grow measurement (number in px or CSS length such as `'12rem'`). Defaults to 6 lines. */
+  readonly maxHeight?: number | string
   /** Omit the outer focus ring when embedded inside a container that owns focus styling. */
   readonly embedded?: boolean
   readonly className?: string
@@ -579,6 +583,78 @@ export interface MarkdownEditorProps {
   ) => void
   readonly onInlineReplacementRemove?: (id: string) => void
   readonly ref?: React.Ref<MarkdownEditorHandle>
+}
+
+export type MessageComposerSubmitShortcut = 'enter' | 'mod-enter'
+
+/** Shared Shikitor-backed chat composer primitive matching the native Conversations composer. */
+export interface MessageComposerProps {
+  /** Controlled draft text value. */
+  readonly value: string
+  /** Invoked whenever the draft text changes. */
+  readonly onValueChange: (value: string) => void
+  /** Invoked when the user submits via keyboard shortcut or the primary ↑ send button. */
+  readonly onSubmit: () => void | Promise<void>
+  /** Placeholder copy displayed when the editor is empty. */
+  readonly placeholder?: string
+  /** Accessible label for the underlying Shikitor MarkdownEditor. @default 'Message' */
+  readonly 'aria-label'?: string
+  readonly 'aria-describedby'?: string
+  readonly 'aria-controls'?: string
+  readonly 'aria-activedescendant'?: string
+  /** Disables text editing and submission. */
+  readonly disabled?: boolean
+  /** Shows a loading spinner on the submit button and disables editing/submission while in flight. */
+  readonly submitting?: boolean
+  /**
+   * Explicitly override whether submission is disabled (e.g. allow sending attachments with empty text,
+   * or block send when no target is selected). Defaults to `value.trim().length === 0`.
+   * Note: `disabled` and `submitting` always disable submission.
+   */
+  readonly submitDisabled?: boolean
+  /** Keyboard submit shortcut. `'enter'` submits on Enter and inserts newline on Shift+Enter; `'mod-enter'` submits on Cmd/Ctrl+Enter. @default 'enter' */
+  readonly submitShortcut?: MessageComposerSubmitShortcut
+  /** Accessible label for the primary ↑ send button. @default 'Send' */
+  readonly submitLabel?: string
+  /** Tooltip title for the primary ↑ send button. Defaults to `submitLabel`. */
+  readonly submitTitle?: string
+  /** Optional custom submit action element replacing the default circular ↑ send button. */
+  readonly submitAction?: React.ReactNode
+  /** Minimum visible rows for the Shikitor MarkdownEditor. @default 1 */
+  readonly minRows?: number
+  /** Maximum height for the Shikitor MarkdownEditor before vertical scrolling. @default '12rem' */
+  readonly maxHeight?: number | string
+  /** Maximum character length forwarded to the Shikitor MarkdownEditor. */
+  readonly maxLength?: number
+  /** Optional content rendered inside the card above the editor (e.g. reply-to quote strip or attachments). */
+  readonly topSlot?: React.ReactNode
+  /** Optional left-side controls in the bottom toolbar row (e.g. `+` menu, bot identity, model selector). */
+  readonly leadingActions?: React.ReactNode
+  /** Optional right-side controls rendered before the ↑ send button (e.g. permission badge, char counter). */
+  readonly trailingActions?: React.ReactNode
+  /** Optional subcard/footer rendered snugly below the composer card (e.g. workspace & runtime bar). */
+  readonly footerSlot?: React.ReactNode
+  /** Optional drag-active highlight state on the composer card. */
+  readonly dragActive?: boolean
+  /** Optional ref for imperative editor operations (`focus`, `getSelection`, `setSelection`). */
+  readonly editorRef?: React.Ref<MarkdownEditorHandle>
+  /** Optional keydown hook invoked before the composer's submit shortcut; call `event.preventDefault()` to intercept. */
+  readonly onKeyDown?: React.KeyboardEventHandler<HTMLTextAreaElement>
+  readonly onCompositionStart?: React.CompositionEventHandler<HTMLTextAreaElement>
+  readonly onCompositionEnd?: React.CompositionEventHandler<HTMLTextAreaElement>
+  readonly onSelectionChange?: (selection: MarkdownEditorSelection) => void
+  readonly onPaste?: React.ClipboardEventHandler<HTMLDivElement>
+  readonly onDragEnter?: React.DragEventHandler<HTMLDivElement>
+  readonly onDragOver?: React.DragEventHandler<HTMLDivElement>
+  readonly onDragLeave?: React.DragEventHandler<HTMLDivElement>
+  readonly onDrop?: React.DragEventHandler<HTMLDivElement>
+  /** Optional inline replacement pills forwarded to Shikitor `MarkdownEditor`. */
+  readonly inlineReplacements?: readonly MarkdownEditorInlineReplacement[]
+  readonly onInlineReplacementHover?: MarkdownEditorProps['onInlineReplacementHover']
+  readonly onInlineReplacementClick?: MarkdownEditorProps['onInlineReplacementClick']
+  readonly onInlineReplacementRemove?: MarkdownEditorProps['onInlineReplacementRemove']
+  readonly className?: string
+  readonly style?: React.CSSProperties
 }
 
 /** Presentation-only composer seat. It never accepts or exposes an attachment action. */
@@ -647,6 +723,7 @@ export const SessionExecutionPolicyControl = HostComponent<SessionExecutionPolic
 )
 export const MarkdownEditor = HostComponent<MarkdownEditorProps>('MarkdownEditor')
 export const MarkdownViewer = HostComponent<MarkdownViewerProps>('MarkdownViewer')
+export const MessageComposer = HostComponent<MessageComposerProps>('MessageComposer')
 export const AttachmentPlaceholder = HostComponent<AttachmentPlaceholderProps>('AttachmentPlaceholder')
 export const AgentAvatar = HostComponent<AgentAvatarProps>('AgentAvatar')
 export const Stack = HostComponent<StackProps>('Stack')
