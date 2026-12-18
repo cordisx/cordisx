@@ -332,6 +332,28 @@ describe('public Markdown editor', () => {
     expect(ui.input.style.overflowY).toBe('auto')
   })
 
+  it('respects configurable minRows and maxHeight for auto-growing height', async () => {
+    const ui = await mount({ minRows: 3, maxHeight: 100 })
+    ui.input.style.lineHeight = '20px'
+    Object.defineProperty(ui.input, 'scrollHeight', { configurable: true, value: 24 })
+    await act(async () => {
+      ui.view.dispatchEvent(new ui.view.Event('resize'))
+      await new Promise(resolve => ui.view.setTimeout(resolve, 5))
+    })
+    const border = Number.parseFloat(ui.view.getComputedStyle(ui.input).borderTopWidth) || 0
+    const padding = Number.parseFloat(ui.view.getComputedStyle(ui.input).paddingTop) || 0
+    expect(Number.parseFloat(ui.input.style.height)).toBe(60 + border * 2 + padding * 2)
+    expect(ui.input.style.overflowY).toBe('hidden')
+
+    Object.defineProperty(ui.input, 'scrollHeight', { configurable: true, value: 240 })
+    await ui.render({ value: 'line 1\nline 2\nline 3\nline 4\nline 5\nline 6', maxHeight: 100 })
+    await act(async () => {
+      await new Promise(resolve => ui.view.setTimeout(resolve, 5))
+    })
+    expect(Number.parseFloat(ui.input.style.height)).toBe(100)
+    expect(ui.input.style.overflowY).toBe('auto')
+  })
+
   it('supports embedded mode without inner focus outline while keeping default focus ring', async () => {
     const ui = await mount()
     const wrapper = ui.view.document.querySelector('.cxr-markdown-editor')!

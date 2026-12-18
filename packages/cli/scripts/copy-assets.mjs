@@ -12,6 +12,7 @@ const cordisxSkillsDestination = fileURLToPath(new URL('../dist/skills', import.
 const bundledSkillNames = ['cordisx', 'cordisx-docs', 'cordisx-qa', 'cordisx-plugin-development', 'cordisx-feedback']
 const preservedRendererStyles = [
   'renderer/host-ui/public-markdown-editor.css',
+  'renderer/host-ui/message-composer.css',
   'renderer/host-ui/search.css',
   'renderer/host-ui/sidebar-search-bar.css',
   'renderer/host-ui/nav-tree.css',

@@ -44,7 +44,7 @@ export function PublicMarkdownEditor({ ref, className, style, embedded, ...props
         ref={inputRef}
         className="cxr-markdown-editor__input"
         value={props.value}
-        rows={1}
+        rows={Math.max(1, Math.trunc(props.minRows ?? 1))}
         disabled={props.disabled}
         maxLength={props.maxLength}
         placeholder={props.placeholder}
