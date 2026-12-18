@@ -231,6 +231,7 @@ ${brandLoaderCss}
 .cxr-ui-workspace-columns{display:flex;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden}
 .cxr-ui-workspace-columns__split{flex:1;min-width:0;min-height:0}
 .cxr-ui-workspace-columns__middle,.cxr-ui-workspace-columns__main{display:flex;flex-direction:column;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden}
+.cxr-ui-workspace-columns__middle{background:var(--cx-surface-raised)}
 .cxr-ui-workspace-columns[data-workspace-mode="wide"] .cxr-ui-workspace-columns__middle{width:var(--cxr-split-left-size,100%);min-width:var(--cxr-split-left-size,0);transform:translateX(0);transition:transform 220ms cubic-bezier(.22,1,.36,1)}
 .cxr-ui-workspace-columns[data-workspace-mode="wide"] .cxr-ui-workspace-columns__middle[data-collapsed="true"]{transform:translateX(-12px)}
 .cxr-ui-workspace-columns__middle:focus,.cxr-ui-workspace-columns__main:focus{outline:none}

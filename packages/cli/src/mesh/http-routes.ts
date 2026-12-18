@@ -6,6 +6,7 @@ import type { MeshTasksModelsWireResponse } from '../providers/mesh-peer-provide
 import { handleMeshCapabilityPeerRoutes } from './http-routes-capabilities.js'
 import { handleMeshChannelPeerRoutes } from './http-routes-channels.js'
 import { handleMeshUsagePeerRoutes } from './http-routes-usage.js'
+import { handleMeshWorkspacePeerRoutes } from './http-routes-workspaces.js'
 import {
   handleMeshPhase2PeerRoutes,
   isPeerSignedModelProxyRequest,
@@ -207,6 +208,18 @@ export async function handleMeshPeerHttpRoutes(input: {
       verified,
       service,
       ...(usageOverview ? { usageOverview } : {}),
+    })
+  ) return true
+
+  if (
+    await handleMeshWorkspacePeerRoutes({
+      request,
+      response,
+      url,
+      method,
+      parsedBody: parsedBodyForZone,
+      verified,
+      service,
     })
   ) return true
 

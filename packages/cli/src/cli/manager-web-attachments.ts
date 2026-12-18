@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import { resolveHomeConfigPath } from '../config/home-config.js'
+import { CONVERSATIONS_UI_CONFIG_NAMESPACE, type LayeredConfigEngine } from '../config/layered-config.js'
 import {
   AttachmentStagingError,
   parseMultipartSingleFile,
@@ -9,16 +10,22 @@ import {
   stageAttachmentStream,
 } from '../launcher/attachment-staging.js'
 import { searchWorkspaceEntries } from '../launcher/workspace-entries.js'
+import { cloneWorkspaceRepo, DEFAULT_WORKSPACE_CLONE_DIR, resolveWorkspaceGitMeta } from '../launcher/workspace-git.js'
+import type { MeshNodeService } from '../mesh/node-service.js'
+import type { ManagerPrincipal } from './manager-auth-principal.js'
 import { discoverWorkspaceSkills } from './workspace-skills.js'
 import type { ManagerOwner } from './manager-owner.js'
 import type { ManagerWebOpenResult } from './manager-web-renderer-open.js'
 import { managerWebBody as body, managerWebJson as json, managerWebObject as object } from './manager-web-http.js'
 
 export const WORKSPACE_SKILLS_ENDPOINT = '/api/renderer/workspace/skills'
+export const WORKSPACE_GIT_META_ENDPOINT = '/api/renderer/workspace/git-meta'
+export const WORKSPACE_GIT_CLONE_ENDPOINT = '/api/renderer/workspace/git-clone'
 
 interface AttachmentHttpSession {
   readonly controller: AbortController
   readonly rendererOpen?: Promise<ManagerWebOpenResult>
+  readonly principal?: ManagerPrincipal
 }
 
 function decodeHeaderFilename(rawHeader: string | string[] | undefined, queryName: string | null): string {
@@ -50,16 +57,22 @@ export async function handleManagerWebAttachmentHttp(input: {
   readonly homeDir?: string
   readonly userHomeDir?: string
   readonly session: AttachmentHttpSession
+  readonly principal?: ManagerPrincipal
+  readonly meshService?: MeshNodeService | undefined
+  readonly layeredConfigEngine?: LayeredConfigEngine | undefined
   readonly activeSession: () => boolean
   readonly revoked: () => void
 }): Promise<boolean> {
   const { request, response, url, owner, session, activeSession, revoked } = input
+  const principal = input.principal ?? session.principal
   const pathname = url.pathname
   if (
     pathname !== '/api/renderer/attachments/upload'
     && pathname !== '/api/renderer/attachments/remove'
     && pathname !== '/api/renderer/workspace/entries'
     && pathname !== WORKSPACE_SKILLS_ENDPOINT
+    && pathname !== WORKSPACE_GIT_META_ENDPOINT
+    && pathname !== WORKSPACE_GIT_CLONE_ENDPOINT
   ) {
     return false
   }
@@ -207,6 +220,124 @@ export async function handleManagerWebAttachmentHttp(input: {
       return true
     }
     json(response, result.ok ? 200 : 400, result)
+    return true
+  }
+
+  if (pathname === WORKSPACE_GIT_META_ENDPOINT) {
+    if (principal?.kind === 'guest') {
+      json(response, 403, {
+        ok: false,
+        code: 'forbidden',
+        error: 'Guest sessions cannot inspect workspace git metadata',
+        items: [],
+      })
+      return true
+    }
+    if (
+      Object.keys(payload).some(key => key !== 'paths' && key !== 'nodeId')
+      || !Array.isArray(payload.paths)
+      || !payload.paths.every(entry => typeof entry === 'string')
+      || (payload.nodeId !== undefined && typeof payload.nodeId !== 'string')
+    ) {
+      json(response, 400, {
+        ok: false,
+        error: 'Invalid workspace git-meta request',
+        code: 'invalid-request',
+        items: [],
+      })
+      return true
+    }
+    const paths = payload.paths as readonly string[]
+    const requestedNodeId = typeof payload.nodeId === 'string' ? payload.nodeId.trim() : ''
+    let items
+    if (requestedNodeId && requestedNodeId !== input.meshService?.getSelfNodeIdSync()) {
+      if (!input.meshService) {
+        items = [] as const
+      } else {
+        const peerResult = await input.meshService.queryPeerWorkspaceGitMeta({
+          nodeId: requestedNodeId,
+          paths,
+          ...(principal ? { principal } : {}),
+        })
+        items = peerResult.items
+      }
+    } else {
+      items = await resolveWorkspaceGitMeta(paths, { signal: session.controller.signal })
+    }
+    if (!activeSession()) {
+      revoked()
+      return true
+    }
+    json(response, 200, { ok: true, items })
+    return true
+  }
+
+  if (pathname === WORKSPACE_GIT_CLONE_ENDPOINT) {
+    if (principal?.kind !== 'owner') {
+      json(response, 403, {
+        ok: false,
+        code: 'forbidden',
+        error: 'Only the workspace owner can clone repositories',
+      })
+      return true
+    }
+    if (
+      Object.keys(payload).some(key => key !== 'originUrl' && key !== 'targetDir' && key !== 'repoName')
+      || typeof payload.originUrl !== 'string'
+      || payload.originUrl.trim().length === 0
+      || (payload.targetDir !== undefined && typeof payload.targetDir !== 'string')
+      || (payload.repoName !== undefined && typeof payload.repoName !== 'string')
+    ) {
+      json(response, 400, {
+        ok: false,
+        code: 'invalid-origin',
+        error: 'Invalid workspace git-clone request',
+      })
+      return true
+    }
+    let effectiveTargetDir = typeof payload.targetDir === 'string' && payload.targetDir.trim().length > 0
+      ? payload.targetDir.trim()
+      : ''
+    if (!effectiveTargetDir && input.layeredConfigEngine) {
+      try {
+        const resolved = await input.layeredConfigEngine.resolve({
+          namespace: CONVERSATIONS_UI_CONFIG_NAMESPACE.namespace,
+          accountId: principal.accountId,
+        })
+        const configured = resolved?.effective.defaultCloneDir
+        if (typeof configured === 'string' && configured.trim().length > 0) {
+          effectiveTargetDir = configured.trim()
+        }
+      } catch {
+        // Fallback to default clone dir when layered config cannot be read.
+      }
+    }
+    if (!effectiveTargetDir) {
+      effectiveTargetDir = DEFAULT_WORKSPACE_CLONE_DIR
+    }
+    const result = await cloneWorkspaceRepo({
+      originUrl: payload.originUrl,
+      targetDir: effectiveTargetDir,
+      ...(typeof payload.repoName === 'string' && payload.repoName.trim().length > 0
+        ? { repoName: payload.repoName }
+        : {}),
+      ...(input.userHomeDir === undefined ? {} : { userHomeDir: input.userHomeDir }),
+      signal: session.controller.signal,
+    })
+    if (!activeSession()) {
+      revoked()
+      return true
+    }
+    const status = result.ok
+      ? 200
+      : result.code === 'target-exists'
+      ? 409
+      : result.code === 'forbidden'
+      ? 403
+      : result.code === 'clone-failed'
+      ? 500
+      : 400
+    json(response, status, result)
     return true
   }
 

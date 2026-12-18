@@ -638,6 +638,8 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
           owner,
           ...(options.homeDir === undefined ? {} : { homeDir: options.homeDir }),
           session,
+          meshService: options.meshService,
+          layeredConfigEngine: authController.layeredConfig?.engine,
           activeSession,
           revoked,
         })

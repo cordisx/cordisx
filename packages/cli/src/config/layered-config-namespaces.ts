@@ -305,5 +305,15 @@ export const CONVERSATIONS_UI_CONFIG_NAMESPACE: LayeredConfigNamespaceSpec = Obj
       validate: isValidStatusDockLayout,
       normalize: normalizeStatusDockLayout,
     }),
+    defaultCloneDir: Object.freeze({
+      defaultValue: '~/Projects',
+      scope: 'user-overridable' as const,
+      validate: (value: unknown) =>
+        typeof value === 'string' && value.trim().length > 0 && value.length <= 512 && !/[\r\n\0]/u.test(value),
+      normalize: (value: unknown) =>
+        typeof value === 'string' && value.trim().length > 0 && value.length <= 512 && !/[\r\n\0]/u.test(value)
+          ? value.trim()
+          : '~/Projects',
+    }),
   }),
 })
