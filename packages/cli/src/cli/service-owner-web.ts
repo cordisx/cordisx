@@ -192,6 +192,7 @@ export async function startOwnerWebManager(
         },
         getConsumer: () => input.channelOwner?.channel?.channel?.consumer,
         getNodeId: () => resolveSelfNodeId(),
+        getTaskBridge: () => input.platform?.() as unknown as MeshLocalTaskBridge | undefined,
       }
       : undefined)
   const localChannelBridge = resolvedChannelBridgeInput

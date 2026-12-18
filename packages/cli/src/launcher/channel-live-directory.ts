@@ -183,6 +183,12 @@ export class ChannelLiveDirectory {
   senderName(event: ChannelEventRef): string | undefined {
     return this.senders.cachedName(event)
   }
+  async resolveSenderName(event: ChannelEventRef): Promise<string | undefined> {
+    if (this.disposed) return undefined
+    const cached = this.senders.cachedName(event)
+    if (cached) return cached
+    return await this.senders.name(event, this.channels.get(key(event)))
+  }
   async senderAvatar(query: ChannelSenderAvatarQuery): Promise<RasterImageSnapshotV1 | undefined> {
     if (this.disposed) return undefined
     const adapterId = query.adapterId.trim().toLowerCase()

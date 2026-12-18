@@ -58,6 +58,12 @@ export class ChannelContinuationManager {
       this.liveThreshold.sync()
     } else delete this.liveThreshold
   }
+  conversationStore(): ChannelConversationStore {
+    return this.store
+  }
+  syncLiveThreshold() {
+    this.liveThreshold?.sync()
+  }
   dispose() {
     this.liveThreshold?.dispose()
   }

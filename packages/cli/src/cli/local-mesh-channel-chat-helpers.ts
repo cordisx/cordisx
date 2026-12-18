@@ -1,4 +1,5 @@
 import type { ChannelTenantRef } from '@cordisx/channel-runtime'
+import type { RasterImageSnapshotV1 } from '@cordisx/protocol/raster-image/v1'
 import { isChannelExternalSession } from '../launcher/channel-external-records.js'
 
 export interface MessagesCursorPayload {
@@ -28,6 +29,25 @@ export async function bounded<T>(task: Promise<T>, fallback: T, ms: number): Pro
 
 export function safeName(value: string | undefined, fallback: string): string {
   return value?.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim().slice(0, 120) || fallback
+}
+
+const RAW_SENDER_ID_RE = /^(?:ou_|on_|oc_)[A-Za-z0-9_]+$/u
+
+export function isRawSenderId(value: string | undefined): boolean {
+  return typeof value === 'string' && RAW_SENDER_ID_RE.test(value.trim())
+}
+
+export function cleanDisplaySenderName(value: string | undefined): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim().slice(0, 120)
+  if (!trimmed || RAW_SENDER_ID_RE.test(trimmed)) return undefined
+  return trimmed
+}
+
+export function rasterImageToDataUrl(avatar: RasterImageSnapshotV1 | undefined): string | undefined {
+  if (!avatar || avatar.encoding !== 'base64' || !avatar.data) return undefined
+  if (!/^image\/(?:png|jpeg|webp)$/u.test(avatar.mediaType)) return undefined
+  return `data:${avatar.mediaType};base64,${avatar.data}`
 }
 
 export function previewText(value: string | undefined): string | undefined {

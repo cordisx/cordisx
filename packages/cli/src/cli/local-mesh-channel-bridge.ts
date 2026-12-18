@@ -23,6 +23,7 @@ import {
   type MeshChannelReceiveSelector,
   type MeshLocalChannelBridge,
 } from '../mesh/channel-proxy-types.js'
+import type { MeshLocalTaskBridge } from '../mesh/http-routes.js'
 import type { createConfiguredChannelOwner } from './configured-channel-owner.js'
 import { createLocalMeshChannelChatMethods } from './local-mesh-channel-chat.js'
 import { channelConfigurationApi } from './renderer-channel-composition.js'
@@ -45,6 +46,7 @@ export interface CreateLocalMeshChannelBridgeInput {
   readonly getOwner: () => LocalMeshChannelBridgeOwner | undefined
   readonly getConsumer?: (() => ChannelConversationConsumer | undefined) | undefined
   readonly getNodeId?: (() => string | undefined) | undefined
+  readonly getTaskBridge?: (() => MeshLocalTaskBridge | undefined) | undefined
   readonly configuredOwner?: ReturnType<typeof createConfiguredChannelOwner> | undefined
   readonly lifecycle?: ManagedServicePluginLifecycleRuntime | undefined
   readonly persistence?: HostServiceConfigPersistence | undefined
@@ -921,6 +923,7 @@ export function createLocalMeshChannelBridge(input: CreateLocalMeshChannelBridge
       resolveConnectionRef: (owner, token) => resolveActiveConnectionRef(owner as LocalMeshChannelBridgeOwner, token),
       getConsumer: input.getConsumer,
       getNodeId: input.getNodeId,
+      getTaskBridge: input.getTaskBridge,
     }),
   }
 }

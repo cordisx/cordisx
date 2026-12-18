@@ -4,6 +4,7 @@ import type {
   ChannelConversationState,
   ChannelConversationStore,
 } from './channel-conversation-store.js'
+import { findSessionContinuationScope } from './channel-continuation-scopes.js'
 import { effectiveLivePolicy } from './channel-live-policy.js'
 
 export interface LiveTakeoverIntent {
@@ -67,6 +68,7 @@ function fence(state: ChannelConversationState, source: string): string {
     bindings,
     policyRevision: state.policyRevision,
     defaults: state.continuationDefaults,
+    continuationScope: findSessionContinuationScope(state, source),
     livePolicy: entry?.livePolicy,
     legacy: entry?.policy,
     checkpoint: entry?.checkpoint,
@@ -85,7 +87,8 @@ export class ChannelLiveTakeover {
     const operationId = randomUUID(), token = randomBytes(32).toString('hex')
     const reserved = await this.store.mutate(state => {
       const job = state.jobs[input.sourceJob], entry = state.continuations[input.source]
-      const policy = effectiveLivePolicy(state.continuationDefaults, entry)
+      const scopeOverride = findSessionContinuationScope(state, input.source)
+      const policy = effectiveLivePolicy(state.continuationDefaults, entry, scopeOverride)
       const previous = state.liveTakeovers[input.source]
       if (previous?.state === 'abandoned' && previous.sourceTurn !== input.sourceTurn) {
         delete state.liveTakeovers[input.source]

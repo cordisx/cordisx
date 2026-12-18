@@ -26,6 +26,7 @@ import {
   handleMeshLocalManagerApiRoutes,
   handleMeshPeerHttpRoutes,
   type MeshLocalChannelBridge,
+  type MeshLocalTaskBridge,
   MeshNodeService,
 } from '../../packages/cli/src/mesh/index.js'
 
@@ -148,6 +149,18 @@ export async function startChatNode(
     readonly remoteHistory?: (ref: ChannelTenantRef, req: { pageToken?: string }) => Promise<unknown>
     readonly legacy404?: boolean
     readonly injectInvalidAvatar?: boolean
+    readonly consumerOverride?: ChannelConversationConsumer
+    readonly taskBridge?: MeshLocalTaskBridge
+    readonly senderName?: (event: { readonly actor?: { readonly userId: string } }) => string | undefined
+    readonly resolveSenderName?: (
+      event: { readonly actor?: { readonly userId: string } },
+    ) => Promise<string | undefined>
+    readonly senderAvatar?: (query: {
+      readonly adapterId: string
+      readonly userId: string
+      readonly accountId?: string
+      readonly tenantId?: string
+    }) => Promise<RasterImageSnapshotV1 | undefined>
   },
 ): Promise<ChatNodeHarness> {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), 'cordisx-mesh-chat-'))
@@ -257,6 +270,9 @@ export async function startChatNode(
     conversationIdentity: async (event: { conversationId: string }) =>
       event.conversationId === 'oc_group_alpha' ? { name: '联调测试群', avatar: groupAvatar } : {},
     ...(options.remoteHistory ? { remoteHistory: options.remoteHistory } : {}),
+    ...(options.senderName ? { senderName: options.senderName } : {}),
+    ...(options.resolveSenderName ? { resolveSenderName: options.resolveSenderName } : {}),
+    ...(options.senderAvatar ? { senderAvatar: options.senderAvatar } : {}),
     drain: async () => {},
   }
 
@@ -383,8 +399,9 @@ export async function startChatNode(
     profileId: 'default',
     generation: 'owner-gen-1',
     getOwner: () => ({ plugin, service: localService }),
-    getConsumer: () => fakeConsumer,
+    getConsumer: () => options.consumerOverride ?? fakeConsumer,
     getNodeId: () => selfNodeId,
+    ...(options.taskBridge ? { getTaskBridge: () => options.taskBridge } : {}),
     persistence: createMemoryPersistence(initialConfig),
   })
 

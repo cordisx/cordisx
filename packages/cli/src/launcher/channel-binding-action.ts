@@ -6,6 +6,7 @@ import {
 } from './channel-conversation-store.js'
 import { bindingIdentity, eventThread, sameConversation } from './channel-conversation-refs.js'
 import { resolveChannelDispatchMode } from './channel-conversation-policy.js'
+import { findConversationAutoReplyScope } from './channel-continuation-scopes.js'
 import { removeChannelIdlePriorityGrant } from './channel-idle-priority-revoke.js'
 import { channelRuntimeSwitchPending } from './channel-runtime-switch-authority.js'
 
@@ -50,6 +51,12 @@ export function attachCreatedChannelBinding(
     )?.id ?? bindingIdentity(profileId, channel, sessionId)
   job.bindingId = id
   const dispatchMode = resolveChannelDispatchMode(state.policy, record.input.source.event)
+  const autoReplyOverride = findConversationAutoReplyScope(state, {
+    adapterId: channel.adapterId,
+    accountId: channel.accountId,
+    tenantId: channel.tenantId,
+    conversationId: channel.conversationId,
+  })
   state.bindings[id] ??= {
     id,
     channel,
@@ -60,7 +67,7 @@ export function attachCreatedChannelBinding(
     fromSequence: record.sequence,
     mode: 'deliver',
     // Profile policy still controls whether automatic replies are allowed.
-    autoReply: true,
+    autoReply: autoReplyOverride ?? true,
     ...(dispatchMode === 'coordinator' ? { role: 'coordinator' as const } : {}),
     state: 'active',
   }
