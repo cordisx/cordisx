@@ -1,15 +1,17 @@
+import { createRoot } from 'react-dom/client'
+import type { ChannelCredentialRef } from '../launcher/channel-credential-drafts.js'
 import {
+  CHANNEL_CREDENTIAL_CONTROL_IDS,
+  CHANNEL_CREDENTIAL_FIELD_ICONS,
   channelCredentialFailure,
-  channelCredentialFields,
+  channelCredentialSchemaFields,
+  channelFieldErrorsRecord,
   validateChannelCredentialValues,
 } from './channel-credential-fields.js'
-import { createRoot } from 'react-dom/client'
 import { dialogCenterForDocument } from './dialogs/host.js'
-import { HostDraftFields } from './host-ui/HostDraftFields.js'
-import { HOST_FORM_REACT_STYLES } from './host-ui/HostForm.styles.js'
-import { hasExternalHostStyles, HOST_TDESIGN_REACT_STYLES } from './host-ui/tdesign-styles.js'
-import { ConfigProvider } from 'tdesign-react/es/config-provider/index.js'
-import type { ChannelCredentialRef } from '../launcher/channel-credential-drafts.js'
+import { SchemaForm } from './host-ui/SchemaForm.js'
+
+const TRANSIENT_SECRET_PATHS = ['secret'] as const
 
 /** Only the Host owns these transient inputs. Plugins receive no fields or credential values. */
 export async function captureChannelCredential(input: {
@@ -46,34 +48,36 @@ export async function captureChannelCredential(input: {
       : 'Enter the application App ID and App Secret (App Key). The Host stores it privately in macOS Keychain or encrypted local files on Linux.',
     closeOnBackdrop: false,
   }, ({ container, dialog }) => {
-    container.classList.add('cxh-tdesign-root')
-    const styles = hasExternalHostStyles(input.document)
-      ? undefined
-      : input.document.createElement('style')
     const seat = input.document.createElement('div')
-    if (styles !== undefined) {
-      styles.textContent = HOST_TDESIGN_REACT_STYLES + HOST_FORM_REACT_STYLES
-      container.append(styles, seat)
-    } else {
-      container.append(seat)
-    }
+    container.append(seat)
     const root = createRoot(seat)
     const errors = new Map<string, string>()
-    const definitions = channelCredentialFields({
+    const fields = channelCredentialSchemaFields({
       ...(input.account === undefined ? {} : { account: input.account }),
-      values,
       zh,
-      change: (id, value) => {
-        values[id] = value
-        errors.delete(`channel-${id}`)
-        render()
-      },
     })
     const render = () =>
       root.render(
-        <ConfigProvider globalConfig={{ attach: () => container }}>
-          <HostDraftFields definitions={definitions} locale={zh ? 'zh-CN' : 'en'} errors={errors} />
-        </ConfigProvider>,
+        <SchemaForm
+          identity="channel-credential-capture"
+          fields={fields}
+          value={{ ...values }}
+          locale={zh ? 'zh-CN' : 'en'}
+          fieldIcons={CHANNEL_CREDENTIAL_FIELD_ICONS}
+          controlIds={CHANNEL_CREDENTIAL_CONTROL_IDS}
+          fieldErrors={channelFieldErrorsRecord(errors)}
+          transientSecretPaths={TRANSIENT_SECRET_PATHS}
+          onChange={next => {
+            for (const id of ['appId', 'tenantId', 'secret'] as const) {
+              const candidate = typeof next.value[id] === 'string' ? next.value[id] : ''
+              if (candidate !== values[id]) {
+                values[id] = candidate
+                errors.delete(`channel-${id}`)
+              }
+            }
+            render()
+          }}
+        />,
       )
     dialog.update({
       title: zh ? '配置应用凭据' : 'Configure application credentials',
@@ -121,7 +125,6 @@ export async function captureChannelCredential(input: {
       values.secret = ''
       root.unmount()
       seat.remove()
-      styles?.remove()
     }
   })
   const abort = () => binding.dispose()

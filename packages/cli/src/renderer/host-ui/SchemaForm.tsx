@@ -190,9 +190,10 @@ export function schemaFormSnapshot(
   return { value, valid: issues.length === 0, issues }
 }
 
-function SchemaFormTheme({ identity, fill = false, children }: {
+function SchemaFormTheme({ identity, fill = false, externalStyles = false, children }: {
   readonly identity: string
   readonly fill?: boolean
+  readonly externalStyles?: boolean
   readonly children: ReactNode
 }) {
   const container = useRef<HTMLDivElement>(null)
@@ -211,7 +212,7 @@ function SchemaFormTheme({ identity, fill = false, children }: {
         className={`cxh-tdesign-root cxf-react-form${fill ? ' cxf-form-surface' : ''}`}
         data-schema-form={identity}
       >
-        {hasExternalHostStyles(typeof document === 'undefined' ? undefined : document)
+        {externalStyles || hasExternalHostStyles(typeof document === 'undefined' ? undefined : document)
           ? null
           : <style>{HOST_TDESIGN_REACT_STYLES + HOST_FORM_REACT_STYLES}</style>}
         {children}
@@ -236,6 +237,11 @@ interface HostSchemaFormInternalExtras {
   readonly choiceLabels?: Readonly<Record<string, HostFormChoiceLabels>>
   readonly fieldPaths?: readonly string[]
   readonly fieldActions?: 'static' | 'menu'
+  /** Host-authored forms may bind stable DOM control IDs, explicit field errors, or transient secret capture markers. */
+  readonly controlIds?: Readonly<Record<string, string>>
+  readonly fieldErrors?: Readonly<Record<string, string>>
+  readonly transientSecretPaths?: readonly string[]
+  readonly externalStyles?: boolean
 }
 
 export type HostSchemaFormOptions =
@@ -243,14 +249,19 @@ export type HostSchemaFormOptions =
   | (DeclarativeSchemaFormOptionsV1 & HostSchemaFormInternalExtras)
 
 /** Host shell integration only; the public embedded SchemaForm contract remains unchanged. */
-export function HostSchemaFormPage({ form, footer, toolbar, children }: {
+export function HostSchemaFormPage({ form, footer, toolbar, externalStyles, children }: {
   readonly form: HostSchemaFormOptions
   readonly footer: ReactNode
   readonly toolbar?: ReactNode
+  readonly externalStyles?: boolean
   readonly children?: ReactNode
 }) {
   return (
-    <SchemaFormTheme identity={form.identity} fill>
+    <SchemaFormTheme
+      identity={form.identity}
+      fill
+      externalStyles={externalStyles === true || form.externalStyles === true}
+    >
       <HostFormPageStack resetKey={form.identity} layout="fill">
         <HostFormPage footer={footer}>
           {toolbar}
@@ -356,6 +367,10 @@ function SchemaFormImpl(props: HostSchemaFormOptions) {
     choiceLabels,
     fieldPaths,
     fieldActions,
+    controlIds,
+    fieldErrors,
+    transientSecretPaths,
+    externalStyles,
     baseline: providedBaseline,
     onChange,
     onValidationChange,
@@ -519,7 +534,11 @@ function SchemaFormImpl(props: HostSchemaFormOptions) {
 
   const renderFieldRow = (field: CordisXConfigFieldSnapshot) => {
     const pathKey = field.path.join('.')
-    const matchingIssue = snapshot.issues.find(issue => JSON.stringify(issue.path) === JSON.stringify(field.path))
+    const externalError = fieldErrors?.[pathKey]
+    const matchingIssue = externalError !== undefined
+      ? undefined
+      : snapshot.issues.find(issue => JSON.stringify(issue.path) === JSON.stringify(field.path))
+    const issueText = externalError ?? matchingIssue?.message
     const sharedProps = {
       field,
       ...(fieldIcons?.[pathKey] === undefined ? {} : { iconOverride: fieldIcons[pathKey] }),
@@ -530,6 +549,8 @@ function SchemaFormImpl(props: HostSchemaFormOptions) {
       ...(fieldLabelActions?.[pathKey] === undefined ? {} : { labelAction: fieldLabelActions[pathKey] }),
       ...(fieldControlTrailers?.[pathKey] === undefined ? {} : { controlTrailer: fieldControlTrailers[pathKey] }),
       ...(renderFieldControls?.[pathKey] === undefined ? {} : { renderFieldControl: renderFieldControls[pathKey] }),
+      ...(controlIds?.[pathKey] === undefined ? {} : { controlId: controlIds[pathKey] }),
+      ...(transientSecretPaths?.includes(pathKey) ? { transientSecret: true } : {}),
       value: field.value,
       locale,
       changed: field.readOnly !== true
@@ -543,7 +564,8 @@ function SchemaFormImpl(props: HostSchemaFormOptions) {
         : { renderArrayEmptyState: renderArrayEmptyStates[pathKey] }),
       ...(renderArrayItemSupplement === undefined ? {} : { renderArrayItemSupplement }),
       idPrefix: `${id}-${identity}`,
-      ...(matchingIssue?.message ? { issueText: matchingIssue.message } : {}),
+      ...(issueText === undefined ? {} : { issueText }),
+      ...(externalError === undefined ? {} : { revealIssue: true }),
       onChange: (next: unknown) => {
         changeField(field.path, next, isDiscreteSchemaField(field))
       },
@@ -706,13 +728,15 @@ function SchemaFormImpl(props: HostSchemaFormOptions) {
     )
     : undefined
 
-  return surfaceIdentity === identity ? body : (
-    <SchemaFormTheme identity={identity}>
-      <HostFormPageStack resetKey={identity}>
-        <HostFormPage footer={builtInFooter}>{body}</HostFormPage>
-      </HostFormPageStack>
-    </SchemaFormTheme>
-  )
+  return surfaceIdentity === identity
+    ? body
+    : (
+      <SchemaFormTheme identity={identity} externalStyles={externalStyles === true}>
+        <HostFormPageStack resetKey={identity}>
+          <HostFormPage footer={builtInFooter}>{body}</HostFormPage>
+        </HostFormPageStack>
+      </SchemaFormTheme>
+    )
 }
 
 export const SchemaForm = Object.assign(SchemaFormImpl, {

@@ -1,6 +1,7 @@
 import { act, createElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { ChannelConnectionForm } from '../packages/cli/src/renderer/channel-connection-form.js'
+import { ChannelCredentialForm } from '../packages/cli/src/renderer/channel-credential-form.js'
 import { reactManagerFixture } from './helpers/react-manager.js'
 
 describe('unified Host Channel connection form', () => {
@@ -181,10 +182,21 @@ describe('unified Host Channel connection form', () => {
     try {
       await f.render(createElement(ChannelConnectionForm, props))
       expect(f.document.querySelectorAll('form')).toHaveLength(1)
-      expect(f.document.querySelectorAll('.cxf-form-grid')).toHaveLength(1)
+      expect(f.document.querySelectorAll('[data-schema-form]')).toHaveLength(1)
+      expect(f.document.querySelectorAll('[data-host-draft-fields]')).toHaveLength(0)
+      expect(
+        [...f.document.querySelectorAll('[data-schema-form-group]')].map(el =>
+          el.getAttribute('data-schema-form-group')
+        ),
+      ).toEqual(['credentials', 'settings'])
+      expect(f.document.querySelectorAll('.cxf-form-grid')).toHaveLength(2)
       expect(f.document.querySelectorAll('[type="submit"]')).toHaveLength(1)
       expect((f.element('#channel-credential-appId input') as HTMLInputElement).disabled).toBe(true)
+      expect((f.element('#channel-credential-appId input') as HTMLInputElement).readOnly).toBe(true)
+      expect(f.document.querySelector('[data-config-path="appId"] .cxf-copyable-input-btn')).not.toBeNull()
+      expect(f.document.querySelector('[data-config-path="tenantId"] .cxf-copyable-input-btn')).not.toBeNull()
       expect((f.element('#channel-credential-secret input') as HTMLInputElement).value).toBe('')
+      expect(f.element('#channel-credential-secret').getAttribute('data-channel-credential-capture')).toBe('true')
       await f.type('#channel-connection-displayName input', 'Updated')
       await act(async () => {
         f.document.querySelector('form')!.dispatchEvent(
@@ -331,6 +343,48 @@ describe('unified Host Channel connection form', () => {
       const reset = new f.dom.window.Event('beforeunload', { cancelable: true })
       f.dom.window.dispatchEvent(reset)
       expect(reset.defaultPrevented).toBe(false)
+    } finally {
+      lifetime.abort()
+      await f.dispose()
+    }
+  })
+
+  it('renders legacy inline ChannelCredentialForm via HostSchemaFormPage with transient secret capture', async () => {
+    const f = reactManagerFixture(), lifetime = new AbortController()
+    const apply = vi.fn()
+      .mockResolvedValueOnce({ status: 'rejected' as const, code: 'CREDENTIAL_VALIDATION_FAILED' })
+      .mockResolvedValueOnce({ status: 'applied' as const, code: 'APPLIED' })
+    const onResult = vi.fn()
+    try {
+      await f.render(createElement(ChannelCredentialForm, {
+        account: { adapterId: 'feishu', accountId: 'cli_fixture', tenantId: 'fixture' },
+        locale: 'en',
+        signal: lifetime.signal,
+        apply,
+        onResult,
+      }))
+      expect(f.document.querySelector('[data-channel-credential-form="inline"]')).not.toBeNull()
+      expect(f.document.querySelectorAll('[data-schema-form]')).toHaveLength(1)
+      expect(f.document.querySelectorAll('[data-host-draft-fields]')).toHaveLength(0)
+      expect((f.element('#channel-credential-appId input') as HTMLInputElement).disabled).toBe(true)
+      expect(f.document.querySelector('[data-config-path="appId"] .cxf-copyable-input-btn')).not.toBeNull()
+      expect(f.element('#channel-credential-secret').getAttribute('data-channel-credential-capture')).toBe('true')
+      await f.type('#channel-credential-secret input', 'bad-secret')
+      await act(async () => {
+        f.document.querySelector('form')!.dispatchEvent(
+          new f.dom.window.Event('submit', { bubbles: true, cancelable: true }),
+        )
+      })
+      expect(f.document.querySelector('#channel-credential-secret-error')?.textContent).toContain('validation failed')
+      await f.type('#channel-credential-secret input', 'good-secret')
+      await act(async () => {
+        f.document.querySelector('form')!.dispatchEvent(
+          new f.dom.window.Event('submit', { bubbles: true, cancelable: true }),
+        )
+      })
+      expect(apply).toHaveBeenLastCalledWith('good-secret')
+      expect((f.element('#channel-credential-secret input') as HTMLInputElement).value).toBe('')
+      expect(onResult).toHaveBeenLastCalledWith({ status: 'applied', code: 'APPLIED' })
     } finally {
       lifetime.abort()
       await f.dispose()
