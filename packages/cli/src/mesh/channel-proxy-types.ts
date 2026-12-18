@@ -77,10 +77,18 @@ export interface MeshChannelOverviewNode {
   readonly error?: string
 }
 
+export interface MeshChannelOverviewPeerSummary {
+  readonly nodeId: string
+  readonly displayName: string
+  readonly online: boolean
+}
+
 export interface MeshChannelOverviewResponse {
   readonly ok: true
   readonly selfNodeId: string
+  readonly partial?: boolean
   readonly nodes: readonly MeshChannelOverviewNode[]
+  readonly peers?: readonly MeshChannelOverviewPeerSummary[]
 }
 
 export interface MeshChannelCreateConnectionRequest {
