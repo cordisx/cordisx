@@ -18,6 +18,7 @@ import {
   type MeshChannelConversationsResponse,
   type MeshChannelMessageItem,
   type MeshChannelMessageResolvedSource,
+  type MeshChannelMessageSenderRole,
   type MeshChannelMessageSourceMode,
   type MeshChannelMessageSourceSession,
   type MeshChannelMessagesResponse,
@@ -25,8 +26,18 @@ import {
   type MeshChannelSendMessageResponse,
   sanitizeMeshChannelAvatar,
 } from '../mesh/channel-chat-types.js'
+import type {
+  MeshChannelConversationSettingsPatchRequest,
+  MeshChannelConversationSettingsResponse,
+} from '../mesh/channel-settings-types.js'
+import type { MeshLocalTaskBridge } from '../mesh/http-routes.js'
+import {
+  getLocalMeshChannelConversationSettings,
+  patchLocalMeshChannelConversationSettings,
+} from './local-mesh-channel-settings.js'
 import {
   bounded,
+  cleanDisplaySenderName,
   decodeConversationCursor,
   decodeMessagesCursor,
   encodeConversationCursor,
@@ -35,6 +46,7 @@ import {
   inferProviderId,
   parseEpochToIso,
   previewText,
+  rasterImageToDataUrl,
   safeName,
   sameTenant,
 } from './local-mesh-channel-chat-helpers.js'
@@ -42,6 +54,8 @@ import {
 const DIRECTORY_TIMEOUT_MS = 3_000
 const DECORATE_TIMEOUT_MS = 1_800
 const LABELS_TIMEOUT_MS = 1_500
+const SENDER_ENRICH_TIMEOUT_MS = 1_500
+const MAX_ENRICHED_SENDERS = 12
 const REMOTE_HISTORY_TIMEOUT_MS = 8_000
 const REMOTE_HISTORY_WINDOW_SECONDS = 30 * 24 * 3600
 const MANUAL_CHAT_CALLER = {
@@ -225,6 +239,9 @@ export async function listLocalMeshChannelMessages(
     : []
   const labelByBindingId = new Map(bindingLabels.map(item => [item.bindingId, item.sessionName]))
 
+  const botIdentity = ctx.service.identity(ctx.ref)
+  const botAvatar = rasterImageToDataUrl(botIdentity?.accountAvatar)
+
   const buildLocalMessageItem = (entry: ChannelTransportActivity): MeshChannelMessageItem => {
     const isOutbound = entry.direction === 'outgoing'
     const canonicalId = entry.externalMessageId ?? entry.eventId ?? entry.id
@@ -263,19 +280,21 @@ export async function listLocalMeshChannelMessages(
     let senderName: string | undefined
     if (!isOutbound) {
       const fromConsumer = entry.eventId ? senderByEventId.get(entry.eventId) : undefined
-      const fromDirectory = entry.eventId
+      const fromDirectory = entry.actorId
         ? access.senderName?.({
           ...entry.conversation,
           threadId: entry.conversation.conversationId,
           semantics: 'conversation',
-          eventId: entry.eventId,
-          ...(entry.actorId ? { actor: { ...ctx.ref, userId: entry.actorId } } : {}),
+          eventId: entry.eventId ?? canonicalId,
+          actor: { ...ctx.ref, userId: entry.actorId },
         })
         : undefined
-      senderName = fromConsumer ?? fromDirectory
+      senderName = cleanDisplaySenderName(fromConsumer) ?? cleanDisplaySenderName(fromDirectory)
     } else {
-      senderName = ctx.service.identity(ctx.ref)?.accountName
+      senderName = cleanDisplaySenderName(botIdentity?.accountName)
     }
+    const senderRole: MeshChannelMessageSenderRole = isOutbound ? 'bot' : 'user'
+    const senderAvatar = isOutbound ? botAvatar : undefined
 
     return {
       messageId: canonicalId,
@@ -283,6 +302,8 @@ export async function listLocalMeshChannelMessages(
       isBot: isOutbound,
       ...(senderName !== undefined ? { senderName: safeName(senderName, isOutbound ? '机器人' : '用户') } : {}),
       ...(entry.actorId !== undefined ? { senderId: entry.actorId } : {}),
+      ...(senderAvatar !== undefined ? { senderAvatar } : {}),
+      senderRole,
       text: entry.text.replace(/\0/gu, '').slice(0, 16_000),
       occurredAt: entry.occurredAt,
       state: entry.state,
@@ -335,13 +356,32 @@ export async function listLocalMeshChannelMessages(
       remoteSucceeded = true
       remoteHasMore = rawResult.hasMore === true
       remoteNextPageToken = rawResult.pageToken
-      const botName = ctx.service.identity(ctx.ref)?.accountName
+      const botName = cleanDisplaySenderName(botIdentity?.accountName)
       for (const msg of rawResult.messages) {
         if (!msg.messageId) continue
         const localMatch = localByMessageId.get(msg.messageId)
-        const isBot = msg.sender?.type === 'app' || localMatch?.isBot === true
+        const isSystem = msg.sender?.type === 'system' || msg.type === 'system'
+        const isBot = !isSystem && (msg.sender?.type === 'app' || localMatch?.isBot === true)
         const direction: 'inbound' | 'outbound' = isBot ? 'outbound' : 'inbound'
-        const senderName = msg.sender?.name ?? localMatch?.senderName ?? (isBot ? botName : undefined)
+        const senderRole: MeshChannelMessageSenderRole = isSystem ? 'system' : isBot ? 'bot' : 'user'
+        const resolvedSenderId = msg.sender?.id ?? localMatch?.senderId
+        const fromDirectory = !isBot && !isSystem && resolvedSenderId
+          ? access.senderName?.({
+            ...ctx.ref,
+            conversationId,
+            kind: query.kind,
+            threadId: conversationId,
+            semantics: 'conversation',
+            eventId: msg.messageId,
+            messageId: msg.messageId,
+            actor: { ...ctx.ref, userId: resolvedSenderId },
+          })
+          : undefined
+        const senderName = cleanDisplaySenderName(msg.sender?.name)
+          ?? cleanDisplaySenderName(localMatch?.senderName)
+          ?? cleanDisplaySenderName(fromDirectory)
+          ?? (isBot ? botName : undefined)
+        const senderAvatar = isBot ? (localMatch?.senderAvatar ?? botAvatar) : localMatch?.senderAvatar
         const replyToMessageId = (msg.parentId && msg.parentId !== msg.messageId ? msg.parentId : undefined)
           ?? (msg.rootId && msg.rootId !== msg.messageId ? msg.rootId : undefined)
           ?? localMatch?.replyToMessageId
@@ -351,11 +391,9 @@ export async function listLocalMeshChannelMessages(
           direction,
           isBot,
           ...(senderName !== undefined ? { senderName: safeName(senderName, isBot ? '机器人' : '用户') } : {}),
-          ...(msg.sender?.id !== undefined
-            ? { senderId: msg.sender.id }
-            : localMatch?.senderId !== undefined
-            ? { senderId: localMatch.senderId }
-            : {}),
+          ...(resolvedSenderId !== undefined ? { senderId: resolvedSenderId } : {}),
+          ...(senderAvatar !== undefined ? { senderAvatar } : {}),
+          senderRole,
           text: extractedText || localMatch?.text || '',
           occurredAt: parseEpochToIso(msg.createTime),
           ...(localMatch?.state !== undefined ? { state: localMatch.state } : { state: isBot ? 'sent' : 'received' }),
@@ -400,9 +438,84 @@ export async function listLocalMeshChannelMessages(
     }
   }
 
-  const items = [...mergedById.values()].sort((left, right) =>
+  const rawSortedItems = [...mergedById.values()].sort((left, right) =>
     left.occurredAt.localeCompare(right.occurredAt) || left.messageId.localeCompare(right.messageId)
   )
+
+  // Bounded best-effort enrichment for inbound user senderName + senderAvatar (24h cached in ChannelSenderDirectory).
+  const senderNeeds = new Map<string, { messageId: string; needsName: boolean; needsAvatar: boolean }>()
+  for (const item of rawSortedItems) {
+    if (item.isBot || item.senderRole === 'system' || !item.senderId) continue
+    const needsName = !cleanDisplaySenderName(item.senderName)
+    const needsAvatar = !item.senderAvatar && access.senderAvatar !== undefined
+    if (!needsName && !needsAvatar) continue
+    const prior = senderNeeds.get(item.senderId)
+    if (!prior && senderNeeds.size < MAX_ENRICHED_SENDERS) {
+      senderNeeds.set(item.senderId, { messageId: item.messageId, needsName, needsAvatar })
+    } else if (prior) {
+      prior.needsName = prior.needsName || needsName
+      prior.needsAvatar = prior.needsAvatar || needsAvatar
+    }
+  }
+
+  const enrichedSenders = new Map<string, { readonly name?: string; readonly avatar?: string }>()
+  if (senderNeeds.size > 0 && (access.senderAvatar || access.resolveSenderName || access.senderName)) {
+    await bounded(
+      Promise.all([...senderNeeds.entries()].map(async ([userId, need]) => {
+        const event: ChannelEventRef = {
+          ...ctx.ref,
+          conversationId,
+          kind: query.kind,
+          threadId: conversationId,
+          semantics: 'conversation',
+          eventId: need.messageId,
+          messageId: need.messageId,
+          actor: { ...ctx.ref, userId },
+        }
+        let avatarDataUrl: string | undefined
+        if (need.needsAvatar && access.senderAvatar) {
+          const avatarSnapshot = await access.senderAvatar({
+            adapterId: ctx.ref.adapterId,
+            accountId: ctx.ref.accountId,
+            tenantId: ctx.ref.tenantId,
+            userId,
+          }).catch(() => undefined)
+          avatarDataUrl = rasterImageToDataUrl(avatarSnapshot)
+        }
+        let resolvedName: string | undefined
+        if (need.needsName) {
+          resolvedName = cleanDisplaySenderName(access.senderName?.(event))
+          if (!resolvedName && access.resolveSenderName) {
+            resolvedName = cleanDisplaySenderName(await access.resolveSenderName(event).catch(() => undefined))
+          }
+        }
+        if (resolvedName !== undefined || avatarDataUrl !== undefined) {
+          enrichedSenders.set(userId, {
+            ...(resolvedName !== undefined ? { name: resolvedName } : {}),
+            ...(avatarDataUrl !== undefined ? { avatar: avatarDataUrl } : {}),
+          })
+        }
+      })),
+      undefined,
+      SENDER_ENRICH_TIMEOUT_MS,
+    )
+  }
+
+  const items: MeshChannelMessageItem[] = enrichedSenders.size === 0
+    ? rawSortedItems
+    : rawSortedItems.map(item => {
+      if (item.isBot || item.senderRole === 'system' || !item.senderId) return item
+      const extra = enrichedSenders.get(item.senderId)
+      if (!extra) return item
+      const nextName = cleanDisplaySenderName(item.senderName) ?? extra.name
+      const nextAvatar = item.senderAvatar ?? extra.avatar
+      if (nextName === item.senderName && nextAvatar === item.senderAvatar) return item
+      return {
+        ...item,
+        ...(nextName !== undefined ? { senderName: safeName(nextName, '用户') } : {}),
+        ...(nextAvatar !== undefined ? { senderAvatar: nextAvatar } : {}),
+      }
+    })
 
   let nextCursor: string | undefined
   if (remoteSucceeded && remoteHasMore && remoteNextPageToken) {
@@ -567,6 +680,7 @@ export function createLocalMeshChannelChatMethods(input: {
   ) => Promise<ChannelTenantRef | undefined>
   readonly getConsumer?: (() => ChannelConversationConsumer | undefined) | undefined
   readonly getNodeId?: (() => string | undefined) | undefined
+  readonly getTaskBridge?: (() => MeshLocalTaskBridge | undefined) | undefined
 }) {
   const resolveContext = async (
     connectionToken: string,
@@ -638,6 +752,44 @@ export function createLocalMeshChannelChatMethods(input: {
       const resolved = await resolveContext(connectionToken)
       if (!resolved.ok) return { ok: false, code: resolved.code, error: resolved.error }
       return await sendLocalMeshChannelMessage(resolved.ctx, conversationId, req)
+    },
+
+    async getConversationSettings(
+      connectionToken: string,
+      conversationId: string,
+      query?: { readonly kind?: MeshChannelConversationKind },
+    ): Promise<MeshChannelConversationSettingsResponse> {
+      const resolved = await resolveContext(connectionToken)
+      if (!resolved.ok) return { ok: false, code: resolved.code, error: resolved.error }
+      return await getLocalMeshChannelConversationSettings(
+        {
+          ...resolved.ctx,
+          connectionToken,
+          nodeId: resolved.ctx.nodeId ?? 'local',
+          taskBridge: input.getTaskBridge?.(),
+        },
+        conversationId,
+        query ?? {},
+      )
+    },
+
+    async patchConversationSettings(
+      connectionToken: string,
+      conversationId: string,
+      patch: MeshChannelConversationSettingsPatchRequest,
+    ): Promise<MeshChannelConversationSettingsResponse> {
+      const resolved = await resolveContext(connectionToken)
+      if (!resolved.ok) return { ok: false, code: resolved.code, error: resolved.error }
+      return await patchLocalMeshChannelConversationSettings(
+        {
+          ...resolved.ctx,
+          connectionToken,
+          nodeId: resolved.ctx.nodeId ?? 'local',
+          taskBridge: input.getTaskBridge?.(),
+        },
+        conversationId,
+        patch,
+      )
     },
   }
 }

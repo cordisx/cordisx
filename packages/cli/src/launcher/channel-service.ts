@@ -801,6 +801,7 @@ export function createLocalChannelService(input: {
         conversationDisplay: ref => current.directory.conversationDisplay(ref),
         users: event => current.directory.users(event),
         senderName: event => current.directory.senderName(event),
+        resolveSenderName: event => current.directory.resolveSenderName(event),
         senderAvatar: query => current.directory.senderAvatar(query),
         messageContext: (message, addressing) => current.directory.messageContext(message, addressing),
         name: event => current.directory.name(event),

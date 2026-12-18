@@ -5,6 +5,7 @@ export type MeshChannelConversationKind = 'group' | 'direct' | 'broadcast'
 export type MeshChannelMessageSourceMode = 'auto' | 'remote-history' | 'activity'
 export type MeshChannelMessageResolvedSource = 'remote-history' | 'activity' | 'merged'
 export type MeshChannelMessageOrigin = 'cli' | 'binding' | 'manual'
+export type MeshChannelMessageSenderRole = 'user' | 'bot' | 'system'
 
 export interface MeshChannelConversationItem {
   readonly conversationId: string
@@ -45,6 +46,8 @@ export interface MeshChannelMessageItem {
   readonly isBot: boolean
   readonly senderName?: string
   readonly senderId?: string
+  readonly senderAvatar?: string
+  readonly senderRole?: MeshChannelMessageSenderRole
   readonly text: string
   readonly occurredAt: string
   readonly state?: string
@@ -104,6 +107,9 @@ const VALID_KINDS = new Set<MeshChannelConversationKind>(['group', 'direct', 'br
 const VALID_SOURCE_MODES = new Set<MeshChannelMessageSourceMode>(['auto', 'remote-history', 'activity'])
 const VALID_RESOLVED_SOURCES = new Set<MeshChannelMessageResolvedSource>(['remote-history', 'activity', 'merged'])
 const VALID_ORIGINS = new Set<MeshChannelMessageOrigin>(['cli', 'binding', 'manual'])
+const VALID_SENDER_ROLES = new Set<MeshChannelMessageSenderRole>(['user', 'bot', 'system'])
+const SAFE_DATA_IMAGE_URL_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/u
+const MAX_SENDER_AVATAR_DATA_URL_CHARS = 350_000
 const VALID_BINDING_STATES = new Set<NonNullable<MeshChannelBindingItem['state']>>([
   'active',
   'archived',
@@ -326,6 +332,15 @@ export function sanitizeMeshChannelSourceSession(raw: unknown): MeshChannelMessa
   }
 }
 
+export function sanitizeMeshChannelSenderAvatar(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) return undefined
+  if (/^https:\/\//u.test(trimmed) && trimmed.length <= 2_048) return trimmed
+  if (trimmed.length <= MAX_SENDER_AVATAR_DATA_URL_CHARS && SAFE_DATA_IMAGE_URL_RE.test(trimmed)) return trimmed
+  return undefined
+}
+
 export function sanitizeMeshChannelMessageItem(raw: unknown): MeshChannelMessageItem | null {
   const rec = asObject(raw)
   if (!rec) return null
@@ -337,6 +352,13 @@ export function sanitizeMeshChannelMessageItem(raw: unknown): MeshChannelMessage
   const text = boundedMultiline(rec.text, MAX_CHANNEL_SEND_TEXT_CHARS) ?? ''
   const senderName = boundedLine(rec.senderName, 240)
   const senderId = boundedLine(rec.senderId, 256)
+  const senderAvatar = sanitizeMeshChannelSenderAvatar(rec.senderAvatar)
+  const senderRole: MeshChannelMessageSenderRole =
+    typeof rec.senderRole === 'string' && VALID_SENDER_ROLES.has(rec.senderRole as MeshChannelMessageSenderRole)
+      ? (rec.senderRole as MeshChannelMessageSenderRole)
+      : isBot
+      ? 'bot'
+      : 'user'
   const state = boundedLine(rec.state, 64)
   const replyToMessageId = boundedLine(rec.replyToMessageId, 512)
   const sessionName = boundedLine(rec.sessionName, 240)
@@ -348,6 +370,8 @@ export function sanitizeMeshChannelMessageItem(raw: unknown): MeshChannelMessage
     isBot,
     ...(senderName !== undefined ? { senderName } : {}),
     ...(senderId !== undefined ? { senderId } : {}),
+    ...(senderAvatar !== undefined ? { senderAvatar } : {}),
+    senderRole,
     text,
     occurredAt,
     ...(state !== undefined ? { state } : {}),

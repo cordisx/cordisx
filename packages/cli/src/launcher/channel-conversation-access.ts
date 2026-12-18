@@ -70,6 +70,7 @@ export interface ChannelConversationAccess {
   /** Launcher-only identity/capability lookups; no new plugin or Agent authority. */
   users?(event: import('@cordisx/channel-runtime').ChannelEventRef): Promise<ChannelCommandUserReadback>
   senderName?(event: import('@cordisx/channel-runtime').ChannelEventRef): string | undefined
+  resolveSenderName?(event: import('@cordisx/channel-runtime').ChannelEventRef): Promise<string | undefined>
   senderAvatar?(
     query: import('./channel-sender-directory.js').ChannelSenderAvatarQuery,
   ): Promise<import('@cordisx/protocol/raster-image/v1').RasterImageSnapshotV1 | undefined>

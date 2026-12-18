@@ -11,6 +11,10 @@ import {
   type MeshChannelSendMessageResponse,
   sanitizeMeshChannelAvatar,
 } from './channel-chat-types.js'
+import type {
+  MeshChannelConversationSettingsPatchRequest,
+  MeshChannelConversationSettingsResponse,
+} from './channel-settings-types.js'
 
 export type MeshChannelPlatform = 'feishu' | 'lark' | 'simulator'
 export type MeshChannelReceiveSelector = 'direct' | 'group' | 'mentions' | 'replies'
@@ -169,6 +173,16 @@ export interface MeshLocalChannelBridge {
     conversationId: string,
     input: MeshChannelSendMessageRequest,
   ): Promise<MeshChannelSendMessageResponse>
+  getConversationSettings?(
+    connectionToken: string,
+    conversationId: string,
+    query?: { readonly kind?: MeshChannelConversationKind },
+  ): Promise<MeshChannelConversationSettingsResponse>
+  patchConversationSettings?(
+    connectionToken: string,
+    conversationId: string,
+    patch: MeshChannelConversationSettingsPatchRequest,
+  ): Promise<MeshChannelConversationSettingsResponse>
 }
 
 const VALID_ADAPTER_KINDS = new Set<ChannelAdapterKind>([

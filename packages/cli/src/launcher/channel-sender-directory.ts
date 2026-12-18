@@ -22,15 +22,25 @@ const NEGATIVE_AVATAR_TTL_MS = 5 * 60_000
 
 export function extractFeishuUserAvatarUrl(user: unknown): string | undefined {
   if (user === null || typeof user !== 'object') return undefined
-  const avatar = (user as { avatar?: unknown }).avatar
-  if (avatar === null || typeof avatar !== 'object') return undefined
-  const record = avatar as Record<string, unknown>
-  for (const field of ['avatar_240', 'avatar_72', 'avatar_640', 'avatar_origin'] as const) {
-    const candidate = record[field]
-    if (typeof candidate === 'string') {
-      const trimmed = candidate.trim()
-      if (trimmed.length > 0 && trimmed.length <= 4_096) return trimmed
+  const host = user as { avatar?: unknown; avatar_url?: unknown }
+  const avatar = host.avatar
+  if (typeof avatar === 'string') {
+    const trimmed = avatar.trim()
+    if (trimmed.length > 0 && trimmed.length <= 4_096) return trimmed
+  }
+  if (avatar !== null && typeof avatar === 'object') {
+    const record = avatar as Record<string, unknown>
+    for (const field of ['avatar_240', 'avatar_72', 'avatar_640', 'avatar_origin'] as const) {
+      const candidate = record[field]
+      if (typeof candidate === 'string') {
+        const trimmed = candidate.trim()
+        if (trimmed.length > 0 && trimmed.length <= 4_096) return trimmed
+      }
     }
+  }
+  if (typeof host.avatar_url === 'string') {
+    const trimmed = host.avatar_url.trim()
+    if (trimmed.length > 0 && trimmed.length <= 4_096) return trimmed
   }
   return undefined
 }
@@ -235,6 +245,19 @@ export class ChannelSenderDirectory {
               ?? channelParticipantName(item?.sender?.sender_i18n_names?.zh_cn)
               ?? channelParticipantName(item?.sender?.sender_i18n_names?.en_us)
               ?? channelParticipantName(item?.sender?.sender_i18n_names?.ja_jp)
+            const msgAvatarSource = extractFeishuUserAvatarUrl(item?.sender)
+            if (msgAvatarSource && !stored?.avatar) {
+              void this.loadAvatar(msgAvatarSource, this.lifetime.signal).then(image => {
+                if (!live()) return
+                this.avatarRetryAfter.delete(id)
+                this.display.put(this.ref(event), {
+                  ...(name ? { name } : {}),
+                  avatar: image,
+                })
+              }).catch(() => {
+                if (live()) this.markAvatarRetry(id)
+              })
+            }
           } catch {}
         }
         if (!name && live()) {
@@ -273,6 +296,19 @@ export class ChannelSenderDirectory {
               if (response.code !== 0) break
               const member = response.data?.items?.find(item => item.member_id === event.actor!.userId)
               name = channelParticipantName(member?.name)
+              const memberAvatarSource = extractFeishuUserAvatarUrl(member)
+              if (memberAvatarSource && !stored?.avatar) {
+                void this.loadAvatar(memberAvatarSource, this.lifetime.signal).then(image => {
+                  if (!live()) return
+                  this.avatarRetryAfter.delete(id)
+                  this.display.put(this.ref(event), {
+                    ...(name ? { name } : {}),
+                    avatar: image,
+                  })
+                }).catch(() => {
+                  if (live()) this.markAvatarRetry(id)
+                })
+              }
               if (
                 name || !response.data?.has_more || !response.data.page_token || pageToken === response.data.page_token
               ) break

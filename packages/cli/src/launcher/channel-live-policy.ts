@@ -1,4 +1,5 @@
 import type { ChannelContinuationDefaults } from './channel-continuation-defaults.js'
+import { type ChannelContinuationScopeOverride, findSessionContinuationScope } from './channel-continuation-scopes.js'
 import type { ChannelContinuationRecord, ChannelConversationStore } from './channel-conversation-store.js'
 
 export interface ChannelLivePolicyOverride {
@@ -32,10 +33,23 @@ export function parseLivePolicy(value: unknown): ChannelLivePolicyOverride {
   }
 }
 
-export function effectiveLivePolicy(defaults: ChannelContinuationDefaults, entry?: ChannelContinuationRecord) {
+export function effectiveLivePolicy(
+  defaults: ChannelContinuationDefaults,
+  entry?: ChannelContinuationRecord,
+  scopeOverride?: ChannelContinuationScopeOverride,
+) {
   const legacy = entry?.policy !== undefined && entry.livePolicy === undefined
+  const scopedLive = {
+    ...(scopeOverride?.enabled === undefined ? {} : { enabled: scopeOverride.enabled }),
+    ...(scopeOverride?.thresholdRatio === undefined ? {} : { thresholdRatio: scopeOverride.thresholdRatio }),
+  }
   return {
-    policy: { ...defaults.policy, ...entry?.livePolicy?.overrides, ...(legacy ? { enabled: false } : {}) },
+    policy: {
+      ...defaults.policy,
+      ...scopedLive,
+      ...entry?.livePolicy?.overrides,
+      ...(legacy ? { enabled: false } : {}),
+    },
     defaultsRevision: defaults.revision,
     overrideRevision: entry?.livePolicy?.revision ?? 0,
     legacy,
@@ -58,9 +72,10 @@ export async function livePolicyOperation(
       throw new Error('CHANNEL_TARGET_NOT_BOUND')
     }
     const entry = state.continuations[sessionId]
+    const scopeOverride = findSessionContinuationScope(state, sessionId)
     return {
       status: 'ok' as const,
-      ...effectiveLivePolicy(state.continuationDefaults, entry),
+      ...effectiveLivePolicy(state.continuationDefaults, entry, scopeOverride),
       overrides: entry?.livePolicy?.overrides ?? {},
     }
   }
@@ -79,9 +94,10 @@ export async function livePolicyOperation(
     if (entry.intent) throw new Error('CONTINUATION_ALREADY_RESERVED')
     if ((entry.livePolicy?.revision ?? 0) !== args.expectedRevision) throw new Error('REVISION_CONFLICT')
     entry.livePolicy = policy
+    const scopeOverride = findSessionContinuationScope(state, sessionId)
     return {
       status: 'ok' as const,
-      ...effectiveLivePolicy(state.continuationDefaults, entry),
+      ...effectiveLivePolicy(state.continuationDefaults, entry, scopeOverride),
       overrides: policy.overrides,
     }
   })

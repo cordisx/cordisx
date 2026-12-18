@@ -1,4 +1,5 @@
 import type { ChannelConversationStore } from './channel-conversation-store.js'
+import { findSessionContinuationScope } from './channel-continuation-scopes.js'
 import { effectiveLivePolicy } from './channel-live-policy.js'
 import type { ContextObservations } from './context-observations.js'
 
@@ -32,10 +33,16 @@ export class ChannelLiveThreshold {
           .map(binding => binding.sessionId),
       )
     ) {
-      const policy = effectiveLivePolicy(state.continuationDefaults, state.continuations[source])
+      const scopeOverride = findSessionContinuationScope(state, source)
+      const policy = effectiveLivePolicy(state.continuationDefaults, state.continuations[source], scopeOverride)
       const takeover = state.liveTakeovers[source]
       if (!policy.policy.enabled || takeover && takeover.state !== 'abandoned') continue
-      const key = JSON.stringify([policy.defaultsRevision, policy.overrideRevision, policy.policy.thresholdRatio])
+      const key = JSON.stringify([
+        policy.defaultsRevision,
+        policy.overrideRevision,
+        policy.policy.enabled,
+        policy.policy.thresholdRatio,
+      ])
       wanted.set(source, { key, ratio: policy.policy.thresholdRatio })
     }
     for (const [source, watch] of this.watches) {
@@ -66,9 +73,15 @@ export class ChannelLiveThreshold {
                 previous.state === 'finished' && previous.target === source && previous.sourceJob === job.id
               ))
           ) return
-          const policy = effectiveLivePolicy(current.continuationDefaults, current.continuations[source])
+          const scopeOverride = findSessionContinuationScope(current, source)
+          const policy = effectiveLivePolicy(current.continuationDefaults, current.continuations[source], scopeOverride)
           const latest = this.observations.read(source)
-          const key = JSON.stringify([policy.defaultsRevision, policy.overrideRevision, policy.policy.thresholdRatio])
+          const key = JSON.stringify([
+            policy.defaultsRevision,
+            policy.overrideRevision,
+            policy.policy.enabled,
+            policy.policy.thresholdRatio,
+          ])
           const takeover = current.liveTakeovers[source]
           if (
             this.disposed || this.watches.get(source)?.key !== target.key || key !== target.key

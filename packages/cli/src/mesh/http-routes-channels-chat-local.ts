@@ -12,6 +12,12 @@ import {
   parseMeshChannelSendMessageBody,
   sanitizeMeshChannelResolvedSource,
 } from './channel-chat-types.js'
+import {
+  type MeshChannelConversationSettingsResponse,
+  parseMeshChannelSettingsPatchBody,
+  parseMeshChannelSettingsQuery,
+  sanitizeMeshChannelConversationSettingsResponse,
+} from './channel-settings-types.js'
 import { isValidMeshChannelToken } from './channel-proxy-types.js'
 import { parseOptionalZone, resolvePeerTarget } from './http-routes-capabilities-helpers.js'
 import {
@@ -33,6 +39,8 @@ const LOCAL_MESSAGES_RE =
   /^\/api\/mesh\/nodes\/([^/]+)\/channels\/connections\/([^/]+)\/conversations\/([^/]+)\/messages$/u
 const LOCAL_BINDINGS_RE =
   /^\/api\/mesh\/nodes\/([^/]+)\/channels\/connections\/([^/]+)\/conversations\/([^/]+)\/bindings$/u
+const LOCAL_SETTINGS_RE =
+  /^\/api\/mesh\/nodes\/([^/]+)\/channels\/connections\/([^/]+)\/conversations\/([^/]+)\/settings$/u
 
 function normalizePeerFailure(
   res: { readonly status: number; readonly errorCode?: string; readonly errorMessage?: string },
@@ -72,20 +80,25 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
   const convsMatch = LOCAL_CONVERSATIONS_RE.exec(pathname)
   const msgsMatch = LOCAL_MESSAGES_RE.exec(pathname)
   const bindingsMatch = LOCAL_BINDINGS_RE.exec(pathname)
-  if (!convsMatch && !msgsMatch && !bindingsMatch) return false
+  const settingsMatch = LOCAL_SETTINGS_RE.exec(pathname)
+  if (!convsMatch && !msgsMatch && !bindingsMatch && !settingsMatch) return false
 
   if (isGuestPrincipal(principal)) {
     writeJson(response, 403, { ok: false, error: 'FORBIDDEN' })
     return true
   }
 
-  const isWrite = msgsMatch !== null && method === 'POST'
+  const isWrite = (msgsMatch !== null && method === 'POST') || (settingsMatch !== null && method === 'PATCH')
   const isRead = !isWrite
   if ((convsMatch || bindingsMatch) && method !== 'GET') {
     writeJson(response, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' })
     return true
   }
   if (msgsMatch && method !== 'GET' && method !== 'POST') {
+    writeJson(response, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' })
+    return true
+  }
+  if (settingsMatch && method !== 'GET' && method !== 'PATCH') {
     writeJson(response, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' })
     return true
   }
@@ -105,7 +118,7 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
     }
   }
 
-  const rawNodeId = (convsMatch ?? msgsMatch ?? bindingsMatch)![1]!
+  const rawNodeId = (convsMatch ?? msgsMatch ?? bindingsMatch ?? settingsMatch)![1]!
   const nodeId = safeDecodeChatSegment(rawNodeId)?.trim() ?? ''
   let zoneId: MeshZoneId | undefined
   try {
@@ -133,7 +146,7 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
     return true
   }
 
-  const rawToken = (convsMatch ?? msgsMatch ?? bindingsMatch)![2]!
+  const rawToken = (convsMatch ?? msgsMatch ?? bindingsMatch ?? settingsMatch)![2]!
   const connectionToken = safeDecodeChatSegment(rawToken)
   if (!connectionToken || !isValidMeshChannelToken(connectionToken)) {
     writeJson(response, 400, {
@@ -146,12 +159,12 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
   }
 
   let conversationId: string | undefined
-  if (msgsMatch || bindingsMatch) {
-    const decoded = safeDecodeChatSegment((msgsMatch ?? bindingsMatch)![3]!)
+  if (msgsMatch || bindingsMatch || settingsMatch) {
+    const decoded = safeDecodeChatSegment((msgsMatch ?? bindingsMatch ?? settingsMatch)![3]!)
     if (!decoded || !isValidMeshConversationId(decoded)) {
       writeJson(response, 400, {
         ok: false,
-        ...(bindingsMatch ? { items: [] } : !isWrite ? { items: [], source: 'activity' } : {}),
+        ...(bindingsMatch ? { items: [] } : msgsMatch && !isWrite ? { items: [], source: 'activity' } : {}),
         code: 'INVALID_REQUEST',
         error: 'Invalid conversationId',
       })
@@ -184,9 +197,21 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
     return true
   }
 
-  const parsedSend = isWrite ? parseMeshChannelSendMessageBody(body ?? {}) : undefined
+  const parsedSend = msgsMatch && isWrite ? parseMeshChannelSendMessageBody(body ?? {}) : undefined
   if (parsedSend && !parsedSend.ok) {
     writeJson(response, 400, { ok: false, code: parsedSend.code, error: parsedSend.message })
+    return true
+  }
+
+  const parsedSettingsQuery = settingsMatch && !isWrite ? parseMeshChannelSettingsQuery(searchParams) : undefined
+  if (parsedSettingsQuery && !parsedSettingsQuery.ok) {
+    writeJson(response, 400, { ok: false, code: 'INVALID_REQUEST', error: parsedSettingsQuery.message })
+    return true
+  }
+
+  const parsedSettingsPatch = settingsMatch && isWrite ? parseMeshChannelSettingsPatchBody(body ?? {}) : undefined
+  if (parsedSettingsPatch && !parsedSettingsPatch.ok) {
+    writeJson(response, 400, { ok: false, code: parsedSettingsPatch.code, error: parsedSettingsPatch.message })
     return true
   }
 
@@ -296,7 +321,7 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
       })
       return true
     }
-    if (isWrite && parsedSend?.ok && conversationId) {
+    if (msgsMatch && isWrite && parsedSend?.ok && conversationId) {
       if (!bridge.sendMessage) {
         writeJson(response, 501, {
           ok: false,
@@ -307,6 +332,54 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
       }
       const res = await bridge.sendMessage(connectionToken, conversationId, parsedSend.data)
       writeJson(response, res.ok ? 200 : mapChatErrorStatus(res.code, true), res)
+      return true
+    }
+    if (settingsMatch && !isWrite && parsedSettingsQuery?.ok && conversationId) {
+      if (!bridge.getConversationSettings) {
+        writeJson(response, 501, {
+          ok: false,
+          code: 'CHANNEL_UNSUPPORTED',
+          error: 'Channel conversation settings endpoint is not supported on this node',
+        })
+        return true
+      }
+      const res = await bridge.getConversationSettings(
+        connectionToken,
+        conversationId,
+        parsedSettingsQuery.kind !== undefined ? { kind: parsedSettingsQuery.kind } : {},
+      )
+      if (!res.ok) {
+        writeJson(response, mapChatErrorStatus(res.code), res)
+        return true
+      }
+      const sanitized = sanitizeMeshChannelConversationSettingsResponse(res, {
+        nodeId: self.nodeId,
+        connectionToken,
+        conversationId,
+      })
+      writeJson(response, 200, sanitized ?? res)
+      return true
+    }
+    if (settingsMatch && isWrite && parsedSettingsPatch?.ok && conversationId) {
+      if (!bridge.patchConversationSettings) {
+        writeJson(response, 501, {
+          ok: false,
+          code: 'CHANNEL_UNSUPPORTED',
+          error: 'Channel conversation settings update is not supported on this node',
+        })
+        return true
+      }
+      const res = await bridge.patchConversationSettings(connectionToken, conversationId, parsedSettingsPatch.data)
+      if (!res.ok) {
+        writeJson(response, mapChatErrorStatus(res.code), res)
+        return true
+      }
+      const sanitized = sanitizeMeshChannelConversationSettingsResponse(res, {
+        nodeId: self.nodeId,
+        connectionToken,
+        conversationId,
+      })
+      writeJson(response, 200, sanitized ?? res)
       return true
     }
     return false
@@ -444,7 +517,7 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
     return true
   }
 
-  if (isWrite && parsedSend?.ok) {
+  if (msgsMatch && isWrite && parsedSend?.ok) {
     const peerPath = `/mesh/v1/channels/connections/${encodedToken}/conversations/${encodedConv}/messages`
     const forwardPayload: Record<string, unknown> = { ...parsedSend.data }
     if (effectiveZone) forwardPayload.zoneId = effectiveZone
@@ -463,6 +536,68 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
       return true
     }
     const failed = normalizePeerFailure(res, 'Failed to send message to remote channel')
+    writeJson(response, failed.httpStatus, { ok: false, code: failed.code, error: failed.error })
+    return true
+  }
+
+  if (settingsMatch && !isWrite && parsedSettingsQuery?.ok) {
+    const query = new URLSearchParams()
+    if (parsedSettingsQuery.kind !== undefined) query.set('kind', parsedSettingsQuery.kind)
+    if (effectiveZone) query.set('zoneId', effectiveZone)
+    if (resolved.delegated) query.set('targetNodeId', nodeId)
+    const pathAndQuery = query.toString()
+      ? `/mesh/v1/channels/connections/${encodedToken}/conversations/${encodedConv}/settings?${query.toString()}`
+      : `/mesh/v1/channels/connections/${encodedToken}/conversations/${encodedConv}/settings`
+    const res = await service.httpClient.requestPeerJson<MeshChannelConversationSettingsResponse>({
+      peer: resolved.transportPeer.descriptor,
+      method: 'GET',
+      pathAndQuery,
+      principalAssertion: assertion,
+      authOverride: resolved.runtime.auth,
+      timeoutMs: DEFAULT_CHAT_READ_PEER_TIMEOUT_MS,
+    })
+    if (res.ok && res.data && res.data.ok) {
+      const sanitized = sanitizeMeshChannelConversationSettingsResponse(res.data, {
+        nodeId,
+        connectionToken,
+        conversationId: conversationId!,
+      })
+      if (sanitized) {
+        writeJson(response, 200, sanitized)
+        return true
+      }
+    }
+    const failed = normalizePeerFailure(res, 'Failed to fetch remote channel conversation settings')
+    writeJson(response, failed.httpStatus, { ok: false, code: failed.code, error: failed.error })
+    return true
+  }
+
+  if (settingsMatch && isWrite && parsedSettingsPatch?.ok) {
+    const peerPath = `/mesh/v1/channels/connections/${encodedToken}/conversations/${encodedConv}/settings`
+    const forwardPayload: Record<string, unknown> = { ...parsedSettingsPatch.data }
+    if (effectiveZone) forwardPayload.zoneId = effectiveZone
+    if (resolved.delegated) forwardPayload.targetNodeId = nodeId
+    const res = await service.httpClient.requestPeerJson<MeshChannelConversationSettingsResponse>({
+      peer: resolved.transportPeer.descriptor,
+      method: 'PATCH',
+      pathAndQuery: peerPath,
+      body: forwardPayload,
+      principalAssertion: assertion,
+      authOverride: resolved.runtime.auth,
+      timeoutMs: DEFAULT_CHAT_SEND_PEER_TIMEOUT_MS,
+    })
+    if (res.ok && res.data && res.data.ok) {
+      const sanitized = sanitizeMeshChannelConversationSettingsResponse(res.data, {
+        nodeId,
+        connectionToken,
+        conversationId: conversationId!,
+      })
+      if (sanitized) {
+        writeJson(response, 200, sanitized)
+        return true
+      }
+    }
+    const failed = normalizePeerFailure(res, 'Failed to update remote channel conversation settings')
     writeJson(response, failed.httpStatus, { ok: false, code: failed.code, error: failed.error })
     return true
   }

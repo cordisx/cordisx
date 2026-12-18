@@ -26,6 +26,12 @@ import {
 } from './logical-continuation-control.js'
 import { type ChannelLivePolicyOverride, parseLivePolicy } from './channel-live-policy.js'
 import {
+  type ChannelContinuationScopeEntry,
+  type ChannelConversationAutoReplyScope,
+  parseChannelContinuationScopes,
+  parseChannelConversationAutoReplies,
+} from './channel-continuation-scopes.js'
+import {
   type ChannelContinuationDefaults,
   INITIAL_CONTINUATION_DEFAULTS,
   parseContinuationDefaults,
@@ -189,6 +195,8 @@ export interface ChannelConversationState {
   questions: Record<string, import('./channel-questions.js').ChannelQuestionRecord>
   continuations: Record<string, ChannelContinuationRecord>
   continuationDefaults: ChannelContinuationDefaults
+  continuationScopes?: ChannelContinuationScopeEntry[]
+  conversationAutoReplies?: ChannelConversationAutoReplyScope[]
   liveTakeovers: Record<string, import('./channel-live-takeover.js').LiveTakeoverIntent>
   externalSessions?: Record<string, import('./channel-external-records.js').ChannelExternalSession>
   externalTurns?: Record<string, import('./channel-external-records.js').ChannelExternalTurn>
@@ -340,6 +348,16 @@ export class ChannelConversationStore {
       parsed.continuationDefaults = parseContinuationDefaults(
         parsed.continuationDefaults ?? INITIAL_CONTINUATION_DEFAULTS,
       )
+      if (parsed.continuationScopes !== undefined) {
+        const scopes = parseChannelContinuationScopes(parsed.continuationScopes)
+        if (scopes && scopes.length > 0) parsed.continuationScopes = scopes
+        else delete parsed.continuationScopes
+      }
+      if (parsed.conversationAutoReplies !== undefined) {
+        const autoReplies = parseChannelConversationAutoReplies(parsed.conversationAutoReplies)
+        if (autoReplies && autoReplies.length > 0) parsed.conversationAutoReplies = autoReplies
+        else delete parsed.conversationAutoReplies
+      }
       if (typeof parsed.continuations !== 'object' || Array.isArray(parsed.continuations)) {
         throw new Error('INVALID_CONTINUATION_STORE')
       }
