@@ -1,14 +1,17 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
   isValidMeshConversationId,
+  isValidMeshMessageId,
   type MeshChannelBindingItem,
   type MeshChannelConversationItem,
   type MeshChannelMessageItem,
   parseMeshChannelBindingsQuery,
   parseMeshChannelConversationsQuery,
   parseMeshChannelMessagesQuery,
+  parseMeshChannelReactionBody,
   parseMeshChannelSendMessageBody,
   sanitizeMeshChannelBindingItem,
+  sanitizeMeshChannelCapabilities,
   sanitizeMeshChannelConversationItem,
   sanitizeMeshChannelMessageItem,
   sanitizeMeshChannelResolvedSource,
@@ -33,6 +36,8 @@ import type { MeshDelegatedRouteHop, MeshPrincipalAssertion } from './protocol-v
 
 const PEER_CONVERSATIONS_RE = /^\/mesh\/v1\/channels\/connections\/([^/]+)\/conversations$/u
 const PEER_MESSAGES_RE = /^\/mesh\/v1\/channels\/connections\/([^/]+)\/conversations\/([^/]+)\/messages$/u
+const PEER_REACTIONS_RE =
+  /^\/mesh\/v1\/channels\/connections\/([^/]+)\/conversations\/([^/]+)\/messages\/([^/]+)\/reactions$/u
 const PEER_BINDINGS_RE = /^\/mesh\/v1\/channels\/connections\/([^/]+)\/conversations\/([^/]+)\/bindings$/u
 const PEER_SETTINGS_RE = /^\/mesh\/v1\/channels\/connections\/([^/]+)\/conversations\/([^/]+)\/settings$/u
 
@@ -46,16 +51,22 @@ export function safeDecodeChatSegment(raw: string): string | null {
 
 export function mapChatErrorStatus(code: string | undefined, isSend = false): number {
   if (code === 'TARGET_UNAVAILABLE' || code === 'NOT_FOUND') return 404
+  if (code === 'ATTACHMENT_TOO_LARGE' || code === 'PAYLOAD_TOO_LARGE') return 413
   if (
     code === 'STALE_CURSOR'
     || code === 'INVALID_REQUEST'
     || code === 'INVALID_TARGET'
+    || code === 'TOO_MANY_ATTACHMENTS'
     || code === 'INVALID_CONTINUATION_POLICY'
     || code === 'INVALID_TASK_CONFIGURATION'
     || code === 'INVALID_REPLY_MODE'
   ) return 400
   if (code === 'FORBIDDEN' || code === 'PERMISSION_DENIED') return 403
-  if (code === 'CHANNEL_UNSUPPORTED' || code === 'CHANNEL_CHAT_UNSUPPORTED') return 501
+  if (
+    code === 'CHANNEL_UNSUPPORTED'
+    || code === 'CHANNEL_CHAT_UNSUPPORTED'
+    || code === 'CHANNEL_REACTION_UNAVAILABLE'
+  ) return 501
   if (code === 'CONNECTION_NOT_READY' || code === 'CHANNEL_UNAVAILABLE') return 503
   return isSend ? 502 : 503
 }
@@ -105,17 +116,24 @@ export async function handleMeshChannelChatPeerRoutes(input: {
 
   const convsMatch = PEER_CONVERSATIONS_RE.exec(pathname)
   const msgsMatch = PEER_MESSAGES_RE.exec(pathname)
+  const reactionsMatch = PEER_REACTIONS_RE.exec(pathname)
   const bindingsMatch = PEER_BINDINGS_RE.exec(pathname)
   const settingsMatch = PEER_SETTINGS_RE.exec(pathname)
-  if (!convsMatch && !msgsMatch && !bindingsMatch && !settingsMatch) return false
+  if (!convsMatch && !msgsMatch && !reactionsMatch && !bindingsMatch && !settingsMatch) return false
 
-  const isWrite = (msgsMatch !== null && method === 'POST') || (settingsMatch !== null && method === 'PATCH')
+  const isWrite = (msgsMatch !== null && method === 'POST')
+    || (reactionsMatch !== null && method === 'POST')
+    || (settingsMatch !== null && method === 'PATCH')
   const isRead = !isWrite
   if ((convsMatch || bindingsMatch) && method !== 'GET') {
     writeJson(response, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' })
     return true
   }
   if (msgsMatch && method !== 'GET' && method !== 'POST') {
+    writeJson(response, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' })
+    return true
+  }
+  if (reactionsMatch && method !== 'POST') {
     writeJson(response, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' })
     return true
   }
@@ -219,7 +237,7 @@ export async function handleMeshChannelChatPeerRoutes(input: {
     return true
   }
 
-  const rawToken = (convsMatch ?? msgsMatch ?? bindingsMatch ?? settingsMatch)![1]!
+  const rawToken = (convsMatch ?? msgsMatch ?? reactionsMatch ?? bindingsMatch ?? settingsMatch)![1]!
   const connectionToken = safeDecodeChatSegment(rawToken)
   if (!connectionToken || !isValidMeshChannelToken(connectionToken)) {
     writeJson(response, 400, {
@@ -276,7 +294,7 @@ export async function handleMeshChannelChatPeerRoutes(input: {
     return true
   }
 
-  const rawConversationId = (msgsMatch ?? bindingsMatch ?? settingsMatch)![2]!
+  const rawConversationId = (msgsMatch ?? reactionsMatch ?? bindingsMatch ?? settingsMatch)![2]!
   const conversationId = safeDecodeChatSegment(rawConversationId)
   if (!conversationId || !isValidMeshConversationId(conversationId)) {
     writeJson(response, 400, {
@@ -370,11 +388,13 @@ export async function handleMeshChannelChatPeerRoutes(input: {
       })
       return true
     }
+    const capabilities = sanitizeMeshChannelCapabilities(result.capabilities)
     writeJson(response, 200, {
       ok: true,
       items: sanitizeMessageList(result.items, verified.auth.nodeId),
       ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}),
       source: sanitizeMeshChannelResolvedSource(result.source),
+      ...(capabilities !== undefined ? { capabilities } : {}),
     })
     return true
   }
@@ -391,7 +411,7 @@ export async function handleMeshChannelChatPeerRoutes(input: {
     }
     const parsed = parseMeshChannelSendMessageBody(parsedBody!)
     if (!parsed.ok) {
-      writeJson(response, 400, {
+      writeJson(response, parsed.status ?? 400, {
         ok: false,
         code: parsed.code,
         error: parsed.code,
@@ -406,6 +426,50 @@ export async function handleMeshChannelChatPeerRoutes(input: {
         ...(result.code ? { code: result.code } : {}),
         error: result.code ?? 'CHANNEL_SEND_FAILED',
         message: result.error ?? 'Failed to send channel message',
+      })
+      return true
+    }
+    writeJson(response, 200, result)
+    return true
+  }
+
+  if (reactionsMatch) {
+    const messageId = safeDecodeChatSegment(reactionsMatch[3]!)
+    if (!messageId || !isValidMeshMessageId(messageId)) {
+      writeJson(response, 400, {
+        ok: false,
+        code: 'INVALID_REQUEST',
+        error: 'INVALID_REQUEST',
+        message: 'Invalid messageId',
+      })
+      return true
+    }
+    if (!bridge.reactToMessage) {
+      writeJson(response, 501, {
+        ok: false,
+        code: 'CHANNEL_UNSUPPORTED',
+        error: 'CHANNEL_UNSUPPORTED',
+        message: 'Channel message reactions are not supported on this node',
+      })
+      return true
+    }
+    const parsed = parseMeshChannelReactionBody(parsedBody!)
+    if (!parsed.ok) {
+      writeJson(response, 400, {
+        ok: false,
+        code: parsed.code,
+        error: parsed.code,
+        message: parsed.message,
+      })
+      return true
+    }
+    const result = await bridge.reactToMessage(connectionToken, conversationId, messageId, parsed.data)
+    if (!result.ok) {
+      writeJson(response, mapChatErrorStatus(result.code, true), {
+        ok: false,
+        ...(result.code ? { code: result.code } : {}),
+        error: result.code ?? 'CHANNEL_REACTION_FAILED',
+        message: result.error ?? 'Failed to update message reaction',
       })
       return true
     }

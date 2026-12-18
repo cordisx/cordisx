@@ -43,6 +43,19 @@ export interface ChannelConversationAccess {
     text: string,
     recordId: string,
   ): Promise<void>
+  chatCapabilities?(ref: ChannelTenantRef): import('./channel-chat-operations.js').ChannelChatCapabilities
+  chatReaction?(
+    event: import('@cordisx/channel-runtime').ChannelEventRef,
+    input: import('./channel-chat-operations.js').ChannelChatReactionInput,
+  ): Promise<import('./channel-chat-operations.js').ChannelChatReactionResult>
+  chatListReactions?(
+    event: import('@cordisx/channel-runtime').ChannelEventRef,
+    messageId: string,
+  ): Promise<readonly import('./channel-chat-operations.js').ChannelChatReactionSummary[] | undefined>
+  chatSendMedia?(
+    target: import('@cordisx/channel-runtime').ChannelThreadRef,
+    attachments: readonly import('./channel-chat-operations.js').ChannelChatMediaAttachment[],
+  ): Promise<readonly import('./channel-chat-operations.js').ChannelChatSentAttachment[]>
   readonly generation: string
   readonly runtime: ChannelRuntime
   accounts(): readonly { ref: ChannelTenantRef; name?: string; state: string }[]

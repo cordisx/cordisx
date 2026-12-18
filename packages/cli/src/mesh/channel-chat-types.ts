@@ -40,6 +40,34 @@ export interface MeshChannelMessageSourceSession {
   readonly origin?: MeshChannelMessageOrigin
 }
 
+export interface MeshChannelChatCapabilities {
+  readonly reactions: boolean
+  readonly mediaUpload: boolean
+  readonly reply: boolean
+}
+
+export interface MeshChannelMessageReaction {
+  readonly emojiType: string
+  readonly count: number
+  readonly reactionId?: string
+  readonly bySelf?: boolean
+}
+
+export type MeshChannelAttachmentKind = 'image' | 'file'
+
+export interface MeshChannelSendAttachmentInput {
+  readonly name: string
+  readonly mimeType: string
+  readonly dataBase64: string
+  readonly kind?: MeshChannelAttachmentKind
+}
+
+export interface MeshChannelSentAttachment {
+  readonly name: string
+  readonly kind: MeshChannelAttachmentKind
+  readonly messageId?: string
+}
+
 export interface MeshChannelMessageItem {
   readonly messageId: string
   readonly direction: 'inbound' | 'outbound'
@@ -55,6 +83,7 @@ export interface MeshChannelMessageItem {
   readonly sessionName?: string
   readonly code?: string
   readonly sourceSession?: MeshChannelMessageSourceSession
+  readonly reactions?: readonly MeshChannelMessageReaction[]
 }
 
 export interface MeshChannelMessagesResponse {
@@ -62,6 +91,7 @@ export interface MeshChannelMessagesResponse {
   readonly items: readonly MeshChannelMessageItem[]
   readonly nextCursor?: string
   readonly source: MeshChannelMessageResolvedSource
+  readonly capabilities?: MeshChannelChatCapabilities
   readonly code?: string
   readonly error?: string
 }
@@ -87,6 +117,7 @@ export interface MeshChannelSendMessageRequest {
   readonly kind: MeshChannelConversationKind
   readonly text: string
   readonly replyToMessageId?: string
+  readonly attachments?: readonly MeshChannelSendAttachmentInput[]
 }
 
 export interface MeshChannelSendMessageResponse {
@@ -97,11 +128,37 @@ export interface MeshChannelSendMessageResponse {
   readonly occurredAt?: string
   readonly text?: string
   readonly replyToMessageId?: string
+  readonly sentAttachments?: readonly MeshChannelSentAttachment[]
+  readonly code?: string
+  readonly error?: string
+}
+
+export type MeshChannelMessageReactionRequest =
+  | {
+    readonly action: 'add'
+    readonly emojiType: string
+    readonly kind?: MeshChannelConversationKind
+  }
+  | {
+    readonly action: 'remove'
+    readonly reactionId: string
+    readonly kind?: MeshChannelConversationKind
+  }
+
+export interface MeshChannelMessageReactionResponse {
+  readonly ok: boolean
+  readonly action?: 'add' | 'remove'
+  readonly emojiType?: string
+  readonly reactionId?: string
   readonly code?: string
   readonly error?: string
 }
 
 export const MAX_CHANNEL_SEND_TEXT_CHARS = 16_000
+export const MAX_CHANNEL_ATTACHMENTS_PER_REQUEST = 5
+export const MAX_CHANNEL_ATTACHMENT_BYTES = 15 * 1024 * 1024
+export const MAX_CHANNEL_ATTACHMENT_NAME_CHARS = 200
+export const MAX_CHANNEL_MEDIA_HTTP_BODY_BYTES = 105 * 1024 * 1024
 
 const VALID_KINDS = new Set<MeshChannelConversationKind>(['group', 'direct', 'broadcast'])
 const VALID_SOURCE_MODES = new Set<MeshChannelMessageSourceMode>(['auto', 'remote-history', 'activity'])
@@ -117,6 +174,11 @@ const VALID_BINDING_STATES = new Set<NonNullable<MeshChannelBindingItem['state']
 ])
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/u
 const CONVERSATION_ID_RE = /^[^\u0000-\u001f\u007f/\\]{1,256}$/u
+const EMOJI_TYPE_RE = /^[A-Za-z0-9_-]{1,64}$/u
+const REACTION_ID_RE = /^[^\u0000-\u001f\u007f/\\]{1,256}$/u
+const SAFE_MIME_TYPE_RE =
+  /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}(?:\s*;[^;\u0000-\u001f]{0,64})?$/iu
+const BASE64_PAYLOAD_RE = /^[A-Za-z0-9+/]+={0,2}$/u
 
 function asObject(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -143,6 +205,31 @@ function nonNegInt(value: unknown): number {
 
 export function isValidMeshConversationId(value: string): boolean {
   return CONVERSATION_ID_RE.test(value)
+}
+
+export function isValidMeshMessageId(value: string): boolean {
+  return CONVERSATION_ID_RE.test(value)
+}
+
+export function isValidMeshEmojiType(value: string): boolean {
+  return EMOJI_TYPE_RE.test(value)
+}
+
+export function sanitizeMeshChannelAttachmentName(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const base = raw
+    .replace(/[\u0000-\u001f\u007f]/gu, '')
+    .replace(/^.*[\\/]/u, '')
+    .replace(/[\\/]/gu, '_')
+    .trim()
+  if (!base || base === '.' || base === '..') return undefined
+  if (base.length <= MAX_CHANNEL_ATTACHMENT_NAME_CHARS) return base
+  const dot = base.lastIndexOf('.')
+  if (dot > 0 && base.length - dot <= 16) {
+    const ext = base.slice(dot)
+    return `${base.slice(0, MAX_CHANNEL_ATTACHMENT_NAME_CHARS - ext.length)}${ext}`
+  }
+  return base.slice(0, MAX_CHANNEL_ATTACHMENT_NAME_CHARS)
 }
 
 /** Validate and deep-clone a `RasterImageSnapshotV1` via `cloneBrandIconV1`; returns `undefined` on invalid input. */
@@ -237,30 +324,107 @@ export function parseMeshChannelBindingsQuery(searchParams: URLSearchParams | un
 export function parseMeshChannelSendMessageBody(body: Record<string, unknown>): {
   readonly ok: true
   readonly data: MeshChannelSendMessageRequest
-} | { readonly ok: false; readonly code: string; readonly message: string } {
+} | { readonly ok: false; readonly status?: 400 | 413; readonly code: string; readonly message: string } {
   const rawKind = typeof body.kind === 'string' ? body.kind.trim() : ''
   if (!VALID_KINDS.has(rawKind as MeshChannelConversationKind)) {
-    return { ok: false, code: 'INVALID_REQUEST', message: 'kind must be group, direct, or broadcast' }
+    return { ok: false, status: 400, code: 'INVALID_REQUEST', message: 'kind must be group, direct, or broadcast' }
   }
-  if (typeof body.text !== 'string' || body.text.includes('\0')) {
-    return { ok: false, code: 'INVALID_REQUEST', message: 'text must be a valid string' }
-  }
-  const trimmed = body.text.trim()
-  if (!trimmed) {
-    return { ok: false, code: 'INVALID_REQUEST', message: 'text must be non-empty' }
-  }
-  if (trimmed.length > MAX_CHANNEL_SEND_TEXT_CHARS) {
-    return {
-      ok: false,
-      code: 'INVALID_REQUEST',
-      message: `text must be at most ${MAX_CHANNEL_SEND_TEXT_CHARS} characters`,
+  let trimmed = ''
+  if (body.text !== undefined && body.text !== null) {
+    if (typeof body.text !== 'string' || body.text.includes('\0')) {
+      return { ok: false, status: 400, code: 'INVALID_REQUEST', message: 'text must be a valid string' }
     }
+    trimmed = body.text.trim()
+    if (trimmed.length > MAX_CHANNEL_SEND_TEXT_CHARS) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_REQUEST',
+        message: `text must be at most ${MAX_CHANNEL_SEND_TEXT_CHARS} characters`,
+      }
+    }
+  }
+  let attachments: MeshChannelSendAttachmentInput[] | undefined
+  if (body.attachments !== undefined && body.attachments !== null) {
+    if (!Array.isArray(body.attachments)) {
+      return { ok: false, status: 400, code: 'INVALID_REQUEST', message: 'attachments must be an array' }
+    }
+    if (body.attachments.length > MAX_CHANNEL_ATTACHMENTS_PER_REQUEST) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'TOO_MANY_ATTACHMENTS',
+        message: `At most ${MAX_CHANNEL_ATTACHMENTS_PER_REQUEST} attachments are allowed per message`,
+      }
+    }
+    if (body.attachments.length > 0) {
+      attachments = []
+      for (const rawItem of body.attachments) {
+        const rec = asObject(rawItem)
+        if (!rec) {
+          return { ok: false, status: 400, code: 'INVALID_REQUEST', message: 'Each attachment must be an object' }
+        }
+        const name = sanitizeMeshChannelAttachmentName(rec.name)
+        if (!name) {
+          return { ok: false, status: 400, code: 'INVALID_REQUEST', message: 'Attachment name is invalid' }
+        }
+        const rawMime = typeof rec.mimeType === 'string' ? rec.mimeType.trim() : ''
+        if (!rawMime || rawMime.length > 128 || !SAFE_MIME_TYPE_RE.test(rawMime)) {
+          return { ok: false, status: 400, code: 'INVALID_REQUEST', message: `Invalid mimeType for "${name}"` }
+        }
+        const normalizedMime = rawMime.split(';')[0]!.trim().toLowerCase()
+        let kind: MeshChannelAttachmentKind
+        if (rec.kind !== undefined && rec.kind !== null && rec.kind !== '') {
+          if (rec.kind !== 'image' && rec.kind !== 'file') {
+            return { ok: false, status: 400, code: 'INVALID_REQUEST', message: `Invalid kind for "${name}"` }
+          }
+          kind = rec.kind
+        } else {
+          kind = normalizedMime.startsWith('image/') ? 'image' : 'file'
+        }
+        if (typeof rec.dataBase64 !== 'string') {
+          return { ok: false, status: 400, code: 'INVALID_REQUEST', message: `dataBase64 is required for "${name}"` }
+        }
+        const cleanedBase64 = rec.dataBase64.replace(/[\r\n\s]+/gu, '')
+        if (
+          !cleanedBase64
+          || cleanedBase64.length % 4 !== 0
+          || !BASE64_PAYLOAD_RE.test(cleanedBase64)
+        ) {
+          return { ok: false, status: 400, code: 'INVALID_REQUEST', message: `Invalid base64 payload for "${name}"` }
+        }
+        const padding = cleanedBase64.endsWith('==') ? 2 : cleanedBase64.endsWith('=') ? 1 : 0
+        const decodedBytes = Math.floor((cleanedBase64.length * 3) / 4) - padding
+        if (decodedBytes <= 0) {
+          return { ok: false, status: 400, code: 'INVALID_REQUEST', message: `Attachment "${name}" is empty` }
+        }
+        if (decodedBytes > MAX_CHANNEL_ATTACHMENT_BYTES) {
+          return {
+            ok: false,
+            status: 413,
+            code: 'ATTACHMENT_TOO_LARGE',
+            message: `Attachment "${name}" exceeds the ${
+              Math.round(MAX_CHANNEL_ATTACHMENT_BYTES / (1024 * 1024))
+            }MB limit`,
+          }
+        }
+        attachments.push({
+          name,
+          mimeType: normalizedMime,
+          dataBase64: cleanedBase64,
+          kind,
+        })
+      }
+    }
+  }
+  if (!trimmed && (!attachments || attachments.length === 0)) {
+    return { ok: false, status: 400, code: 'INVALID_REQUEST', message: 'text or at least one attachment is required' }
   }
   let replyToMessageId: string | undefined
   if (body.replyToMessageId !== undefined && body.replyToMessageId !== null && body.replyToMessageId !== '') {
     const parsedReply = boundedLine(body.replyToMessageId, 512)
     if (!parsedReply) {
-      return { ok: false, code: 'INVALID_REQUEST', message: 'replyToMessageId is invalid' }
+      return { ok: false, status: 400, code: 'INVALID_REQUEST', message: 'replyToMessageId is invalid' }
     }
     replyToMessageId = parsedReply
   }
@@ -270,8 +434,53 @@ export function parseMeshChannelSendMessageBody(body: Record<string, unknown>): 
       kind: rawKind as MeshChannelConversationKind,
       text: trimmed,
       ...(replyToMessageId !== undefined ? { replyToMessageId } : {}),
+      ...(attachments !== undefined && attachments.length > 0 ? { attachments } : {}),
     },
   }
+}
+
+export function parseMeshChannelReactionBody(body: Record<string, unknown>): {
+  readonly ok: true
+  readonly data: MeshChannelMessageReactionRequest
+} | { readonly ok: false; readonly code: string; readonly message: string } {
+  const action = typeof body.action === 'string' ? body.action.trim() : ''
+  let kind: MeshChannelConversationKind | undefined
+  if (body.kind !== undefined && body.kind !== null && body.kind !== '') {
+    const rawKind = typeof body.kind === 'string' ? body.kind.trim() : ''
+    if (!VALID_KINDS.has(rawKind as MeshChannelConversationKind)) {
+      return { ok: false, code: 'INVALID_REQUEST', message: 'kind must be group, direct, or broadcast' }
+    }
+    kind = rawKind as MeshChannelConversationKind
+  }
+  if (action === 'add') {
+    const emojiType = typeof body.emojiType === 'string' ? body.emojiType.trim() : ''
+    if (!isValidMeshEmojiType(emojiType)) {
+      return { ok: false, code: 'INVALID_REQUEST', message: 'emojiType must be a valid non-empty emoji token' }
+    }
+    return {
+      ok: true,
+      data: {
+        action: 'add',
+        emojiType,
+        ...(kind !== undefined ? { kind } : {}),
+      },
+    }
+  }
+  if (action === 'remove') {
+    const reactionId = typeof body.reactionId === 'string' ? body.reactionId.trim() : ''
+    if (!REACTION_ID_RE.test(reactionId)) {
+      return { ok: false, code: 'INVALID_REQUEST', message: 'reactionId must be a valid non-empty identifier' }
+    }
+    return {
+      ok: true,
+      data: {
+        action: 'remove',
+        reactionId,
+        ...(kind !== undefined ? { kind } : {}),
+      },
+    }
+  }
+  return { ok: false, code: 'INVALID_REQUEST', message: 'action must be add or remove' }
 }
 
 export function sanitizeMeshChannelConversationItem(raw: unknown): MeshChannelConversationItem | null {
@@ -341,6 +550,45 @@ export function sanitizeMeshChannelSenderAvatar(raw: unknown): string | undefine
   return undefined
 }
 
+export function sanitizeMeshChannelCapabilities(raw: unknown): MeshChannelChatCapabilities | undefined {
+  const rec = asObject(raw)
+  if (!rec) return undefined
+  if (
+    typeof rec.reactions !== 'boolean'
+    && typeof rec.mediaUpload !== 'boolean'
+    && typeof rec.reply !== 'boolean'
+  ) return undefined
+  return {
+    reactions: rec.reactions === true,
+    mediaUpload: rec.mediaUpload === true,
+    reply: rec.reply !== false,
+  }
+}
+
+export function sanitizeMeshChannelMessageReactions(raw: unknown): readonly MeshChannelMessageReaction[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined
+  const out: MeshChannelMessageReaction[] = []
+  for (const item of raw.slice(0, 50)) {
+    const rec = asObject(item)
+    if (!rec) continue
+    const emojiType = typeof rec.emojiType === 'string' ? rec.emojiType.trim() : ''
+    if (!isValidMeshEmojiType(emojiType)) continue
+    const count = typeof rec.count === 'number' && Number.isFinite(rec.count) && rec.count >= 1
+      ? Math.trunc(rec.count)
+      : 0
+    if (count < 1) continue
+    const reactionId = boundedLine(rec.reactionId, 256)
+    const bySelf = typeof rec.bySelf === 'boolean' ? rec.bySelf : undefined
+    out.push({
+      emojiType,
+      count,
+      ...(reactionId !== undefined ? { reactionId } : {}),
+      ...(bySelf !== undefined ? { bySelf } : {}),
+    })
+  }
+  return out.length > 0 ? out : undefined
+}
+
 export function sanitizeMeshChannelMessageItem(raw: unknown): MeshChannelMessageItem | null {
   const rec = asObject(raw)
   if (!rec) return null
@@ -364,6 +612,7 @@ export function sanitizeMeshChannelMessageItem(raw: unknown): MeshChannelMessage
   const sessionName = boundedLine(rec.sessionName, 240)
   const code = boundedLine(rec.code, 128)
   const sourceSession = sanitizeMeshChannelSourceSession(rec.sourceSession)
+  const reactions = sanitizeMeshChannelMessageReactions(rec.reactions)
   return {
     messageId,
     direction,
@@ -379,6 +628,7 @@ export function sanitizeMeshChannelMessageItem(raw: unknown): MeshChannelMessage
     ...(sessionName !== undefined ? { sessionName } : {}),
     ...(code !== undefined ? { code } : {}),
     ...(sourceSession !== undefined ? { sourceSession } : {}),
+    ...(reactions !== undefined ? { reactions } : {}),
   }
 }
 

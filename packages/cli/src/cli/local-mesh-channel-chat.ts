@@ -7,6 +7,7 @@ import type {
   ChannelTransportActivity,
 } from '@cordisx/channel-runtime'
 import type { ChannelRemoteHistoryResultV1 } from '@cordisx/protocol/channel-remote-history/v1'
+import { ChannelChatOperationError } from '../launcher/channel-chat-operations.js'
 import type { ChannelConversationConsumer } from '../launcher/channel-conversation-consumer.js'
 import type { ChannelConversationIdentity } from '../launcher/channel-conversation-directory.js'
 import type { LocalChannelService } from '../launcher/channel-service.js'
@@ -17,6 +18,8 @@ import {
   type MeshChannelConversationKind,
   type MeshChannelConversationsResponse,
   type MeshChannelMessageItem,
+  type MeshChannelMessageReactionRequest,
+  type MeshChannelMessageReactionResponse,
   type MeshChannelMessageResolvedSource,
   type MeshChannelMessageSenderRole,
   type MeshChannelMessageSourceMode,
@@ -24,8 +27,15 @@ import {
   type MeshChannelMessagesResponse,
   type MeshChannelSendMessageRequest,
   type MeshChannelSendMessageResponse,
+  type MeshChannelSentAttachment,
   sanitizeMeshChannelAvatar,
 } from '../mesh/channel-chat-types.js'
+import {
+  enrichLocalMeshChannelMessageReactions,
+  executeLocalMeshChannelReaction,
+  LocalChannelReactionStore,
+  resolveLocalMeshChannelCapabilities,
+} from './local-mesh-channel-chat-reactions.js'
 import type {
   MeshChannelConversationSettingsPatchRequest,
   MeshChannelConversationSettingsResponse,
@@ -69,6 +79,7 @@ export interface LocalMeshChannelChatContext {
   readonly ref: ChannelTenantRef
   readonly consumer?: ChannelConversationConsumer | undefined
   readonly nodeId?: string | undefined
+  readonly reactionStore?: LocalChannelReactionStore | undefined
 }
 
 export async function listLocalMeshChannelConversations(
@@ -532,12 +543,23 @@ export async function listLocalMeshChannelMessages(
   const resolvedSource: MeshChannelMessageResolvedSource = remoteSucceeded
     ? (localContributed && sourceMode === 'auto' ? 'merged' : 'remote-history')
     : 'activity'
+  const capabilities = resolveLocalMeshChannelCapabilities(access, ctx.ref)
+  const itemsWithReactions = await enrichLocalMeshChannelMessageReactions({
+    access,
+    ref: ctx.ref,
+    conversationId,
+    kind: query.kind,
+    items,
+    store: ctx.reactionStore,
+    capabilities,
+  })
 
   return {
     ok: true,
-    items,
+    items: itemsWithReactions,
     ...(nextCursor !== undefined ? { nextCursor } : {}),
     source: resolvedSource,
+    capabilities,
   }
 }
 
@@ -626,8 +648,52 @@ export async function sendLocalMeshChannelMessage(
       semantics: 'conversation',
     }
 
-  const deliveryId = `delivery:${randomBytes(16).toString('hex')}`
   const occurredAt = new Date().toISOString()
+  let sentAttachments: readonly MeshChannelSentAttachment[] | undefined
+
+  if (input.attachments && input.attachments.length > 0) {
+    const capabilities = resolveLocalMeshChannelCapabilities(access, ctx.ref)
+    if (!capabilities.mediaUpload || !access.chatSendMedia) {
+      return {
+        ok: false,
+        code: 'CHANNEL_UNSUPPORTED',
+        error: 'Media attachment upload is not supported for this channel connection',
+      }
+    }
+    try {
+      const decoded = input.attachments.map(att => ({
+        name: att.name,
+        mimeType: att.mimeType,
+        bytes: Buffer.from(att.dataBase64, 'base64'),
+        kind: att.kind ?? (att.mimeType.startsWith('image/') ? 'image' : 'file'),
+      }))
+      sentAttachments = await access.chatSendMedia(target, decoded)
+    } catch (error) {
+      if (error instanceof ChannelChatOperationError) {
+        return { ok: false, code: error.code, error: error.message }
+      }
+      return {
+        ok: false,
+        code: error instanceof Error && /^[A-Z0-9_]{3,80}$/u.test(error.message)
+          ? error.message
+          : 'MEDIA_UPLOAD_FAILED',
+        error: error instanceof Error ? error.message : 'Failed to upload channel attachment',
+      }
+    }
+  }
+
+  if (!input.text) {
+    return {
+      ok: true,
+      ...(sentAttachments?.[0]?.messageId ? { messageId: sentAttachments[0].messageId } : {}),
+      state: 'sent',
+      occurredAt,
+      ...(input.replyToMessageId !== undefined ? { replyToMessageId: input.replyToMessageId } : {}),
+      ...(sentAttachments !== undefined ? { sentAttachments } : {}),
+    }
+  }
+
+  const deliveryId = `delivery:${randomBytes(16).toString('hex')}`
 
   try {
     await access.runtime.notifyOnce(
@@ -667,7 +733,24 @@ export async function sendLocalMeshChannelMessage(
     occurredAt,
     text: input.text,
     ...(input.replyToMessageId !== undefined ? { replyToMessageId: input.replyToMessageId } : {}),
+    ...(sentAttachments !== undefined ? { sentAttachments } : {}),
   }
+}
+
+export async function reactToLocalMeshChannelMessage(
+  ctx: LocalMeshChannelChatContext,
+  conversationId: string,
+  messageId: string,
+  input: MeshChannelMessageReactionRequest,
+): Promise<MeshChannelMessageReactionResponse> {
+  return await executeLocalMeshChannelReaction({
+    access: ctx.service.conversationAccess(),
+    ref: ctx.ref,
+    conversationId,
+    messageId,
+    request: input,
+    store: ctx.reactionStore,
+  })
 }
 
 export function createLocalMeshChannelChatMethods(input: {
@@ -682,6 +765,7 @@ export function createLocalMeshChannelChatMethods(input: {
   readonly getNodeId?: (() => string | undefined) | undefined
   readonly getTaskBridge?: (() => MeshLocalTaskBridge | undefined) | undefined
 }) {
+  const reactionStore = new LocalChannelReactionStore()
   const resolveContext = async (
     connectionToken: string,
   ): Promise<
@@ -703,6 +787,7 @@ export function createLocalMeshChannelChatMethods(input: {
         ref: targetRef,
         consumer: input.getConsumer?.(),
         nodeId: input.getNodeId?.(),
+        reactionStore,
       },
     }
   }
@@ -752,6 +837,17 @@ export function createLocalMeshChannelChatMethods(input: {
       const resolved = await resolveContext(connectionToken)
       if (!resolved.ok) return { ok: false, code: resolved.code, error: resolved.error }
       return await sendLocalMeshChannelMessage(resolved.ctx, conversationId, req)
+    },
+
+    async reactToMessage(
+      connectionToken: string,
+      conversationId: string,
+      messageId: string,
+      req: MeshChannelMessageReactionRequest,
+    ): Promise<MeshChannelMessageReactionResponse> {
+      const resolved = await resolveContext(connectionToken)
+      if (!resolved.ok) return { ok: false, code: resolved.code, error: resolved.error }
+      return await reactToLocalMeshChannelMessage(resolved.ctx, conversationId, messageId, req)
     },
 
     async getConversationSettings(

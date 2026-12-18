@@ -18,9 +18,11 @@ import { LOCAL_OWNER_PRINCIPAL, type ManagerPrincipal } from '../../packages/cli
 import type { HomeConfigPluginServiceProfile, JsonValue } from '../../packages/cli/src/config/home-config.js'
 import { ServiceConfigConflictError } from '../../packages/cli/src/config/service-config.js'
 import type { ChannelConversationConsumer } from '../../packages/cli/src/launcher/channel-conversation-consumer.js'
+import { channelChatOperations } from '../../packages/cli/src/launcher/channel-chat-operations.js'
 import { createChannelManagerApi } from '../../packages/cli/src/launcher/channel-manager-api.js'
 import type { LocalChannelService } from '../../packages/cli/src/launcher/channel-service.js'
 import type { CordisXConfigPlugin } from '../../packages/cli/src/launcher/config.js'
+import type { FeishuSdkChannel } from '../../packages/cli/src/launcher/feishu-adapter.js'
 import type { HostServiceConfigPersistence } from '../../packages/cli/src/launcher/service-config.js'
 import {
   handleMeshLocalManagerApiRoutes,
@@ -161,6 +163,7 @@ export async function startChatNode(
       readonly accountId?: string
       readonly tenantId?: string
     }) => Promise<RasterImageSnapshotV1 | undefined>
+    readonly feishuChannel?: FeishuSdkChannel
   },
 ): Promise<ChatNodeHarness> {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), 'cordisx-mesh-chat-'))
@@ -259,6 +262,10 @@ export async function startChatNode(
     ],
     complete: true,
   }
+  const chatOps = channelChatOperations(
+    () => options.feishuChannel,
+    () => true,
+  )
   const conversationAccess = {
     generation: 'gen-chat-1',
     runtime: fakeRuntime,
@@ -269,6 +276,7 @@ export async function startChatNode(
       ref.conversationId === 'oc_group_alpha' ? { name: '联调测试群', avatar: groupAvatar } : {},
     conversationIdentity: async (event: { conversationId: string }) =>
       event.conversationId === 'oc_group_alpha' ? { name: '联调测试群', avatar: groupAvatar } : {},
+    ...chatOps,
     ...(options.remoteHistory ? { remoteHistory: options.remoteHistory } : {}),
     ...(options.senderName ? { senderName: options.senderName } : {}),
     ...(options.resolveSenderName ? { resolveSenderName: options.resolveSenderName } : {}),
