@@ -23,6 +23,12 @@ import {
 import type { BrowserCdpSessionService } from './session-service.js'
 import type { BrowserLightInteractAction, ScreencastFramePayload } from './types.js'
 import { WEBRTC_NEGOTIATION_TIMEOUT_MS } from './webrtc-companion.js'
+import {
+  createClientAckWindow,
+  createWsHoverCoordinator,
+  createWsWheelCoalescer,
+  MAX_IN_FLIGHT_CLIENT_FRAMES,
+} from './ws-stream-flow-control.js'
 
 export const BROWSER_CDP_WS_PATH = '/api/browser-cdp/stream'
 
@@ -36,8 +42,6 @@ export type StreamAutoSelectionReason =
   | 'fallback-binary'
 
 const WS_BACKPRESSURE_HIGH_WATER_BYTES = 256 * 1024
-const WS_CLIENT_ACK_TIMEOUT_MS = 120
-const SCROLL_CURSOR_SUPPRESS_MS = 250
 
 const ALLOWED_WS_KEYS = new Set<Extract<BrowserLightInteractAction, { kind: 'pressKey' }>['key']>([
   'Enter',
@@ -160,22 +164,6 @@ export function attachBrowserCdpWebSocket(
       let streamQueue: Promise<void> = Promise.resolve()
       let unregisterRebinder = () => {}
       let lastSentCursor: SafeBrowserCursor = 'default'
-      let hoverInFlight = false
-      let pendingHover:
-        | {
-          readonly x: number
-          readonly y: number
-          readonly targetId?: string | undefined
-          readonly probeCursor?: boolean | undefined
-        }
-        | undefined
-      let lastScrollAt = 0
-      let pointerDragging = false
-      let pendingAck:
-        | { readonly seq: number; readonly resolve: () => void; readonly timer: NodeJS.Timeout }
-        | undefined
-      let lastAckedSeq = 0
-      let lastSentH264Seq = 0
       let requestedTransport: RequestedStreamTransport = queryTransport ?? 'binary'
       let activeTransport: ActiveStreamTransport = legacyJsonMode ? 'json' : 'binary'
       let qualityPreset: BrowserStreamQualityPreset = initialQuality
@@ -195,6 +183,7 @@ export function attachBrowserCdpWebSocket(
         readonly resetMetrics?: boolean | undefined
       } = { targetId }
       const canInteract = authorizeBrowserCapability(auth.policy, 'interact').allowed
+      const ackWindow = createClientAckWindow({ maxInFlight: MAX_IN_FLIGHT_CLIENT_FRAMES })
 
       const sendJson = (payload: Record<string, unknown>) => {
         if (closed || ws.readyState !== WebSocket.OPEN) return
@@ -221,22 +210,9 @@ export function attachBrowserCdpWebSocket(
         })
       }
 
-      const resolvePendingAck = (ackedSeq?: number) => {
-        if (ackedSeq !== undefined && ackedSeq > lastAckedSeq) {
-          lastAckedSeq = ackedSeq
-        }
-        const current = pendingAck
-        if (!current) return
-        if (ackedSeq !== undefined && ackedSeq < current.seq) return
-        pendingAck = undefined
-        clearTimeout(current.timer)
-        current.resolve()
-      }
-
       const disposeH264Encoder = () => {
         const enc = h264Encoder
         h264Encoder = undefined
-        lastSentH264Seq = 0
         if (enc) {
           enc.dispose()
         }
@@ -269,51 +245,31 @@ export function attachBrowserCdpWebSocket(
         sendJson({ type: 'cursor', cursor })
       }
 
-      const drainPendingHover = () => {
-        if (closed || hoverInFlight || !pendingHover) return
-        const next = pendingHover
-        pendingHover = undefined
-        hoverInFlight = true
-        const suppressCursorProbe = pointerDragging
-          || Date.now() - lastScrollAt < SCROLL_CURSOR_SUPPRESS_MS
-          || next.probeCursor === false
-        void options.service
-          .hoverAndResolveCursor(sessionId, {
-            x: next.x,
-            y: next.y,
-            targetId: next.targetId ?? currentTargetId,
+      const hoverCoordinator = createWsHoverCoordinator({
+        dispatch: input =>
+          options.service.hoverAndResolveCursor(sessionId, {
+            x: input.x,
+            y: input.y,
+            targetId: input.targetId ?? currentTargetId,
             dispatchMouseMove: canInteract,
-            skipCursorProbe: suppressCursorProbe,
-          })
-          .then(cursor => {
-            if (cursor) sendCursorIfChanged(cursor)
-          })
-          .catch(() => {})
-          .finally(() => {
-            hoverInFlight = false
-            if (!closed && pendingHover) {
-              drainPendingHover()
-            }
-          })
-      }
+            skipCursorProbe: input.skipCursorProbe,
+          }),
+        onCursor: sendCursorIfChanged,
+      })
+
+      const wheelCoalescer = createWsWheelCoalescer(wheel =>
+        options.service.interact(
+          sessionId,
+          { kind: 'scroll', x: wheel.x, y: wheel.y, deltaX: wheel.deltaX, deltaY: wheel.deltaY },
+          wheel.targetId ?? currentTargetId,
+          { accountId: auth.principal.accountId, actor: 'user' },
+        )
+      )
 
       const enqueueStreamOp = (op: () => Promise<void>): Promise<void> => {
         const next = streamQueue.then(op, op)
         streamQueue = next.catch(() => {})
         return next
-      }
-
-      const waitForClientAck = (seq: number): Promise<void> => {
-        resolvePendingAck()
-        return new Promise<void>(resolve => {
-          const timer = setTimeout(() => {
-            if (pendingAck?.seq === seq) {
-              pendingAck = undefined
-            }
-            resolve()
-          }, WS_CLIENT_ACK_TIMEOUT_MS)
-          pendingAck = { seq, resolve, timer }
-        })
       }
 
       const handleH264Chunk = (chunk: EncodedH264StreamChunk) => {
@@ -327,8 +283,11 @@ export function attachBrowserCdpWebSocket(
           isKeyframe: chunk.isKeyframe,
           data: chunk.data,
         })
-        lastSentH264Seq = chunk.seq
-        ws.send(packet, () => {})
+        ws.send(packet, err => {
+          if (!err && !closed && !paused) {
+            ackWindow.markInFlight(chunk.seq)
+          }
+        })
       }
 
       const activateFallbackFromH264 = (reason: string) => {
@@ -373,9 +332,9 @@ export function attachBrowserCdpWebSocket(
         if (closed || paused || webrtcConnected || ws.readyState !== WebSocket.OPEN) return
         if (activeTransport === 'h264' && h264Encoder && !h264Encoder.isDisposed) {
           h264Encoder.pushJpegFrame(frame)
-          // Only gate CDP ack once H.264 chunks are actively flowing so ffmpeg's initial pipeline primes with zero stall.
-          if (lastSentH264Seq > lastAckedSeq) {
-            await waitForClientAck(lastSentH264Seq)
+          // Only gate CDP ack once the pipelined H.264 ack window is full so ffmpeg primes with zero stall.
+          if (ackWindow.inFlightCount >= MAX_IN_FLIGHT_CLIENT_FRAMES) {
+            await ackWindow.waitForSlot()
           }
           return
         }
@@ -393,12 +352,12 @@ export function attachBrowserCdpWebSocket(
           ws.send(payload, err => resolve(!err))
         })
         if (!sentOk || closed || paused || ws.readyState !== WebSocket.OPEN) return
-        await waitForClientAck(frame.seq)
+        await ackWindow.trackFrame(frame.seq, ws.bufferedAmount > WS_BACKPRESSURE_HIGH_WATER_BYTES)
       }
 
       const stopActiveScreencast = (): Promise<void> => {
         const myGen = ++streamGeneration
-        resolvePendingAck()
+        ackWindow.reset()
         disposeH264Encoder()
         return enqueueStreamOp(async () => {
           if (myGen !== streamGeneration && !closed) return
@@ -434,7 +393,7 @@ export function attachBrowserCdpWebSocket(
         }
         if (paused) return Promise.resolve()
         const myGen = ++streamGeneration
-        resolvePendingAck()
+        ackWindow.reset()
         return enqueueStreamOp(async () => {
           if (closed || paused || myGen !== streamGeneration) return
           currentTargetId = opts.targetId ?? currentTargetId
@@ -750,7 +709,7 @@ export function attachBrowserCdpWebSocket(
           const msgTargetId = typeof msg.targetId === 'string' ? msg.targetId : currentTargetId
           if (msg.type === 'ack') {
             if (typeof msg.seq === 'number' && Number.isFinite(msg.seq)) {
-              resolvePendingAck(msg.seq)
+              ackWindow.acknowledge(msg.seq)
             }
           } else if (msg.type === 'setTransport') {
             const nextTransport = parseRequestedTransport(msg.transport)
@@ -824,13 +783,12 @@ export function attachBrowserCdpWebSocket(
             }
           } else if (msg.type === 'hover' && typeof msg.x === 'number' && typeof msg.y === 'number') {
             if (Number.isFinite(msg.x) && Number.isFinite(msg.y)) {
-              pendingHover = {
+              hoverCoordinator.enqueue({
                 x: msg.x,
                 y: msg.y,
                 targetId: msgTargetId,
                 probeCursor: msg.probeCursor,
-              }
-              drainPendingHover()
+              })
             }
           } else if (
             msg.type === 'wheel'
@@ -844,15 +802,14 @@ export function attachBrowserCdpWebSocket(
             && Number.isFinite(msg.deltaX)
             && Number.isFinite(msg.deltaY)
           ) {
-            lastScrollAt = Date.now()
-            void options.service
-              .interact(
-                sessionId,
-                { kind: 'scroll', x: msg.x, y: msg.y, deltaX: msg.deltaX, deltaY: msg.deltaY },
-                msgTargetId,
-                { accountId: auth.principal.accountId, actor: 'user' },
-              )
-              .catch(() => {})
+            hoverCoordinator.noteScrollActivity()
+            wheelCoalescer.enqueue({
+              x: msg.x,
+              y: msg.y,
+              deltaX: msg.deltaX,
+              deltaY: msg.deltaY,
+              targetId: msgTargetId,
+            })
           } else if (
             msg.type === 'click'
             && canInteract
@@ -885,7 +842,7 @@ export function attachBrowserCdpWebSocket(
             && Number.isFinite(msg.x)
             && Number.isFinite(msg.y)
           ) {
-            pointerDragging = msg.type === 'mousedown'
+            hoverCoordinator.setPointerDragging(msg.type === 'mousedown')
             void options.service
               .interact(
                 sessionId,
@@ -936,7 +893,8 @@ export function attachBrowserCdpWebSocket(
               })
               .catch(() => {})
           } else if (msg.type === 'switchTarget' && typeof msg.targetId === 'string') {
-            pendingHover = undefined
+            wheelCoalescer.reset()
+            hoverCoordinator.reset()
             sendCursorIfChanged('default')
             stopWebRtcSession()
             void startStream({ targetId: msg.targetId, immediateCapture: true }).catch(() => {})
@@ -947,7 +905,9 @@ export function attachBrowserCdpWebSocket(
       ws.once('close', () => {
         closed = true
         streamGeneration += 1
-        resolvePendingAck()
+        wheelCoalescer.dispose()
+        hoverCoordinator.dispose()
+        ackWindow.dispose()
         stopWebRtcSession()
         disposeH264Encoder()
         unregisterRebinder()

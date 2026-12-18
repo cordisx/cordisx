@@ -37,6 +37,7 @@ export * from './favicon-fetcher.js'
 export * from './review-inspector.js'
 export * from './mesh-bridge.js'
 export * from './session-service.js'
+export * from './ws-stream-flow-control.js'
 export * from './http-routes.js'
 
 export interface CreateBrowserCdpPluginHostOptions {
