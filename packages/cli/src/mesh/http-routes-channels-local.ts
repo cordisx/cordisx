@@ -8,6 +8,7 @@ import {
   type MeshChannelLogsResponse,
   type MeshChannelMutationResponse,
   type MeshChannelOverviewNode,
+  type MeshChannelOverviewPeerSummary,
   type MeshChannelOverviewResponse,
   type MeshChannelPeerSnapshotResponse,
   parseActionBody,
@@ -175,8 +176,21 @@ export async function handleMeshChannelLocalManagerRoutes(input: {
     const selfNodeId = status.self.nodeId
     const timeoutMs = input.overviewTimeoutMs ?? DEFAULT_OVERVIEW_PEER_TIMEOUT_MS
     const localBridge = service.getLocalChannelBridge()
+    const requestedNodeId = searchParams?.get('nodeId')?.trim() || undefined
 
-    const selfPromise: Promise<MeshChannelOverviewNode> = (async () => {
+    const peerSummaries: MeshChannelOverviewPeerSummary[] = status.peers
+      .map(peer => ({
+        nodeId: peer.nodeId,
+        displayName: peer.displayName,
+        online: peer.health !== 'offline',
+      }))
+      .sort((a, b) =>
+        Number(b.online) - Number(a.online)
+        || a.displayName.localeCompare(b.displayName)
+        || a.nodeId.localeCompare(b.nodeId)
+      )
+
+    const loadSelfNode = async (): Promise<MeshChannelOverviewNode> => {
       if (!localBridge) {
         return {
           nodeId: selfNodeId,
@@ -212,29 +226,39 @@ export async function handleMeshChannelLocalManagerRoutes(input: {
           error: error instanceof Error ? error.message : 'local-channel-error',
         }
       }
-    })()
+    }
 
-    const peerPromises = status.peers.map(async (peer): Promise<MeshChannelOverviewNode> => {
+    const loadPeerNode = async (
+      peer: (typeof status.peers)[number],
+      singleNode: boolean,
+    ): Promise<MeshChannelOverviewNode> => {
+      const makeOfflineNode = (): MeshChannelOverviewNode =>
+        singleNode
+          ? {
+            nodeId: peer.nodeId,
+            displayName: peer.displayName,
+            isSelf: false,
+            online: false,
+            revision: 0,
+            availableOperations: [],
+            accounts: [],
+            error: 'NODE_OFFLINE',
+          }
+          : {
+            nodeId: peer.nodeId,
+            displayName: peer.displayName,
+            isSelf: false,
+            online: false,
+            accounts: [],
+            error: 'offline',
+          }
+
       if (peer.health === 'offline') {
-        return {
-          nodeId: peer.nodeId,
-          displayName: peer.displayName,
-          isSelf: false,
-          online: false,
-          accounts: [],
-          error: 'offline',
-        }
+        return makeOfflineNode()
       }
       const resolved = resolvePeerTarget(service, peer.nodeId)
       if ('error' in resolved) {
-        return {
-          nodeId: peer.nodeId,
-          displayName: peer.displayName,
-          isSelf: false,
-          online: false,
-          accounts: [],
-          error: 'offline',
-        }
+        return makeOfflineNode()
       }
       if (
         resolved.transportPeer.linkPolicy
@@ -298,14 +322,7 @@ export async function handleMeshChannelLocalManagerRoutes(input: {
         || res.errorCode === 'PEER_UNREACHABLE'
         || res.errorCode === 'NO_HTTP_ENDPOINT'
       ) {
-        return {
-          nodeId: peer.nodeId,
-          displayName: peer.displayName,
-          isSelf: false,
-          online: false,
-          accounts: [],
-          error: 'offline',
-        }
+        return makeOfflineNode()
       }
       return {
         nodeId: peer.nodeId,
@@ -315,9 +332,43 @@ export async function handleMeshChannelLocalManagerRoutes(input: {
         accounts: [],
         error: res.errorCode ?? res.errorMessage ?? `HTTP_${res.status}`,
       }
-    })
+    }
 
-    const [selfNode, ...peerNodes] = await Promise.all([selfPromise, ...peerPromises])
+    if (requestedNodeId !== undefined) {
+      if (requestedNodeId === 'self' || requestedNodeId === 'local' || requestedNodeId === selfNodeId) {
+        const selfNode = await loadSelfNode()
+        const payload: MeshChannelOverviewResponse = {
+          ok: true,
+          selfNodeId,
+          partial: true,
+          nodes: [selfNode],
+          peers: peerSummaries,
+        }
+        writeJson(response, 200, payload)
+        return true
+      }
+
+      const targetPeer = status.peers.find(peer => peer.nodeId === requestedNodeId)
+      if (!targetPeer) {
+        writeJson(response, 404, { ok: false, error: 'NODE_NOT_FOUND' })
+        return true
+      }
+
+      const peerNode = await loadPeerNode(targetPeer, true)
+      const payload: MeshChannelOverviewResponse = {
+        ok: true,
+        selfNodeId,
+        partial: true,
+        nodes: [peerNode],
+      }
+      writeJson(response, 200, payload)
+      return true
+    }
+
+    const [selfNode, ...peerNodes] = await Promise.all([
+      loadSelfNode(),
+      ...status.peers.map(peer => loadPeerNode(peer, false)),
+    ])
     peerNodes.sort((a, b) =>
       Number(b.online) - Number(a.online)
       || a.displayName.localeCompare(b.displayName)
@@ -327,6 +378,7 @@ export async function handleMeshChannelLocalManagerRoutes(input: {
       ok: true,
       selfNodeId,
       nodes: [selfNode, ...peerNodes],
+      peers: peerSummaries,
     }
     writeJson(response, 200, payload)
     return true
