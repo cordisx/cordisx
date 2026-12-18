@@ -62,21 +62,36 @@ export function channelStatusReadback(state: ChannelConversationState, sessionId
 }
 
 export function channelManagementReadback(state: ChannelConversationState) {
+  const externalSessions = state.externalSessions ?? {}
   return {
     revision: state.revision,
     bindings: Object.values(state.bindings),
+    externalSessions,
     senders: Object.values(state.inputs).flatMap(record =>
       record.addressing?.senderName ? [{ event: record.input.source.event, name: record.addressing.senderName }] : []
     ),
-    deliveries: Object.values(state.jobs).flatMap(job =>
-      job.deliveryId && job.sessionId && state.inputs[job.recordId]
-        ? [{
-          deliveryId: job.deliveryId,
-          sessionId: job.sessionId,
-          event: state.inputs[job.recordId]!.input.source.event,
-        }]
-        : []
-    ),
+    deliveries: Object.values(state.jobs).flatMap(job => {
+      const inputRecord = state.inputs[job.recordId]
+      if (!job.sessionId || !inputRecord) return []
+      const deliveryIds = [
+        ...(job.deliveryId ? [job.deliveryId] : []),
+        ...(job.terminalDelivery?.deliveryId && job.terminalDelivery.deliveryId !== job.deliveryId
+          ? [job.terminalDelivery.deliveryId]
+          : []),
+      ]
+      if (deliveryIds.length === 0) return []
+      const ext = externalSessions[job.sessionId]
+      return deliveryIds.map(deliveryId => ({
+        deliveryId,
+        sessionId: job.sessionId!,
+        ...(ext?.nativeId ? { nativeSessionId: ext.nativeId } : {}),
+        ...(ext?.providerId ? { providerId: ext.providerId } : {}),
+        ...(job.turnId ? { turnId: job.turnId } : {}),
+        ...(job.bindingId ? { bindingId: job.bindingId } : {}),
+        origin: (job.terminalDelivery?.deliveryId === deliveryId ? 'cli' : 'binding') as 'cli' | 'binding',
+        event: inputRecord.input.source.event,
+      }))
+    }),
   }
 }
 export async function channelBindingNavigation(

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { type ChannelAdapterKind, type ChannelTenantRef, parseChannelServiceConfig } from '@cordisx/channel-runtime'
 import type { JsonValue } from '../config/home-config.js'
 import { configuredChannelManager } from '../launcher/channel-connection-configuration.js'
+import type { ChannelConversationConsumer } from '../launcher/channel-conversation-consumer.js'
 import { discoverChannelTenant, validateChannelCredentials } from '../launcher/channel-credential-validation.js'
 import type { LocalChannelService } from '../launcher/channel-service.js'
 import type { CordisXConfigPlugin } from '../launcher/config.js'
@@ -23,6 +24,7 @@ import {
   type MeshLocalChannelBridge,
 } from '../mesh/channel-proxy-types.js'
 import type { createConfiguredChannelOwner } from './configured-channel-owner.js'
+import { createLocalMeshChannelChatMethods } from './local-mesh-channel-chat.js'
 import { channelConfigurationApi } from './renderer-channel-composition.js'
 
 const VALIDATE_TIMEOUT_MS = 15_000
@@ -41,6 +43,8 @@ export interface CreateLocalMeshChannelBridgeInput {
   readonly profileId: string
   readonly generation: string
   readonly getOwner: () => LocalMeshChannelBridgeOwner | undefined
+  readonly getConsumer?: (() => ChannelConversationConsumer | undefined) | undefined
+  readonly getNodeId?: (() => string | undefined) | undefined
   readonly configuredOwner?: ReturnType<typeof createConfiguredChannelOwner> | undefined
   readonly lifecycle?: ManagedServicePluginLifecycleRuntime | undefined
   readonly persistence?: HostServiceConfigPersistence | undefined
@@ -275,6 +279,7 @@ export function createLocalMeshChannelBridge(input: CreateLocalMeshChannelBridge
           adapterKind: conn.adapterKind,
           ...(displayName !== undefined ? { displayName } : {}),
           ...(identity?.accountName !== undefined ? { accountName: identity.accountName } : {}),
+          ...(identity?.accountAvatar !== undefined ? { accountAvatar: identity.accountAvatar } : {}),
           enabled: conn.enabled,
           connectionState,
           configurationState,
@@ -387,6 +392,31 @@ export function createLocalMeshChannelBridge(input: CreateLocalMeshChannelBridge
       }
     }
     return undefined
+  }
+
+  const resolveActiveConnectionRef = async (
+    owner: LocalMeshChannelBridgeOwner,
+    connectionToken: string,
+  ): Promise<ChannelTenantRef | undefined> => {
+    let targetRef: ChannelTenantRef | undefined
+    const api = openConfigApi(owner)
+    try {
+      const descriptor = await api.descriptor()
+      const parsed = readProjectedChannelConfig(descriptor.configuration)
+      const match = findConnectionRefByToken(parsed, connectionToken)
+      if (match?.kind === 'active') {
+        targetRef = match.ref
+      }
+    } finally {
+      api.dispose()
+    }
+    if (!targetRef) {
+      const runtimeAccount = owner.service.snapshot()?.accounts.find(
+        acc => meshChannelConnectionToken(acc.ref) === connectionToken,
+      )
+      targetRef = runtimeAccount?.ref
+    }
+    return targetRef
   }
 
   return {
@@ -864,24 +894,7 @@ export function createLocalMeshChannelBridge(input: CreateLocalMeshChannelBridge
         ? Math.max(1, Math.min(100, query.limit))
         : 25
 
-      let targetRef: ChannelTenantRef | undefined
-      const api = openConfigApi(owner)
-      try {
-        const descriptor = await api.descriptor()
-        const parsed = readProjectedChannelConfig(descriptor.configuration)
-        const match = findConnectionRefByToken(parsed, connectionToken)
-        if (match?.kind === 'active') {
-          targetRef = match.ref
-        }
-      } finally {
-        api.dispose()
-      }
-      if (!targetRef) {
-        const runtimeAccount = owner.service.snapshot()?.accounts.find(
-          acc => meshChannelConnectionToken(acc.ref) === connectionToken,
-        )
-        targetRef = runtimeAccount?.ref
-      }
+      const targetRef = await resolveActiveConnectionRef(owner, connectionToken)
       if (!targetRef) {
         return { ok: false, entries: [], code: 'TARGET_UNAVAILABLE', error: 'Channel connection not found' }
       }
@@ -902,5 +915,12 @@ export function createLocalMeshChannelBridge(input: CreateLocalMeshChannelBridge
         ...(nextCursor !== undefined ? { nextCursor } : {}),
       }
     },
+
+    ...createLocalMeshChannelChatMethods({
+      getOwner: input.getOwner,
+      resolveConnectionRef: (owner, token) => resolveActiveConnectionRef(owner as LocalMeshChannelBridgeOwner, token),
+      getConsumer: input.getConsumer,
+      getNodeId: input.getNodeId,
+    }),
   }
 }
