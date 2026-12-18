@@ -1,6 +1,6 @@
 import type { SchemaFormOptionsV1 } from '@cordisx/protocol/schema-form/v1'
 import Schema from '@deepseek-ai/schemastery'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
 import type { CordisXConfigFormIcon } from '../../../../contracts.js'
 import type {
@@ -10,7 +10,9 @@ import type {
   ModelServiceView,
 } from '../../../../model-service-contracts.js'
 import { HostIcon } from '../../../host-ui/HostIcon.js'
+import { IconButton } from '../../../host-ui/IconButton.js'
 import { HostSchemaFormPage, schemaFormSnapshot } from '../../../host-ui/SchemaForm.js'
+import type { ManagerIconToken } from '../../../icons.js'
 import { managerCopy } from '../../../ui-copy.js'
 import {
   SharedServiceAdvanced,
@@ -143,11 +145,17 @@ function serviceSchema(locale: string, draft: Draft, creating: boolean) {
       .extra('extra', field(t('catalog.title'), 'host:tags')),
     baseUrl: Schema.string().required().min(1).max(2048).role('url')
       .extra('extra', field(t('catalog.endpoint'), 'host:info')),
+    apiKey: Schema.string().max(16_384).default('').role('password')
+      .extra(
+        'extra',
+        field(t('catalog.sharedServiceKey'), 'host:key', creating ? undefined : t('catalog.sharedServiceKeyKeep')),
+      ),
     sharedModels: Schema.string().max(16_384).default('')
       .extra(
         'extra',
         field(t('catalog.sharedServiceSharedModels'), 'host:files', t('catalog.sharedServiceSharedModelsHint')),
       ),
+    enabled: Schema.boolean().role('switch').extra('extra', field(t('catalog.sharedServiceEnabled'), 'host:save')),
     forCodex: Schema.boolean().role('switch').extra(
       'extra',
       field(t('catalog.sharedServiceForCodex'), 'host:settings'),
@@ -172,10 +180,10 @@ function serviceSchema(locale: string, draft: Draft, creating: boolean) {
           ),
       }
       : {}),
-    forOpenAIChat: Schema.boolean().role('switch')
-      .extra('extra', field(t('catalog.sharedServiceOpenAIChat'), 'host:settings')),
     forGemini: Schema.boolean().role('switch')
       .extra('extra', field(t('catalog.sharedServiceGemini'), 'host:settings')),
+    forOpenAIChat: Schema.boolean().role('switch')
+      .extra('extra', field(t('catalog.sharedServiceOpenAIChat'), 'host:settings')),
     ...(draft.forGemini || draft.forOpenAIChat
       ? {
         agyProtocol: protocolSchema(
@@ -192,21 +200,25 @@ function serviceSchema(locale: string, draft: Draft, creating: boolean) {
           ),
       }
       : {}),
-    dshModels: Schema.string().max(16_384).default('')
-      .extra('extra', field(t('catalog.sharedServiceDshModels'), 'host:files', t('catalog.sharedServiceOverrideHint'))),
     ...(available.length
       ? {
         dshProtocol: protocolSchema(available)
           .extra('extra', field(t('catalog.sharedServiceDshProtocol'), 'host:settings')),
       }
       : {}),
-    apiKey: Schema.string().max(16_384).default('').role('password')
-      .extra(
-        'extra',
-        field(t('catalog.sharedServiceKey'), 'host:key', creating ? undefined : t('catalog.sharedServiceKeyKeep')),
-      ),
-    enabled: Schema.boolean().role('switch').extra('extra', field(t('catalog.sharedServiceEnabled'), 'host:save')),
+    dshModels: Schema.string().max(16_384).default('')
+      .extra('extra', field(t('catalog.sharedServiceDshModels'), 'host:files', t('catalog.sharedServiceOverrideHint'))),
   }) as unknown as SchemaFormOptionsV1['schema']
+}
+
+type ServiceEditorTabId = 'general' | 'codex' | 'claude' | 'antigravity' | 'dsh'
+
+interface ServiceEditorTab {
+  readonly id: ServiceEditorTabId
+  readonly label: string
+  readonly icon: ManagerIconToken
+  readonly configured: boolean
+  readonly fields: readonly string[]
 }
 
 export function ServiceEditor({ service, locale, save, close, canSave, showHeading = true }: {
@@ -218,10 +230,15 @@ export function ServiceEditor({ service, locale, save, close, canSave, showHeadi
   readonly showHeading?: boolean
 }) {
   const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key)
+  const zh = locale.toLowerCase().startsWith('zh')
   const creating = service === undefined
+  const tabsId = useId()
+  const [activeTab, setActiveTab] = useState<ServiceEditorTabId>('general')
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const [draft, setDraft] = useState<Draft>(() => draftOf(service))
   const [advanced, setAdvanced] = useState(() => sharedServiceAdvancedDraft(service))
   const editor = useRef<HTMLElement>(null)
+  const tabRefs = useRef<Map<ServiceEditorTabId, HTMLButtonElement>>(new Map())
   const initial = useRef({ draft: JSON.stringify(draft), advanced: JSON.stringify(advanced) })
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string | undefined>()
@@ -244,12 +261,77 @@ export function ServiceEditor({ service, locale, save, close, canSave, showHeadi
     draft.forOpenAIChat,
     draft.forGemini,
   ])
+  const availableProtocols = useMemo(() => [
+    ...(draft.forCodex ? ['openai-responses'] : []),
+    ...(draft.forClaude ? ['anthropic-messages'] : []),
+    ...(draft.forOpenAIChat ? ['openai-completions'] : []),
+    ...(draft.forGemini ? ['google-generative-ai'] : []),
+  ], [draft.forCodex, draft.forClaude, draft.forOpenAIChat, draft.forGemini])
+  const tabs = useMemo<readonly ServiceEditorTab[]>(() => [
+    {
+      id: 'general',
+      label: zh ? '基础配置' : 'General',
+      icon: 'settings',
+      configured: false,
+      fields: [...(creating ? ['id'] : []), 'displayName', 'baseUrl', 'apiKey', 'sharedModels', 'enabled'],
+    },
+    {
+      id: 'codex',
+      label: 'Codex',
+      icon: 'runtime',
+      configured: draft.forCodex,
+      fields: ['forCodex', ...(draft.forCodex ? ['codexModels'] : [])],
+    },
+    {
+      id: 'claude',
+      label: 'Claude',
+      icon: 'models-read',
+      configured: draft.forClaude,
+      fields: ['forClaude', ...(draft.forClaude ? ['claudeModels'] : [])],
+    },
+    {
+      id: 'antigravity',
+      label: 'Antigravity',
+      icon: 'outlets',
+      configured: draft.forGemini || draft.forOpenAIChat,
+      fields: [
+        'forGemini',
+        'forOpenAIChat',
+        ...(draft.forGemini || draft.forOpenAIChat ? ['agyProtocol', 'agyModels'] : []),
+      ],
+    },
+    {
+      id: 'dsh',
+      label: 'DeepSeek Harness',
+      icon: 'routes',
+      configured: draft.dshModels.trim() !== ''
+        || (draft.dshProtocol !== 'auto' && availableProtocols.includes(draft.dshProtocol)),
+      fields: [...(availableProtocols.length > 0 ? ['dshProtocol'] : []), 'dshModels'],
+    },
+  ], [
+    zh,
+    creating,
+    draft.forCodex,
+    draft.forClaude,
+    draft.forGemini,
+    draft.forOpenAIChat,
+    draft.dshModels,
+    draft.dshProtocol,
+    availableProtocols,
+  ])
+  const activeTabSpec = tabs.find(tab => tab.id === activeTab) ?? tabs[0]!
   const valid = schemaFormSnapshot(schema, draft, locale).valid && validDraft(draft)
     && validSharedServiceAdvanced(advanced)
   const mounted = useRef(true)
   useEffect(() => () => {
     mounted.current = false
   }, [])
+  const reset = () => {
+    if (busy || !dirty) return
+    setDraft(draftOf(service))
+    setAdvanced(sharedServiceAdvancedDraft(service))
+    setFailure(undefined)
+  }
   const submit = async () => {
     if (busy || !valid || !canSave) return
     setBusy(true)
@@ -275,53 +357,158 @@ export function ServiceEditor({ service, locale, save, close, canSave, showHeadi
     doc.addEventListener('keydown', onKeyDown)
     return () => doc.removeEventListener('keydown', onKeyDown)
   }, [busy, close])
+  const onTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+    const nextIndex = event.key === 'ArrowRight'
+      ? (index + 1) % tabs.length
+      : event.key === 'ArrowLeft'
+      ? (index - 1 + tabs.length) % tabs.length
+      : event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+      ? tabs.length - 1
+      : undefined
+    if (nextIndex === undefined) return
+    event.preventDefault()
+    const nextTab = tabs[nextIndex]!
+    setActiveTab(nextTab.id)
+    tabRefs.current.get(nextTab.id)?.focus()
+  }
+  const actionButtons = (
+    <div className="cxmc-editor-actions">
+      <IconButton
+        tag="button"
+        icon="close"
+        label={t('catalog.cancel')}
+        disabled={busy}
+        onClick={close}
+      />
+      <IconButton
+        tag="button"
+        icon="reset-configuration"
+        label={t('form.undo-changes')}
+        disabled={busy || !dirty}
+        onClick={reset}
+      />
+      <Button
+        tag="button"
+        theme="primary"
+        className="cxmc-editor-save"
+        icon={<HostIcon token="save-configuration" size={16} />}
+        loading={busy}
+        disabled={!valid || !canSave}
+        onClick={() => void submit()}
+      >
+        {t('catalog.save')}
+      </Button>
+    </div>
+  )
+  const tabList = (
+    <div
+      className="cxr-tabs cxmc-service-tabs"
+      role="tablist"
+      aria-label={zh ? '模型服务配置分组' : 'Model service configuration sections'}
+    >
+      {tabs.map((tab, index) => {
+        const selected = activeTab === tab.id
+        const tabTitle = tab.configured
+          ? `${tab.label} · ${zh ? '已启用' : 'Enabled'}`
+          : tab.label
+        return (
+          <button
+            key={tab.id}
+            id={`${tabsId}-tab-${tab.id}`}
+            ref={node => {
+              if (node === null) tabRefs.current.delete(tab.id)
+              else tabRefs.current.set(tab.id, node)
+            }}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            aria-controls={`${tabsId}-panel-${tab.id}`}
+            tabIndex={selected ? 0 : -1}
+            title={tabTitle}
+            data-service-editor-tab={tab.id}
+            data-configured={tab.configured ? 'true' : undefined}
+            onKeyDown={event => onTabKeyDown(event, index)}
+            onClick={() => setActiveTab(tab.id)}
+          >
+            <HostIcon token={tab.icon} size={15} state={selected ? 'active' : 'default'} />
+            <span>{tab.label}</span>
+            {tab.configured ? <span className="cxmc-service-tab-dot" aria-hidden="true" /> : null}
+          </button>
+        )
+      })}
+    </div>
+  )
   return (
     <section
       ref={editor}
-      className="cxmc-editor"
+      className="cxmc-editor cxmc-service-editor"
       aria-label={t(creating ? 'catalog.sharedServiceAdd' : 'catalog.sharedServiceEdit')}
     >
-      {showHeading ? <h3>{t(creating ? 'catalog.sharedServiceAdd' : 'catalog.sharedServiceEdit')}</h3> : null}
-      <HostSchemaFormPage
-        form={{
-          identity: `shared-model-service:${service?.id ?? 'new'}`,
-          schema,
-          value: draft,
-          locale,
-          disabled: busy,
-          onChange: ({ value }) => setDraft(value as Draft),
-        }}
-        footer={
-          <div className="cxf-form-action-buttons cxmc-editor-actions">
-            <Button tag="button" variant="outline" disabled={busy} onClick={close}>{t('catalog.cancel')}</Button>
-            <Button
-              tag="button"
-              theme="primary"
-              loading={busy}
-              disabled={!valid || !canSave}
-              onClick={() => void submit()}
-            >
-              {t('catalog.save')}
-            </Button>
-          </div>
-        }
+      {showHeading
+        ? (
+          <header className="cxmc-editor-header cxmc-editor-header--stacked">
+            <div className="cxmc-editor-header-top">
+              <h3>{t(creating ? 'catalog.sharedServiceAdd' : 'catalog.sharedServiceEdit')}</h3>
+              {actionButtons}
+            </div>
+            {tabList}
+          </header>
+        )
+        : (
+          <header className="cxmc-editor-header cxmc-editor-header--tabs">
+            {tabList}
+            {actionButtons}
+          </header>
+        )}
+      <div
+        id={`${tabsId}-panel-${activeTabSpec.id}`}
+        role="tabpanel"
+        aria-labelledby={`${tabsId}-tab-${activeTabSpec.id}`}
+        className="cxmc-service-tabpanel"
+        data-service-editor-panel={activeTabSpec.id}
       >
-        {draft.forCodex
-          ? (
-            <SharedServiceAdvanced
-              draft={advanced}
-              service={service}
-              locale={locale}
-              disabled={busy}
-              onChange={setAdvanced}
-            />
-          )
-          : null}
-        {!validDraft(draft) && (draft.id !== '' || draft.baseUrl !== '')
-          ? <p role="status">{t('catalog.sharedServiceInvalid')}</p>
-          : null}
-        {failure === undefined ? null : <p role="status">{failure}</p>}
-      </HostSchemaFormPage>
+        <HostSchemaFormPage
+          form={{
+            identity: `shared-model-service:${service?.id ?? 'new'}`,
+            schema,
+            value: draft,
+            locale,
+            disabled: busy,
+            fieldPaths: activeTabSpec.fields,
+            onChange: ({ value }) => setDraft(value as Draft),
+          }}
+          footer={undefined}
+        >
+          {activeTabSpec.id === 'dsh' && availableProtocols.length === 0
+            ? (
+              <p className="cxf-help cxmc-service-tab-hint">
+                {zh
+                  ? '请先在 Codex、Claude 或 Antigravity 标签页中启用至少一种协议，以配置 DeepSeek Harness 协议偏好。'
+                  : 'Enable at least one protocol in Codex, Claude, or Antigravity to choose a DeepSeek Harness protocol preference.'}
+              </p>
+            )
+            : null}
+          {activeTabSpec.id === 'codex' && draft.forCodex
+            ? (
+              <SharedServiceAdvanced
+                draft={advanced}
+                service={service}
+                locale={locale}
+                disabled={busy}
+                open={advancedOpen}
+                onOpenChange={setAdvancedOpen}
+                onChange={setAdvanced}
+              />
+            )
+            : null}
+          {!validDraft(draft) && (draft.id !== '' || draft.baseUrl !== '')
+            ? <p role="status" className="cxmc-editor-status">{t('catalog.sharedServiceInvalid')}</p>
+            : null}
+          {failure === undefined ? null : <p role="status" className="cxmc-editor-status">{failure}</p>}
+        </HostSchemaFormPage>
+      </div>
     </section>
   )
 }

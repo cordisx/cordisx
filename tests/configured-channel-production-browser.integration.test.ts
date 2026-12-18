@@ -777,7 +777,6 @@ it.skipIf(
           ['id', 'fixture-created'],
           ['displayName', 'Created fixture'],
           ['baseUrl', 'https://example.test'],
-          ['codexModels', 'fixture-model'],
           ['apiKey', 'fixture-created-secret'],
         ]
       ) {
@@ -789,6 +788,29 @@ it.skipIf(
           input.dispatchEvent(new Event('change', { bubbles: true }))
         })()`)
       }
+      await first.evaluate(`(() => {
+        const tab = document.querySelector('.cxmc-editor [data-service-editor-tab="codex"]')
+        if (!tab) throw new Error('Codex tab is unavailable')
+        tab.click()
+      })()`)
+      await expect.poll(() =>
+        first.evaluate('Boolean(document.querySelector("[data-config-path=forCodex] [role=switch]"))')
+      ).toBe(true)
+      await first.evaluate(`(() => {
+        const toggle = document.querySelector('[data-config-path="forCodex"] [role="switch"]')
+        if (!toggle) throw new Error('Codex protocol switch is unavailable')
+        toggle.click()
+      })()`)
+      await expect.poll(() =>
+        first.evaluate('Boolean(document.querySelector(".cxmc-editor [data-config-path=codexModels] input"))')
+      ).toBe(true)
+      await first.evaluate(`(() => {
+        const input = document.querySelector('.cxmc-editor [data-config-path="codexModels"] input')
+        if (!input) throw new Error('Model service field is unavailable')
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'fixture-model')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+        input.dispatchEvent(new Event('change', { bubbles: true }))
+      })()`)
       await expect.poll(
         () => first.evaluate('!document.querySelector(".cxmc-editor-actions button:last-child").disabled'),
         { timeout: 10_000 },

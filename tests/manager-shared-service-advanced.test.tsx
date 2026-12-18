@@ -53,6 +53,7 @@ async function openEditor(fixture: ReturnType<typeof reactManagerFixture>, clien
   )
   await fixture.render(<SharedModelServices client={client} locale="en" />)
   await fixture.click('button[aria-label="Edit shared service Gateway"]')
+  await fixture.click('[data-service-editor-tab="codex"]')
   await fixture.click('[data-shared-service-advanced] summary')
 }
 
@@ -131,7 +132,7 @@ describe('Shared model service advanced settings', () => {
       const summary = fixture.element('[data-config-path="fixedHeaders"] .cxf-array-row-summary')
       expect(summary.textContent).toBe('Header name: X-Saved')
       await fixture.type(input('requestRetries'), '')
-      await fixture.click('.cxmc-editor .cxf-form-page-root .cxf-form-page-footer button:last-child')
+      await fixture.click('.cxmc-editor .cxmc-editor-actions button:last-child')
       expect(modelServicesSave).toHaveBeenCalledWith({
         expectedRevision: 'rev-1',
         services: [expect.objectContaining({
@@ -174,7 +175,7 @@ describe('Shared model service advanced settings', () => {
       await fixture.click('.cxf-form-page-layer:not([hidden]) .cxf-form-action-buttons button:last-child')
       expect(fixture.element('[data-config-path="fixedHeaders"] .cxf-array-row-summary').textContent)
         .not.toContain('PRIVATE_HEADER_VALUE')
-      await fixture.click('.cxmc-editor .cxf-form-page-root .cxf-form-page-footer button:last-child')
+      await fixture.click('.cxmc-editor .cxmc-editor-actions button:last-child')
       expect(modelServicesSave.mock.calls[0]![0].services[0]).toMatchObject({
         httpHeadersPatch: { 'X-Saved': 'PRIVATE_HEADER_VALUE' },
       })
@@ -198,7 +199,7 @@ describe('Shared model service advanced settings', () => {
         .toBe('SERVICE_TOKEN')
       await fixture.click('.cxf-form-page-layer:not([hidden]) .cxf-form-action-buttons button:first-child')
       await fixture.click('[data-config-path="fixedHeaders"] button[aria-label="Delete item"]')
-      await fixture.click('.cxmc-editor .cxf-form-page-root .cxf-form-page-footer button:last-child')
+      await fixture.click('.cxmc-editor .cxmc-editor-actions button:last-child')
       expect(modelServicesSave.mock.calls[0]![0].services[0]).toMatchObject({ httpHeadersPatch: { 'X-Saved': null } })
     } finally {
       await fixture.dispose()
@@ -212,7 +213,7 @@ describe('Shared model service advanced settings', () => {
     try {
       await openEditor(fixture, client)
       await fixture.click('[data-shared-service-advanced] .cxf-form-action-buttons button')
-      await fixture.click('.cxmc-editor .cxf-form-page-root .cxf-form-page-footer button:last-child')
+      await fixture.click('.cxmc-editor .cxmc-editor-actions button:last-child')
       const saved = modelServicesSave.mock.calls[0]?.[0].services[0]
       expect(saved?.runtimeOptions).toEqual({ codex: {} })
       expect(saved).not.toHaveProperty('httpHeadersPatch')
@@ -229,7 +230,7 @@ describe('Shared model service advanced settings', () => {
     )
     try {
       await openEditor(fixture, client)
-      await fixture.click('.cxmc-editor .cxf-form-page-root .cxf-form-page-footer button:last-child')
+      await fixture.click('.cxmc-editor .cxmc-editor-actions button:last-child')
       expect(fixture.document.body.textContent).not.toContain('PRIVATE_PAYLOAD')
       expect(fixture.element('.cxmc-editor').textContent).toContain('Enter an ID')
     } finally {

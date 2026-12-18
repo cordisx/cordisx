@@ -354,9 +354,11 @@ describe('Manager shared model services', () => {
         await fixture.click('button[aria-label="Edit shared service sub2tok"]')
         expect((fixture.element('[data-config-path="sharedModels"] input') as HTMLInputElement).value)
           .toBe('shared-model')
+        await fixture.click('[data-service-editor-tab="antigravity"]')
         expect((fixture.element('[data-config-path="agyModels"] input') as HTMLInputElement).value).toBe('agy-model')
+        await fixture.click('[data-service-editor-tab="dsh"]')
         expect((fixture.element('[data-config-path="dshModels"] input') as HTMLInputElement).value).toBe('dsh-model')
-        await fixture.click('.cxmc-editor .cxf-form-page-root .cxf-form-page-footer button:last-child')
+        await fixture.click('.cxmc-editor .cxmc-editor-actions button:last-child')
         expect(modelServicesSave).toHaveBeenCalledWith(expect.objectContaining({
           services: [expect.objectContaining({
             protocols: [protocol],
@@ -382,10 +384,124 @@ describe('Manager shared model services', () => {
         .find(button => button.textContent === '添加跨应用服务')!
       await act(async () => add.click())
       expect(fixture.element('.cxmc-editor h3').textContent).toBe('添加跨应用服务')
+      expect(fixture.document.querySelector('.cxmc-editor footer')).toBeNull()
       await fixture.click('.cxmc-editor-actions button:first-child')
 
       await fixture.render(<SharedModelServices client={client(false).value} locale="en" />)
       expect(document.querySelector('[data-shared-model-services]')).toBeNull()
+    } finally {
+      await fixture.dispose()
+    }
+  })
+
+  it('groups API/runtime configs into keyboard-navigable tabs, preserves drafts across tabs, and uses header icon actions', async () => {
+    const fixture = reactManagerFixture()
+    const { value, modelServicesSave } = client()
+    try {
+      const { SharedModelServices } = await import(
+        '../packages/cli/src/renderer/manager/pages/model-catalog/SharedModelServices.js'
+      )
+      await fixture.render(<SharedModelServices client={value} locale="zh-CN" />)
+      await fixture.click('button[aria-label="编辑跨应用服务 sub2tok"]')
+
+      // Header actions: no legacy bottom footer; icon-only secondary buttons + single icon+text primary CTA
+      expect(fixture.document.querySelector('.cxmc-editor footer')).toBeNull()
+      expect(fixture.document.querySelector('.cxmc-editor .cxf-form-page-footer')).toBeNull()
+      const headerActions = [...fixture.element('.cxmc-editor-header .cxmc-editor-actions').querySelectorAll('button')]
+      expect(headerActions).toHaveLength(3)
+      const [cancelBtn, resetBtn, saveBtn] = headerActions as [HTMLButtonElement, HTMLButtonElement, HTMLButtonElement]
+      expect(cancelBtn.textContent?.trim()).toBe('')
+      expect(cancelBtn.getAttribute('aria-label')).toBe('取消')
+      expect(cancelBtn.getAttribute('title')).toBe('取消')
+      expect(cancelBtn.querySelector('.cordisx-host-icon')).not.toBeNull()
+      expect(resetBtn.textContent?.trim()).toBe('')
+      expect(resetBtn.disabled).toBe(true)
+      expect(resetBtn.querySelector('.cordisx-host-icon')).not.toBeNull()
+      expect(saveBtn.textContent?.trim()).toBe('保存')
+      expect(saveBtn.querySelector('.cordisx-host-icon')).not.toBeNull()
+
+      // Tablist semantics + active/enabled dots for Codex & Claude
+      const tablist = fixture.element('.cxmc-editor [role="tablist"]')
+      const tabs = [...tablist.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      expect(tabs.map(tab => tab.getAttribute('data-service-editor-tab'))).toEqual([
+        'general',
+        'codex',
+        'claude',
+        'antigravity',
+        'dsh',
+      ])
+      expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
+      expect(tabs[1]!.getAttribute('data-configured')).toBe('true')
+      expect(tabs[1]!.querySelector('.cxmc-service-tab-dot')).not.toBeNull()
+      expect(tabs[2]!.getAttribute('data-configured')).toBe('true')
+      expect(tabs[3]!.getAttribute('data-configured')).toBeNull()
+
+      // Edit General field, switch via keyboard ArrowRight to Codex, edit codexModels, switch to Claude, switch back
+      await fixture.type('.cxmc-editor [data-config-path="displayName"] input', 'sub2tok-updated')
+      expect(resetBtn.disabled).toBe(false)
+
+      await act(async () => {
+        tabs[0]!.focus()
+        const KeyEvent = fixture.document.defaultView!.KeyboardEvent
+        tabs[0]!.dispatchEvent(new KeyEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      })
+      expect(tabs[1]!.getAttribute('aria-selected')).toBe('true')
+      expect(fixture.element('[role="tabpanel"]').getAttribute('data-service-editor-panel')).toBe('codex')
+      expect(fixture.document.querySelector('[data-config-path="displayName"]')).toBeNull()
+      await fixture.type('.cxmc-editor [data-config-path="codexModels"] input', 'gpt-6.1-sol, gpt-6.2-sol')
+
+      await act(async () => {
+        const KeyEvent = fixture.document.defaultView!.KeyboardEvent
+        tabs[1]!.dispatchEvent(new KeyEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      })
+      expect(tabs[2]!.getAttribute('aria-selected')).toBe('true')
+      await fixture.type('.cxmc-editor [data-config-path="claudeModels"] input', 'claude-opus-5-5')
+
+      await act(async () => {
+        const KeyEvent = fixture.document.defaultView!.KeyboardEvent
+        tabs[2]!.dispatchEvent(new KeyEvent('keydown', { key: 'Home', bubbles: true }))
+      })
+      expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
+      expect((fixture.element('.cxmc-editor [data-config-path="displayName"] input') as HTMLInputElement).value)
+        .toBe('sub2tok-updated')
+
+      // Save preserves edits across all tabs
+      await fixture.click('.cxmc-editor-actions button:last-child')
+      expect(modelServicesSave).toHaveBeenCalledWith(expect.objectContaining({
+        services: expect.arrayContaining([
+          expect.objectContaining({
+            id: 'sub2tok',
+            displayName: 'sub2tok-updated',
+            codexModels: ['gpt-6.1-sol', 'gpt-6.2-sol'],
+            claudeModels: ['claude-opus-5-5'],
+          }),
+        ]),
+      }))
+    } finally {
+      await fixture.dispose()
+    }
+  })
+
+  it('resets unsaved changes across tabs via the header reset icon button', async () => {
+    const fixture = reactManagerFixture()
+    const { value } = client()
+    try {
+      const { SharedModelServices } = await import(
+        '../packages/cli/src/renderer/manager/pages/model-catalog/SharedModelServices.js'
+      )
+      await fixture.render(<SharedModelServices client={value} locale="en" />)
+      await fixture.click('button[aria-label="Edit shared service sub2tok"]')
+      await fixture.type('.cxmc-editor [data-config-path="displayName"] input', 'Changed')
+      await fixture.click('[data-service-editor-tab="codex"]')
+      await fixture.type('.cxmc-editor [data-config-path="codexModels"] input', 'other-model')
+      const resetBtn = fixture.element('.cxmc-editor-actions button:nth-child(2)') as HTMLButtonElement
+      expect(resetBtn.disabled).toBe(false)
+      await fixture.click('.cxmc-editor-actions button:nth-child(2)')
+      expect((fixture.element('.cxmc-editor [data-config-path="codexModels"] input') as HTMLInputElement).value)
+        .toBe('gpt-6.1-sol')
+      await fixture.click('[data-service-editor-tab="general"]')
+      expect((fixture.element('.cxmc-editor [data-config-path="displayName"] input') as HTMLInputElement).value)
+        .toBe('sub2tok')
     } finally {
       await fixture.dispose()
     }

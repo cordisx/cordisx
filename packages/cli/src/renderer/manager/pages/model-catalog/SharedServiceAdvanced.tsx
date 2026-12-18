@@ -6,6 +6,7 @@ import type { ModelServiceInput, ModelServiceView } from '../../../../model-serv
 import { fields } from '../../../configuration/form-presentation.js'
 import type { SchemaNode } from '../../../configuration/model.js'
 import { HostFieldRow } from '../../../host-ui/HostForm.js'
+import { HostIcon } from '../../../host-ui/HostIcon.js'
 import { schemaFormSnapshot } from '../../../host-ui/SchemaForm.js'
 import { managerCopy } from '../../../ui-copy.js'
 
@@ -158,11 +159,13 @@ function advancedSchema(locale: string): SchemaFormOptionsV1['schema'] {
   }) as unknown as SchemaFormOptionsV1['schema']
 }
 
-export function SharedServiceAdvanced({ draft, service, locale, disabled, onChange }: {
+export function SharedServiceAdvanced({ draft, service, locale, disabled, open, onOpenChange, onChange }: {
   readonly draft: SharedServiceAdvancedDraft
   readonly service: ModelServiceView | undefined
   readonly locale: string
   readonly disabled: boolean
+  readonly open?: boolean
+  readonly onOpenChange?: (open: boolean) => void
   readonly onChange: (draft: SharedServiceAdvancedDraft) => void
 }) {
   const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key)
@@ -171,11 +174,22 @@ export function SharedServiceAdvanced({ draft, service, locale, disabled, onChan
   const snapshot = schemaFormSnapshot(schema, draft, locale)
   const savedNames = new Set((service?.httpHeaderNames ?? []).map(name => name.toLowerCase()))
   return (
-    <details data-shared-service-advanced="true">
-      <summary>{t('catalog.sharedServiceAdvanced')}</summary>
-      <div className="cxf-form-body">
-        <p className="cxf-help">{t('catalog.sharedServiceDefaults')}</p>
-        <div className="cxf-form-grid">
+    <details
+      className="cxmc-advanced-card"
+      data-shared-service-advanced="true"
+      {...(open === undefined ? {} : { open })}
+      onToggle={event => onOpenChange?.(event.currentTarget.open)}
+    >
+      <summary className="cxmc-advanced-summary">
+        <span className="cxmc-advanced-summary-label">
+          <HostIcon token="settings" size={15} />
+          <span>{t('catalog.sharedServiceAdvanced')}</span>
+        </span>
+        <span className="cxmc-advanced-chevron" aria-hidden="true" />
+      </summary>
+      <div className="cxmc-advanced-body">
+        <p className="cxf-help cxmc-advanced-hint">{t('catalog.sharedServiceDefaults')}</p>
+        <div className="cxf-form-grid cxmc-advanced-grid">
           {projected.map(field => (
             <HostFieldRow
               key={field.path.join('.')}
@@ -225,17 +239,20 @@ export function SharedServiceAdvanced({ draft, service, locale, disabled, onChan
             />
           ))}
         </div>
-        <div className="cxf-form-action-buttons">
+        <div className="cxf-form-action-buttons cxmc-advanced-reset">
           <Button
             tag="button"
             variant="text"
+            icon={<HostIcon token="reset-configuration" size={16} />}
             disabled={disabled}
             onClick={() => onChange({ ...sharedServiceAdvancedDraft(undefined), resetRuntime: true })}
           >
             {t('catalog.sharedServiceResetAdvanced')}
           </Button>
         </div>
-        {validSharedServiceAdvanced(draft) ? null : <p role="status">{t('catalog.sharedServiceAdvancedInvalid')}</p>}
+        {validSharedServiceAdvanced(draft)
+          ? null
+          : <p role="status" className="cxmc-editor-status">{t('catalog.sharedServiceAdvancedInvalid')}</p>}
       </div>
     </details>
   )

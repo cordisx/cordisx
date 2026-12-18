@@ -30,21 +30,11 @@ export async function verifyDesktopSharedModelServices(first: CdpClient, second:
     expect(await first.evaluate('getComputedStyle(document.querySelector(".cxmc-editor-actions")).display'))
       .toBe('flex')
   }, { timeout: 10_000 })
-  await first.evaluate(`(() => {
-    const toggle = document.querySelector('[data-config-path="forCodex"] [role="switch"]')
-    if (!toggle) throw new Error('Codex protocol switch is unavailable')
-    toggle.click()
-  })()`)
-  await vi.waitFor(async () => {
-    expect(await first.evaluate('Boolean(document.querySelector(".cxmc-editor [data-config-path=codexModels] input"))'))
-      .toBe(true)
-  }, { timeout: 10_000 })
   for (
     const [field, value] of [
       ['id', 'desktop-fixture'],
       ['displayName', 'Desktop fixture'],
       ['baseUrl', 'https://example.test'],
-      ['codexModels', 'fixture-model'],
       ['apiKey', 'desktop-fixture-secret'],
     ]
   ) {
@@ -56,6 +46,31 @@ export async function verifyDesktopSharedModelServices(first: CdpClient, second:
       input.dispatchEvent(new Event('change', { bubbles: true }))
     })()`)
   }
+  await first.evaluate(`(() => {
+    const tab = document.querySelector('.cxmc-editor [data-service-editor-tab="codex"]')
+    if (!tab) throw new Error('Codex tab is unavailable')
+    tab.click()
+  })()`)
+  await vi.waitFor(async () => {
+    expect(await first.evaluate('Boolean(document.querySelector("[data-config-path=forCodex] [role=switch]"))'))
+      .toBe(true)
+  }, { timeout: 10_000 })
+  await first.evaluate(`(() => {
+    const toggle = document.querySelector('[data-config-path="forCodex"] [role="switch"]')
+    if (!toggle) throw new Error('Codex protocol switch is unavailable')
+    toggle.click()
+  })()`)
+  await vi.waitFor(async () => {
+    expect(await first.evaluate('Boolean(document.querySelector(".cxmc-editor [data-config-path=codexModels] input"))'))
+      .toBe(true)
+  }, { timeout: 10_000 })
+  await first.evaluate(`(() => {
+    const input = document.querySelector('.cxmc-editor [data-config-path="codexModels"] input')
+    if (!input) throw new Error('Model service field is unavailable')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'fixture-model')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  })()`)
   await vi.waitFor(async () => {
     expect(await first.evaluate('!document.querySelector(".cxmc-editor-actions button:last-child").disabled'))
       .toBe(true)

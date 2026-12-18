@@ -141,6 +141,14 @@ describe('model script Manager configuration', () => {
         />,
       )
       expect((fixture.element('[aria-label="Model result"]') as HTMLInputElement).value).toBe('Supplement model list')
+      expect(fixture.document.querySelector('.cxmc-editor footer')).toBeNull()
+      const headerButtons = [...fixture.element('.cxmc-editor-header .cxmc-editor-actions').querySelectorAll('button')]
+      expect(headerButtons).toHaveLength(2)
+      expect(headerButtons[0]!.textContent?.trim()).toBe('')
+      expect(headerButtons[0]!.getAttribute('aria-label')).toBe('Cancel')
+      expect(headerButtons[0]!.querySelector('.cordisx-host-icon')).not.toBeNull()
+      expect(headerButtons[1]!.textContent?.trim()).toBe('Save')
+      expect(headerButtons[1]!.querySelector('.cordisx-host-icon')).not.toBeNull()
       await fixture.choose('[aria-label="Execution mode"]', 'Shell command')
       await fixture.type('input[aria-label="Shell command"]', 'node ./models.cjs')
       await fixture.type('[aria-label="Working directory"]', '/fixture')

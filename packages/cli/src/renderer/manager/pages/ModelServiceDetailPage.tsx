@@ -17,6 +17,7 @@ import { useManagerModelDefaultPreferences } from '../model/model-default-prefer
 import css from '../../model-providers.css?inline'
 import pageCss from './model-services.css?inline'
 import catalogCss from './model-catalog/model-catalog.css?inline'
+import editorCss from './model-catalog/model-service-editor.css?inline'
 import detailCss from './model-service-detail.css?inline'
 import { CatalogBinding, catalogQuery, catalogTime } from './model-catalog/CatalogBinding.js'
 import { ServiceEditor } from './model-catalog/SharedModelServices.js'
@@ -271,7 +272,7 @@ function DefaultModelServiceDetail({
   if (loading && !effectiveProvider && !view && !sharedService) {
     return (
       <div className="cxr-settings-column cxr-settings-column--browse" data-settings-layout="browse">
-        <style>{`${css}\n${pageCss}\n${catalogCss}\n${detailCss}`}</style>
+        <style>{`${css}\n${pageCss}\n${catalogCss}\n${editorCss}\n${detailCss}`}</style>
         <EmptyState
           family="model-services"
           icon="models-read"
@@ -290,7 +291,7 @@ function DefaultModelServiceDetail({
         data-settings-layout="browse"
         data-model-service-detail-not-found="true"
       >
-        <style>{`${css}\n${pageCss}\n${catalogCss}\n${detailCss}`}</style>
+        <style>{`${css}\n${pageCss}\n${catalogCss}\n${editorCss}\n${detailCss}`}</style>
         <EmptyState
           family="model-services"
           icon="models-read"
@@ -344,7 +345,7 @@ function DefaultModelServiceDetail({
       data-model-service-detail-mode="default"
       data-model-service-detail-id={providerId}
     >
-      <style>{`${css}\n${pageCss}\n${catalogCss}\n${detailCss}`}</style>
+      <style>{`${css}\n${pageCss}\n${catalogCss}\n${editorCss}\n${detailCss}`}</style>
       <section className="cxr-page cxmsd-page">
         <header className="cxmsd-hero">
           <div className="cxmsd-hero-top">
