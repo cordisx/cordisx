@@ -501,4 +501,133 @@ describe('Real HTTP invite/join SSH pairing & multi-mesh resetForMesh safety', (
     ).rejects.toMatchObject({ code: 'INVITE_TOKEN_REQUIRED', statusCode: 422 })
     expect(new SshDiscoveryError('test', 'INVITE_TOKEN_REQUIRED', 422)).toBeInstanceOf(SshDiscoveryError)
   })
+
+  it('deduplicates PATH + process SSH discovery candidates by nodeId, normalized cordisxHome, webPort, and portless legacy fallback', async () => {
+    const { nodeId: nodeId1, publicKey: pk1 } = generateMeshKeypair()
+
+    // Case 1: PATH + process discovery both report the same nodeId without webPort -> strictly 1 candidate with merged richer metadata.
+    const sameNodeIdStdout = [
+      '__CX_OS__=Darwin',
+      '__CX_ARCH__=arm64',
+      '__CX_HOST__=home-mac-mini',
+      '__CX_BIN__=/opt/homebrew/bin/cordisx',
+      '__CX_SVC_START__',
+      JSON.stringify({ status: 'ready', version: '1.3.2' }),
+      '__CX_SVC_END__',
+      '__CX_APP_START__',
+      '__CX_APP_END__',
+      '__CX_MESH_START__',
+      JSON.stringify({
+        ok: true,
+        self: { nodeId: nodeId1, displayName: 'Home Mini', publicKey: pk1, cordisxVersion: '1.3.2' },
+      }),
+      '__CX_MESH_END__',
+      '__CX_INST_START__',
+      '__CX_INST_HOME__=/Users/yijie/.local/share/cordisx-home/',
+      '__CX_INST_LABEL__=cordisx-home',
+      '__CX_INST_NODE__=/opt/homebrew/bin/node',
+      '__CX_INST_CLI__=/opt/homebrew/lib/node_modules/cordisx/dist/src/cli.js',
+      '__CX_INST_SVC_START__',
+      JSON.stringify({ status: 'ready', version: '1.3.2', webPort: 57870 }),
+      '__CX_INST_SVC_END__',
+      '__CX_INST_MESH_START__',
+      JSON.stringify({
+        ok: true,
+        self: { nodeId: nodeId1, publicKey: pk1, cordisxVersion: '1.3.2' },
+      }),
+      '__CX_INST_MESH_END__',
+      '__CX_INST_END__',
+    ].join('\n')
+
+    const byNodeId = parseRemoteCordisxProbeInstances(
+      'home-mac-mini',
+      {
+        exitCode: 0,
+        stdout: sameNodeIdStdout,
+        stderr: '',
+      },
+      15,
+      'YiJiedeMac-mini.local',
+    )
+    expect(byNodeId).toHaveLength(1)
+    expect(byNodeId[0]).toMatchObject({
+      nodeId: nodeId1,
+      nodeName: 'Home Mini',
+      cordisxHome: '/Users/yijie/.local/share/cordisx-home',
+      instanceLabel: 'cordisx-home',
+      webPort: 57870,
+      discoverySource: 'ssh-process',
+    })
+
+    // Case 2: Legacy macOS host (e.g. CordisX v0.1.0-beta.74) with NO nodeId and NO webPort:
+    // process discovery reports cordisxHome and PATH discovery reports same home (or omits __CX_HOME__) -> strictly 1 candidate!
+    const legacyNoPortStdoutWithHome = [
+      '__CX_OS__=Darwin',
+      '__CX_ARCH__=arm64',
+      '__CX_HOST__=home',
+      '__CX_BIN__=/opt/homebrew/bin/cordisx',
+      '__CX_HOME__=/Users/yijie/.local/share/cordisx/',
+      '__CX_SVC_START__',
+      JSON.stringify({ status: 'ready', version: '0.1.0-beta.74' }),
+      '__CX_SVC_END__',
+      '__CX_APP_START__',
+      '__CX_APP_END__',
+      '__CX_MESH_START__',
+      '__CX_MESH_END__',
+      '__CX_INST_START__',
+      '__CX_INST_HOME__=/Users/yijie/.local/share/cordisx',
+      '__CX_INST_LABEL__=',
+      '__CX_INST_NODE__=/opt/homebrew/bin/node',
+      '__CX_INST_CLI__=/opt/homebrew/lib/node_modules/cordisx/dist/src/cli.js',
+      '__CX_INST_SVC_START__',
+      JSON.stringify({ status: 'ready', version: '0.1.0-beta.74' }),
+      '__CX_INST_SVC_END__',
+      '__CX_INST_MESH_START__',
+      '__CX_INST_MESH_END__',
+      '__CX_INST_END__',
+    ].join('\n')
+
+    const legacyWithHome = parseRemoteCordisxProbeInstances(
+      'home-mac-mini',
+      {
+        exitCode: 0,
+        stdout: legacyNoPortStdoutWithHome,
+        stderr: '',
+      },
+      10,
+      'YiJiedeMac-mini.local',
+    )
+    expect(legacyWithHome).toHaveLength(1)
+    expect(legacyWithHome[0]).toMatchObject({
+      version: '0.1.0-beta.74',
+      cordisxHome: '/Users/yijie/.local/share/cordisx',
+      discoverySource: 'ssh-process',
+    })
+
+    // Even when __CX_HOME__ is absent in PATH output (e.g. older probe output), portless PATH + process still dedupe to 1!
+    const legacyWithoutCxHome = legacyNoPortStdoutWithHome.replace(
+      '__CX_HOME__=/Users/yijie/.local/share/cordisx/\n',
+      '',
+    )
+    const homeDir = await makeTempDir('cx-ssh-dedupe-home-')
+    await mkdir(path.join(homeDir, '.ssh'), { recursive: true })
+    await writeFile(
+      path.join(homeDir, '.ssh', 'config'),
+      'Host home-mac-mini\n  HostName YiJiedeMac-mini.local\n  User yijie\n',
+      'utf8',
+    )
+    const discovered = await discoverSshMeshCandidates({
+      homeDir,
+      probePorts: [],
+      runSshProbe: async () => ({ exitCode: 0, stdout: legacyWithoutCxHome, stderr: '' }),
+    })
+    expect(discovered.candidates).toHaveLength(1)
+    expect(discovered.candidates[0]).toMatchObject({
+      hostAlias: 'home-mac-mini',
+      pairingMode: 'ssh-auto',
+      enableable: true,
+    })
+    expect(discovered.candidates[0]?.probe.version).toBe('0.1.0-beta.74')
+    expect(discovered.candidates[0]?.probe.cordisxHome).toBe('/Users/yijie/.local/share/cordisx')
+  })
 })

@@ -48,7 +48,7 @@ export const createManagerContentModel = (
       controller.generationView,
     )
     if (decision !== undefined && !decision.authorized) return undefined
-    return runtimeScope.routeService.managerContentPresentationFor(owner, reference)
+    return runtimeScope.routeService.modelProviderDetailPresentationFor(owner, reference)
   },
   mountModelProviderDetail: async (owner, reference, container, navigation) => {
     if (runtimeScope.routeService === undefined) {

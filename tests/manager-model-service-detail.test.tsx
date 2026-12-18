@@ -551,4 +551,154 @@ describe('Model service detail route, mounting, and UI', () => {
       await fixture.dispose()
     }
   })
+
+  it('resolves contentInset=none presentation for non-rail detail routes and enables full-bleed embedded sizing', async () => {
+    const fixture = reactManagerFixture()
+    const { ModelServiceDetailPage } = await import(
+      '../packages/cli/src/renderer/manager/pages/ModelServiceDetailPage.js'
+    )
+    const { useEmbeddedModelDetail } = await import(
+      '../packages/cli/src/renderer/manager/hooks/useEmbeddedModelDetail.js'
+    )
+    const pages = new PageRegistry()
+    const outlets = new OutletRegistry()
+    const i18n = fakeI18n()
+    const seatFor = i18n.seatFor.bind(i18n)
+    Object.assign(i18n, {
+      subscribeInternal: () => () => {},
+      seatFor: (...args: Parameters<typeof seatFor>) => {
+        const seat = seatFor(...args)
+        const snap = seat.getSnapshot()
+        return { ...seat, getSnapshot: () => snap }
+      },
+    })
+    const navigation = new NavigationRegistry(pages, outlets, i18n, new TestCodexRouteHistory(), new HostContextStore())
+    const outletContainer = fixture.document.createElement('div')
+    outlets.declare(
+      {
+        schemaVersion: 1,
+        id: 'manager.content',
+        authority: 'host-adapter',
+        scope: 'manager',
+        preferredPlacement: 'absolute',
+        contextPolicy: 'semantic',
+        presentationGroup: 'manager',
+      },
+      new FakeOutlet(outletContainer),
+      path => path.startsWith('/manager/extensions/'),
+    )
+    pages.register(
+      'model-services',
+      {
+        $schema: CORDISX_PAGE_SCHEMA_V4,
+        schemaVersion: 4,
+        id: 'provider-detail',
+        contentInset: 'none',
+        title: { key: 'title', fallback: 'fakemodel' },
+        description: { key: 'desc', fallback: 'fakemodel detail' },
+        icon: 'host:key',
+      },
+      mountCtx => {
+        const stack = mountCtx.document.createElement('div')
+        stack.className = 'cxr-ui-stack'
+        stack.dataset.fill = 'true'
+        const iframe = mountCtx.document.createElement('iframe')
+        iframe.title = 'fakemodel console'
+        stack.append(iframe)
+        mountCtx.container.append(stack)
+        return () => stack.remove()
+      },
+    )
+    navigation.register('model-services', {
+      $schema: CORDISX_ROUTE_SCHEMA_V2,
+      schemaVersion: 2,
+      id: 'provider-detail',
+      outlet: 'manager.content',
+      path: '/manager/extensions/model-services/provider/:kind',
+      page: 'provider-detail',
+      title: { key: 'title', fallback: 'fakemodel' },
+      description: { key: 'desc', fallback: 'fakemodel detail' },
+    })
+
+    // Without ctx.managerContent.register(), managerContentPresentation stays undefined,
+    // while modelProviderDetailPresentation resolves the page's contentInset='none'.
+    expect(
+      navigation.managerContentPresentation('model-services', { id: 'provider-detail', params: { kind: 'aiden' } }),
+    ).toBeUndefined()
+    expect(
+      navigation.modelProviderDetailPresentation('model-services', {
+        id: 'provider-detail',
+        params: { kind: 'aiden' },
+      }),
+    ).toMatchObject({ contentInset: 'none', title: 'fakemodel' })
+
+    const snapshot: ModelProviderSnapshot = {
+      loading: false,
+      entries: [],
+      providers: [{
+        providerId: 'fm-aiden',
+        pluginId: 'model-services',
+        title: 'Aiden（fakemodel）',
+        icon: 'host:key',
+        detailRoute: { id: 'provider-detail', params: { kind: 'aiden' } },
+        models: [],
+      }],
+    }
+    const registry = {
+      subscribe: () => () => {},
+      refresh: async () => {},
+      snapshot: () => snapshot,
+      hasLiveSource: () => true,
+    } as unknown as ModelProviderRegistry
+    const model = {
+      subscribe: () => () => {},
+      snapshot: () => minimalSnapshot('zh-CN'),
+      modelProviders: registry,
+      modelProviderDetailPresentation: (
+        owner: string,
+        ref: { readonly id: string; readonly params?: Record<string, string> },
+      ) => navigation.modelProviderDetailPresentation(owner, ref),
+      mountModelProviderDetail: (
+        owner: string,
+        ref: { readonly id: string; readonly params?: Record<string, string> },
+        container: HTMLElement,
+      ) => navigation.mountModelProviderDetail(owner, ref, container),
+      closeManagerContent: () => navigation.closeManagerContent(),
+    } as unknown as ManagerModel
+    const router = {
+      route: { kind: 'model-service-detail' as const, providerId: 'fm-aiden' },
+      navigate: vi.fn(),
+      replace: vi.fn(),
+      openDetail: vi.fn(),
+      back: vi.fn(),
+      capture: () => [{ kind: 'primary' as const, page: 'model-services' as const }],
+    }
+
+    function EmbeddedHostProbe() {
+      const embedded = useEmbeddedModelDetail(router.route, model)
+      return (
+        <div className="cxr-content" data-content-layout={embedded ? 'embedded' : 'document'}>
+          <ModelServiceDetailPage model={model} router={router} providerId="fm-aiden" locale="zh-CN" />
+        </div>
+      )
+    }
+
+    try {
+      await fixture.render(<EmbeddedHostProbe />)
+      await vi.waitFor(() => {
+        expect(fixture.document.querySelector('iframe[title="fakemodel console"]')).not.toBeNull()
+      })
+      expect(fixture.element('.cxr-content').dataset.contentLayout).toBe('embedded')
+      const host = fixture.element('.cxmsd-plugin-host')
+      expect(host.dataset.contentInset).toBe('none')
+      const pageEl = fixture.element('[data-cordisx-manager-page]')
+      expect(pageEl.style.width).toBe('100%')
+      expect(pageEl.style.height).toBe('100%')
+      expect(fixture.element('[data-cordisx-manager-page-body]').dataset.cordisxPageContentInset).toBe('none')
+    } finally {
+      await fixture.render(null)
+      await navigation.dispose()
+      await fixture.dispose()
+    }
+  })
 })

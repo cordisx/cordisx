@@ -270,6 +270,13 @@ export class CordisXRouteService extends Service implements CordisXRoutes {
     return this.registry.managerContentPresentation(owner, reference)
   }
 
+  modelProviderDetailPresentationFor(
+    owner: string,
+    reference: CordisXRouteReference,
+  ): ManagerContentPresentation | undefined {
+    return this.registry.modelProviderDetailPresentation(owner, reference)
+  }
+
   managerContentAgentDefinitionTarget(
     identity: AgentDefinitionIdentity,
   ): ManagerContentAgentDefinitionTarget | undefined {
