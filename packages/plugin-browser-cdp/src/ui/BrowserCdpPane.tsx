@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { PaneActionOverlay, type PaneVisualEffectEvent, usePaneVisualEffects } from 'cordisx/pane-effects/ui'
+import { type PaneVisualEffectEvent, usePaneVisualEffects } from 'cordisx/pane-effects/ui'
 import type {
   BrowserHistoryEntry,
   BrowserInspectResult,
@@ -14,8 +14,7 @@ import type {
   ViewportBox,
 } from '../types.js'
 import { type BrowserCdpApiClient, createBrowserCdpApiClient } from './browser-cdp-api.js'
-import { BrowserAddressBanner, BrowserStreamStatusOverlay } from './BrowserAddressBanner.js'
-import { BrowserCdpInteractBar, BrowserCdpNewTabView } from './BrowserCdpInteractBar.js'
+import { BrowserCdpInteractBar } from './BrowserCdpInteractBar.js'
 import {
   attachOpenBrowserWindow,
   buildBoundPaneUpdate,
@@ -31,8 +30,8 @@ import {
   resolveInitialViewportMode,
   sendViewportUpdateToApi,
 } from './browser-cdp-pane-utils.js'
+import { BrowserCdpStage, type BrowserPendingCommentTarget } from './BrowserCdpStage.js'
 import { BrowserCdpToolbar } from './BrowserCdpToolbar.js'
-import { BrowserCommentPopover } from './BrowserCommentPopover.js'
 import { clampBrowserZoom } from './browser-history-store.js'
 import { BrowserSpecialPaneView } from './BrowserManageSubViews.js'
 import { BrowserPagesSidebar } from './BrowserPagesSidebar.js'
@@ -74,12 +73,6 @@ export interface BrowserCdpPaneProps {
   readonly disableEffectsStream?: boolean | undefined
   readonly initialVisualEffects?: readonly PaneVisualEffectEvent[] | undefined
   readonly persistentVisualEffects?: boolean | undefined
-}
-
-interface PendingCommentTarget {
-  readonly inspected?: BrowserInspectResult | undefined
-  readonly box: ViewportBox
-  readonly anchor: { readonly left: number; readonly top: number }
 }
 
 interface DragSelectionState {
@@ -159,7 +152,7 @@ export function BrowserCdpPane({
   const paneRootRef = useRef<HTMLDivElement>(null)
   const [hoverInspect, setHoverInspect] = useState<BrowserInspectResult | undefined>(initialHoverInspect)
   const [dragSelection, setDragSelection] = useState<DragSelectionState | undefined>(undefined)
-  const [pendingComment, setPendingComment] = useState<PendingCommentTarget | undefined>(() =>
+  const [pendingComment, setPendingComment] = useState<BrowserPendingCommentTarget | undefined>(() =>
     initialCommentDraft
       ? {
         inspected: initialCommentDraft.inspected,
@@ -174,6 +167,7 @@ export function BrowserCdpPane({
 
   const stageRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const videoRef = useRef<HTMLVideoElement>(null)
   const hasPaintedFrameRef = useRef(false)
   const lastSyncedPaneKeyRef = useRef<string | undefined>(undefined)
   const wsRef = useRef<WebSocket | null>(null)
@@ -182,20 +176,37 @@ export function BrowserCdpPane({
   const suppressHoverUntilRef = useRef(0)
 
   const { stageSize, getStageRect } = useCachedStageRect(stageRef)
+  const isRemoteSelectedNode = Boolean(
+    nodes.find(node => node.nodeId === selectedNodeId && !node.isSelf),
+  )
 
-  const { frameDimensions, hasPaintedFrame, streamState, streamError, resetRemoteCursor, retryStream } =
-    useBrowserScreencastCanvas({
-      api,
-      disableWebSocket,
-      session,
-      mode,
-      viewportMode,
-      initialFrameDataUrl,
-      stageRef,
-      canvasRef,
-      hasPaintedFrameRef,
-      wsRef,
-    })
+  const {
+    frameDimensions,
+    hasPaintedFrame,
+    webrtcActive,
+    streamMode,
+    streamQuality,
+    streamMetricsStore,
+    streamState,
+    streamError,
+    handleStreamModeChange,
+    handleStreamQualityChange,
+    resetRemoteCursor,
+    retryStream,
+  } = useBrowserScreencastCanvas({
+    api,
+    disableWebSocket,
+    session,
+    mode,
+    viewportMode,
+    isRemoteNode: isRemoteSelectedNode,
+    initialFrameDataUrl,
+    stageRef,
+    canvasRef,
+    videoRef,
+    hasPaintedFrameRef,
+    wsRef,
+  })
 
   const { sendHover: sendWsHover, cancelHover: cancelWsHover } = useBrowserWsHoverSender({
     wsRef,
@@ -637,7 +648,11 @@ export function BrowserCdpPane({
       setSubmittingComment(true)
       try {
         let screenshotDataUrl = hasPaintedFrameRef.current
-          ? cropRegionFromCanvas(canvasRef.current, pendingComment.box, frameDimensions)
+          ? cropRegionFromCanvas(
+            webrtcActive ? videoRef.current : canvasRef.current,
+            pendingComment.box,
+            frameDimensions,
+          )
           : undefined
         if (!screenshotDataUrl && session) {
           // Omit `box`/`clip` on server fallback so `Page.captureScreenshot` never warps
@@ -671,7 +686,7 @@ export function BrowserCdpPane({
         setSubmittingComment(false)
       }
     },
-    [api, context, frameDimensions, pendingComment, session, showToast, urlInput],
+    [api, context, frameDimensions, pendingComment, session, showToast, urlInput, webrtcActive],
   )
 
   const handleSendQuickText = useCallback(async () => {
@@ -794,6 +809,9 @@ export function BrowserCdpPane({
         connecting={connecting}
         mode={mode}
         viewportMode={viewportMode}
+        streamMode={streamMode}
+        streamQuality={streamQuality}
+        streamMetricsStore={streamMetricsStore}
         autoConnectDefault={autoConnectDefault}
         zoomPercent={zoomPercent}
         isFullscreen={isFullscreen}
@@ -801,6 +819,8 @@ export function BrowserCdpPane({
         onSelectNode={handleSelectNode}
         onSelectSource={setSelectedSource}
         onPagesSidebarModeChange={handlePagesSidebarModeChange}
+        onStreamModeChange={handleStreamModeChange}
+        onStreamQualityChange={handleStreamQualityChange}
         onNavigate={(action, url) => void handleNavigate(action, url)}
         onCopyUrl={url => void handleCopyUrl(url)}
         onOpenExternalUrl={handleOpenExternalUrl}
@@ -855,13 +875,34 @@ export function BrowserCdpPane({
           : null}
 
         <div className="cxb-pane-main">
-          {/* Screencast Canvas Viewport + DOM Highlight + Local Comment Popover */}
-          <div
-            ref={stageRef}
-            className="cxb-stage"
-            data-mode={mode}
-            data-viewport-mode={viewportMode}
-            data-browser-viewport="true"
+          <BrowserCdpStage
+            zh={zh}
+            locale={locale}
+            theme={theme}
+            mode={mode}
+            viewportMode={viewportMode}
+            session={session}
+            addressBanner={addressBanner}
+            stageRef={stageRef}
+            canvasRef={canvasRef}
+            videoRef={videoRef}
+            webrtcActive={webrtcActive}
+            hasPaintedFrame={hasPaintedFrame}
+            disableWebSocket={disableWebSocket}
+            streamState={streamState}
+            streamError={streamError}
+            showEffects={showEffects}
+            visualEffects={visualEffects}
+            viewportRect={viewportRect}
+            frameDimensions={frameDimensions}
+            persistentVisualEffects={persistentVisualEffects}
+            highlightStyle={highlightStyle}
+            hoverInspect={hoverInspect}
+            dragBoxStyle={dragBoxStyle}
+            pendingComment={pendingComment}
+            submittingComment={submittingComment}
+            openWindows={openWindows}
+            connecting={connecting}
             onPointerMove={handleStagePointerMove}
             onPointerLeave={() => {
               pointerDownRef.current = false
@@ -872,99 +913,17 @@ export function BrowserCdpPane({
             onPointerCancel={() => {
               pointerDownRef.current = false
             }}
-          >
-            {session
-              ? (
-                <>
-                  {addressBanner
-                    ? (
-                      <BrowserAddressBanner
-                        zh={zh}
-                        banner={addressBanner}
-                        layout="overlay"
-                        onUseManagedFallback={handleUseManagedFallback}
-                        onRetry={handleRetryAddressOpen}
-                        onOpenManage={handleOpenManageAccounts}
-                        onDismiss={handleDismissAddressBanner}
-                      />
-                    )
-                    : null}
-                  <canvas
-                    ref={canvasRef}
-                    className="cxb-canvas"
-                    aria-label={zh ? '浏览器实时画面' : 'Live browser viewport'}
-                  />
-                  {!hasPaintedFrame && !disableWebSocket
-                      && (streamState === 'connecting' || streamState === 'reconnecting' || streamState === 'error')
-                    ? (
-                      <BrowserStreamStatusOverlay
-                        zh={zh}
-                        streamState={streamState}
-                        streamError={streamError}
-                        onRetry={retryStream}
-                      />
-                    )
-                    : null}
-                  <PaneActionOverlay
-                    enabled={showEffects}
-                    effects={visualEffects}
-                    viewportRect={viewportRect}
-                    contentWidth={frameDimensions.width}
-                    contentHeight={frameDimensions.height}
-                    locale={locale}
-                    theme={theme}
-                    persistent={persistentVisualEffects}
-                  />
-                  {highlightStyle && hoverInspect
-                    ? (
-                      <div className="cxb-highlight-box" data-dom-highlight="true" style={highlightStyle}>
-                        <span className="cxb-highlight-tag">
-                          {hoverInspect.selector} · {hoverInspect.box.width}×{hoverInspect.box.height}
-                        </span>
-                      </div>
-                    )
-                    : null}
-                  {dragBoxStyle
-                    ? <div className="cxb-selection-box" data-drag-selection="true" style={dragBoxStyle} />
-                    : null}
-                  {pendingComment
-                    ? (
-                      <BrowserCommentPopover
-                        locale={locale}
-                        inspected={pendingComment.inspected}
-                        regionBox={pendingComment.box}
-                        anchor={pendingComment.anchor}
-                        submitting={submittingComment}
-                        onSubmit={handleSubmitComment}
-                        onCancel={() => setPendingComment(undefined)}
-                      />
-                    )
-                    : null}
-                </>
-              )
-              : addressBanner
-              ? (
-                <BrowserAddressBanner
-                  zh={zh}
-                  banner={addressBanner}
-                  layout="full-pane"
-                  onUseManagedFallback={handleUseManagedFallback}
-                  onRetry={handleRetryAddressOpen}
-                  onOpenManage={handleOpenManageAccounts}
-                  onDismiss={handleDismissAddressBanner}
-                />
-              )
-              : (
-                <BrowserCdpNewTabView
-                  zh={zh}
-                  openWindows={openWindows}
-                  connecting={connecting}
-                  onAttachWindow={win => void handleAttachOpenWindow(win)}
-                  onLoadThumbnail={newTabMediaLoaders.onLoadThumbnail}
-                  onLoadFavicon={newTabMediaLoaders.onLoadFavicon}
-                />
-              )}
-          </div>
+            onUseManagedFallback={handleUseManagedFallback}
+            onRetryAddressOpen={handleRetryAddressOpen}
+            onOpenManageAccounts={handleOpenManageAccounts}
+            onDismissAddressBanner={handleDismissAddressBanner}
+            onRetryStream={retryStream}
+            onSubmitComment={handleSubmitComment}
+            onCancelComment={() => setPendingComment(undefined)}
+            onAttachWindow={win => void handleAttachOpenWindow(win)}
+            onLoadThumbnail={newTabMediaLoaders.onLoadThumbnail}
+            onLoadFavicon={newTabMediaLoaders.onLoadFavicon}
+          />
 
           {/* Light Interaction Simple Text Bar */}
           {session && mode === 'interact'

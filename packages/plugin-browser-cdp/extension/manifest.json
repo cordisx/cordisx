@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "CordisX Live Stream Companion",
+  "version": "1.0.0",
+  "description": "Internal high-frame-rate WebRTC tab capture companion for CordisX Managed Chrome.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtEEIDvBQOe3z2I3e1FxhYFTe9YiQazj03D+VzQgTsljmI+cZgI292FdyYSWhL4fo4u6t03g44QUEt7aObpQEujamKoPcZiBwP+s/kOUlUeRz+llK4zCfX0XoKjXPp7TxXXhLhLDx/R7e35EqxWLyEki0igoNDSM+FRulGjwkgxoFFaUWWAwY/akszVZ/U7AlhbmTzVC+rV2zvbxj3WjtqqJnRENZZ3QYnFppDQwuRWsZ1XwnB3VHiDEFLvew2u9cGaLKb6kepv/Jb4WCneL08uEiFKk10D23GLrh0fESMqnF8dk5qqDCWWgAT5XmPKVU1qnRYE+eLV992l5w1hh6ewIDAQAB",
+  "permissions": ["tabCapture", "offscreen", "tabs"],
+  "background": {
+    "service_worker": "background.js"
+  }
+}

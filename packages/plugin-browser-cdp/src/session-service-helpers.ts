@@ -9,6 +9,7 @@ import type {
 import type { CdpClient, ScreencastHandle } from './cdp-client.js'
 import { type FaviconCache, getCachedTargetFavicon } from './favicon-fetcher.js'
 import { reconcileStableTargetOrder } from './target-order.js'
+import type { WebRtcCompanionBridge } from './webrtc-companion.js'
 
 export interface ActiveBrowserSession {
   readonly sessionId: string
@@ -33,6 +34,8 @@ export interface ActiveBrowserSession {
   browserVersion?: string | undefined
   readonly managedInstanceId?: string | undefined
   readonly managedPid?: number | undefined
+  readonly webrtcExtensionDir?: string | undefined
+  webrtcBridge?: WebRtcCompanionBridge | undefined
   viewportWidth?: number | undefined
   viewportHeight?: number | undefined
   viewportMode: BrowserViewportMode

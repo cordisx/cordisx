@@ -23,6 +23,7 @@
   "files": [
     "dist",
     "assets",
+    "extension",
     "cordisx.plugin.json",
     "cordisx-package.json",
     "runtime-manifest.json",

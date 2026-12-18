@@ -22,6 +22,8 @@ const ALWAYS_FORBIDDEN_FLAG_PREFIXES = [
   '--user-data-dir',
   '--load-extension',
   '--disable-extensions-except',
+  '--enable-unsafe-extension-debugging',
+  '--allowlisted-extension-id',
   '--utility-cmd-prefix',
   '--renderer-cmd-prefix',
   '--gpu-launcher',
@@ -475,8 +477,10 @@ export function buildManagedChromeSpawnSpec(input: {
   readonly isolatedUserDataDir: string
   readonly sanitized: SanitizedLaunchConfig
   readonly sudoPath?: string | undefined
+  /** Internal-only pinned companion extension ID (never accepted from user launch config). */
+  readonly webrtcExtensionId?: string | undefined
 }): SpawnCommandSpec {
-  const { resolvedExecutable, isolatedUserDataDir, sanitized, sudoPath = 'sudo' } = input
+  const { resolvedExecutable, isolatedUserDataDir, sanitized, sudoPath = 'sudo', webrtcExtensionId } = input
 
   const chromeArgs: string[] = [
     '--remote-debugging-port=0',
@@ -486,6 +490,13 @@ export function buildManagedChromeSpawnSpec(input: {
     '--no-default-browser-check',
     `--window-size=${sanitized.windowSize.width},${sanitized.windowSize.height}`,
   ]
+
+  if (webrtcExtensionId) {
+    chromeArgs.push(
+      '--enable-unsafe-extension-debugging',
+      `--allowlisted-extension-id=${webrtcExtensionId}`,
+    )
+  }
 
   if (sanitized.profileDirectory) {
     chromeArgs.push(`--profile-directory=${sanitized.profileDirectory}`)

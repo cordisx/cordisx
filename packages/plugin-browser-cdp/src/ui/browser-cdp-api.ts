@@ -93,6 +93,10 @@ export interface BrowserCdpApiClient {
       readonly height?: number | undefined
       readonly dpr?: number | undefined
       readonly binary?: boolean | undefined
+      readonly transport?: 'auto' | 'binary' | 'h264' | 'webrtc' | undefined
+      readonly quality?: 'smooth' | 'balanced' | 'sharp' | undefined
+      readonly remote?: boolean | undefined
+      readonly webcodecs?: boolean | undefined
     },
   ): string
 }
@@ -358,6 +362,10 @@ export function createBrowserCdpApiClient(options: {
       if (opts.height) params.set('height', String(Math.round(opts.height)))
       if (opts.dpr) params.set('dpr', String(Math.round(opts.dpr * 100) / 100))
       if (opts.binary) params.set('binary', '1')
+      if (opts.transport) params.set('transport', opts.transport)
+      if (opts.quality) params.set('quality', opts.quality)
+      if (opts.remote) params.set('remote', '1')
+      if (opts.webcodecs !== undefined) params.set('webcodecs', opts.webcodecs ? '1' : '0')
       return `${protocol}//${host}${base}/stream?${params.toString()}`
     },
   }

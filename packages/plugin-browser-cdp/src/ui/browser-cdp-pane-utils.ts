@@ -48,19 +48,22 @@ export function clampAnchor(box: ViewportBox, stageWidth: number, stageHeight: n
  * active `Page.startScreencast` frames in headless Chrome.
  */
 export function cropRegionFromCanvas(
-  canvas: HTMLCanvasElement | null,
+  source: HTMLCanvasElement | HTMLVideoElement | null,
   box: ViewportBox,
   viewportSize?: { readonly width: number; readonly height: number },
 ): string | undefined {
-  if (!canvas || canvas.width <= 0 || canvas.height <= 0) return undefined
+  if (!source) return undefined
+  const srcWidth = 'videoWidth' in source ? source.videoWidth : source.width
+  const srcHeight = 'videoHeight' in source ? source.videoHeight : source.height
+  if (srcWidth <= 0 || srcHeight <= 0) return undefined
   if (box.width <= 0 || box.height <= 0) return undefined
-  const scaleX = viewportSize && viewportSize.width > 0 ? canvas.width / viewportSize.width : 1
-  const scaleY = viewportSize && viewportSize.height > 0 ? canvas.height / viewportSize.height : 1
+  const scaleX = viewportSize && viewportSize.width > 0 ? srcWidth / viewportSize.width : 1
+  const scaleY = viewportSize && viewportSize.height > 0 ? srcHeight / viewportSize.height : 1
   const pad = 8
   const sx = Math.max(0, Math.floor((box.x - pad) * scaleX))
   const sy = Math.max(0, Math.floor((box.y - pad) * scaleY))
-  const sw = Math.max(1, Math.min(canvas.width - sx, Math.ceil((box.width + pad * 2) * scaleX)))
-  const sh = Math.max(1, Math.min(canvas.height - sy, Math.ceil((box.height + pad * 2) * scaleY)))
+  const sw = Math.max(1, Math.min(srcWidth - sx, Math.ceil((box.width + pad * 2) * scaleX)))
+  const sh = Math.max(1, Math.min(srcHeight - sy, Math.ceil((box.height + pad * 2) * scaleY)))
   if (sw <= 0 || sh <= 0) return undefined
   try {
     const offscreen = document.createElement('canvas')
@@ -68,7 +71,7 @@ export function cropRegionFromCanvas(
     offscreen.height = sh
     const ctx2d = offscreen.getContext('2d')
     if (!ctx2d) return undefined
-    ctx2d.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh)
+    ctx2d.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh)
     const dataUrl = offscreen.toDataURL('image/png')
     if (dataUrl && dataUrl.startsWith('data:image/')) {
       return dataUrl

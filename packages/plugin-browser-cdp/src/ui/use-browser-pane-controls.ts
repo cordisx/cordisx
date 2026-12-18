@@ -9,7 +9,7 @@ import type {
   ScreencastFramePayload,
 } from '../types.js'
 import { type SafeBrowserCursor, sanitizeRemoteCursor } from '../cursor-utils.js'
-import { clampStreamDpr, decodeBinaryScreencastFrame, isArrayBufferLike } from '../screencast-frame-codec.js'
+import { clampStreamDpr, decodeBinaryStreamPacket, isArrayBufferLike } from '../screencast-frame-codec.js'
 import type { BrowserCdpApiClient } from './browser-cdp-api.js'
 import {
   clearBrowserHistory,
@@ -20,6 +20,24 @@ import {
 } from './browser-history-store.js'
 import { attachPersistedBrowserSession } from './browser-cdp-pane-utils.js'
 import { createScreencastCanvasRenderer, type ScreencastCanvasRenderer } from './screencast-canvas-renderer.js'
+import {
+  type BrowserActiveTransport,
+  type BrowserStreamAutoReason,
+  type BrowserStreamMetricsStore,
+  type BrowserStreamMode,
+  type BrowserStreamQualityPreset,
+  createBrowserStreamMetricsStore,
+  loadBrowserStreamMode,
+  loadBrowserStreamQuality,
+  saveBrowserStreamMode,
+  saveBrowserStreamQuality,
+} from './stream-transport.js'
+import { type BrowserWebRtcClient, createBrowserWebRtcClient } from './use-browser-webrtc-client.js'
+import {
+  createWebCodecsH264Renderer,
+  isWebCodecsH264Supported,
+  type WebCodecsH264Renderer,
+} from './webcodecs-h264-renderer.js'
 
 export function useBrowserPaneHistoryAndFullscreen(options: {
   readonly paneRootRef: RefObject<HTMLDivElement | null>
@@ -140,9 +158,11 @@ export function useBrowserScreencastCanvas(options: {
   readonly session?: PublicBrowserSessionSummary | undefined
   readonly mode?: 'review' | 'interact' | undefined
   readonly viewportMode: BrowserViewportMode
+  readonly isRemoteNode?: boolean | undefined
   readonly initialFrameDataUrl?: string | undefined
   readonly stageRef: RefObject<HTMLDivElement | null>
   readonly canvasRef: RefObject<HTMLCanvasElement | null>
+  readonly videoRef?: RefObject<HTMLVideoElement | null> | undefined
   readonly hasPaintedFrameRef: MutableRefObject<boolean>
   readonly wsRef: MutableRefObject<WebSocket | null>
 }) {
@@ -152,9 +172,11 @@ export function useBrowserScreencastCanvas(options: {
     session,
     mode = 'interact',
     viewportMode,
+    isRemoteNode = false,
     initialFrameDataUrl,
     stageRef,
     canvasRef,
+    videoRef,
     hasPaintedFrameRef,
     wsRef,
   } = options
@@ -163,6 +185,9 @@ export function useBrowserScreencastCanvas(options: {
     height: 800,
   })
   const [hasPaintedFrame, setHasPaintedFrame] = useState(Boolean(initialFrameDataUrl))
+  const [webrtcActive, setWebrtcActive] = useState(false)
+  const [streamMode, setStreamModeState] = useState<BrowserStreamMode>(() => loadBrowserStreamMode())
+  const [streamQuality, setStreamQualityState] = useState<BrowserStreamQualityPreset>(() => loadBrowserStreamQuality())
   const [streamState, setStreamState] = useState<BrowserStreamConnectionState>(
     initialFrameDataUrl ? 'streaming' : 'idle',
   )
@@ -174,6 +199,12 @@ export function useBrowserScreencastCanvas(options: {
   frameDimensionsRef.current = frameDimensions
   const viewportModeRef = useRef(viewportMode)
   viewportModeRef.current = viewportMode
+  const isRemoteNodeRef = useRef(isRemoteNode)
+  isRemoteNodeRef.current = isRemoteNode
+  const streamModeRef = useRef(streamMode)
+  streamModeRef.current = streamMode
+  const streamQualityRef = useRef(streamQuality)
+  streamQualityRef.current = streamQuality
   const modeRef = useRef(mode)
   modeRef.current = mode
   const streamStateRef = useRef(streamState)
@@ -182,18 +213,37 @@ export function useBrowserScreencastCanvas(options: {
   streamErrorRef.current = streamError
   const remoteCursorRef = useRef<SafeBrowserCursor>('default')
   const rendererRef = useRef<ScreencastCanvasRenderer | null>(null)
+  const h264RendererRef = useRef<WebCodecsH264Renderer | null>(null)
+  const webrtcClientRef = useRef<BrowserWebRtcClient | null>(null)
+  const metricsStoreRef = useRef<BrowserStreamMetricsStore | null>(null)
+  if (!metricsStoreRef.current) {
+    metricsStoreRef.current = createBrowserStreamMetricsStore()
+  }
 
   const applyCanvasCursorDom = useCallback(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
     const effective = modeRef.current === 'review' ? 'crosshair' : remoteCursorRef.current
-    if (canvas.style.cursor !== effective) {
-      canvas.style.cursor = effective
+    const targets: Array<HTMLElement | null | undefined> = [canvasRef.current, videoRef?.current]
+    for (const el of targets) {
+      if (!el) continue
+      if (el.style.cursor !== effective) {
+        el.style.cursor = effective
+      }
+      if (el.getAttribute('data-remote-cursor') !== effective) {
+        el.setAttribute('data-remote-cursor', effective)
+      }
     }
-    if (canvas.getAttribute('data-remote-cursor') !== effective) {
-      canvas.setAttribute('data-remote-cursor', effective)
-    }
-  }, [canvasRef])
+  }, [canvasRef, videoRef])
+
+  const sendWsJson = useCallback(
+    (payload: Record<string, unknown>) => {
+      const activeWs = wsRef.current
+      if (!activeWs || activeWs.readyState !== WebSocket.OPEN) return
+      try {
+        activeWs.send(JSON.stringify(payload))
+      } catch { /* ignore */ }
+    },
+    [wsRef],
+  )
 
   const setStreamStateIfChanged = useCallback((next: BrowserStreamConnectionState) => {
     if (streamStateRef.current === next) return
@@ -223,6 +273,7 @@ export function useBrowserScreencastCanvas(options: {
       getCanvas: () => canvasRef.current,
       getFallbackDimensions: () => frameDimensionsRef.current,
       onFramePainted: ({ seq, drawWidth, drawHeight }) => {
+        metricsStoreRef.current?.recordFrame(1)
         if (!hasPaintedFrameRef.current) {
           hasPaintedFrameRef.current = true
           setHasPaintedFrame(true)
@@ -231,25 +282,86 @@ export function useBrowserScreencastCanvas(options: {
         if (!hasMetadataDimensionsRef.current && drawWidth > 0 && drawHeight > 0) {
           updateFrameDimensionsIfChanged(drawWidth, drawHeight)
         }
-        const activeWs = wsRef.current
-        if (seq > 0 && activeWs && activeWs.readyState === WebSocket.OPEN) {
-          try {
-            activeWs.send(JSON.stringify({ type: 'ack', seq }))
-          } catch { /* ignore */ }
+        if (seq > 0) {
+          sendWsJson({ type: 'ack', seq })
         }
+      },
+    })
+  }
+
+  if (!h264RendererRef.current) {
+    h264RendererRef.current = createWebCodecsH264Renderer({
+      getCanvas: () => canvasRef.current,
+      getFallbackDimensions: () => frameDimensionsRef.current,
+      onFramePainted: ({ seq, drawWidth, drawHeight }) => {
+        metricsStoreRef.current?.recordFrame(1)
+        if (!hasPaintedFrameRef.current) {
+          hasPaintedFrameRef.current = true
+          setHasPaintedFrame(true)
+        }
+        if (!hasMetadataDimensionsRef.current && drawWidth > 0 && drawHeight > 0) {
+          updateFrameDimensionsIfChanged(drawWidth, drawHeight)
+        }
+        if (seq > 0) {
+          sendWsJson({ type: 'ack', seq })
+        }
+      },
+      onChunkSkipped: seq => {
+        if (seq > 0) {
+          sendWsJson({ type: 'ack', seq })
+        }
+      },
+      onFatalError: () => {
+        metricsStoreRef.current?.setTransport('binary', { fallbackReason: 'webcodecs-error' })
+        sendWsJson({ type: 'setTransport', transport: 'binary' })
+      },
+    })
+  }
+
+  if (!webrtcClientRef.current) {
+    webrtcClientRef.current = createBrowserWebRtcClient({
+      getVideoElement: () => videoRef?.current ?? null,
+      sendSignal: payload => sendWsJson(payload),
+      onActiveChange: active => {
+        setWebrtcActive(active)
+        if (active) {
+          if (!hasPaintedFrameRef.current) {
+            hasPaintedFrameRef.current = true
+            setHasPaintedFrame(true)
+          }
+          setStreamErrorIfChanged(undefined)
+          setStreamStateIfChanged('streaming')
+          metricsStoreRef.current?.setTransport('webrtc')
+          applyCanvasCursorDom()
+        }
+      },
+      onVideoDimensions: (width, height) => {
+        hasMetadataDimensionsRef.current = true
+        updateFrameDimensionsIfChanged(width, height)
+      },
+      onVideoFrame: count => {
+        metricsStoreRef.current?.recordFrame(count ?? 1)
       },
     })
   }
 
   useEffect(() => {
     return () => {
+      webrtcClientRef.current?.stop()
+      webrtcClientRef.current = null
+      h264RendererRef.current?.dispose()
+      h264RendererRef.current = null
       rendererRef.current?.dispose()
       rendererRef.current = null
+      metricsStoreRef.current?.stop()
     }
   }, [])
 
   useEffect(() => {
+    webrtcClientRef.current?.stop()
+    h264RendererRef.current?.reset()
     rendererRef.current?.reset()
+    metricsStoreRef.current?.reset()
     hasPaintedFrameRef.current = Boolean(initialFrameDataUrl)
     setHasPaintedFrame(Boolean(initialFrameDataUrl))
     hasMetadataDimensionsRef.current = false
@@ -268,14 +380,43 @@ export function useBrowserScreencastCanvas(options: {
 
   useEffect(() => {
     applyCanvasCursorDom()
-  }, [applyCanvasCursorDom, mode, session?.sessionId])
+  }, [applyCanvasCursorDom, mode, session?.sessionId, webrtcActive])
+
+  const handleStreamModeChange = useCallback(
+    (nextMode: BrowserStreamMode) => {
+      streamModeRef.current = nextMode
+      setStreamModeState(nextMode)
+      saveBrowserStreamMode(nextMode)
+      if (nextMode !== 'webrtc' && nextMode !== 'auto') {
+        webrtcClientRef.current?.stop()
+      }
+      if (nextMode !== 'h264') {
+        h264RendererRef.current?.reset()
+      }
+      sendWsJson({ type: 'setTransport', transport: nextMode })
+    },
+    [sendWsJson],
+  )
+
+  const handleStreamQualityChange = useCallback(
+    (nextQuality: BrowserStreamQualityPreset) => {
+      streamQualityRef.current = nextQuality
+      setStreamQualityState(nextQuality)
+      saveBrowserStreamQuality(nextQuality)
+      sendWsJson({ type: 'setQuality', quality: nextQuality })
+    },
+    [sendWsJson],
+  )
 
   useEffect(() => {
     if (disableWebSocket || !session || typeof WebSocket === 'undefined') {
+      metricsStoreRef.current?.stop()
       setStreamStateIfChanged(initialFrameDataUrl ? 'streaming' : 'idle')
       setStreamErrorIfChanged(undefined)
       return
     }
+
+    metricsStoreRef.current?.start()
 
     let disposed = false
     let retryIndex = 0
@@ -322,7 +463,7 @@ export function useBrowserScreencastCanvas(options: {
 
     const handleBinaryPacket = (buffer: ArrayBuffer | ArrayBufferView) => {
       if (disposed) return
-      const decoded = decodeBinaryScreencastFrame(buffer)
+      const decoded = decodeBinaryStreamPacket(buffer)
       if (!decoded) return
       retryIndex = 0
       setStreamErrorIfChanged(undefined)
@@ -330,6 +471,22 @@ export function useBrowserScreencastCanvas(options: {
       if (decoded.deviceWidth > 0 && decoded.deviceHeight > 0) {
         hasMetadataDimensionsRef.current = true
         updateFrameDimensionsIfChanged(decoded.deviceWidth, decoded.deviceHeight)
+      }
+      if (decoded.kind === 'h264') {
+        if (metricsStoreRef.current?.getSnapshot().activeTransport !== 'h264') {
+          metricsStoreRef.current?.setTransport('h264')
+        }
+        h264RendererRef.current?.enqueueChunk({
+          data: decoded.data,
+          isKeyframe: decoded.isKeyframe,
+          seq: decoded.seq,
+          deviceWidth: decoded.deviceWidth,
+          deviceHeight: decoded.deviceHeight,
+        })
+        return
+      }
+      if (metricsStoreRef.current?.getSnapshot().activeTransport !== 'binary') {
+        metricsStoreRef.current?.setTransport('binary')
       }
       rendererRef.current?.enqueueFrame({
         kind: 'binary',
@@ -345,7 +502,9 @@ export function useBrowserScreencastCanvas(options: {
       if (disposed) return
       setStreamStateIfChanged(retryIndex === 0 ? 'connecting' : 'reconnecting')
       const rect = stageRef.current?.getBoundingClientRect()
-      const dpr = typeof window !== 'undefined' ? clampStreamDpr(window.devicePixelRatio || 1) : 1
+      const dpr = typeof window !== 'undefined'
+        ? clampStreamDpr(window.devicePixelRatio || 1, streamQualityRef.current)
+        : 1
       const wsUrl = api.buildStreamWsUrl(session.sessionId, {
         targetId: session.activeTargetId,
         mode: viewportModeRef.current,
@@ -353,6 +512,10 @@ export function useBrowserScreencastCanvas(options: {
         height: rect && rect.height > 120 ? Math.round(rect.height) : 800,
         dpr,
         binary: true,
+        transport: streamModeRef.current,
+        quality: streamQualityRef.current,
+        remote: isRemoteNodeRef.current,
+        webcodecs: isWebCodecsH264Supported(),
       })
       const socket = new WebSocket(wsUrl)
       try {
@@ -385,11 +548,21 @@ export function useBrowserScreencastCanvas(options: {
             frame?: ScreencastFramePayload
             cursor?: unknown
             message?: string
+            activeTransport?: BrowserActiveTransport
+            qualityPreset?: BrowserStreamQualityPreset
+            autoReason?: BrowserStreamAutoReason
+            encoder?: string
+            fallbackReason?: string
+            sdp?: string
+            candidate?: Record<string, unknown>
           }
           if (parsed.type === 'frame' && parsed.frame) {
             retryIndex = 0
             setStreamErrorIfChanged(undefined)
             setStreamStateIfChanged('streaming')
+            if (metricsStoreRef.current?.getSnapshot().activeTransport !== 'json') {
+              metricsStoreRef.current?.setTransport('json')
+            }
             if (parsed.frame.deviceWidth > 0 && parsed.frame.deviceHeight > 0) {
               hasMetadataDimensionsRef.current = true
               updateFrameDimensionsIfChanged(parsed.frame.deviceWidth, parsed.frame.deviceHeight)
@@ -401,6 +574,25 @@ export function useBrowserScreencastCanvas(options: {
               deviceWidth: parsed.frame.deviceWidth,
               deviceHeight: parsed.frame.deviceHeight,
             })
+          } else if (parsed.type === 'transport' && parsed.activeTransport) {
+            metricsStoreRef.current?.setTransport(parsed.activeTransport, {
+              qualityPreset: parsed.qualityPreset,
+              autoReason: parsed.autoReason,
+              encoder: parsed.encoder,
+              fallbackReason: parsed.fallbackReason,
+            })
+            if (parsed.activeTransport !== 'webrtc') {
+              webrtcClientRef.current?.stop()
+            }
+            if (parsed.activeTransport !== 'h264') {
+              h264RendererRef.current?.reset()
+            }
+          } else if (parsed.type === 'webrtc-offer' && typeof parsed.sdp === 'string') {
+            void webrtcClientRef.current?.handleOffer(parsed.sdp)
+          } else if (parsed.type === 'webrtc-ice' && parsed.candidate && typeof parsed.candidate === 'object') {
+            void webrtcClientRef.current?.handleIceCandidate(parsed.candidate)
+          } else if (parsed.type === 'webrtc-fallback') {
+            webrtcClientRef.current?.stop()
           } else if (parsed.type === 'cursor') {
             remoteCursorRef.current = sanitizeRemoteCursor(parsed.cursor)
             applyCanvasCursorDom()
@@ -432,6 +624,7 @@ export function useBrowserScreencastCanvas(options: {
       }
       socket.onclose = () => {
         if (wsRef.current === socket) wsRef.current = null
+        webrtcClientRef.current?.stop()
         if (!disposed) {
           remoteCursorRef.current = 'default'
           applyCanvasCursorDom()
@@ -444,6 +637,8 @@ export function useBrowserScreencastCanvas(options: {
 
     return () => {
       disposed = true
+      metricsStoreRef.current?.stop()
+      webrtcClientRef.current?.stop()
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVisibilityChange)
       }
@@ -481,7 +676,20 @@ export function useBrowserScreencastCanvas(options: {
     applyCanvasCursorDom()
   }, [applyCanvasCursorDom])
 
-  return { frameDimensions, hasPaintedFrame, streamState, streamError, resetRemoteCursor, retryStream }
+  return {
+    frameDimensions,
+    hasPaintedFrame,
+    webrtcActive,
+    streamMode,
+    streamQuality,
+    streamMetricsStore: metricsStoreRef.current,
+    streamState,
+    streamError,
+    handleStreamModeChange,
+    handleStreamQualityChange,
+    resetRemoteCursor,
+    retryStream,
+  }
 }
 
 export function useBrowserViewportResizeSync(options: {
