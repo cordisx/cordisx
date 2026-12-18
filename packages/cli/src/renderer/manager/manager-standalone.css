@@ -405,7 +405,7 @@
   min-width: 0;
   box-sizing: border-box;
   margin: 0;
-  background: var(--cx-surface);
+  background: var(--cx-surface-raised);
   pointer-events: auto;
 }
 .cxr-standalone-layer

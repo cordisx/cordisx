@@ -84,6 +84,8 @@ const GUEST_BLOCKED_API_EXACT = new Set([
   '/api/pane-effects',
   '/api/renderer/shell-cache',
   '/api/renderer/attachments',
+  '/api/renderer/workspace/git-meta',
+  '/api/renderer/workspace/git-clone',
 ])
 
 const GUEST_BLOCKED_API_PREFIXES = [
@@ -97,6 +99,7 @@ const GUEST_BLOCKED_API_PREFIXES = [
   '/api/mesh/',
   '/api/pane-effects/',
   '/api/renderer/attachments/',
+  '/api/renderer/workspace/git-clone',
 ] as const
 
 const GUEST_ALLOWED_BINDING_CHANNELS = new Set([

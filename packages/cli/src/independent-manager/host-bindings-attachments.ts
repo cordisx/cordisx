@@ -1,3 +1,4 @@
+import type { WorkspaceGitMeta } from '../launcher/workspace-git.js'
 import {
   ATTACHMENT_MAX_FILE_BYTES,
   type CordisXAttachmentRemoveResult,
@@ -12,6 +13,8 @@ const UPLOAD_BINDING = '__cordisxPlatformAttachmentUploadV1'
 const REMOVE_BINDING = '__cordisxPlatformAttachmentRemoveV1'
 const WORKSPACE_SEARCH_BINDING = '__cordisxPlatformWorkspaceSearchV1'
 const WORKSPACE_SKILLS_BINDING = '__cordisxPlatformWorkspaceSkillsV1'
+const WORKSPACE_GIT_META_BINDING = '__cordisxPlatformWorkspaceGitMetaV1'
+const WORKSPACE_GIT_CLONE_BINDING = '__cordisxPlatformWorkspaceGitCloneV1'
 const CHANNEL_SENDER_AVATAR_BINDING = '__cordisxPlatformChannelSenderAvatarV1'
 const SAFE_CHANNEL_AVATAR_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/u
 
@@ -54,6 +57,31 @@ export interface CordisXChannelSenderAvatarRequest {
 export type CordisXChannelSenderAvatarResult =
   | { readonly ok: true; readonly dataUrl: string | null }
   | { readonly ok: false; readonly code: string }
+
+export interface CordisXWorkspaceGitMetaRequest {
+  readonly paths: readonly string[]
+  readonly nodeId?: string
+}
+
+export interface CordisXWorkspaceGitMetaResult {
+  readonly ok: boolean
+  readonly items: readonly WorkspaceGitMeta[]
+  readonly error?: string
+}
+
+export interface CordisXWorkspaceGitCloneRequest {
+  readonly originUrl: string
+  readonly targetDir?: string
+  readonly repoName?: string
+}
+
+export interface CordisXWorkspaceGitCloneResult {
+  readonly ok: boolean
+  readonly path?: string
+  readonly alreadyExisted?: boolean
+  readonly code?: string
+  readonly error?: string
+}
 
 type BindingWindow = Window & Record<string, unknown>
 
@@ -357,10 +385,130 @@ export function installIndependentAttachmentBindings(input: {
     )
   }
 
+  const resolveWorkspaceGitMetaBridge = async (
+    request: CordisXWorkspaceGitMetaRequest,
+  ): Promise<CordisXWorkspaceGitMetaResult> => {
+    const unavailable: CordisXWorkspaceGitMetaResult = {
+      ok: false,
+      items: [],
+      error: 'Workspace git metadata is unavailable',
+    }
+    if (
+      !request
+      || typeof request !== 'object'
+      || !Array.isArray(request.paths)
+      || !request.paths.every(entry => typeof entry === 'string')
+      || (request.nodeId !== undefined && typeof request.nodeId !== 'string')
+    ) {
+      return { ok: false, items: [], error: 'Invalid workspace git-meta request' }
+    }
+    if (request.paths.length === 0) {
+      return { ok: true, items: [] }
+    }
+    const bodyPayload: Record<string, unknown> = { paths: [...request.paths] }
+    if (request.nodeId !== undefined && request.nodeId.trim().length > 0) {
+      bodyPayload.nodeId = request.nodeId.trim()
+    }
+    return await withRequest(
+      10_000,
+      unavailable,
+      async signal =>
+        await input.window.fetch('/api/renderer/workspace/git-meta', {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${currentSessionToken}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify(bodyPayload),
+          cache: 'no-store',
+          credentials: 'omit',
+          redirect: 'error',
+          referrerPolicy: 'no-referrer',
+          signal,
+        }),
+      async response => {
+        const parsed = await response.json().catch(() => undefined) as CordisXWorkspaceGitMetaResult | undefined
+        if (!parsed || typeof parsed !== 'object' || typeof parsed.ok !== 'boolean') return unavailable
+        if (parsed.ok) {
+          return Array.isArray(parsed.items) ? { ok: true, items: parsed.items } : unavailable
+        }
+        return {
+          ok: false,
+          items: Array.isArray(parsed.items) ? parsed.items : [],
+          ...(typeof parsed.error === 'string' ? { error: parsed.error } : {}),
+        }
+      },
+    )
+  }
+
+  const cloneWorkspaceRepoBridge = async (
+    request: CordisXWorkspaceGitCloneRequest,
+  ): Promise<CordisXWorkspaceGitCloneResult> => {
+    const unavailable: CordisXWorkspaceGitCloneResult = {
+      ok: false,
+      code: 'clone-failed',
+      error: 'Repository clone is unavailable',
+    }
+    if (
+      !request
+      || typeof request !== 'object'
+      || typeof request.originUrl !== 'string'
+      || request.originUrl.trim().length === 0
+      || (request.targetDir !== undefined && typeof request.targetDir !== 'string')
+      || (request.repoName !== undefined && typeof request.repoName !== 'string')
+    ) {
+      return { ok: false, code: 'invalid-origin', error: 'Invalid workspace git-clone request' }
+    }
+    const bodyPayload: Record<string, unknown> = { originUrl: request.originUrl }
+    if (request.targetDir !== undefined && request.targetDir.trim().length > 0) {
+      bodyPayload.targetDir = request.targetDir
+    }
+    if (request.repoName !== undefined && request.repoName.trim().length > 0) {
+      bodyPayload.repoName = request.repoName
+    }
+    return await withRequest(
+      130_000,
+      unavailable,
+      async signal =>
+        await input.window.fetch('/api/renderer/workspace/git-clone', {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${currentSessionToken}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify(bodyPayload),
+          cache: 'no-store',
+          credentials: 'omit',
+          redirect: 'error',
+          referrerPolicy: 'no-referrer',
+          signal,
+        }),
+      async response => {
+        const parsed = await response.json().catch(() => undefined) as CordisXWorkspaceGitCloneResult | undefined
+        if (!parsed || typeof parsed !== 'object' || typeof parsed.ok !== 'boolean') return unavailable
+        if (parsed.ok) {
+          if (typeof parsed.path !== 'string') return unavailable
+          return {
+            ok: true,
+            path: parsed.path,
+            alreadyExisted: parsed.alreadyExisted === true,
+          }
+        }
+        return {
+          ok: false,
+          ...(typeof parsed.code === 'string' ? { code: parsed.code } : {}),
+          ...(typeof parsed.error === 'string' ? { error: parsed.error } : { error: 'Repository clone failed' }),
+        }
+      },
+    )
+  }
+
   host[UPLOAD_BINDING] = upload
   host[REMOVE_BINDING] = remove
   host[WORKSPACE_SEARCH_BINDING] = searchEntries
   host[WORKSPACE_SKILLS_BINDING] = listWorkspaceSkills
+  host[WORKSPACE_GIT_META_BINDING] = resolveWorkspaceGitMetaBridge
+  host[WORKSPACE_GIT_CLONE_BINDING] = cloneWorkspaceRepoBridge
   host[CHANNEL_SENDER_AVATAR_BINDING] = resolveChannelSenderAvatar
 
   const dispose = () => {
@@ -370,6 +518,8 @@ export function installIndependentAttachmentBindings(input: {
     if (host[REMOVE_BINDING] === remove) delete host[REMOVE_BINDING]
     if (host[WORKSPACE_SEARCH_BINDING] === searchEntries) delete host[WORKSPACE_SEARCH_BINDING]
     if (host[WORKSPACE_SKILLS_BINDING] === listWorkspaceSkills) delete host[WORKSPACE_SKILLS_BINDING]
+    if (host[WORKSPACE_GIT_META_BINDING] === resolveWorkspaceGitMetaBridge) delete host[WORKSPACE_GIT_META_BINDING]
+    if (host[WORKSPACE_GIT_CLONE_BINDING] === cloneWorkspaceRepoBridge) delete host[WORKSPACE_GIT_CLONE_BINDING]
     if (host[CHANNEL_SENDER_AVATAR_BINDING] === resolveChannelSenderAvatar) delete host[CHANNEL_SENDER_AVATAR_BINDING]
   }
   return Object.assign(dispose, {

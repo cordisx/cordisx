@@ -11,6 +11,7 @@ import { MeshGossipEngine } from './gossip-engine.js'
 import { type MeshHttpResponse, MeshPeerHttpClient } from './http-client.js'
 import type { MeshLocalChannelBridge } from './channel-proxy-types.js'
 import type { MeshLocalTaskBridge } from './http-routes.js'
+import { type MeshPeerWorkspaceGitMetaQuery, queryMeshPeerWorkspaceGitMeta } from './http-routes-workspaces.js'
 import {
   buildMeshNodeDescriptor,
   type LoadedMeshIdentity,
@@ -978,6 +979,10 @@ export class MeshNodeService {
   /** Synchronize paired Mesh peers' providers into `ProviderFleet` cleanly across all joined zones. */
   async syncFleetProviders(explicitFleet?: ProviderFleet): Promise<void> {
     await this.fleetCoordinator.syncFleetProviders(explicitFleet)
+  }
+
+  async queryPeerWorkspaceGitMeta(input: MeshPeerWorkspaceGitMetaQuery) {
+    return await queryMeshPeerWorkspaceGitMeta(this, input)
   }
 
   async close(): Promise<void> {
