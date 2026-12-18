@@ -173,10 +173,68 @@ export function buildModelOptionLabels(models: readonly string[]): ReadonlyMap<s
   return labels
 }
 
+export type ModelReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'thinking'
+
+export interface ParsedModelEffort {
+  readonly baseModel: string
+  readonly effort?: ModelReasoningEffort
+}
+
+const REASONING_EFFORT_SUFFIX_RE = /^(.+?)-(minimal|low|medium|high|xhigh|max|thinking)$/iu
+const EFFORT_SORT_ORDER: Readonly<Record<ModelReasoningEffort, number>> = {
+  xhigh: 0,
+  max: 1,
+  high: 2,
+  thinking: 3,
+  medium: 4,
+  low: 5,
+  minimal: 6,
+}
+
+/**
+ * Splits a trailing reasoning-effort suffix (`-minimal`, `-low`, `-medium`, `-high`,
+ * `-xhigh`, `-max`, `-thinking`) from a canonical model name. Guards `-max` so standalone
+ * tier models like `qwen-max` are only stripped when a sibling shares the same base prefix.
+ */
+export function parseModelReasoningEffort(
+  canonicalName: string,
+  siblingCanonicalLower?: ReadonlySet<string>,
+): ParsedModelEffort {
+  const trimmed = canonicalName.trim()
+  const match = REASONING_EFFORT_SUFFIX_RE.exec(trimmed)
+  if (!match) return { baseModel: trimmed }
+  const baseModel = match[1]!.trim()
+  const effort = match[2]!.toLowerCase() as ModelReasoningEffort
+  if (baseModel.length < 2) return { baseModel: trimmed }
+  if (effort === 'max' && siblingCanonicalLower) {
+    const baseLower = baseModel.toLowerCase()
+    const hasSibling = siblingCanonicalLower.has(baseLower)
+      || [...siblingCanonicalLower].some(
+        candidate =>
+          candidate !== trimmed.toLowerCase()
+          && candidate.startsWith(`${baseLower}-`)
+          && REASONING_EFFORT_SUFFIX_RE.test(candidate),
+      )
+    if (!hasSibling) return { baseModel: trimmed }
+  }
+  return { baseModel, effort }
+}
+
+export function sortReasoningEfforts(efforts: readonly ModelReasoningEffort[]): readonly ModelReasoningEffort[] {
+  return [...efforts].sort((a, b) => (EFFORT_SORT_ORDER[a] ?? 99) - (EFFORT_SORT_ORDER[b] ?? 99))
+}
+
+export interface MergedModelUsageChild {
+  readonly row: UsageOverviewModelRow
+  readonly effort?: ModelReasoningEffort
+}
+
 export interface MergedModelUsageRow {
   readonly key: string
   readonly canonicalModel: string
   readonly providerIds: readonly string[]
+  readonly efforts: readonly ModelReasoningEffort[]
+  readonly hasDefaultEffort: boolean
   readonly totalTokens: number
   readonly inputTokens: number
   readonly cachedInputTokens: number
@@ -189,29 +247,40 @@ export interface MergedModelUsageRow {
   readonly officialCost: UsageCostEstimate | null
   readonly platformCost: UsageCostEstimate | null
   readonly children: readonly UsageOverviewModelRow[]
+  readonly childEntries: readonly MergedModelUsageChild[]
 }
 
 /**
- * Groups `byModel` rows sharing the same canonical short model name across providers/accounts
- * while preserving underlying source rows for drill-down expansion.
+ * Groups `byModel` rows sharing the same canonical base model name across providers/accounts
+ * and reasoning-effort variants (`-low`, `-medium`, `-high`, `-xhigh`, `-minimal`, `-thinking`, `-max`)
+ * while preserving underlying raw source rows for drill-down expansion.
  */
 export function groupModelsByCanonicalName(
   rows: readonly UsageOverviewModelRow[],
 ): readonly MergedModelUsageRow[] {
-  const buckets = new Map<string, UsageOverviewModelRow[]>()
-  for (const row of rows) {
-    const canonical = row.canonicalModel.trim() || canonicalUsageModelName(row.model).name
-    const key = canonical.toLowerCase()
-    const list = buckets.get(key)
-    if (list) list.push(row)
-    else buckets.set(key, [row])
+  const canonicals = rows.map(row => row.canonicalModel.trim() || canonicalUsageModelName(row.model).name)
+  const siblingLower = new Set(canonicals.map(name => name.toLowerCase()))
+
+  const buckets = new Map<string, { readonly baseModel: string; readonly entries: MergedModelUsageChild[] }>()
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!
+    const canonical = canonicals[i]!
+    const parsed = parseModelReasoningEffort(canonical, siblingLower)
+    const key = parsed.baseModel.toLowerCase()
+    const entry: MergedModelUsageChild = parsed.effort ? { row, effort: parsed.effort } : { row }
+    const existing = buckets.get(key)
+    if (existing) existing.entries.push(entry)
+    else buckets.set(key, { baseModel: parsed.baseModel, entries: [entry] })
   }
 
   const merged: MergedModelUsageRow[] = []
-  for (const [key, childrenRaw] of buckets) {
-    const children = [...childrenRaw].sort((a, b) => b.totalTokens - a.totalTokens)
-    const canonicalModel = children[0]!.canonicalModel.trim() || canonicalUsageModelName(children[0]!.model).name
+  for (const [key, group] of buckets) {
+    const childEntries = [...group.entries].sort((a, b) => b.row.totalTokens - a.row.totalTokens)
+    const children = childEntries.map(entry => entry.row)
+    const canonicalModel = group.baseModel
     const providerSet = new Set<string>()
+    const effortSet = new Set<ModelReasoningEffort>()
+    let hasDefaultEffort = false
     let totalTokens = 0
     let inputTokens = 0
     let cachedInputTokens = 0
@@ -221,7 +290,10 @@ export function groupModelsByCanonicalName(
     let sessions = 0
     let share = 0
 
-    for (const child of children) {
+    for (const entry of childEntries) {
+      const child = entry.row
+      if (entry.effort) effortSet.add(entry.effort)
+      else hasDefaultEffort = true
       for (const provider of child.providerIds) providerSet.add(provider)
       totalTokens += child.totalTokens
       inputTokens += child.inputTokens
@@ -244,6 +316,8 @@ export function groupModelsByCanonicalName(
       key,
       canonicalModel,
       providerIds: [...providerSet],
+      efforts: sortReasoningEfforts([...effortSet]),
+      hasDefaultEffort,
       totalTokens,
       inputTokens,
       cachedInputTokens,
@@ -256,6 +330,7 @@ export function groupModelsByCanonicalName(
       officialCost,
       platformCost,
       children,
+      childEntries,
     })
   }
 

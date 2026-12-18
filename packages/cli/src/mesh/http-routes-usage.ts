@@ -98,12 +98,14 @@ export async function handleMeshUsagePeerRoutes(input: {
   }
 
   const range = parseUsageOverviewRange(url.searchParams.get('range'))
+  const runtimes = parseUsageMultiFilterParams(url.searchParams, 'runtime', 'runtimes')
   const providerIds = parseUsageMultiFilterParams(url.searchParams, 'providerId', 'providerIds')
   const models = parseUsageMultiFilterParams(url.searchParams, 'model', 'models')
   const tzOffsetMinutes = parseUsageTzOffsetMinutes(url.searchParams.get('tzOffsetMinutes'))
   const refreshRaw = url.searchParams.get('refresh')
   if (
     range === undefined
+    || runtimes === null
     || providerIds === null
     || models === null
     || tzOffsetMinutes === null
@@ -116,6 +118,7 @@ export async function handleMeshUsagePeerRoutes(input: {
   const refresh = refreshRaw === '1' || refreshRaw === 'true'
   const overview = await usageOverview.getOverview({
     range,
+    ...(runtimes.length > 0 ? { runtimes } : {}),
     ...(providerIds.length > 0 ? { providerIds } : {}),
     ...(models.length > 0 ? { models } : {}),
     ...(tzOffsetMinutes !== undefined ? { tzOffsetMinutes } : {}),

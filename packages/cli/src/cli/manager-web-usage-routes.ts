@@ -99,6 +99,7 @@ export async function handleManagerWebUsageRoutes(params: {
   }
 
   const range = parseUsageOverviewRange(url.searchParams.get('range'))
+  const runtimes = parseUsageMultiFilterParams(url.searchParams, 'runtime', 'runtimes')
   const providerIds = parseUsageMultiFilterParams(url.searchParams, 'providerId', 'providerIds')
   const models = parseUsageMultiFilterParams(url.searchParams, 'model', 'models')
   const nodeIds = parseUsageMultiFilterParams(url.searchParams, 'nodeId', 'nodeIds')
@@ -106,6 +107,7 @@ export async function handleManagerWebUsageRoutes(params: {
   const refreshRaw = url.searchParams.get('refresh')
   if (
     range === undefined
+    || runtimes === null
     || providerIds === null
     || models === null
     || nodeIds === null
@@ -123,6 +125,7 @@ export async function handleManagerWebUsageRoutes(params: {
     principal,
     query: {
       range,
+      ...(runtimes.length > 0 ? { runtimes } : {}),
       ...(providerIds.length > 0 ? { providerIds } : {}),
       ...(models.length > 0 ? { models } : {}),
       ...(nodeIds.length > 0 ? { nodeIds } : {}),

@@ -18,6 +18,7 @@ import managerApiKeysCss from './manager-api-keys.css?inline'
 import managerRbacCss from './manager-rbac.css?inline'
 import managerAppearanceCss from './manager-appearance.css?inline'
 import managerModelUsageCss from './manager-model-usage.css?inline'
+import managerModelUsageActivityCss from './manager-model-usage-activity.css?inline'
 import managerMeshClusterCss from './manager-mesh-cluster.css?inline'
 import managerMeshTopologyCss from './manager-mesh-topology.css?inline'
 import managerMeshAddCss from './manager-mesh-add.css?inline'
@@ -90,6 +91,7 @@ export const REACT_MANAGER_CORE_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_ST
     managerRbacCss,
     managerAppearanceCss,
     managerModelUsageCss,
+    managerModelUsageActivityCss,
     managerMeshClusterCss,
     managerMeshTopologyCss,
     managerMeshAddCss,

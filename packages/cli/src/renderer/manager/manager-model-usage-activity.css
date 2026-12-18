@@ -1,0 +1,524 @@
+/* Token Activity contribution heatmap, progressive loading status, filter pills, and effort badges. */
+
+.cxmu-page {
+  --cxmu-heat-0: color-mix(in srgb, var(--cx-text, #17191d) 7%, transparent);
+  --cxmu-heat-1: #bfdbfe;
+  --cxmu-heat-2: #60a5fa;
+  --cxmu-heat-3: #2563eb;
+  --cxmu-heat-4: #1d4ed8;
+  --cxmu-heat-ring: #1e40af;
+  --cxmu-heat-curve: #2563eb;
+  --cxmu-heat-curve-fill-top: rgb(37 99 235 / 26%);
+  --cxmu-heat-curve-fill-bottom: rgb(37 99 235 / 2%);
+}
+
+.cxr-root[data-cordisx-app-theme="dark"] .cxmu-page,
+.cxh-tdesign-root[data-cordisx-app-theme="dark"].cxmu-page {
+  --cxmu-heat-0: color-mix(in srgb, var(--cx-text, #edf0f4) 8%, transparent);
+  --cxmu-heat-1: #0c4a6e;
+  --cxmu-heat-2: #0284c7;
+  --cxmu-heat-3: #38bdf8;
+  --cxmu-heat-4: #7dd3fc;
+  --cxmu-heat-ring: #bae6fd;
+  --cxmu-heat-curve: #38bdf8;
+  --cxmu-heat-curve-fill-top: rgb(56 189 248 / 28%);
+  --cxmu-heat-curve-fill-bottom: rgb(56 189 248 / 2%);
+}
+
+.cxmu-toolbar-leading {
+  display: inline-flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.cxmu-progress-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, #353a42) 85%, transparent);
+  border-radius: 999px;
+  padding: 0 10px;
+  background: color-mix(
+    in srgb,
+    var(--cx-surface-raised, #20242b) 92%,
+    transparent
+  );
+  color: var(--cx-muted, #9ca5b5);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.cxmu-progress-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--cxmu-heat-3);
+  animation: cxmu-pulse 1.3s ease-in-out infinite;
+}
+
+.cxmu-kpi-pill--streak {
+  background: color-mix(in srgb, var(--cxmu-heat-3) 14%, transparent);
+  color: var(--cxmu-heat-3);
+}
+
+/* Redesigned sleek active filter pills */
+.cxmu-filter-pill {
+  display: inline-flex;
+  height: 26px;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, #353a42) 80%, transparent);
+  border-radius: 999px;
+  padding: 0 3px 0 10px;
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, var(--cxmu-series-input)) 10%,
+    var(--cx-surface-raised, transparent)
+  );
+  color: var(--cx-text, #edf0f4);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.cxmu-filter-pill-prefix {
+  flex: none;
+  color: var(--cx-muted, #9ca5b5);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.cxmu-filter-pill-value {
+  max-width: 210px;
+  overflow: hidden;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cxmu-filter-pill-dismiss.t-button {
+  width: 18px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 999px;
+  color: var(--cx-muted, #9ca5b5);
+}
+
+.cxmu-filter-pill-dismiss.t-button:hover {
+  background: color-mix(in srgb, var(--cx-text, #edf0f4) 10%, transparent);
+  color: var(--cx-text, #edf0f4);
+}
+
+.cxmu-filter-clear-btn.t-button {
+  height: 26px;
+  border-radius: 999px;
+  padding: 0 10px;
+  color: var(--cx-muted, #9ca5b5);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.cxmu-filter-clear-btn.t-button:hover {
+  background: var(--cx-hover, rgb(255 255 255 / 6%));
+  color: var(--cx-text, #edf0f4);
+}
+
+/* Reasoning effort badges inside grouped model rows */
+.cxmu-effort-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 18px;
+  border-radius: 999px;
+  padding: 0 6px;
+  background: color-mix(in srgb, var(--cxmu-heat-3) 14%, transparent);
+  color: var(--cxmu-heat-3);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1;
+}
+
+.cxmu-effort-badge[data-effort="default"] {
+  background: color-mix(in srgb, var(--cx-text, #edf0f4) 9%, transparent);
+  color: var(--cx-muted, #9ca5b5);
+}
+
+.cxmu-effort-badge[data-effort="high"],
+.cxmu-effort-badge[data-effort="xhigh"],
+.cxmu-effort-badge[data-effort="max"],
+.cxmu-effort-badge[data-effort="thinking"] {
+  background: color-mix(in srgb, var(--cxmu-series-platform) 15%, transparent);
+  color: var(--cxmu-series-platform);
+}
+
+.cxmu-effort-badge[data-effort="medium"] {
+  background: color-mix(in srgb, var(--cxmu-series-input) 14%, transparent);
+  color: var(--cxmu-series-input);
+}
+
+.cxmu-effort-badge[data-effort="low"],
+.cxmu-effort-badge[data-effort="minimal"] {
+  background: color-mix(in srgb, var(--cxmu-series-cached) 14%, transparent);
+  color: var(--cxmu-series-cached);
+}
+
+/* Token Activity card */
+.cxmu-activity-heading {
+  display: inline-flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cxmu-activity-hydrating {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--cx-muted, #9ca5b5);
+  font-size: 11.5px;
+  font-weight: 450;
+}
+
+.cxmu-activity-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 16px 12px;
+}
+
+.cxmu-heatmap-scroll {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.cxmu-heatmap-svg {
+  display: block;
+  width: 100%;
+  min-width: 720px;
+  height: auto;
+  overflow: visible;
+}
+
+.cxmu-heatmap-cell {
+  fill: var(--cxmu-heat-0);
+  cursor: pointer;
+  transition: opacity 120ms ease, stroke 120ms ease;
+}
+
+.cxmu-heatmap-cell[data-level="1"] {
+  fill: var(--cxmu-heat-1);
+}
+
+.cxmu-heatmap-cell[data-level="2"] {
+  fill: var(--cxmu-heat-2);
+}
+
+.cxmu-heatmap-cell[data-level="3"] {
+  fill: var(--cxmu-heat-3);
+}
+
+.cxmu-heatmap-cell[data-level="4"] {
+  fill: var(--cxmu-heat-4);
+}
+
+.cxmu-heatmap-cell[data-outside-range="true"] {
+  opacity: 0.72;
+}
+
+.cxmu-heatmap-cell[data-in-range="true"] {
+  stroke: color-mix(in srgb, var(--cxmu-heat-ring) 55%, transparent);
+  stroke-width: 1;
+}
+
+.cxmu-heatmap-cell:hover,
+.cxmu-heatmap-cell[data-active="true"],
+.cxmu-heatmap-cell:focus-visible {
+  opacity: 1;
+  outline: none;
+  stroke: var(--cx-text, #edf0f4);
+  stroke-width: 1.5;
+}
+
+.cxmu-heatmap-month-label {
+  fill: var(--cx-muted, #9ca5b5);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.cxmu-activity-chart-svg {
+  display: block;
+  width: 100%;
+  height: 152px;
+  overflow: visible;
+}
+
+.cxmu-week-bar {
+  fill: var(--cxmu-heat-0);
+  transition: opacity 120ms ease;
+}
+
+.cxmu-week-bar[data-level="1"] {
+  fill: var(--cxmu-heat-1);
+}
+
+.cxmu-week-bar[data-level="2"] {
+  fill: var(--cxmu-heat-2);
+}
+
+.cxmu-week-bar[data-level="3"] {
+  fill: var(--cxmu-heat-3);
+}
+
+.cxmu-week-bar[data-level="4"] {
+  fill: var(--cxmu-heat-4);
+}
+
+.cxmu-week-bar[data-in-range="true"] {
+  stroke: color-mix(in srgb, var(--cxmu-heat-ring) 55%, transparent);
+  stroke-width: 1;
+}
+
+.cxmu-week-bar-group:hover .cxmu-chart-bar-bg,
+.cxmu-week-bar-group[data-active="true"] .cxmu-chart-bar-bg {
+  fill: color-mix(in srgb, var(--cx-text, #edf0f4) 6%, transparent);
+}
+
+.cxmu-week-bar-group:focus-visible {
+  outline: none;
+}
+
+.cxmu-week-bar-group:focus-visible .cxmu-chart-bar-bg {
+  fill: color-mix(in srgb, var(--cx-focus, #8aa8ff) 14%, transparent);
+}
+
+.cxmu-cumulative-stop-top {
+  stop-color: var(--cxmu-heat-curve-fill-top);
+}
+
+.cxmu-cumulative-stop-bottom {
+  stop-color: var(--cxmu-heat-curve-fill-bottom);
+}
+
+.cxmu-cumulative-area {
+  fill: url("#cxmu-cumulative-grad");
+  pointer-events: none;
+}
+
+.cxmu-cumulative-line {
+  fill: none;
+  stroke: var(--cxmu-heat-curve);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.cxmu-cumulative-crosshair {
+  stroke: var(--cx-border, #353a42);
+  stroke-dasharray: 3 3;
+  stroke-width: 1;
+}
+
+.cxmu-cumulative-dot {
+  fill: var(--cxmu-heat-curve);
+  stroke: var(--cx-surface, #17191d);
+  stroke-width: 2;
+}
+
+.cxmu-activity-footer {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--cx-border, #353a42) 65%, transparent);
+  padding-top: 10px;
+  color: var(--cx-muted, #9ca5b5);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cxmu-activity-summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cxmu-activity-summary-val {
+  color: var(--cx-text, #edf0f4);
+  font-weight: 600;
+}
+
+.cxmu-activity-sep {
+  opacity: 0.55;
+}
+
+.cxmu-activity-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cxmu-activity-legend-cells {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.cxmu-activity-legend-cell {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--cxmu-heat-0);
+}
+
+.cxmu-activity-legend-cell[data-level="1"] {
+  background: var(--cxmu-heat-1);
+}
+
+.cxmu-activity-legend-cell[data-level="2"] {
+  background: var(--cxmu-heat-2);
+}
+
+.cxmu-activity-legend-cell[data-level="3"] {
+  background: var(--cxmu-heat-3);
+}
+
+.cxmu-activity-legend-cell[data-level="4"] {
+  background: var(--cxmu-heat-4);
+}
+
+/* Progressive cold-start skeletons */
+.cxmu-skeleton-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.cxmu-kpi-card--skeleton {
+  min-height: 92px;
+}
+
+.cxmu-skeleton-line {
+  display: block;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--cx-text, #edf0f4) 9%, transparent);
+  animation: cxmu-shimmer 1.4s ease-in-out infinite;
+}
+
+.cxmu-skeleton-line--label {
+  width: 44%;
+  height: 12px;
+}
+
+.cxmu-skeleton-line--value {
+  width: 58%;
+  height: 24px;
+}
+
+.cxmu-skeleton-line--sub {
+  width: 72%;
+  height: 12px;
+}
+
+.cxmu-skeleton-line--wide {
+  width: 48%;
+  height: 12px;
+}
+
+.cxmu-skeleton-line--short {
+  width: 16%;
+  height: 12px;
+}
+
+.cxmu-activity-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cxmu-skeleton-heatmap-grid {
+  display: grid;
+  grid-template-columns: repeat(26, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.cxmu-skeleton-cell {
+  aspect-ratio: 1;
+  border-radius: 3.5px;
+  background: var(--cxmu-heat-0);
+  animation: cxmu-shimmer 1.4s ease-in-out infinite;
+}
+
+.cxmu-skeleton-table-card {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 14px;
+}
+
+.cxmu-skeleton-table-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 0;
+}
+
+.cxmu-skeleton-table-row + .cxmu-skeleton-table-row {
+  border-top: 1px solid var(--cx-border, #353a42);
+}
+
+@keyframes cxmu-shimmer {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+
+  50% {
+    opacity: 0.9;
+  }
+}
+
+@keyframes cxmu-pulse {
+  0%,
+  100% {
+    opacity: 0.4;
+    transform: scale(0.92);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cxmu-progress-dot,
+  .cxmu-skeleton-line,
+  .cxmu-skeleton-cell {
+    animation: none;
+  }
+
+  .cxmu-heatmap-cell,
+  .cxmu-week-bar {
+    transition: none;
+  }
+}

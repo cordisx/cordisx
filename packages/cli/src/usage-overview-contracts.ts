@@ -86,6 +86,8 @@ export interface UsagePricingApiResponse {
 
 export interface UsageOverviewQuery {
   readonly range: UsageOverviewRange
+  readonly runtime?: string
+  readonly runtimes?: readonly string[]
   readonly providerId?: string
   readonly providerIds?: readonly string[]
   readonly model?: string
@@ -209,6 +211,11 @@ export interface UsageOverviewFilterProvider {
   readonly label: string
 }
 
+export interface UsageOverviewFilterRuntime {
+  readonly id: string
+  readonly label: string
+}
+
 export interface UsageOverviewFilterNode {
   readonly nodeId: string
   readonly displayName: string
@@ -229,6 +236,7 @@ export interface UsageOverviewNodeStatus {
 export interface UsageOverviewAvailableFilters {
   readonly providers: readonly UsageOverviewFilterProvider[]
   readonly models: readonly string[]
+  readonly runtimes?: readonly UsageOverviewFilterRuntime[]
   readonly nodes?: readonly UsageOverviewFilterNode[]
 }
 
@@ -435,4 +443,15 @@ export function formatUsageProviderLabel(providerId: string, runtime?: string): 
   if (id.startsWith('acp-agy-')) return `Antigravity (${id.slice('acp-agy-'.length)})`
   if (id.startsWith('acp-dsh-')) return `DSH (${id.slice('acp-dsh-'.length)})`
   return id || runtime || 'Unknown'
+}
+
+export function formatUsageRuntimeLabel(runtime: string): string {
+  const id = runtime.trim()
+  const lower = id.toLowerCase()
+  if (lower === 'codex') return 'Codex'
+  if (lower === 'claude-code' || lower === 'claude') return 'Claude Code'
+  if (lower === 'agy' || lower === 'antigravity') return 'Antigravity'
+  if (lower === 'aiden') return 'Aiden'
+  if (lower === 'dsh') return 'DSH'
+  return id || 'Unknown'
 }

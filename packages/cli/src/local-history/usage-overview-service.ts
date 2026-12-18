@@ -5,6 +5,7 @@ import path from 'node:path'
 import { updateHomeConfigAtomic } from '../config/home-config.js'
 import {
   canonicalUsageModelName,
+  formatUsageRuntimeLabel,
   normalizeUsageFilterList,
   type UsageOfficialPricingOverride,
   type UsageOverviewCoverage,
@@ -125,6 +126,7 @@ export function aggregateUsageOverview(input: {
   const { observations, query, coverage, nowMs, officialPricingOverrides = [], platformPricingRules = [] } = input
   const cutoffMs = cutoffMsForRange(query.range, nowMs)
   const tzOffsetMinutes = query.tzOffsetMinutes ?? 0
+  const runtimeFilter = new Set(normalizeUsageFilterList(query.runtime, query.runtimes))
   const providerFilter = new Set(normalizeUsageFilterList(query.providerId, query.providerIds))
   const modelFilter = new Set(normalizeUsageFilterList(query.model, query.models))
 
@@ -145,7 +147,8 @@ export function aggregateUsageOverview(input: {
     }
   }
 
-  // Track available filters from the full time-range pool (before provider/model cross-filtering).
+  // Track available filters from the full time-range pool (before runtime/provider/model cross-filtering).
+  const filterRuntimes = new Map<string, number>()
   const filterProviders = new Map<string, { readonly label: string; tokens: number }>()
   const filterModels = new Map<string, number>()
 
@@ -218,6 +221,9 @@ export function aggregateUsageOverview(input: {
 
     for (const b of inRangeBuckets) {
       const bTotal = b.inputTokens + b.outputTokens
+      if (obs.runtime) {
+        filterRuntimes.set(obs.runtime, (filterRuntimes.get(obs.runtime) ?? 0) + bTotal)
+      }
       const existingProv = filterProviders.get(obs.providerId)
       if (existingProv) {
         existingProv.tokens += bTotal
@@ -227,6 +233,7 @@ export function aggregateUsageOverview(input: {
       filterModels.set(b.model, (filterModels.get(b.model) ?? 0) + bTotal)
     }
 
+    if (runtimeFilter.size > 0 && (!obs.runtime || !runtimeFilter.has(obs.runtime))) continue
     if (providerFilter.size > 0 && !providerFilter.has(obs.providerId)) continue
     const matchingBuckets = modelFilter.size > 0
       ? inRangeBuckets.filter(b => modelFilter.has(b.model))
@@ -534,6 +541,10 @@ export function aggregateUsageOverview(input: {
     .sort((a, b) => b.totalTokens - a.totalTokens || b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, TOP_SESSIONS_LIMIT)
 
+  const availableRuntimes = [...filterRuntimes.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([id]) => ({ id, label: formatUsageRuntimeLabel(id) }))
+
   const providers = [...filterProviders.entries()]
     .sort((a, b) => b[1].tokens - a[1].tokens || a[0].localeCompare(b[0]))
     .map(([id, info]) => ({ id, label: info.label }))
@@ -555,6 +566,7 @@ export function aggregateUsageOverview(input: {
     availableFilters: {
       providers,
       models,
+      ...(availableRuntimes.length > 0 ? { runtimes: availableRuntimes } : {}),
     },
   }
 }
@@ -672,9 +684,10 @@ export class UsageOverviewService {
   }
 
   async getOverview(query: UsageOverviewQuery): Promise<UsageOverviewResponse> {
+    const runtimeKey = [...normalizeUsageFilterList(query.runtime, query.runtimes)].sort().join('\u001f')
     const providerKey = [...normalizeUsageFilterList(query.providerId, query.providerIds)].sort().join('\u001f')
     const modelKey = [...normalizeUsageFilterList(query.model, query.models)].sort().join('\u001f')
-    const cacheKey = `${query.range}|${providerKey}|${modelKey}|${query.tzOffsetMinutes ?? 0}`
+    const cacheKey = `${query.range}|${runtimeKey}|${providerKey}|${modelKey}|${query.tzOffsetMinutes ?? 0}`
     const nowMs = this.now()
     if (!query.refresh) {
       const cached = this.responseCache.get(cacheKey)
