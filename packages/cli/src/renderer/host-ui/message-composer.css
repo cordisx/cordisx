@@ -2,6 +2,7 @@
 
 .cxr-message-composer {
   --cxr-composer-radius: 16px;
+  --cxr-composer-inline-radius: 22px;
   --cxr-composer-pad-inline-start: 14px;
   --cxr-composer-pad-inline-end: 12px;
   --cxr-composer-control-size: 28px;
@@ -32,7 +33,10 @@
   color: var(--cx-text, inherit);
   box-shadow: 0 2px 6px
     color-mix(in srgb, var(--cx-shadow, #000) 10%, transparent);
-  transition: border-color 140ms ease, box-shadow 140ms ease;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    border-radius 140ms ease;
 }
 
 .cxr-message-composer__card:focus-within {
@@ -102,6 +106,56 @@
   margin-inline-start: auto;
   flex-shrink: 0;
   max-width: 100%;
+}
+
+/* Single-line auto-expanding inline mode: rearrange the exact same DOM subtree
+ * onto one horizontal row without remounting Shikitor MarkdownEditor. */
+.cxr-message-composer[data-composer-layout="inline"]
+  .cxr-message-composer__card {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 16px;
+  border-radius: var(--cxr-composer-inline-radius);
+}
+
+.cxr-message-composer[data-composer-layout="inline"]
+  .cxr-message-composer__card:has(> .cxr-message-composer__toolbar
+    > .cxr-message-composer__leading:not(:empty)) {
+  padding-inline-start: 8px;
+}
+
+.cxr-message-composer[data-composer-layout="inline"]
+  .cxr-message-composer__toolbar {
+  display: contents;
+}
+
+.cxr-message-composer[data-composer-layout="inline"]
+  .cxr-message-composer__leading {
+  order: 0;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+}
+
+.cxr-message-composer[data-composer-layout="inline"]
+  .cxr-message-composer__leading:empty {
+  display: none;
+}
+
+.cxr-message-composer[data-composer-layout="inline"]
+  .cxr-message-composer__editor {
+  order: 1;
+  flex: 1 1 0%;
+  width: auto;
+  min-width: 0;
+}
+
+.cxr-message-composer[data-composer-layout="inline"]
+  .cxr-message-composer__trailing {
+  order: 2;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  margin-inline-start: 0;
 }
 
 .cxr-message-composer__send {
