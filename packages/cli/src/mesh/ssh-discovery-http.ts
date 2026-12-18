@@ -3,6 +3,7 @@ import { isSafeSshHostAlias, type SshConfigHostEntry } from './ssh-config-parser
 import {
   buildHttpEndpointUrl,
   buildSshProbeArgs,
+  deduplicateSshHostProbes,
   parseRemoteCordisxProbeInstances,
   REMOTE_CORDISX_PROBE_SCRIPT,
   spawnSshCommand,
@@ -239,7 +240,8 @@ export async function probeHostWithCustomPorts(
     }
   }
 
-  const verified = merged.filter(item => item.verified)
+  const deduped = deduplicateSshHostProbes(merged)
+  const verified = deduped.filter(item => item.verified)
   if (verified.length > 0) return verified
-  return merged.length > 0 ? [merged[0]!] : []
+  return deduped.length > 0 ? [deduped[0]!] : []
 }

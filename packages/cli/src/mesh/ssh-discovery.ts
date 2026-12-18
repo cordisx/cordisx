@@ -31,6 +31,8 @@ import {
 import {
   buildHttpEndpointUrl,
   buildSshProbeArgs,
+  deduplicateSshHostProbes,
+  normalizeCordisxHome,
   parseRemoteCordisxProbeInstances,
   REMOTE_CORDISX_PROBE_SCRIPT,
   type SshCordisxProbeResult,
@@ -53,6 +55,7 @@ export {
   buildHttpEndpointUrl,
   buildSshEndpointUrl,
   buildSshProbeArgs,
+  deduplicateSshHostProbes,
   type EnableSshHostInput,
   type EnableSshHostResult,
   type HttpMeshPortProbeResult,
@@ -60,6 +63,7 @@ export {
   isSafeSshHostAlias,
   MeshSshDiscoverySettingsStore,
   mintRemoteSshMeshInvite,
+  normalizeCordisxHome,
   type ParseProbePortsResult,
   parseRemoteCordisxProbeInstances,
   parseSshConfigHosts,
@@ -282,15 +286,17 @@ export async function discoverSshMeshCandidates(
 
   const candidates: SshDiscoveryCandidate[] = []
   for (const entry of parsed.entries) {
-    const hostProbes = probesByAlias.get(entry.hostAlias) ?? [{
-      hostAlias: entry.hostAlias,
-      reachable: false,
-      verified: false,
-      probeState: 'ssh-unreachable' as const,
-      reasonCode: 'ssh-unreachable' as const,
-      reason: 'SSH probe unavailable',
-      probeDurationMs: 0,
-    }]
+    const hostProbes = deduplicateSshHostProbes(
+      probesByAlias.get(entry.hostAlias) ?? [{
+        hostAlias: entry.hostAlias,
+        reachable: false,
+        verified: false,
+        probeState: 'ssh-unreachable' as const,
+        reasonCode: 'ssh-unreachable' as const,
+        reason: 'SSH probe unavailable',
+        probeDurationMs: 0,
+      }],
+    )
     const verifiedCount = hostProbes.filter(item => item.verified).length
     for (const probe of hostProbes) {
       const pairingMode = resolvePairingMode(probe)

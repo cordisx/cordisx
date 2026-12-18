@@ -252,7 +252,7 @@ export class NavigationRegistry extends NavigationRegistryRouting {
       content.dataset.cxmSettingsPlacement = 'page'
       content.dataset.cordisxNoDrag = 'true'
       content.style.cssText = page.metadata.contentInset === 'none'
-        ? 'min-width:0;min-height:0;box-sizing:border-box;display:flex;flex-direction:column;flex:1'
+        ? 'min-width:0;min-height:0;width:100%;height:100%;box-sizing:border-box;display:flex;flex-direction:column;flex:1'
         : 'min-width:0;min-height:100%;box-sizing:border-box'
       content.style.setProperty('-webkit-app-region', 'no-drag')
       container.append(content)

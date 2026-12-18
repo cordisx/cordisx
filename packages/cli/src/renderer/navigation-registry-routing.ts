@@ -269,6 +269,43 @@ export abstract class NavigationRegistryRouting extends NavigationRegistryBase {
     })
   }
 
+  /**
+   * Resolve presentation metadata for an owner-bound model-provider detail route,
+   * falling back to the route's registered page metadata when the plugin omits
+   * an explicit `managerContent` navigation declaration.
+   */
+  modelProviderDetailPresentation(
+    owner: string,
+    reference: CordisXRouteReference,
+  ): ManagerContentPresentation | undefined {
+    const declared = this.managerContentPresentation(owner, reference)
+    if (declared !== undefined) return declared
+    const record = this.findRecord(owner, reference.id)
+    if (record === undefined || record.definition.outlet !== 'manager.content') return undefined
+    try {
+      buildPath(record, reference.params ?? {})
+    } catch {
+      return undefined
+    }
+    const page = this.pages.get(owner, record.definition.page, record.candidateView)
+    if (page === undefined) return undefined
+    const text = (value: CordisXLocalizedText, site: string): string => (
+      this.i18n.resolveFor(owner, value, site).text ?? value.fallback ?? value.key
+    )
+    const title = text(page.metadata.title, `model-provider-detail:${owner}:${record.definition.id}:title`)
+    const description = text(
+      page.metadata.description ?? record.definition.description ?? record.definition.title ?? page.metadata.title,
+      `model-provider-detail:${owner}:${record.definition.id}:description`,
+    )
+    return Object.freeze({
+      title,
+      description,
+      contentInset: page.metadata.contentInset ?? 'standard',
+      ...(page.metadata.icon === undefined ? {} : { icon: page.metadata.icon }),
+      tabs: Object.freeze([]),
+    })
+  }
+
   managerContentAgentDefinitionTarget(
     identity: AgentDefinitionIdentity,
   ): ManagerContentAgentDefinitionTarget | undefined {

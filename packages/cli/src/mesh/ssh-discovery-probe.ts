@@ -23,6 +23,7 @@ export const REMOTE_CORDISX_PROBE_SCRIPT = [
   'printf \'__CX_HOST__=%s\\n\' "$(hostname 2>/dev/null || true)"',
   'BIN="$(command -v cordisx 2>/dev/null || true)"',
   'printf \'__CX_BIN__=%s\\n\' "$BIN"',
+  'printf \'__CX_HOME__=%s\\n\' "${CORDISX_HOME:-$HOME/.local/share/cordisx}"',
   'if [ -n "$BIN" ]; then',
   "  printf '__CX_SVC_START__\\n'",
   '  "$BIN" status --mode service --json 2>/dev/null || true',
@@ -427,12 +428,19 @@ function buildProbeFromStatusAndMesh(input: {
   }
 }
 
+export function normalizeCordisxHome(raw: string | undefined): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim().replace(/\\/gu, '/').replace(/\/+/gu, '/')
+  if (!trimmed) return undefined
+  return trimmed.length > 1 ? trimmed.replace(/\/+$/u, '') : trimmed
+}
+
 function mergeTwoProbes(base: SshCordisxProbeResult, incoming: SshCordisxProbeResult): SshCordisxProbeResult {
   const preferIncoming = incoming.verified && !base.verified
   const primary = preferIncoming ? incoming : base
   const secondary = preferIncoming ? base : incoming
   const instanceLabel = primary.instanceLabel ?? secondary.instanceLabel
-  const cordisxHome = primary.cordisxHome ?? secondary.cordisxHome
+  const cordisxHome = normalizeCordisxHome(primary.cordisxHome) ?? normalizeCordisxHome(secondary.cordisxHome)
   const runtimeNodePath = primary.runtimeNodePath ?? secondary.runtimeNodePath
   const runtimeCliPath = primary.runtimeCliPath ?? secondary.runtimeCliPath
   const endpointUrl = primary.endpointUrl ?? secondary.endpointUrl
@@ -441,14 +449,25 @@ function mergeTwoProbes(base: SshCordisxProbeResult, incoming: SshCordisxProbeRe
   const version = primary.version ?? secondary.version
   const meshId = primary.meshId ?? secondary.meshId
   const nodeId = primary.nodeId ?? secondary.nodeId
-  const nodeName = primary.nodeName ?? secondary.nodeName
+  const primaryNodeNameIsFallback = !primary.nodeName
+    || primary.nodeName === primary.instanceLabel
+    || primary.nodeName === primary.hostAlias
+  const secondaryNodeNameIsRicher = Boolean(
+    secondary.nodeName
+      && secondary.nodeName !== secondary.instanceLabel
+      && secondary.nodeName !== secondary.hostAlias,
+  )
+  const nodeName = primaryNodeNameIsFallback && secondaryNodeNameIsRicher
+    ? secondary.nodeName
+    : primary.nodeName ?? secondary.nodeName
   const publicKey = primary.publicKey ?? secondary.publicKey
   const platform = primary.platform ?? secondary.platform
   const arch = primary.arch ?? secondary.arch
   const httpReachable = primary.httpReachable ?? secondary.httpReachable
-  const discoverySource = primary.cordisxHome
-    ? 'ssh-process'
-    : secondary.cordisxHome
+  const discoverySource = primary.discoverySource === 'http-probe' && secondary.discoverySource
+      && secondary.discoverySource !== 'http-probe'
+    ? secondary.discoverySource
+    : cordisxHome && (primary.discoverySource === 'ssh-process' || secondary.discoverySource === 'ssh-process')
     ? 'ssh-process'
     : primary.discoverySource ?? secondary.discoverySource
 
@@ -474,10 +493,48 @@ function mergeTwoProbes(base: SshCordisxProbeResult, incoming: SshCordisxProbeRe
 }
 
 function probesMatchSameInstance(a: SshCordisxProbeResult, b: SshCordisxProbeResult): boolean {
-  if (a.nodeId && b.nodeId && a.nodeId === b.nodeId) return true
-  if (a.cordisxHome && b.cordisxHome && a.cordisxHome === b.cordisxHome) return true
+  const nodeIdA = a.nodeId?.trim() || undefined
+  const nodeIdB = b.nodeId?.trim() || undefined
+  if (nodeIdA && nodeIdB) return nodeIdA === nodeIdB
+  const homeA = normalizeCordisxHome(a.cordisxHome)
+  const homeB = normalizeCordisxHome(b.cordisxHome)
+  if (homeA && homeB && homeA === homeB) return true
   if (a.webPort !== undefined && b.webPort !== undefined && a.webPort === b.webPort) return true
-  return false
+  if (homeA && homeB && homeA !== homeB) return false
+  if (a.webPort !== undefined && b.webPort !== undefined && a.webPort !== b.webPort) return false
+  return a.webPort === undefined && b.webPort === undefined && (!homeA || !homeB)
+}
+
+/**
+ * Deduplicate multi-instance probe results for one SSH host by nodeId, normalized
+ * cordisxHome, webPort, and portless default-instance fallback, merging richer metadata.
+ */
+export function deduplicateSshHostProbes(
+  probes: readonly SshCordisxProbeResult[],
+): readonly SshCordisxProbeResult[] {
+  const result: SshCordisxProbeResult[] = []
+  for (const raw of probes) {
+    const normalizedHome = normalizeCordisxHome(raw.cordisxHome)
+    const probe = normalizedHome && normalizedHome !== raw.cordisxHome
+      ? { ...raw, cordisxHome: normalizedHome }
+      : raw
+    const matchingIndices: number[] = []
+    for (let i = 0; i < result.length; i += 1) {
+      if (probesMatchSameInstance(result[i]!, probe)) matchingIndices.push(i)
+    }
+    if (matchingIndices.length === 0) {
+      result.push(probe)
+    } else {
+      let merged = mergeTwoProbes(result[matchingIndices[0]!]!, probe)
+      for (let j = matchingIndices.length - 1; j >= 1; j -= 1) {
+        const idx = matchingIndices[j]!
+        merged = mergeTwoProbes(merged, result[idx]!)
+        result.splice(idx, 1)
+      }
+      result[matchingIndices[0]!] = merged
+    }
+  }
+  return result
 }
 
 /**
@@ -595,13 +652,14 @@ export function parseRemoteCordisxProbeInstances(
   const detectedArch = normalizeArch(extractLineMarker(stdout, '__CX_ARCH__='))
   const remoteHostName = extractLineMarker(stdout, '__CX_HOST__=')
   const binPath = extractLineMarker(stdout, '__CX_BIN__=')
+  const defaultHome = normalizeCordisxHome(extractLineMarker(stdout, '__CX_HOME__='))
 
   const collected: SshCordisxProbeResult[] = []
 
   // 1. Parse multi-instance process/systemd blocks first (they carry CORDISX_HOME & unit label).
   const instanceBlocks = extractAllDelimitedSections(stdout, '__CX_INST_START__', '__CX_INST_END__')
   for (const block of instanceBlocks) {
-    const instHome = extractLineMarker(block, '__CX_INST_HOME__=')
+    const instHome = normalizeCordisxHome(extractLineMarker(block, '__CX_INST_HOME__='))
     const instLabel = extractLineMarker(block, '__CX_INST_LABEL__=')
     const instNode = extractLineMarker(block, '__CX_INST_NODE__=')
     const instCli = extractLineMarker(block, '__CX_INST_CLI__=')
@@ -610,7 +668,7 @@ export function parseRemoteCordisxProbeInstances(
       extractDelimitedSection(block, '__CX_INST_MESH_START__', '__CX_INST_MESH_END__'),
     )
     if (!instSvc && !instMesh) continue
-    const probe = buildProbeFromStatusAndMesh({
+    collected.push(buildProbeFromStatusAndMesh({
       hostAlias,
       ...(hostName ? { hostName } : {}),
       svcJson: instSvc,
@@ -624,13 +682,7 @@ export function parseRemoteCordisxProbeInstances(
       ...(instCli ? { runtimeCliPath: instCli } : {}),
       discoverySource: 'ssh-process',
       probeDurationMs,
-    })
-    const existingIdx = collected.findIndex(item => probesMatchSameInstance(item, probe))
-    if (existingIdx >= 0) {
-      collected[existingIdx] = mergeTwoProbes(collected[existingIdx]!, probe)
-    } else {
-      collected.push(probe)
-    }
+    }))
   }
 
   // 2. Parse default PATH `cordisx` block if present.
@@ -638,7 +690,7 @@ export function parseRemoteCordisxProbeInstances(
     const svcJson = tryParseJsonObject(extractDelimitedSection(stdout, '__CX_SVC_START__', '__CX_SVC_END__'))
     const appJson = tryParseJsonObject(extractDelimitedSection(stdout, '__CX_APP_START__', '__CX_APP_END__'))
     const meshJson = tryParseJsonObject(extractDelimitedSection(stdout, '__CX_MESH_START__', '__CX_MESH_END__'))
-    const defaultProbe = buildProbeFromStatusAndMesh({
+    collected.push(buildProbeFromStatusAndMesh({
       hostAlias,
       ...(hostName ? { hostName } : {}),
       svcJson,
@@ -647,21 +699,17 @@ export function parseRemoteCordisxProbeInstances(
       ...(detectedPlatform ? { detectedPlatform } : {}),
       ...(detectedArch ? { detectedArch } : {}),
       ...(remoteHostName ? { remoteHostName } : {}),
+      ...(defaultHome ? { cordisxHome: defaultHome } : {}),
       runtimeNodePath: binPath,
       discoverySource: 'ssh-cli',
       probeDurationMs,
-    })
-    const existingIdx = collected.findIndex(item => probesMatchSameInstance(item, defaultProbe))
-    if (existingIdx >= 0) {
-      collected[existingIdx] = mergeTwoProbes(collected[existingIdx]!, defaultProbe)
-    } else {
-      collected.push(defaultProbe)
-    }
+    }))
   }
 
-  const verified = collected.filter(item => item.verified)
+  const deduped = deduplicateSshHostProbes(collected)
+  const verified = deduped.filter(item => item.verified)
   if (verified.length > 0) return verified
-  if (collected.length > 0) return [collected[0]!]
+  if (deduped.length > 0) return [deduped[0]!]
 
   return [{
     hostAlias,

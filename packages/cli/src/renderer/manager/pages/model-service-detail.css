@@ -78,14 +78,94 @@
 
 .cxmsd-plugin-host {
   display: flex;
+  width: 100%;
+  height: 100%;
   min-width: 0;
   min-height: 0;
   flex: 1;
   flex-direction: column;
 }
 
-.cxmsd-plugin-host[data-content-inset="none"] {
+.cxmsd-plugin-host[data-content-inset="none"],
+.cxmsd-plugin-host:has([data-cordisx-page-content-inset="none"]) {
+  width: 100%;
   height: 100%;
+  overflow: hidden;
+}
+
+.cxmsd-plugin-host[data-content-inset="none"] > .cxr-manager-content-panel,
+.cxmsd-plugin-host:has([data-cordisx-page-content-inset="none"])
+  > .cxr-manager-content-panel {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.cxmsd-plugin-host[data-content-inset="none"] .cxr-manager-content-seat,
+.cxmsd-plugin-host:has([data-cordisx-page-content-inset="none"])
+  .cxr-manager-content-seat {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.cxmsd-plugin-host[data-content-inset="none"] [data-cordisx-manager-page],
+.cxmsd-plugin-host:has([data-cordisx-page-content-inset="none"])
+  [data-cordisx-manager-page] {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.cxmsd-plugin-host[data-content-inset="none"] [data-cordisx-manager-page-body],
+.cxmsd-plugin-host:has([data-cordisx-page-content-inset="none"])
+  [data-cordisx-manager-page-body] {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.cxmsd-plugin-host[data-content-inset="none"]
+  [data-cordisx-manager-page-body]
+  > .cxr-ui-stack[data-fill="true"],
+.cxmsd-plugin-host:has([data-cordisx-page-content-inset="none"])
+  [data-cordisx-manager-page-body]
+  > .cxr-ui-stack[data-fill="true"] {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+}
+
+.cxmsd-plugin-host[data-content-inset="none"] iframe,
+.cxmsd-plugin-host:has([data-cordisx-page-content-inset="none"]) iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  border: 0;
 }
 
 .cxmsd-plugin-error {
