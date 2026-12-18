@@ -1,10 +1,11 @@
-import { open, readdir, readFile, stat } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import type { CordisXTokenUsage } from '../platform-contracts.js'
 import { formatUsageProviderLabel } from '../usage-overview-contracts.js'
 import { scanJsonLinesForward } from './jsonl-tail-scanner.js'
 import {
   CodexTokenDeltaTracker,
+  type CodexTokenDeltaTrackerState,
   extractAntigravityUsage,
   extractClaudeMessageUsage,
   extractNormalizedUsage,
@@ -39,10 +40,46 @@ export interface SessionUsageObservation {
   readonly cwd: string
   readonly updatedAt: string
   readonly updatedAtMs: number
+  readonly estimatedFromIndex?: boolean
+  readonly sourceKind?: 'rollout' | 'sqlite-fallback'
   readonly buckets: readonly SessionUsageBucket[]
 }
 
-export const MAX_USAGE_SCAN_FILE_BYTES = 64 * 1024 * 1024
+export interface CodexRolloutIncrementalState {
+  readonly ownerId: string | null
+  readonly metadataSeen: boolean
+  readonly ownership: 'root' | 'fork' | 'unknown'
+  readonly forkBoundary: number | null
+  readonly lastOwnedOrdinal: number | null
+  readonly activeModel: string
+  readonly detectedCwd: string
+  readonly detectedProviderId: string
+  readonly detectedTitle?: string
+  readonly taskStartedTurns: number
+  readonly fallbackUserTurns: number
+  readonly trackerState: CodexTokenDeltaTrackerState
+}
+
+export interface TranscriptScanResult {
+  readonly observation: SessionUsageObservation | undefined
+  readonly byteOffset: number
+  readonly trackerState?: CodexRolloutIncrementalState
+}
+
+export interface TranscriptTargetStat {
+  readonly sig: string
+  readonly size: number
+  readonly mtimeMs: number
+  readonly ino: number
+  readonly resolvedPath: string
+  readonly compressed: boolean
+}
+
+/** Generous streaming ceiling (16 GiB) so multi-GB JSONL / JSONL.ZST rollouts are never skipped. */
+export const MAX_USAGE_SCAN_FILE_BYTES = 16 * 1024 * 1024 * 1024
+
+/** Safety limit for non-streaming in-memory JSON reads (e.g. Aiden `prompts.json`). */
+const MAX_IN_MEMORY_JSON_BYTES = 64 * 1024 * 1024
 
 const CODEX_INCLUDE_MARKERS = [
   Buffer.from('"session_meta"'),
@@ -147,8 +184,17 @@ class SessionBucketAccumulator {
   private readonly buckets = new Map<string, MutableBucket>()
   maxTimestampMs: number
 
-  constructor(initialMs: number) {
+  constructor(initialMs: number, seedBuckets?: readonly SessionUsageBucket[]) {
     this.maxTimestampMs = initialMs
+    if (seedBuckets) {
+      for (const b of seedBuckets) {
+        const key = `${b.hourKey}\0${b.model}`
+        this.buckets.set(key, { ...b })
+        if (b.maxTimestampMs > this.maxTimestampMs) {
+          this.maxTimestampMs = b.maxTimestampMs
+        }
+      }
+    }
   }
 
   private getOrCreate(timestampMs: number, model: string): MutableBucket {
@@ -226,36 +272,50 @@ function isPlaceholderModel(model: string): boolean {
     || lower === 'aiden'
 }
 
-export async function scanCodexRolloutUsage(
+export interface CodexRolloutScanMeta {
+  readonly sessionId: string
+  readonly providerId: string
+  readonly title?: string
+  readonly modelId: string
+  readonly cwd: string
+  readonly projectName?: string
+  readonly fallbackTimestampMs: number
+}
+
+export interface CodexRolloutResumeOptions {
+  readonly startOffset: number
+  readonly baseObservation?: SessionUsageObservation
+  readonly resumeState: CodexRolloutIncrementalState
+}
+
+export async function scanCodexRolloutUsageDetailed(
   filePath: string,
-  meta: {
-    readonly sessionId: string
-    readonly providerId: string
-    readonly title?: string
-    readonly modelId: string
-    readonly cwd: string
-    readonly projectName?: string
-    readonly fallbackTimestampMs: number
-  },
-): Promise<SessionUsageObservation | undefined> {
-  const tracker = new CodexTokenDeltaTracker()
-  const acc = new SessionBucketAccumulator(meta.fallbackTimestampMs)
+  meta: CodexRolloutScanMeta,
+  resume?: CodexRolloutResumeOptions,
+): Promise<TranscriptScanResult> {
+  const prevState = resume?.resumeState
+  const tracker = new CodexTokenDeltaTracker(prevState?.trackerState)
+  const acc = new SessionBucketAccumulator(
+    resume?.baseObservation?.updatedAtMs ?? meta.fallbackTimestampMs,
+    resume?.baseObservation?.buckets,
+  )
 
-  let ownerId: string | null = null
-  let metadataSeen = false
-  let ownership: 'root' | 'fork' | 'unknown' = 'unknown'
-  let forkBoundary: number | null = null
-  let lastOwnedOrdinal: number | null = null
+  let ownerId: string | null = prevState?.ownerId ?? null
+  let metadataSeen = prevState?.metadataSeen ?? false
+  let ownership: 'root' | 'fork' | 'unknown' = prevState?.ownership ?? 'unknown'
+  let forkBoundary: number | null = prevState?.forkBoundary ?? null
+  let lastOwnedOrdinal: number | null = prevState?.lastOwnedOrdinal ?? null
 
-  let activeModel = meta.modelId || 'gpt-5'
-  let detectedCwd = meta.cwd
-  let detectedProviderId = meta.providerId
-  let detectedTitle = meta.title
-  let taskStartedTurns = 0
-  let fallbackUserTurns = 0
+  let activeModel = prevState?.activeModel || meta.modelId || 'gpt-5'
+  let detectedCwd = prevState?.detectedCwd ?? meta.cwd
+  let detectedProviderId = prevState?.detectedProviderId ?? meta.providerId
+  let detectedTitle = prevState?.detectedTitle ?? meta.title
+  let taskStartedTurns = prevState?.taskStartedTurns ?? 0
+  let fallbackUserTurns = prevState?.fallbackUserTurns ?? 0
   const fallbackUserTurnEvents: { readonly ms: number; readonly model: string }[] = []
 
   const scan = await scanJsonLinesForward(filePath, {
+    ...(resume && resume.startOffset > 0 ? { startOffset: resume.startOffset } : {}),
     maxScannedBytes: MAX_USAGE_SCAN_FILE_BYTES,
     shouldIncludeRawLine: buf => {
       if (buf.length > 4096 && CODEX_SKIP_MARKERS.some(marker => buf.includes(marker))) return false
@@ -377,32 +437,63 @@ export async function scanCodexRolloutUsage(
     },
   })
 
-  if (taskStartedTurns === 0 && fallbackUserTurns > 0) {
+  if (taskStartedTurns === 0 && fallbackUserTurnEvents.length > 0) {
     for (const evt of fallbackUserTurnEvents) {
       acc.addTurn(evt.ms, evt.model, 1)
     }
   }
 
+  const nextState: CodexRolloutIncrementalState = {
+    ownerId,
+    metadataSeen,
+    ownership,
+    forkBoundary,
+    lastOwnedOrdinal,
+    activeModel,
+    detectedCwd,
+    detectedProviderId,
+    ...(detectedTitle ? { detectedTitle } : {}),
+    taskStartedTurns,
+    fallbackUserTurns,
+    trackerState: tracker.exportState(),
+  }
+
+  const byteOffset = scan.lastNewlineOffset ?? 0
   const buckets = acc.finalize()
-  if (buckets.length === 0) return undefined
+  if (buckets.length === 0) {
+    return { observation: undefined, byteOffset, trackerState: nextState }
+  }
 
   const resolvedSessionId = ownerId ?? meta.sessionId
   const updatedMs = Math.max(acc.maxTimestampMs, scan.mtimeMs || meta.fallbackTimestampMs)
   const resolvedDefaultModel = isPlaceholderModel(meta.modelId) ? activeModel : meta.modelId
   return {
-    sessionId: resolvedSessionId,
-    canonicalKey: `codex:${resolvedSessionId}`,
-    providerId: detectedProviderId,
-    providerLabel: formatUsageProviderLabel(detectedProviderId, 'codex'),
-    runtime: 'codex',
-    title: detectedTitle || resolvedSessionId.slice(0, 8),
-    defaultModel: resolvedDefaultModel,
-    project: resolveProjectLabel(meta.projectName, detectedCwd),
-    cwd: detectedCwd || '/',
-    updatedAt: new Date(updatedMs).toISOString(),
-    updatedAtMs: updatedMs,
-    buckets,
+    observation: {
+      sessionId: resolvedSessionId,
+      canonicalKey: `codex:${resolvedSessionId}`,
+      providerId: detectedProviderId,
+      providerLabel: formatUsageProviderLabel(detectedProviderId, 'codex'),
+      runtime: 'codex',
+      title: detectedTitle || resolvedSessionId.slice(0, 8),
+      defaultModel: resolvedDefaultModel,
+      project: resolveProjectLabel(meta.projectName, detectedCwd),
+      cwd: detectedCwd || '/',
+      updatedAt: new Date(updatedMs).toISOString(),
+      updatedAtMs: updatedMs,
+      sourceKind: 'rollout',
+      buckets,
+    },
+    byteOffset,
+    trackerState: nextState,
   }
+}
+
+export async function scanCodexRolloutUsage(
+  filePath: string,
+  meta: CodexRolloutScanMeta,
+): Promise<SessionUsageObservation | undefined> {
+  const result = await scanCodexRolloutUsageDetailed(filePath, meta)
+  return result.observation
 }
 
 export async function scanClaudeTranscriptUsage(
@@ -612,7 +703,7 @@ export async function scanAidenSessionUsage(
   let loadedPrompts = false
   try {
     const fileStat = await stat(promptsPath)
-    if (fileStat.size <= MAX_USAGE_SCAN_FILE_BYTES) {
+    if (fileStat.size <= MAX_IN_MEMORY_JSON_BYTES) {
       latestMtimeMs = Math.max(latestMtimeMs, fileStat.mtimeMs)
       const raw = JSON.parse(await readFile(promptsPath, 'utf8')) as unknown
       const groups = Array.isArray(raw) ? raw : []
@@ -698,36 +789,42 @@ export async function scanAidenSessionUsage(
   }
 }
 
-export async function scanTranscriptUsage(
+export async function scanTranscriptUsageDetailed(
   format: LocalTranscriptFormat,
   transcriptPath: string,
-  meta: {
-    readonly sessionId: string
-    readonly providerId: string
-    readonly title?: string
-    readonly modelId: string
-    readonly cwd: string
-    readonly projectName?: string
-    readonly fallbackTimestampMs: number
-  },
-): Promise<SessionUsageObservation | undefined> {
+  meta: CodexRolloutScanMeta,
+  resume?: CodexRolloutResumeOptions,
+): Promise<TranscriptScanResult> {
   switch (format) {
     case 'codex-rollout':
-      return await scanCodexRolloutUsage(transcriptPath, meta)
+      return await scanCodexRolloutUsageDetailed(transcriptPath, meta, resume)
     case 'claude-jsonl':
-      return await scanClaudeTranscriptUsage(transcriptPath, meta)
+      return { observation: await scanClaudeTranscriptUsage(transcriptPath, meta), byteOffset: 0 }
     case 'agy-transcript':
-      return await scanAntigravityTranscriptUsage(transcriptPath, meta)
+      return { observation: await scanAntigravityTranscriptUsage(transcriptPath, meta), byteOffset: 0 }
     case 'aiden-dir':
-      return await scanAidenSessionUsage(transcriptPath, meta)
+      return { observation: await scanAidenSessionUsage(transcriptPath, meta), byteOffset: 0 }
   }
 }
 
-/** Stat a transcript file (or Aiden prompts.json/directory) for fast cache invalidation and cutoff pruning. */
+export async function scanTranscriptUsage(
+  format: LocalTranscriptFormat,
+  transcriptPath: string,
+  meta: CodexRolloutScanMeta,
+): Promise<SessionUsageObservation | undefined> {
+  const result = await scanTranscriptUsageDetailed(format, transcriptPath, meta)
+  return result.observation
+}
+
+/**
+ * Stat a transcript file (or Aiden prompts.json/directory) for fast cache invalidation and cutoff pruning.
+ * When a plain `.jsonl` rollout is missing (`ENOENT`), automatically probes `${transcriptPath}.zst`
+ * so Codex auto-compressed cold rollouts are discovered seamlessly.
+ */
 export async function statTranscriptTarget(
   format: LocalTranscriptFormat,
   transcriptPath: string,
-): Promise<{ readonly sig: string; readonly size: number; readonly mtimeMs: number } | undefined> {
+): Promise<TranscriptTargetStat | undefined> {
   try {
     if (format === 'aiden-dir') {
       const promptsPath = transcriptPath.endsWith('.json')
@@ -739,6 +836,9 @@ export async function statTranscriptTarget(
           sig: `${promptStat.size}:${Math.floor(promptStat.mtimeMs)}`,
           size: promptStat.size,
           mtimeMs: promptStat.mtimeMs,
+          ino: promptStat.ino,
+          resolvedPath: promptsPath,
+          compressed: false,
         }
       }
       const dirStat = await stat(transcriptPath)
@@ -746,20 +846,41 @@ export async function statTranscriptTarget(
         sig: `dir:${Math.floor(dirStat.mtimeMs)}`,
         size: 0,
         mtimeMs: dirStat.mtimeMs,
+        ino: dirStat.ino,
+        resolvedPath: transcriptPath,
+        compressed: false,
       }
     }
-    const fh = await open(transcriptPath, 'r')
-    try {
-      const s = await fh.stat()
-      if (!s.isFile()) return undefined
+
+    const directStat = await stat(transcriptPath).catch(() => undefined)
+    if (directStat && directStat.isFile()) {
+      const compressed = transcriptPath.toLowerCase().endsWith('.zst')
       return {
-        sig: `${s.size}:${Math.floor(s.mtimeMs)}`,
-        size: s.size,
-        mtimeMs: s.mtimeMs,
+        sig: `${compressed ? 'zst:' : ''}${directStat.size}:${Math.floor(directStat.mtimeMs)}`,
+        size: directStat.size,
+        mtimeMs: directStat.mtimeMs,
+        ino: directStat.ino,
+        resolvedPath: transcriptPath,
+        compressed,
       }
-    } finally {
-      await fh.close()
     }
+
+    if (!transcriptPath.toLowerCase().endsWith('.zst')) {
+      const zstPath = `${transcriptPath}.zst`
+      const zstStat = await stat(zstPath).catch(() => undefined)
+      if (zstStat && zstStat.isFile()) {
+        return {
+          sig: `zst:${zstStat.size}:${Math.floor(zstStat.mtimeMs)}`,
+          size: zstStat.size,
+          mtimeMs: zstStat.mtimeMs,
+          ino: zstStat.ino,
+          resolvedPath: zstPath,
+          compressed: true,
+        }
+      }
+    }
+
+    return undefined
   } catch {
     return undefined
   }

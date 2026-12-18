@@ -204,7 +204,7 @@ export class TokenUsageAccumulator {
   }
 }
 
-interface RawUsageSnapshot {
+export interface RawUsageSnapshot {
   readonly inputTokens?: number
   readonly outputTokens?: number
   readonly cachedInputTokens?: number
@@ -296,6 +296,10 @@ function withContextWindow(snapshot: RawUsageSnapshot, contextWindow: number | u
   }
 }
 
+export interface CodexTokenDeltaTrackerState {
+  readonly lastTotalUsage?: RawUsageSnapshot
+}
+
 /**
  * Tracks Codex cumulative `event_msg` `token_count` snapshots across a rollout scan
  * and emits exact per-inference deltas without double-counting duplicate snapshots or
@@ -303,6 +307,16 @@ function withContextWindow(snapshot: RawUsageSnapshot, contextWindow: number | u
  */
 export class CodexTokenDeltaTracker {
   private prevTotal: RawUsageSnapshot | undefined
+
+  constructor(initialState?: CodexTokenDeltaTrackerState) {
+    if (initialState?.lastTotalUsage) {
+      this.prevTotal = { ...initialState.lastTotalUsage }
+    }
+  }
+
+  exportState(): CodexTokenDeltaTrackerState {
+    return this.prevTotal ? { lastTotalUsage: { ...this.prevTotal } } : {}
+  }
 
   consume(payload: Record<string, unknown>): CordisXTokenUsage | undefined {
     const info = asObj(payload.info)

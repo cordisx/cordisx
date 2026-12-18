@@ -727,4 +727,79 @@ describe('Progressive per-node loading, heatmap modes, effort UI, and runtime fi
     expect(updates).toEqual([1])
     expect(result.summary.totalTokens).toBe(1_000_000)
   })
+
+  it('shows non-blocking background indexing pill, auto-revalidates until complete, and renders SQLite fallback footnote', async () => {
+    vi.useFakeTimers()
+    const dom = attachDom('zh-CN')
+    const container = dom.window.document.getElementById('root')!
+    const root = createRoot(container)
+
+    let pollCount = 0
+    const makeRes = (indexing: boolean): UsageOverviewResponse => {
+      const base = makeNodeResponse({
+        range: 'all',
+        nodeId: 'node-mac',
+        displayName: 'MacBook Pro',
+        isSelf: true,
+        totalTokens: indexing ? 1_000_000 : 5_000_000,
+        byDay: [dayBucket('2026-12-18', indexing ? 1_000_000 : 5_000_000)],
+        nodes: [],
+      })
+      return {
+        ...base,
+        coverage: {
+          ...base.coverage,
+          partial: indexing,
+          indexingInProgress: indexing,
+          sqliteFallbackSources: indexing ? 0 : 12,
+        },
+        availableFilters: {
+          providers: base.availableFilters.providers,
+          models: base.availableFilters.models,
+          runtimes: base.availableFilters.runtimes,
+        },
+      }
+    }
+
+    const loadOverview = vi.fn(async () => {
+      pollCount += 1
+      return makeRes(pollCount === 1)
+    })
+
+    try {
+      await act(async () => {
+        root.render(
+          React.createElement(ModelUsagePage, {
+            snapshot: makeSnapshot('zh-CN'),
+            loadOverview,
+            progressive: false,
+          }),
+        )
+      })
+      await act(async () => {
+        await Promise.resolve()
+      })
+
+      const pill = container.querySelector('[data-usage-indexing="true"]')
+      expect(pill).not.toBeNull()
+      expect(pill?.textContent).toContain('正在后台索引历史会话')
+
+      // Advance 3s -> auto-revalidates and transitions to completed state with SQLite fallback footnote!
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_100)
+      })
+
+      expect(loadOverview.mock.calls.length).toBeGreaterThanOrEqual(2)
+      expect(container.querySelector('[data-usage-indexing="true"]')).toBeNull()
+      const footnote = container.querySelector('[data-usage-footnote="true"]')
+      expect(footnote?.textContent).toContain('12')
+      expect(footnote?.textContent).toContain('SQLite')
+    } finally {
+      vi.useRealTimers()
+      await act(async () => {
+        root.unmount()
+      })
+      dom.window.close()
+    }
+  })
 })
