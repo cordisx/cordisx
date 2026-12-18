@@ -267,6 +267,10 @@ export function UsageBreakdownTable({
                         }
                         const expanded = expandedGroups.has(group.key)
                         const hasSelectedChild = group.children.some(child => activeModelSet.has(child.model))
+                        const hasEfforts = group.efforts.length > 0
+                        const countUnitKey: UsageCopyKey = hasEfforts
+                          ? (group.providerIds.length > 1 ? 'usage.table.variantsUnit' : 'usage.table.effortsUnit')
+                          : 'usage.table.sourcesUnit'
                         return (
                           <Fragment key={group.key}>
                             <tr
@@ -307,10 +311,37 @@ export function UsageBreakdownTable({
                                       {group.canonicalModel}
                                     </span>
                                     <span className="cxmu-source-badge">
-                                      {group.children.length} {t('usage.table.sourcesUnit')}
+                                      {group.children.length} {t(countUnitKey)}
                                     </span>
                                   </div>
                                   <div className="cxmu-provider-badges">
+                                    {hasEfforts
+                                      ? (
+                                        <>
+                                          {group.efforts.map(effort => (
+                                            <span
+                                              key={`effort:${effort}`}
+                                              className="cxmu-effort-badge"
+                                              data-effort={effort}
+                                              data-usage-model-effort-badge={effort}
+                                            >
+                                              {effort}
+                                            </span>
+                                          ))}
+                                          {group.hasDefaultEffort
+                                            ? (
+                                              <span
+                                                className="cxmu-effort-badge"
+                                                data-effort="default"
+                                                data-usage-model-effort-badge="default"
+                                              >
+                                                {t('usage.table.effortDefault')}
+                                              </span>
+                                            )
+                                            : null}
+                                        </>
+                                      )
+                                      : null}
                                     {group.providerIds.map(pid => (
                                       <span key={pid} className="cxmu-provider-badge" title={pid}>
                                         {pid}
@@ -347,21 +378,29 @@ export function UsageBreakdownTable({
                               <td className="cxmu-col-num cxmu-col-muted">{group.turns}</td>
                             </tr>
                             {expanded
-                              ? group.children.map(child => {
+                              ? group.childEntries.map(entry => {
+                                const child = entry.row
                                 const childSelected = activeModelSet.has(child.model)
                                 const display = formatDisplayModelName(child.model)
-                                const subTitle = display.qualifier
-                                  || child.providerIds.join(' · ')
-                                  || child.model
-                                const subMeta = child.providerIds
-                                  .filter(pid => pid !== subTitle)
-                                  .join(' · ')
+                                const effortLabel = entry.effort
+                                  ?? (hasEfforts ? t('usage.table.effortDefault') : undefined)
+                                const sourceMeta = [
+                                  display.qualifier,
+                                  ...child.providerIds.filter(pid => pid !== display.qualifier),
+                                ].filter(Boolean).join(' · ')
+                                const subTitle = hasEfforts
+                                  ? (sourceMeta || display.name)
+                                  : (display.qualifier || child.providerIds.join(' · ') || child.model)
+                                const subMeta = hasEfforts
+                                  ? undefined
+                                  : child.providerIds.filter(pid => pid !== subTitle).join(' · ')
                                 return (
                                   <tr
                                     key={child.model}
                                     className="cxmu-row-interactive cxmu-subrow"
                                     data-usage-model-row={child.model}
                                     data-usage-model-subrow={child.model}
+                                    data-usage-model-effort={entry.effort ?? (hasEfforts ? 'default' : undefined)}
                                     data-selected={childSelected ? 'true' : undefined}
                                     tabIndex={0}
                                     onClick={() => onToggleModel(child.model)}
@@ -374,9 +413,21 @@ export function UsageBreakdownTable({
                                   >
                                     <td>
                                       <div className="cxmu-cell-primary cxmu-cell-primary--sub">
-                                        <span className="cxmu-cell-sub-title" title={child.model}>
-                                          {subTitle}
-                                        </span>
+                                        <div className="cxmu-cell-title-row">
+                                          {effortLabel
+                                            ? (
+                                              <span
+                                                className="cxmu-effort-badge"
+                                                data-effort={entry.effort ?? 'default'}
+                                              >
+                                                {effortLabel}
+                                              </span>
+                                            )
+                                            : null}
+                                          <span className="cxmu-cell-sub-title" title={child.model}>
+                                            {subTitle}
+                                          </span>
+                                        </div>
                                         {subMeta
                                           ? <span className="cxmu-cell-meta" title={child.model}>{subMeta}</span>
                                           : null}

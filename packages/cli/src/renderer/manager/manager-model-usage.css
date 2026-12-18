@@ -52,13 +52,18 @@
 }
 
 .cxmu-select-wrap--node {
-  width: 172px;
-  flex: 0 1 172px;
+  width: 164px;
+  flex: 0 1 164px;
+}
+
+.cxmu-select-wrap--runtime {
+  width: 156px;
+  flex: 0 1 156px;
 }
 
 .cxmu-select-wrap--model {
-  width: 204px;
-  flex: 0 1 204px;
+  width: 196px;
+  flex: 0 1 196px;
 }
 
 .cxmu-select-field {
@@ -135,7 +140,7 @@
 .cxmu-kpi-grid {
   display: grid;
   min-width: 0;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -217,7 +222,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  padding: 0 4px;
+  padding: 0;
 }
 
 .cxmu-section-actions {
@@ -731,13 +736,7 @@
   line-height: 1.4;
 }
 
-@container cxr-settings-column (max-width: 899px) {
-  .cxmu-kpi-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@container cxr-settings-column (max-width: 639px) {
+@container cxr-settings-column (max-width: 719px) {
   .cxmu-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -747,7 +746,7 @@
   }
 }
 
-@container cxr-settings-column (max-width: 420px) {
+@container cxr-settings-column (max-width: 459px) {
   .cxmu-kpi-grid {
     grid-template-columns: minmax(0, 1fr);
   }

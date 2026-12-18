@@ -780,4 +780,85 @@ describe('UsageOverview multi-select filtering and multi-device Mesh aggregation
     expect(offlineRes.partial).toBe(true)
     expect(offlineRes.nodeStatuses?.find(s => s.nodeId === noUsageNode.nodeId)?.status).toBe('offline')
   })
+
+  it('supports multi-select runtime filtering across UsageOverviewService and HTTP /api/usage/overview while preserving availableFilters.runtimes', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'cordisx-usage-runtime-filter-'))
+    const codexHome = path.join(root, '.codex')
+    const claudeHome = path.join(root, '.claude')
+    const nowMs = Date.parse('2026-12-15T18:00:00.000Z')
+    cleanupQueue.push(() => rm(root, { recursive: true, force: true }))
+
+    await writeCodexSession({
+      codexHome,
+      sessionId: '44444444-4444-4444-8444-444444444444',
+      providerId: 'openai',
+      model: 'gpt-5.4',
+      cwd: '/workspace/codex-app',
+      title: 'Codex task',
+      timestamp: '2026-12-15T10:00:00.000Z',
+      inputTokens: 1000,
+      cachedInputTokens: 500,
+      outputTokens: 200,
+    })
+
+    const claudeDir = path.join(claudeHome, 'projects', '-workspace-claude-app')
+    await mkdir(claudeDir, { recursive: true })
+    await writeFile(
+      path.join(claudeDir, 'claude-sess-1.jsonl'),
+      jsonLines([
+        {
+          type: 'user',
+          sessionId: 'claude-sess-1',
+          cwd: '/workspace/claude-app',
+          timestamp: '2026-12-15T11:00:00.000Z',
+          message: { role: 'user', content: 'Claude task' },
+        },
+        {
+          type: 'assistant',
+          sessionId: 'claude-sess-1',
+          cwd: '/workspace/claude-app',
+          timestamp: '2026-12-15T11:01:00.000Z',
+          message: {
+            id: 'msg-1',
+            role: 'assistant',
+            model: 'claude-sonnet-4-6',
+            usage: {
+              input_tokens: 2000,
+              cache_read_input_tokens: 1000,
+              cache_creation_input_tokens: 0,
+              output_tokens: 500,
+            },
+          },
+        },
+      ]),
+    )
+
+    const svc = new UsageOverviewService({ codexHome, claudeHome, now: () => nowMs })
+    cleanupQueue.push(async () => svc.close())
+
+    const allRes = await svc.getOverview({ range: '7d' })
+    expect(allRes.availableFilters.runtimes?.map(r => r.id).sort()).toEqual(['claude-code', 'codex'])
+    expect(allRes.summary.totalTokens).toBe(4700)
+
+    const codexOnly = await svc.getOverview({ range: '7d', runtimes: ['codex'] })
+    expect(codexOnly.summary.totalTokens).toBe(1200)
+    expect(codexOnly.byProvider.map(p => p.runtime)).toEqual(['codex'])
+    expect(codexOnly.availableFilters.runtimes?.map(r => r.id).sort()).toEqual(['claude-code', 'codex'])
+
+    const routeRes = makeMockResponse()
+    await handleManagerWebUsageRoutes({
+      request: { method: 'GET' } as IncomingMessage,
+      response: routeRes.response,
+      url: new URL('http://127.0.0.1/api/usage/overview?range=7d&runtime=claude-code'),
+      principal: LOCAL_OWNER_PRINCIPAL,
+      usageOverview: svc,
+      activeSession: () => true,
+      revoked: () => {},
+    })
+    expect(routeRes.status()).toBe(200)
+    const body = routeRes.body() as UsageOverviewResponse
+    expect(body.summary.totalTokens).toBe(3500)
+    expect(body.byProvider.map(p => p.runtime)).toEqual(['claude-code'])
+    expect(body.availableFilters.runtimes?.map(r => r.id).sort()).toEqual(['claude-code', 'codex'])
+  })
 })
