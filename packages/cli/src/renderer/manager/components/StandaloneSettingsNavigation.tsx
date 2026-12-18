@@ -325,8 +325,10 @@ export function StandaloneSettingsNavigation({
   const modelUsageActive = kind === 'model-usage' || kind === 'model-usage-pricing'
   const meshTopologyActive = kind === 'mesh-topology'
     || ((kind === 'mesh-node' || kind === 'mesh-add') && route.from === 'mesh-topology')
+    || (kind === 'mesh-discovery-settings' && route.from !== 'mesh')
   const meshActive = kind === 'mesh'
     || ((kind === 'mesh-node' || kind === 'mesh-add') && route.from !== 'mesh-topology')
+    || (kind === 'mesh-discovery-settings' && route.from === 'mesh')
   const authProvidersActive = kind === 'auth-providers' || kind === 'auth-provider' || kind === 'auth-global-policy'
   const apiKeysActive = kind === 'api-keys' || kind === 'api-key-detail'
   const primary = kind === 'appearance' || modelUsageActive || meshActive || meshTopologyActive

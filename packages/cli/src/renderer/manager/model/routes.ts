@@ -59,6 +59,7 @@ export type ManagerRoute =
   | { readonly kind: 'mesh' }
   | { readonly kind: 'mesh-topology' }
   | { readonly kind: 'mesh-add'; readonly from?: 'mesh' | 'mesh-topology' }
+  | { readonly kind: 'mesh-discovery-settings'; readonly from?: 'mesh' | 'mesh-topology' }
   | {
     readonly kind: 'mesh-node'
     readonly nodeId: string

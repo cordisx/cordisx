@@ -189,8 +189,11 @@ export function MeshSshDiscoveryList({
                         ? item.connectedNodeId && onOpenNode
                           ? (
                             <Button
-                              size="small"
+                              tag="button"
+                              type="button"
+                              className="cxm-action-btn"
                               variant="outline"
+                              theme="default"
                               data-mesh-ssh-open-node={controlAttrId}
                               onClick={() =>
                                 onOpenNode(
@@ -206,8 +209,11 @@ export function MeshSshDiscoveryList({
                         : isInviteRequired
                         ? (
                           <Button
-                            size="small"
+                            tag="button"
+                            type="button"
+                            className="cxm-action-btn"
                             variant="outline"
+                            theme="default"
                             data-mesh-ssh-invite-action={controlAttrId}
                             onClick={() => onPairWithInvite(item)}
                           >

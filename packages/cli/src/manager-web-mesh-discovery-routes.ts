@@ -17,9 +17,12 @@ import {
   type HttpMeshPortProbeRunner,
   isSafeSshHostAlias,
   MeshSshDiscoverySettingsStore,
+  parseSshIgnoredHostsInput,
   parseSshProbePortsInput,
+  parseSshProbeTimeoutMsInput,
   type RemoteSshInviteRunner,
   SshDiscoveryError,
+  type SshDiscoverySettingsPatch,
   type SshProbeRunner,
 } from './mesh/ssh-discovery.js'
 import {
@@ -203,29 +206,99 @@ export async function handleMeshDiscoveryLocalManagerRoutes(input: {
       schemaVersion: MESH_SCHEMA_VERSION,
       ok: true,
       probePorts: settings.probePorts,
+      enableCustomPortProbe: settings.enableCustomPortProbe,
+      enableProcessDiscovery: settings.enableProcessDiscovery,
+      ignoredHosts: settings.ignoredHosts,
+      probeTimeoutMs: settings.probeTimeoutMs,
       ...(settings.updatedAt ? { updatedAt: settings.updatedAt } : {}),
     })
     return true
   }
 
   if (pathname === '/api/mesh/discovery/ssh/settings' && (method === 'PUT' || method === 'POST')) {
-    const rawPorts = body?.probePorts !== undefined ? body.probePorts : body?.ports
-    const parsed = parseSshProbePortsInput(rawPorts)
-    if (!parsed.ok) {
-      writeMeshJson(response, 400, {
-        ok: false,
-        error: 'INVALID_PROBE_PORTS',
-        message: parsed.message,
-      })
-      return true
+    const patch: {
+      probePorts?: readonly number[]
+      enableCustomPortProbe?: boolean
+      enableProcessDiscovery?: boolean
+      ignoredHosts?: readonly string[]
+      probeTimeoutMs?: number
+    } = {}
+
+    if (body?.probePorts !== undefined || body?.ports !== undefined) {
+      const rawPorts = body?.probePorts !== undefined ? body.probePorts : body?.ports
+      const parsedPorts = parseSshProbePortsInput(rawPorts)
+      if (!parsedPorts.ok) {
+        writeMeshJson(response, 400, {
+          ok: false,
+          error: 'INVALID_PROBE_PORTS',
+          message: parsedPorts.message,
+        })
+        return true
+      }
+      patch.probePorts = parsedPorts.ports
     }
+
+    if (body?.enableCustomPortProbe !== undefined) {
+      if (typeof body.enableCustomPortProbe !== 'boolean') {
+        writeMeshJson(response, 400, {
+          ok: false,
+          error: 'INVALID_DISCOVERY_SETTINGS',
+          message: 'enableCustomPortProbe must be a boolean',
+        })
+        return true
+      }
+      patch.enableCustomPortProbe = body.enableCustomPortProbe
+    }
+
+    if (body?.enableProcessDiscovery !== undefined) {
+      if (typeof body.enableProcessDiscovery !== 'boolean') {
+        writeMeshJson(response, 400, {
+          ok: false,
+          error: 'INVALID_DISCOVERY_SETTINGS',
+          message: 'enableProcessDiscovery must be a boolean',
+        })
+        return true
+      }
+      patch.enableProcessDiscovery = body.enableProcessDiscovery
+    }
+
+    if (body?.ignoredHosts !== undefined) {
+      const parsedHosts = parseSshIgnoredHostsInput(body.ignoredHosts)
+      if (!parsedHosts.ok) {
+        writeMeshJson(response, 400, {
+          ok: false,
+          error: 'INVALID_IGNORED_HOSTS',
+          message: parsedHosts.message,
+        })
+        return true
+      }
+      patch.ignoredHosts = parsedHosts.hosts
+    }
+
+    if (body?.probeTimeoutMs !== undefined) {
+      const parsedTimeout = parseSshProbeTimeoutMsInput(body.probeTimeoutMs)
+      if (!parsedTimeout.ok) {
+        writeMeshJson(response, 400, {
+          ok: false,
+          error: 'INVALID_PROBE_TIMEOUT',
+          message: parsedTimeout.message,
+        })
+        return true
+      }
+      patch.probeTimeoutMs = parsedTimeout.timeoutMs
+    }
+
     try {
-      const saved = await settingsStore.save(parsed.ports)
+      const saved = await settingsStore.save(patch as SshDiscoverySettingsPatch)
       clearSshDiscoveryCache()
       writeMeshJson(response, 200, {
         schemaVersion: MESH_SCHEMA_VERSION,
         ok: true,
         probePorts: saved.probePorts,
+        enableCustomPortProbe: saved.enableCustomPortProbe,
+        enableProcessDiscovery: saved.enableProcessDiscovery,
+        ignoredHosts: saved.ignoredHosts,
+        probeTimeoutMs: saved.probeTimeoutMs,
         ...(saved.updatedAt ? { updatedAt: saved.updatedAt } : {}),
       })
     } catch (error) {

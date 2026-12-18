@@ -46,6 +46,16 @@ export function managerHeaderBackRoute(
     return { kind: 'primary', page: 'model-services' }
   }
   if (route.kind === 'about-acknowledgements') return { kind: 'primary', page: 'about' }
+  if (route.kind === 'mesh-discovery-settings') {
+    const from = route.from === 'mesh'
+      ? 'mesh'
+      : route.from === 'mesh-topology'
+      ? 'mesh-topology'
+      : previous?.kind === 'mesh-add' && previous.from === 'mesh'
+      ? 'mesh'
+      : 'mesh-topology'
+    return { kind: 'mesh-add', from }
+  }
   if (route.kind === 'mesh-node' || route.kind === 'mesh-add') {
     if (route.from === 'mesh-topology') return { kind: 'mesh-topology' }
     if (route.from === 'mesh') return { kind: 'mesh' }

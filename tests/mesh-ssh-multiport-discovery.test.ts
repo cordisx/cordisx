@@ -14,10 +14,15 @@ import {
   clearSshDiscoveryCache,
   discoverSshMeshCandidates,
   enableSshDiscoveredMeshHost,
+  matchesIgnoredSshHost,
   MeshSshDiscoverySettingsStore,
   parseRemoteCordisxProbeInstances,
+  parseSshIgnoredHostsInput,
   parseSshProbePortsInput,
+  parseSshProbeTimeoutMsInput,
   probeHttpMeshPort,
+  REMOTE_CORDISX_BASE_PROBE_SCRIPT,
+  REMOTE_CORDISX_PROBE_SCRIPT,
   type RemoteSshInviteRunner,
   SshDiscoveryError,
   type SshProbeRunner,
@@ -629,5 +634,242 @@ describe('Real HTTP invite/join SSH pairing & multi-mesh resetForMesh safety', (
     })
     expect(discovered.candidates[0]?.probe.version).toBe('0.1.0-beta.74')
     expect(discovered.candidates[0]?.probe.cordisxHome).toBe('/Users/yijie/.local/share/cordisx')
+  })
+})
+
+describe('SSH discovery settings rules persistence & runtime enforcement', () => {
+  it('loads legacy probePorts-only JSON files with backwards-compatible defaults and persists all rules via store and HTTP routes', async () => {
+    const cordisxHome = await makeTempDir('cx-discovery-rules-')
+    const store = new MeshSshDiscoverySettingsStore(cordisxHome)
+
+    // Backwards compatibility with legacy { version: 1, probePorts } file
+    await mkdir(path.dirname(store.filePath), { recursive: true })
+    await writeFile(
+      store.filePath,
+      JSON.stringify({ version: 1, probePorts: [19646], updatedAt: '2026-12-17T00:00:00.000Z' }),
+      'utf8',
+    )
+    const legacy = await store.load()
+    expect(legacy).toEqual({
+      probePorts: [19646],
+      enableCustomPortProbe: true,
+      enableProcessDiscovery: true,
+      ignoredHosts: [],
+      probeTimeoutMs: 12_000,
+      updatedAt: '2026-12-17T00:00:00.000Z',
+    })
+
+    // Input parsers validate & dedupe cleanly
+    expect(parseSshIgnoredHostsInput('github.com, code.byted.org; GITHUB.COM *.internal')).toEqual({
+      ok: true,
+      hosts: ['github.com', 'code.byted.org', '*.internal'],
+    })
+    expect(parseSshIgnoredHostsInput('bad host$name').ok).toBe(false)
+    expect(parseSshProbeTimeoutMsInput(5000)).toEqual({ ok: true, timeoutMs: 5000 })
+    expect(parseSshProbeTimeoutMsInput(500).ok).toBe(false)
+    expect(parseSshProbeTimeoutMsInput(20_000).ok).toBe(false)
+    expect(matchesIgnoredSshHost({ hostAlias: 'git-box', hostName: 'code.byted.org' }, ['code.byted.org'])).toBe(true)
+    expect(matchesIgnoredSshHost({ hostAlias: 'nas-01', hostName: '192.168.1.5' }, ['nas-*'])).toBe(true)
+    expect(matchesIgnoredSshHost({ hostAlias: 'dev', hostName: '10.0.0.2' }, ['github.com'])).toBe(false)
+
+    // HTTP routes persist partial & full updates while preserving untouched fields
+    const service = new MeshNodeService({ homeDir: cordisxHome })
+    activeServices.push(service)
+    await service.init({ displayName: 'rules-test-node' })
+    const admin: ManagerPrincipal = { mode: 'owner', role: 'admin', accountId: 'owner' }
+
+    const putRes = createMockResponse()
+    await handleMeshDiscoveryLocalManagerRoutes({
+      method: 'PUT',
+      pathname: '/api/mesh/discovery/ssh/settings',
+      body: {
+        probePorts: [19646, 25978],
+        enableCustomPortProbe: false,
+        enableProcessDiscovery: false,
+        ignoredHosts: ['github.com', 'xiaomi-nas'],
+        probeTimeoutMs: 3500,
+      },
+      principal: admin,
+      canManageMesh: true,
+      response: putRes.response,
+      service,
+    })
+    expect(putRes.getStatus()).toBe(200)
+    expect(putRes.getJson()).toMatchObject({
+      ok: true,
+      probePorts: [19646, 25978],
+      enableCustomPortProbe: false,
+      enableProcessDiscovery: false,
+      ignoredHosts: ['github.com', 'xiaomi-nas'],
+      probeTimeoutMs: 3500,
+    })
+
+    // Partial PUT preserves previously saved fields
+    const partialRes = createMockResponse()
+    await handleMeshDiscoveryLocalManagerRoutes({
+      method: 'PUT',
+      pathname: '/api/mesh/discovery/ssh/settings',
+      body: { probeTimeoutMs: 4500 },
+      principal: admin,
+      canManageMesh: true,
+      response: partialRes.response,
+      service,
+    })
+    expect(partialRes.getStatus()).toBe(200)
+    expect(partialRes.getJson()).toMatchObject({
+      ok: true,
+      probePorts: [19646, 25978],
+      enableCustomPortProbe: false,
+      enableProcessDiscovery: false,
+      ignoredHosts: ['github.com', 'xiaomi-nas'],
+      probeTimeoutMs: 4500,
+    })
+
+    // GET returns persisted values
+    const getRes = createMockResponse()
+    await handleMeshDiscoveryLocalManagerRoutes({
+      method: 'GET',
+      pathname: '/api/mesh/discovery/ssh/settings',
+      principal: admin,
+      canManageMesh: true,
+      response: getRes.response,
+      service,
+    })
+    expect(getRes.getStatus()).toBe(200)
+    expect(getRes.getJson()).toMatchObject({
+      ok: true,
+      probePorts: [19646, 25978],
+      enableCustomPortProbe: false,
+      enableProcessDiscovery: false,
+      ignoredHosts: ['github.com', 'xiaomi-nas'],
+      probeTimeoutMs: 4500,
+    })
+
+    // Invalid timeout rejected with 400
+    const badTimeoutRes = createMockResponse()
+    await handleMeshDiscoveryLocalManagerRoutes({
+      method: 'PUT',
+      pathname: '/api/mesh/discovery/ssh/settings',
+      body: { probeTimeoutMs: 99_999 },
+      principal: admin,
+      canManageMesh: true,
+      response: badTimeoutRes.response,
+      service,
+    })
+    expect(badTimeoutRes.getStatus()).toBe(400)
+  })
+
+  it('enforces ignoredHosts, enableCustomPortProbe, enableProcessDiscovery, and probeTimeoutMs in discoverSshMeshCandidates', async () => {
+    const homeDir = await makeTempDir('cx-rules-ssh-home-')
+    const cordisxHome = await makeTempDir('cx-rules-cx-home-')
+    await mkdir(path.join(homeDir, '.ssh'), { recursive: true })
+    await writeFile(
+      path.join(homeDir, '.ssh', 'config'),
+      [
+        'Host github.com',
+        '  HostName github.com',
+        '  User git',
+        'Host xiaomi-nas',
+        '  HostName 192.168.1.88',
+        '  User root',
+        'Host dev-box',
+        '  HostName 10.20.0.5',
+        '  User alice',
+      ].join('\n'),
+      'utf8',
+    )
+
+    const store = new MeshSshDiscoverySettingsStore(cordisxHome)
+    await store.save({
+      probePorts: [19646, 25978],
+      enableCustomPortProbe: false,
+      enableProcessDiscovery: false,
+      ignoredHosts: ['github.com', 'xiaomi-*'],
+      probeTimeoutMs: 2500,
+    })
+
+    const probedAliases: string[] = []
+    const observedScripts: string[] = []
+    const observedTimeouts: number[] = []
+    const httpProbedPorts: number[] = []
+
+    const result = await discoverSshMeshCandidates({
+      homeDir,
+      cordisxHomeDir: cordisxHome,
+      runSshProbe: async input => {
+        probedAliases.push(input.hostAlias)
+        observedScripts.push(input.script)
+        observedTimeouts.push(input.timeoutMs)
+        return {
+          exitCode: 0,
+          stdout: [
+            '__CX_OS__=Linux',
+            '__CX_ARCH__=x64',
+            '__CX_HOST__=dev-box',
+            '__CX_BIN__=/usr/local/bin/cordisx',
+            '__CX_HOME__=/home/alice/.local/share/cordisx',
+            '__CX_SVC_START__',
+            JSON.stringify({ status: 'ready', version: '1.3.2', webPort: 19646 }),
+            '__CX_SVC_END__',
+            '__CX_APP_START__',
+            '__CX_APP_END__',
+            '__CX_MESH_START__',
+            '__CX_MESH_END__',
+          ].join('\n'),
+          stderr: '',
+        }
+      },
+      probeHttpPort: async input => {
+        httpProbedPorts.push(input.port)
+        return {
+          hostName: input.hostName,
+          port: input.port,
+          endpointUrl: `http://${input.hostName}:${input.port}`,
+          reachable: true,
+          verified: true,
+          probeDurationMs: 5,
+        }
+      },
+    })
+
+    // Ignored hosts were never probed and never returned
+    expect(probedAliases).toEqual(['dev-box'])
+    expect(result.candidates.map(c => c.hostAlias)).toEqual(['dev-box'])
+    // Custom port HTTP probe was skipped because enableCustomPortProbe === false
+    expect(httpProbedPorts).toEqual([])
+    // Process discovery script was omitted because enableProcessDiscovery === false
+    expect(observedScripts).toEqual([REMOTE_CORDISX_BASE_PROBE_SCRIPT])
+    expect(observedScripts[0]).not.toBe(REMOTE_CORDISX_PROBE_SCRIPT)
+    // Configured probeTimeoutMs was enforced
+    expect(observedTimeouts).toEqual([2500])
+
+    // Re-enabling custom port probe & process discovery activates both
+    await store.save({
+      enableCustomPortProbe: true,
+      enableProcessDiscovery: true,
+    })
+    const probedScripts2: string[] = []
+    const httpPorts2: number[] = []
+    await discoverSshMeshCandidates({
+      homeDir,
+      cordisxHomeDir: cordisxHome,
+      runSshProbe: async input => {
+        probedScripts2.push(input.script)
+        return { exitCode: 1, stdout: '', stderr: 'Connection refused' }
+      },
+      probeHttpPort: async input => {
+        httpPorts2.push(input.port)
+        return {
+          hostName: input.hostName,
+          port: input.port,
+          endpointUrl: `http://${input.hostName}:${input.port}`,
+          reachable: false,
+          verified: false,
+          probeDurationMs: 5,
+        }
+      },
+    })
+    expect(probedScripts2).toEqual([REMOTE_CORDISX_PROBE_SCRIPT])
+    expect(httpPorts2).toEqual([19646, 25978])
   })
 })

@@ -365,6 +365,94 @@ export const MESH_CLUSTER_COPY = Object.freeze(
       'zh-CN': '通过自定义端口探测发现（跨用户或无 SSH 读取权限），请使用该实例的邀请码配对',
     },
     'mesh.add.sshPairWithInvite': { en: 'Pair with invite', 'zh-CN': '使用邀请码配对' },
+    'mesh.discoverySettings.pageTitle': { en: 'Auto-discovery settings', 'zh-CN': '自动发现设置' },
+    'mesh.discoverySettings.loading': {
+      en: 'Loading auto-discovery settings…',
+      'zh-CN': '正在读取自动发现设置…',
+    },
+    'mesh.discoverySettings.loadError': {
+      en: 'Failed to load auto-discovery settings.',
+      'zh-CN': '读取自动发现设置失败，请稍后重试。',
+    },
+    'mesh.discoverySettings.saveFailed': {
+      en: 'Failed to save auto-discovery settings.',
+      'zh-CN': '保存自动发现设置失败。',
+    },
+    'mesh.discoverySettings.sectionPortsTitle': {
+      en: 'Custom probe ports',
+      'zh-CN': '自定义探测端口',
+    },
+    'mesh.discoverySettings.sectionPortsDesc': {
+      en: 'Configure extra CordisX HTTP ports to probe alongside SSH discovery on remote hosts.',
+      'zh-CN': '配置除默认探测外需要额外探测的远端 CordisX HTTP 端口。',
+    },
+    'mesh.discoverySettings.enableCustomPortProbeLabel': {
+      en: 'Enable direct custom-port probing',
+      'zh-CN': '启用自定义端口直连探测',
+    },
+    'mesh.discoverySettings.enableCustomPortProbeDesc': {
+      en: 'Probe configured custom ports directly over HTTP (/mesh/v1/pair/join) when scanning SSH hosts.',
+      'zh-CN': '扫描 SSH 主机时，对下方已配置的自定义端口并发发起 HTTP 直连探测（/mesh/v1/pair/join）。',
+    },
+    'mesh.discoverySettings.probePortsLabel': {
+      en: 'Custom probe ports',
+      'zh-CN': '自定义探测端口列表',
+    },
+    'mesh.discoverySettings.probePortsDesc': {
+      en: 'Enter single or comma-separated TCP ports (1–65535). Changes save automatically.',
+      'zh-CN': '支持单个或逗号、空格分隔的多个 TCP 端口号（1–65535），修改后自动保存。',
+    },
+    'mesh.discoverySettings.clearAll': { en: 'Clear all', 'zh-CN': '清空' },
+    'mesh.discoverySettings.sectionRulesTitle': {
+      en: 'Discovery scope & rules',
+      'zh-CN': '探测范围与规则',
+    },
+    'mesh.discoverySettings.sectionRulesDesc': {
+      en: 'Control how remote SSH hosts are scanned, filtered, and timed out during auto-discovery.',
+      'zh-CN': '控制自动发现如何探测远端多实例、过滤无需扫描的主机以及设置超时上限。',
+    },
+    'mesh.discoverySettings.enableProcessDiscoveryLabel': {
+      en: 'Scan remote multi-instance services (systemd / processes)',
+      'zh-CN': '扫描远程多实例（systemd / 进程）',
+    },
+    'mesh.discoverySettings.enableProcessDiscoveryDesc': {
+      en:
+        'Inspect remote systemd user units and running service-owner processes in addition to the default PATH binary.',
+      'zh-CN': '除默认 PATH 中的 cordisx 外，同时检测远端 systemd 用户服务与自定义 CORDISX_HOME 运行进程。',
+    },
+    'mesh.discoverySettings.ignoredHostsLabel': {
+      en: 'Ignored SSH host rules',
+      'zh-CN': '忽略的 SSH 主机规则',
+    },
+    'mesh.discoverySettings.ignoredHostsDesc': {
+      en:
+        'Skip non-CordisX hosts during scans (exact aliases, hostnames, or * wildcards) to keep discovery fast and clean.',
+      'zh-CN': '跳过非 CordisX 主机以加快探测速度并保持列表整洁（支持主机别名、域名或 * 通配符）。',
+    },
+    'mesh.discoverySettings.ignoredHostsPlaceholder': {
+      en: 'e.g. github.com, code.byted.org, xiaomi-nas',
+      'zh-CN': '例如 github.com, code.byted.org, xiaomi-nas',
+    },
+    'mesh.discoverySettings.ignoredHostsEmptyHint': {
+      en: 'No ignored hosts configured. Add host aliases or patterns to skip them during auto-discovery.',
+      'zh-CN': '暂未配置忽略规则；添加无需探测的主机别名或域名即可自动跳过。',
+    },
+    'mesh.discoverySettings.ignoredHostsInvalid': {
+      en: 'Enter valid SSH host aliases, hostnames, or * wildcard patterns.',
+      'zh-CN': '请输入有效的 SSH 主机别名、域名或 * 通配符规则。',
+    },
+    'mesh.discoverySettings.ignoredHostsRemoveLabel': {
+      en: 'Remove ignored host',
+      'zh-CN': '移除忽略主机',
+    },
+    'mesh.discoverySettings.probeTimeoutLabel': {
+      en: 'Per-host probe timeout (ms)',
+      'zh-CN': '单主机探测超时（毫秒）',
+    },
+    'mesh.discoverySettings.probeTimeoutDesc': {
+      en: 'Maximum wait time per host between 1000 and 15000 ms (default 12000 ms).',
+      'zh-CN': '单台主机探测的最大等待时间（1000–15000 毫秒，默认 12000 毫秒）。',
+    },
   } as const satisfies Record<string, ProductCopyMessages>,
 )
 

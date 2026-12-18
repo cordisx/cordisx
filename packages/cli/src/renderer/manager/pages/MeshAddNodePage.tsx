@@ -25,7 +25,6 @@ import {
   resolveSshCandidateEndpoint,
   resolveSshCandidateKey,
 } from '../components/MeshSshDiscoveryList.js'
-import { MeshSshProbePortsBar } from '../components/MeshSshProbePortsBar.js'
 import { transportKindLabel } from '../components/MeshTopologyInspector.js'
 import { meshCopy, type MeshCopyKey } from '../mesh-copy.js'
 import { meshDeviceKindCopyKey as deviceKindCopyKey } from '../model/mesh-display.js'
@@ -40,9 +39,16 @@ interface SshDiscoverySwrSnapshot {
 }
 
 let sshDiscoverySwrCache: SshDiscoverySwrSnapshot | null = null
+let sshDiscoveryNeedsForceRefresh = false
+
+export function markMeshSshDiscoverySettingsChanged(): void {
+  sshDiscoverySwrCache = null
+  sshDiscoveryNeedsForceRefresh = true
+}
 
 export function resetMeshSshDiscoverySwrCacheForTests(): void {
   sshDiscoverySwrCache = null
+  sshDiscoveryNeedsForceRefresh = false
 }
 
 export interface MeshAddNodePageProps {
@@ -72,12 +78,8 @@ export function MeshAddNodePage({
 
   const [mode, setMode] = useState<AddNodeMode>('ssh')
   const [loading, setLoading] = useState(() => sshDiscoverySwrCache === null)
-  const [rescanning, setRescanning] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [discovery, setDiscovery] = useState<SshDiscoveryResponse | null>(() => sshDiscoverySwrCache?.response ?? null)
-  const [probePorts, setProbePorts] = useState<readonly number[]>(
-    () => sshDiscoverySwrCache?.response.probePorts ?? [],
-  )
   const [zoneIds, setZoneIds] = useState<readonly MeshZoneId[]>(() => sshDiscoverySwrCache?.zoneIds ?? ['zone:default'])
   const [targetZone, setTargetZone] = useState<MeshZoneId>(
     () => sshDiscoverySwrCache?.zoneIds[0] ?? 'zone:default',
@@ -146,9 +148,6 @@ export function MeshAddNodePage({
       }
       setLoadError(null)
       setDiscovery(nextDiscovery)
-      if (Array.isArray(nextDiscovery.probePorts)) {
-        setProbePorts(nextDiscovery.probePorts)
-      }
       setZoneIds(nextZoneIds)
       setTargetZone(prev => (nextZoneIds.includes(prev) ? prev : (nextZoneIds[0] ?? 'zone:default')))
       setManualDraft(prev => ({
@@ -166,7 +165,9 @@ export function MeshAddNodePage({
   }, [t])
 
   useEffect(() => {
-    void loadDiscovery(sshDiscoverySwrCache !== null, false)
+    const forceRefresh = sshDiscoveryNeedsForceRefresh
+    sshDiscoveryNeedsForceRefresh = false
+    void loadDiscovery(sshDiscoverySwrCache !== null && !forceRefresh, forceRefresh)
     const revalidate = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
       void loadDiscovery(true, false)
@@ -202,38 +203,6 @@ export function MeshAddNodePage({
       ),
     [verifiedOrConnected],
   )
-
-  const handleSaveProbePorts = useCallback(async (nextPorts: readonly number[]): Promise<boolean> => {
-    try {
-      const res = await fetch('/api/mesh/discovery/ssh/settings', {
-        method: 'PUT',
-        credentials: 'same-origin',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ probePorts: nextPorts }),
-      })
-      const data = await res.json().catch(() => ({ ok: false })) as {
-        readonly ok?: boolean
-        readonly probePorts?: readonly number[]
-        readonly message?: string
-      }
-      if (!res.ok || !data.ok) {
-        notify('error', data.message ?? t('mesh.add.probePortsSaveFailed'))
-        return false
-      }
-      const savedPorts = Array.isArray(data.probePorts) ? data.probePorts : nextPorts
-      setProbePorts(savedPorts)
-      setRescanning(true)
-      try {
-        await loadDiscovery(true, true)
-      } finally {
-        setRescanning(false)
-      }
-      return true
-    } catch {
-      notify('error', t('mesh.add.probePortsSaveFailed'))
-      return false
-    }
-  }, [loadDiscovery, notify, t])
 
   const handleSwitchToManualInvite = useCallback((candidate: SshDiscoveryCandidate) => {
     const endpoint = resolveSshCandidateEndpoint(candidate) ?? ''
@@ -559,8 +528,11 @@ export function MeshAddNodePage({
               {enableableHosts.length > 1
                 ? (
                   <Button
-                    size="small"
+                    tag="button"
+                    type="button"
+                    className="cxm-action-btn"
                     variant="outline"
+                    theme="default"
                     loading={enablingAll}
                     data-mesh-ssh-enable-all="true"
                     onClick={() => void handleEnableAll()}
@@ -577,12 +549,6 @@ export function MeshAddNodePage({
       {mode === 'ssh'
         ? (
           <div className="cxm-discovery-stack" data-mesh-ssh-discovery-panel="true">
-            <MeshSshProbePortsBar
-              locale={locale}
-              ports={probePorts}
-              busy={loading || rescanning}
-              onSavePorts={handleSaveProbePorts}
-            />
             {loading
               ? <LoadingState variant="page" delayed label={t('mesh.add.probing')} />
               : loadError
@@ -590,8 +556,11 @@ export function MeshAddNodePage({
                 <div className="cxm-discovery-error" role="alert" data-mesh-ssh-error="true">
                   <span>{loadError}</span>
                   <Button
-                    size="small"
+                    tag="button"
+                    type="button"
+                    className="cxm-action-btn"
                     variant="outline"
+                    theme="default"
                     data-mesh-ssh-retry="true"
                     onClick={() => void loadDiscovery(false, true)}
                   >
@@ -642,7 +611,9 @@ export function MeshAddNodePage({
 
             <div className="cxm-manual-actions">
               <Button
-                size="small"
+                tag="button"
+                type="button"
+                className="cxm-action-btn"
                 theme="primary"
                 loading={manualBusy}
                 disabled={manualAction === 'join' && !String(manualDraft.inviteToken ?? '').trim()}

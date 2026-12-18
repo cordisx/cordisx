@@ -74,6 +74,8 @@ export function managerAddress(route: ManagerRoute, snapshot: ManagerSnapshot): 
       return prefix + 'mesh/topology'
     case 'mesh-add':
       return normalized.from === 'mesh-topology' ? prefix + 'mesh/topology/add' : prefix + 'mesh/add'
+    case 'mesh-discovery-settings':
+      return normalized.from === 'mesh' ? prefix + 'mesh/add/settings' : prefix + 'mesh/topology/add/settings'
     case 'mesh-node':
       return normalized.from === 'mesh-topology'
         ? prefix + ['mesh', 'topology', 'nodes', normalized.nodeId].map(encodeURIComponent).join('/')

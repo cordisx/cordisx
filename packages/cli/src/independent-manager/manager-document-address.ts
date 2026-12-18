@@ -101,12 +101,18 @@ export function readManagerAddress(address: string): ManagerRoute | undefined {
       if (kind === 'plugin' && includes(pluginPages, leaf)) return { kind, pluginId: id, page: leaf }
       if (kind === 'bundle' && includes(bundlePages, leaf)) return { kind: 'plugin-bundle', bundleId: id, page: leaf }
       if (kind === 'mesh' && id === 'nodes' && leaf && safeId(leaf)) return { kind: 'mesh-node', nodeId: leaf }
+      if (kind === 'mesh' && id === 'add' && leaf === 'settings') {
+        return { kind: 'mesh-discovery-settings', from: 'mesh' }
+      }
       if (kind === 'mesh' && id === 'topology' && leaf === 'add') {
         return { kind: 'mesh-add', from: 'mesh-topology' }
       }
       if (kind === 'accounts' && (leaf === 'overview' || leaf === 'permissions')) {
         return { kind: 'account-detail', accountId: id, tab: leaf }
       }
+    }
+    if (parts.length === 4 && kind === 'mesh' && id === 'topology' && leaf === 'add' && fourth === 'settings') {
+      return { kind: 'mesh-discovery-settings', from: 'mesh-topology' }
     }
     if (parts.length === 4 && kind === 'mesh' && id === 'topology' && leaf === 'nodes' && fourth && safeId(fourth)) {
       return { kind: 'mesh-node', nodeId: fourth, from: 'mesh-topology' }
