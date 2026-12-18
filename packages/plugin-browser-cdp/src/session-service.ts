@@ -48,6 +48,13 @@ import {
   toPublicSession,
 } from './session-service-helpers.js'
 import { parseNavigableUrl, urlsEffectivelyMatch } from './url-utils.js'
+import {
+  isWebRtcCapturableUrl,
+  resolveBundledWebRtcExtensionDir,
+  WebRtcCompanionBridge,
+  type WebRtcCompanionInboundSignal,
+  type WebRtcCompanionOutboundSignal,
+} from './webrtc-companion.js'
 
 export interface BrowserCdpActionContext {
   readonly conversationId?: string | undefined
@@ -240,6 +247,7 @@ export class BrowserCdpSessionService {
     let profileName = 'Chrome CDP'
     let managedInstanceId: string | undefined
     let managedPid: number | undefined
+    let webrtcExtensionDir: string | undefined
     let meshZoneIds: readonly string[] | undefined
     let meshAccessLevel: BrowserMeshAccessLevel = 'comment-inspect'
     let targetNodeId: string | undefined
@@ -336,6 +344,7 @@ export class BrowserCdpSessionService {
         wsUrl = launched.instance.wsUrl
         managedInstanceId = launched.instance.instanceId
         managedPid = launched.instance.pid
+        webrtcExtensionDir = launched.instance.webrtcExtensionDir
       }
     }
 
@@ -394,6 +403,7 @@ export class BrowserCdpSessionService {
           browserVersion: version.product,
           managedInstanceId,
           managedPid,
+          ...(webrtcExtensionDir ? { webrtcExtensionDir } : {}),
           viewportMode: profile?.viewportMode ?? 'fit-pane',
           activeScreencasts: new Set(),
           viewportRebinders: new Set(),
@@ -412,6 +422,7 @@ export class BrowserCdpSessionService {
 
         client.once('close', () => {
           this.connectionPool.releaseSession(wsUrl, sessionId)
+          created.webrtcBridge?.dispose()
           if (created.status !== 'closed') {
             created.status = 'closed'
             this.meshBridge.unregisterBrowserEndpoint(sessionId)
@@ -457,6 +468,7 @@ export class BrowserCdpSessionService {
     const session = this.sessions.get(sessionId)
     if (!session) return false
     session.status = 'closed'
+    session.webrtcBridge?.dispose()
     this.connectionPool.releaseSession(session.wsUrl, sessionId)
     this.sessions.delete(sessionId)
     this.meshBridge.unregisterBrowserEndpoint(sessionId)
@@ -898,6 +910,55 @@ export class BrowserCdpSessionService {
         await handle.stop()
       },
     }
+  }
+
+  /**
+   * Ensure the bundled MV3 WebRTC companion extension is loaded on a Managed Chrome session
+   * and return a ready signaling bridge (returns `{ available: false }` cleanly on unsupported browsers).
+   */
+  async prepareWebRtcCompanion(
+    sessionId: string,
+    targetId?: string,
+  ): Promise<
+    | { readonly available: true; readonly bridge: WebRtcCompanionBridge; readonly targetUrl?: string | undefined }
+    | { readonly available: false; readonly reason: string }
+  > {
+    const session = this.sessions.get(sessionId)
+    if (!session || session.status === 'closed') return { available: false, reason: 'session-not-found' }
+    if (session.mode !== 'managed-launch') return { available: false, reason: 'not-managed-chrome' }
+    const targetUrl = await this.resolveTargetUrl(session, targetId)
+    if (!isWebRtcCapturableUrl(targetUrl)) return { available: false, reason: 'restricted-url' }
+    const extensionDir = session.webrtcExtensionDir ?? resolveBundledWebRtcExtensionDir()
+    if (!extensionDir) return { available: false, reason: 'extension-dir-missing' }
+    if (!session.webrtcBridge) {
+      session.webrtcBridge = new WebRtcCompanionBridge(session.client)
+    }
+    const loaded = await session.webrtcBridge.ensureLoaded(extensionDir)
+    if (!loaded.available) {
+      return { available: false, reason: loaded.reason ?? 'extension-load-failed' }
+    }
+    return { available: true, bridge: session.webrtcBridge, targetUrl }
+  }
+
+  private async resolveTargetUrl(session: ActiveBrowserSession, targetId?: string): Promise<string | undefined> {
+    const resolvedId = targetId ?? session.activeTargetId
+    const targets = await session.client.listTargets(resolvedId).catch(() => [])
+    const matched = targets.find(t => t.targetId === resolvedId) ?? targets[0]
+    return matched?.url ?? session.activeUrl
+  }
+
+  sendWebRtcSignal(sessionId: string, signal: WebRtcCompanionInboundSignal): Promise<boolean> {
+    const bridge = this.sessions.get(sessionId)?.webrtcBridge
+    return bridge ? bridge.sendSignal(signal) : Promise.resolve(false)
+  }
+
+  registerWebRtcListener(
+    sessionId: string,
+    streamKey: string,
+    listener: (signal: WebRtcCompanionOutboundSignal) => void,
+  ): () => void {
+    const bridge = this.sessions.get(sessionId)?.webrtcBridge
+    return bridge ? bridge.registerStream(streamKey, listener) : () => {}
   }
 
   getFirstSessionId(): string | undefined {

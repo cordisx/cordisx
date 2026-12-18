@@ -11,6 +11,7 @@ import {
   type SpawnCommandSpec,
   validateAndSanitizeLaunchConfig,
 } from './launch-sanitizer.js'
+import { CORDISX_WEBRTC_EXTENSION_ID, resolveBundledWebRtcExtensionDir } from './webrtc-companion.js'
 
 const DEVTOOLS_LISTENING_PATTERN = /DevTools listening on (wss?:\/\/[^\s]+)/u
 
@@ -21,6 +22,7 @@ export interface ManagedBrowserInstance {
   readonly userDataDir: string
   readonly temporaryUserDataDir: boolean
   readonly runAsUser?: string | undefined
+  readonly webrtcExtensionDir?: string | undefined
   readonly startedAt: string
   readonly process: ChildProcess
 }
@@ -40,6 +42,7 @@ export interface ManagedBrowserProcessManagerOptions {
   readonly startupTimeoutMs?: number | undefined
   readonly spawnFn?: SpawnProcessFn | undefined
   readonly resolveExecutableFn?: ((preferred?: string) => string | undefined) | undefined
+  readonly resolveWebRtcExtensionDirFn?: (() => string | undefined) | undefined
   readonly sudoPath?: string | undefined
 }
 
@@ -93,6 +96,7 @@ export class ManagedBrowserProcessManager {
   private readonly startupTimeoutMs: number
   private readonly spawnFn: SpawnProcessFn
   private readonly resolveExecutableFn: (preferred?: string) => string | undefined
+  private readonly resolveWebRtcExtensionDirFn: () => string | undefined
   private readonly sudoPath: string
   private readonly instances = new Map<string, ManagedBrowserInstance>()
 
@@ -102,6 +106,7 @@ export class ManagedBrowserProcessManager {
     this.spawnFn = options.spawnFn
       ?? ((command, args, opts) => spawn(command, [...args], opts))
     this.resolveExecutableFn = options.resolveExecutableFn ?? (preferred => resolveChromeExecutable(preferred))
+    this.resolveWebRtcExtensionDirFn = options.resolveWebRtcExtensionDirFn ?? (() => resolveBundledWebRtcExtensionDir())
     this.sudoPath = options.sudoPath ?? 'sudo'
   }
 
@@ -143,11 +148,14 @@ export class ManagedBrowserProcessManager {
     const isolatedUserDataDir = validated.config.userDataDir ?? path.join(this.baseDataDir, instanceId)
     await mkdir(isolatedUserDataDir, { recursive: true })
 
+    const webrtcExtensionDir = this.resolveWebRtcExtensionDirFn()
+
     const spawnSpec = buildManagedChromeSpawnSpec({
       resolvedExecutable,
       isolatedUserDataDir,
       sanitized: validated.config,
       sudoPath: this.sudoPath,
+      webrtcExtensionId: webrtcExtensionDir ? CORDISX_WEBRTC_EXTENSION_ID : undefined,
     })
 
     const childEnv: NodeJS.ProcessEnv = {
@@ -176,6 +184,7 @@ export class ManagedBrowserProcessManager {
       userDataDir: isolatedUserDataDir,
       temporaryUserDataDir,
       runAsUser: spawnSpec.runAsUser,
+      ...(webrtcExtensionDir ? { webrtcExtensionDir } : {}),
       startedAt: new Date().toISOString(),
       process: child,
     }

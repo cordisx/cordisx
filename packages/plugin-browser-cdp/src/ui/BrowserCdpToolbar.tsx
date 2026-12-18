@@ -40,6 +40,8 @@ import {
 import { ANONYMOUS_ACCOUNT_RE, detectKnownBrowserBrand } from './browser-cdp-pane-utils.js'
 import { BROWSER_ZOOM_STEPS, formatHistoryRelativeTime, stepBrowserZoom } from './browser-history-store.js'
 import type { BrowserPagesSidebarMode } from './BrowserPagesSidebar.js'
+import { BrowserStreamFpsPill, BrowserStreamModeSubmenu, BrowserStreamModeTriggerRow } from './BrowserStreamModeMenu.js'
+import type { BrowserStreamMetricsStore, BrowserStreamMode, BrowserStreamQualityPreset } from './stream-transport.js'
 
 export interface BrowserCdpToolbarProps {
   readonly zh: boolean
@@ -54,6 +56,9 @@ export interface BrowserCdpToolbarProps {
   readonly connecting?: boolean | undefined
   readonly mode: 'review' | 'interact'
   readonly viewportMode: BrowserViewportMode
+  readonly streamMode?: BrowserStreamMode | undefined
+  readonly streamQuality?: BrowserStreamQualityPreset | undefined
+  readonly streamMetricsStore?: BrowserStreamMetricsStore | undefined
   readonly autoConnectDefault?: boolean | undefined
   readonly zoomPercent: number
   readonly isFullscreen: boolean
@@ -61,6 +66,8 @@ export interface BrowserCdpToolbarProps {
   readonly onSelectNode: (nodeId: string) => void
   readonly onSelectSource: (source: string) => void
   readonly onPagesSidebarModeChange?: ((next: BrowserPagesSidebarMode) => void) | undefined
+  readonly onStreamModeChange?: ((next: BrowserStreamMode) => void) | undefined
+  readonly onStreamQualityChange?: ((next: BrowserStreamQualityPreset) => void) | undefined
   readonly onNavigate: (action: 'goto' | 'back' | 'forward' | 'reload', url?: string) => void
   readonly onCopyUrl: (url: string) => void
   readonly onOpenExternalUrl: (url: string) => void
@@ -120,6 +127,9 @@ export function BrowserCdpToolbar({
   connecting = false,
   mode,
   viewportMode,
+  streamMode = 'auto',
+  streamQuality = 'balanced',
+  streamMetricsStore,
   autoConnectDefault = true,
   zoomPercent,
   isFullscreen,
@@ -127,6 +137,8 @@ export function BrowserCdpToolbar({
   onSelectNode,
   onSelectSource,
   onPagesSidebarModeChange,
+  onStreamModeChange,
+  onStreamQualityChange,
   onNavigate,
   onCopyUrl,
   onOpenExternalUrl,
@@ -146,7 +158,7 @@ export function BrowserCdpToolbar({
   const [connectionOpen, setConnectionOpen] = useState(false)
   const [activeSubmenu, setActiveSubmenu] = useState<'account' | 'device' | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [historySubmenuOpen, setHistorySubmenuOpen] = useState(false)
+  const [settingsSubmenu, setSettingsSubmenu] = useState<'history' | 'stream' | null>(null)
 
   const selectedNode = nodes.find(node => node.nodeId === selectedNodeId) ?? nodes[0]
   const isLocalNodeSelected = !selectedNode || selectedNode.isSelf
@@ -510,6 +522,7 @@ export function BrowserCdpToolbar({
       </form>
 
       <div className="cxb-toolbar-cluster">
+        {session && streamMetricsStore ? <BrowserStreamFpsPill metricsStore={streamMetricsStore} zh={zh} /> : null}
         <IconButton
           size="medium"
           icon={<CommentIcon size={16} />}
@@ -530,7 +543,7 @@ export function BrowserCdpToolbar({
           open={settingsOpen}
           onOpenChange={open => {
             setSettingsOpen(open)
-            if (!open) setHistorySubmenuOpen(false)
+            if (!open) setSettingsSubmenu(null)
             if (open) closeConnectionMenu()
           }}
           placement="bottom"
@@ -549,7 +562,7 @@ export function BrowserCdpToolbar({
               onClick={() => {
                 setSettingsOpen(open => {
                   const next = !open
-                  if (!next) setHistorySubmenuOpen(false)
+                  if (!next) setSettingsSubmenu(null)
                   return next
                 })
               }}
@@ -565,11 +578,11 @@ export function BrowserCdpToolbar({
                   role="menuitem"
                   disabled={!activeUrl}
                   data-action="menu-copy-url"
-                  onMouseEnter={() => setHistorySubmenuOpen(false)}
+                  onMouseEnter={() => setSettingsSubmenu(null)}
                   onClick={() => {
                     if (!activeUrl) return
                     setSettingsOpen(false)
-                    setHistorySubmenuOpen(false)
+                    setSettingsSubmenu(null)
                     onCopyUrl(activeUrl)
                   }}
                 >
@@ -584,11 +597,11 @@ export function BrowserCdpToolbar({
                   role="menuitem"
                   disabled={!externalUrl}
                   data-action="menu-open-external"
-                  onMouseEnter={() => setHistorySubmenuOpen(false)}
+                  onMouseEnter={() => setSettingsSubmenu(null)}
                   onClick={() => {
                     if (!externalUrl) return
                     setSettingsOpen(false)
-                    setHistorySubmenuOpen(false)
+                    setSettingsSubmenu(null)
                     onOpenExternalUrl(externalUrl)
                   }}
                 >
@@ -603,16 +616,29 @@ export function BrowserCdpToolbar({
                   role="menuitem"
                   className="cxb-identity-menu-row"
                   data-action="menu-history-trigger"
-                  data-active={historySubmenuOpen ? 'true' : 'false'}
+                  data-active={settingsSubmenu === 'history' ? 'true' : 'false'}
                   aria-haspopup="menu"
-                  aria-expanded={historySubmenuOpen}
-                  onMouseEnter={() => setHistorySubmenuOpen(true)}
-                  onClick={() => setHistorySubmenuOpen(open => !open)}
+                  aria-expanded={settingsSubmenu === 'history'}
+                  onMouseEnter={() => setSettingsSubmenu('history')}
+                  onClick={() => setSettingsSubmenu(cur => (cur === 'history' ? null : 'history'))}
                 >
                   <HistoryIcon size={16} />
                   <span className="cxb-browser-menu-label">{zh ? '历史记录' : 'History'}</span>
                   <ChevronRightIcon size={14} className="cxb-menu-trailing-icon" />
                 </button>
+
+                {onStreamModeChange
+                  ? (
+                    <BrowserStreamModeTriggerRow
+                      zh={zh}
+                      streamMode={streamMode}
+                      active={settingsSubmenu === 'stream'}
+                      metricsStore={streamMetricsStore}
+                      onMouseEnter={() => setSettingsSubmenu('stream')}
+                      onClick={() => setSettingsSubmenu(cur => (cur === 'stream' ? null : 'stream'))}
+                    />
+                  )
+                  : null}
 
                 <div className="cxb-browser-menu-divider" />
 
@@ -620,7 +646,7 @@ export function BrowserCdpToolbar({
                 <div
                   className="cxb-zoom-row"
                   data-browser-zoom-row="true"
-                  onMouseEnter={() => setHistorySubmenuOpen(false)}
+                  onMouseEnter={() => setSettingsSubmenu(null)}
                 >
                   <span className="cxb-browser-menu-toggle-lead">
                     <ZoomIcon size={16} />
@@ -672,7 +698,7 @@ export function BrowserCdpToolbar({
                       data-action="toggle-fullscreen"
                       onClick={() => {
                         setSettingsOpen(false)
-                        setHistorySubmenuOpen(false)
+                        setSettingsSubmenu(null)
                         onToggleFullscreen()
                       }}
                     >
@@ -685,7 +711,7 @@ export function BrowserCdpToolbar({
 
                 <div
                   className="cxb-browser-menu-toggle"
-                  onMouseEnter={() => setHistorySubmenuOpen(false)}
+                  onMouseEnter={() => setSettingsSubmenu(null)}
                 >
                   <span className="cxb-browser-menu-toggle-lead">
                     <ResizeViewportIcon size={16} />
@@ -705,7 +731,7 @@ export function BrowserCdpToolbar({
                     <div
                       className="cxb-browser-menu-toggle cxb-sidebar-mode-row"
                       data-browser-sidebar-mode-row="true"
-                      onMouseEnter={() => setHistorySubmenuOpen(false)}
+                      onMouseEnter={() => setSettingsSubmenu(null)}
                     >
                       <span className="cxb-browser-menu-toggle-lead">
                         <PanelLeftIcon size={16} />
@@ -761,7 +787,7 @@ export function BrowserCdpToolbar({
                   ? (
                     <div
                       className="cxb-browser-menu-toggle"
-                      onMouseEnter={() => setHistorySubmenuOpen(false)}
+                      onMouseEnter={() => setSettingsSubmenu(null)}
                     >
                       <span className="cxb-browser-menu-toggle-lead">
                         <RadarIcon size={16} />
@@ -786,10 +812,10 @@ export function BrowserCdpToolbar({
                   className="cxb-browser-menu-item"
                   role="menuitem"
                   data-action="open-browser-settings"
-                  onMouseEnter={() => setHistorySubmenuOpen(false)}
+                  onMouseEnter={() => setSettingsSubmenu(null)}
                   onClick={() => {
                     setSettingsOpen(false)
-                    setHistorySubmenuOpen(false)
+                    setSettingsSubmenu(null)
                     onNavigateToSettings(BROWSER_PROFILES_SETTINGS_PATH)
                   }}
                 >
@@ -798,8 +824,32 @@ export function BrowserCdpToolbar({
                 </Button>
               </div>
 
+              {/* Cascading Left Submenu: Stream Mode & Quality Switcher */}
+              {settingsSubmenu === 'stream' && onStreamModeChange
+                ? (
+                  <BrowserStreamModeSubmenu
+                    zh={zh}
+                    streamMode={streamMode}
+                    streamQuality={streamQuality}
+                    metricsStore={streamMetricsStore}
+                    onSelectStreamMode={next => {
+                      onStreamModeChange(next)
+                      setSettingsOpen(false)
+                      setSettingsSubmenu(null)
+                    }}
+                    onSelectStreamQuality={onStreamQualityChange
+                      ? next => {
+                        onStreamQualityChange(next)
+                        setSettingsOpen(false)
+                        setSettingsSubmenu(null)
+                      }
+                      : undefined}
+                  />
+                )
+                : null}
+
               {/* Cascading Left Submenu: CordisX-internal Browsing History */}
-              {historySubmenuOpen
+              {settingsSubmenu === 'history'
                 ? (
                   <div
                     className="cxb-submenu-panel cxb-submenu-panel--left"
@@ -815,7 +865,7 @@ export function BrowserCdpToolbar({
                         data-action="open-all-history"
                         onClick={() => {
                           setSettingsOpen(false)
-                          setHistorySubmenuOpen(false)
+                          setSettingsSubmenu(null)
                           onOpenAllHistory()
                         }}
                       >
@@ -843,7 +893,7 @@ export function BrowserCdpToolbar({
                               data-history-submenu-item={entry.id}
                               onClick={() => {
                                 setSettingsOpen(false)
-                                setHistorySubmenuOpen(false)
+                                setSettingsSubmenu(null)
                                 onOpenHistoryUrl(entry.url)
                               }}
                             >

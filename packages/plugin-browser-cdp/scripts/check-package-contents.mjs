@@ -21,6 +21,10 @@ for (
     'LICENSE',
     'CORDISX-INDEPENDENT-PLUGIN-EXCEPTION.md',
     'assets/browser-cdp.svg',
+    'extension/manifest.json',
+    'extension/background.js',
+    'extension/offscreen.html',
+    'extension/offscreen.js',
     'dist/index.js',
     'dist/index.d.ts',
     'dist/ui/index.js',
@@ -46,6 +50,7 @@ const leaked = files.filter(file =>
   !allowedTopLevel.includes(file)
   && !file.startsWith('dist/')
   && !file.startsWith('assets/')
+  && !file.startsWith('extension/')
 )
 if (leaked.length > 0) {
   throw new Error(`@cordisx/plugin-browser-cdp leaked non-allowlisted files: ${leaked.join(', ')}`)

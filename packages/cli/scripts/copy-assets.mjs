@@ -124,6 +124,7 @@ for (const panePluginName of ['plugin-browser-cdp']) {
       'cordisx.plugin.json',
       'dist',
       'assets',
+      'extension',
       'README.md',
       'LICENSE',
       'CORDISX-INDEPENDENT-PLUGIN-EXCEPTION.md',
