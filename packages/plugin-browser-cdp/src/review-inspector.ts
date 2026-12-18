@@ -314,6 +314,30 @@ export async function performLightInteraction(
       )
       return
     }
+    case 'mouseDown': {
+      const x = Math.round(action.x)
+      const y = Math.round(action.y)
+      const button = action.button ?? 'left'
+      const clickCount = Math.max(1, Math.min(3, action.clickCount ?? 1))
+      await cdp.send(
+        'Input.dispatchMouseEvent',
+        { type: 'mousePressed', x, y, button, clickCount },
+        cdpSessionId,
+      )
+      return
+    }
+    case 'mouseUp': {
+      const x = Math.round(action.x)
+      const y = Math.round(action.y)
+      const button = action.button ?? 'left'
+      const clickCount = Math.max(1, Math.min(3, action.clickCount ?? 1))
+      await cdp.send(
+        'Input.dispatchMouseEvent',
+        { type: 'mouseReleased', x, y, button, clickCount },
+        cdpSessionId,
+      )
+      return
+    }
     case 'scroll': {
       await cdp.send(
         'Input.dispatchMouseEvent',

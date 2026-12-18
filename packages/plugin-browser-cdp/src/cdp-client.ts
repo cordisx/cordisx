@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 import WebSocket, { type RawData } from 'ws'
 import { buildResolveCursorExpression, type SafeBrowserCursor, sanitizeRemoteCursor } from './cursor-utils.js'
+import { STREAM_JPEG_QUALITY } from './screencast-frame-codec.js'
 import type { CdpTargetInfo, ScreencastFramePayload } from './types.js'
 
 interface CdpPendingRequest {
@@ -43,12 +44,15 @@ export interface ScreencastCaptureNowOptions {
   readonly viewportHeight?: number | undefined
   readonly pageScaleFactor?: number | undefined
   readonly resetMetrics?: boolean | undefined
+  readonly onlyIfIdle?: boolean | undefined
+  readonly liveIdleThresholdMs?: number | undefined
 }
 
 export interface ScreencastHandle {
   readonly targetId: string
   readonly cdpSessionId: string
   captureNow(options?: ScreencastCaptureNowOptions): Promise<void>
+  isLiveFlowFresh?(thresholdMs?: number): boolean
   stop(): Promise<void>
 }
 
@@ -442,9 +446,10 @@ export class CdpClient extends EventEmitter {
   ): Promise<ScreencastHandle> {
     const cdpSessionId = await this.attachToTarget(targetId)
     const format = options.format ?? 'jpeg'
-    const quality = options.quality ?? 72
+    const quality = options.quality ?? STREAM_JPEG_QUALITY
     const bootstrapDelayMs = options.bootstrapDelayMs ?? 35
     const fallbackPollMs = options.fallbackPollMs ?? 550
+    const defaultLiveIdleThresholdMs = 350
 
     let stopped = false
     let liveFlowActive = false
@@ -636,6 +641,8 @@ export class CdpClient extends EventEmitter {
     return {
       targetId,
       cdpSessionId,
+      isLiveFlowFresh: (thresholdMs = defaultLiveIdleThresholdMs) =>
+        liveFlowActive && lastLiveFrameAt > 0 && Date.now() - lastLiveFrameAt < thresholdMs,
       captureNow: async captureOpts => {
         if (stopped) return
         if (captureOpts?.resetMetrics) {
@@ -652,7 +659,12 @@ export class CdpClient extends EventEmitter {
         if (typeof captureOpts?.pageScaleFactor === 'number' && Number.isFinite(captureOpts.pageScaleFactor)) {
           pageScaleFactor = captureOpts.pageScaleFactor
         }
-        if (Date.now() - lastLiveFrameAt > 300) {
+        const idleThreshold = captureOpts?.liveIdleThresholdMs ?? defaultLiveIdleThresholdMs
+        const liveAgeMs = lastLiveFrameAt > 0 ? Date.now() - lastLiveFrameAt : Number.POSITIVE_INFINITY
+        if (captureOpts?.onlyIfIdle && liveFlowActive && liveAgeMs < idleThreshold) {
+          return
+        }
+        if (liveAgeMs >= idleThreshold) {
           liveFlowActive = false
         }
         await captureScreenshotFrame(true)

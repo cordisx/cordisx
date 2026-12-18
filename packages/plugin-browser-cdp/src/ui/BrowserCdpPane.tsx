@@ -39,12 +39,15 @@ import { BrowserPagesSidebar } from './BrowserPagesSidebar.js'
 import { useBrowserAddressOpen } from './use-browser-address-open.js'
 import { useBrowserManageAndPages } from './use-browser-manage-actions.js'
 import {
+  dispatchBrowserClickInput,
+  dispatchBrowserKeyInput,
   useBrowserInitialAttach,
   useBrowserPaneHistoryAndFullscreen,
   useBrowserScreencastCanvas,
   useBrowserStageWheel,
   useBrowserViewportResizeSync,
   useBrowserWsHoverSender,
+  useCachedStageRect,
 } from './use-browser-pane-controls.js'
 import { useBrowserTabFavicons } from './use-browser-tab-favicons.js'
 
@@ -148,10 +151,6 @@ export function BrowserCdpPane({
   const [targets, setTargets] = useState<readonly CdpTargetInfo[]>(initialTargets ?? [])
   const [urlInput, setUrlInput] = useState(initialSession?.activeUrl ?? '')
   const attachingWindowRef = useRef(false)
-  const [stageSize, setStageSize] = useState<{ readonly width: number; readonly height: number }>({
-    width: 720,
-    height: 480,
-  })
   const [viewportMode, setViewportMode] = useState<BrowserViewportMode>(() =>
     resolveInitialViewportMode(context.pane.params, initialSession, initialProfiles)
   )
@@ -179,12 +178,17 @@ export function BrowserCdpPane({
   const lastSyncedPaneKeyRef = useRef<string | undefined>(undefined)
   const wsRef = useRef<WebSocket | null>(null)
   const hoverTimerRef = useRef<number | undefined>(undefined)
+  const pointerDownRef = useRef(false)
+  const suppressHoverUntilRef = useRef(0)
 
-  const { frameDimensions, hasPaintedFrame, streamState, streamError, remoteCursor, resetRemoteCursor, retryStream } =
+  const { stageSize, getStageRect } = useCachedStageRect(stageRef)
+
+  const { frameDimensions, hasPaintedFrame, streamState, streamError, resetRemoteCursor, retryStream } =
     useBrowserScreencastCanvas({
       api,
       disableWebSocket,
       session,
+      mode,
       viewportMode,
       initialFrameDataUrl,
       stageRef,
@@ -197,6 +201,8 @@ export function BrowserCdpPane({
     wsRef,
     session,
     resetRemoteCursor,
+    suppressHoverUntilRef,
+    pointerDownRef,
   })
 
   const { activeFaviconDataUrl: faviconDataUrl, resolveTabFavicon } = useBrowserTabFavicons({
@@ -237,27 +243,6 @@ export function BrowserCdpPane({
       ),
     [frameDimensions.height, frameDimensions.width, stageSize.height, stageSize.width],
   )
-
-  useEffect(() => {
-    const el = stageRef.current
-    if (!el) return
-    const updateSize = () => {
-      const rect = el.getBoundingClientRect()
-      if (rect.width > 0 && rect.height > 0) {
-        setStageSize({ width: Math.round(rect.width), height: Math.round(rect.height) })
-      }
-    }
-    updateSize()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(entries => {
-      const rect = entries[0]?.contentRect
-      if (rect && rect.width > 0 && rect.height > 0) {
-        setStageSize({ width: Math.round(rect.width), height: Math.round(rect.height) })
-      }
-    })
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [])
 
   // Load configured profiles and available Mesh computer nodes on mount
   useEffect(() => {
@@ -375,8 +360,15 @@ export function BrowserCdpPane({
 
   const mapPointerToViewport = useCallback(
     (clientX: number, clientY: number) =>
-      mapStagePointerToViewport(stageRef.current, clientX, clientY, frameDimensions.width, frameDimensions.height),
-    [frameDimensions.height, frameDimensions.width],
+      mapStagePointerToViewport(
+        stageRef.current,
+        clientX,
+        clientY,
+        frameDimensions.width,
+        frameDimensions.height,
+        getStageRect(),
+      ),
+    [frameDimensions.height, frameDimensions.width, getStageRect],
   )
 
   // Silently query already-open windows across local & remote devices on New Tab mount
@@ -549,6 +541,7 @@ export function BrowserCdpPane({
             .catch(() => {})
         }, 70)
       } else {
+        if (event.buttons !== 0 || pointerDownRef.current) return
         sendWsHover(coords.x, coords.y, coords.inViewport)
       }
     },
@@ -558,6 +551,7 @@ export function BrowserCdpPane({
   const handleStagePointerDown = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
       if (!session || event.button !== 0) return
+      pointerDownRef.current = true
       const coords = mapPointerToViewport(event.clientX, event.clientY)
       if (mode === 'review') {
         setPendingComment(undefined)
@@ -568,14 +562,16 @@ export function BrowserCdpPane({
           currentY: coords.localY,
         })
       } else {
-        const isDouble = event.detail >= 2
-        void api
-          .interact(
-            session.sessionId,
-            { kind: 'click', x: coords.x, y: coords.y, button: 'left', clickCount: isDouble ? 2 : 1 },
-            session.activeTargetId,
-          )
-          .catch(err => showToast(err instanceof Error ? err.message : 'Click failed'))
+        dispatchBrowserClickInput({
+          ws: wsRef.current,
+          api,
+          session,
+          x: coords.x,
+          y: coords.y,
+          button: 'left',
+          clickCount: event.detail >= 2 ? 2 : 1,
+          onError: err => showToast(err instanceof Error ? err.message : 'Click failed'),
+        })
       }
     },
     [api, mapPointerToViewport, mode, session, showToast],
@@ -583,8 +579,9 @@ export function BrowserCdpPane({
 
   const handleStagePointerUp = useCallback(
     async (event: React.PointerEvent<HTMLDivElement>) => {
+      pointerDownRef.current = false
       if (!session || mode !== 'review' || !dragSelection) return
-      const stageRect = stageRef.current?.getBoundingClientRect()
+      const stageRect = getStageRect() ?? stageRef.current?.getBoundingClientRect()
       const stageWidth = stageRect?.width || 720
       const stageHeight = stageRect?.height || 520
       const coords = mapPointerToViewport(event.clientX, event.clientY)
@@ -616,10 +613,23 @@ export function BrowserCdpPane({
         showToast(err instanceof Error ? err.message : 'Inspect failed')
       }
     },
-    [api, dragSelection, frameDimensions, mapPointerToViewport, mode, session, showToast],
+    [api, dragSelection, frameDimensions, getStageRect, mapPointerToViewport, mode, session, showToast],
   )
 
-  useBrowserStageWheel({ api, stageRef, session, mode, frameDimensions, mapPointerToViewport })
+  const handleWheelActivity = useCallback(() => {
+    suppressHoverUntilRef.current = Date.now() + 250
+  }, [])
+
+  useBrowserStageWheel({
+    api,
+    stageRef,
+    wsRef,
+    session,
+    mode,
+    frameDimensions,
+    onWheelActivity: handleWheelActivity,
+    mapPointerToViewport,
+  })
 
   const handleSubmitComment = useCallback(
     async (commentText: string, submitMode: 'draft' | 'send') => {
@@ -853,9 +863,15 @@ export function BrowserCdpPane({
             data-viewport-mode={viewportMode}
             data-browser-viewport="true"
             onPointerMove={handleStagePointerMove}
-            onPointerLeave={cancelWsHover}
+            onPointerLeave={() => {
+              pointerDownRef.current = false
+              cancelWsHover()
+            }}
             onPointerDown={handleStagePointerDown}
             onPointerUp={event => void handleStagePointerUp(event)}
+            onPointerCancel={() => {
+              pointerDownRef.current = false
+            }}
           >
             {session
               ? (
@@ -877,8 +893,6 @@ export function BrowserCdpPane({
                     ref={canvasRef}
                     className="cxb-canvas"
                     aria-label={zh ? '浏览器实时画面' : 'Live browser viewport'}
-                    data-remote-cursor={mode === 'review' ? 'crosshair' : remoteCursor}
-                    style={{ cursor: mode === 'review' ? 'crosshair' : remoteCursor }}
                   />
                   {!hasPaintedFrame && !disableWebSocket
                       && (streamState === 'connecting' || streamState === 'reconnecting' || streamState === 'error')
@@ -960,11 +974,7 @@ export function BrowserCdpPane({
                 quickText={quickText}
                 onQuickTextChange={setQuickText}
                 onSendQuickText={() => void handleSendQuickText()}
-                onPressKey={key => {
-                  void api.interact(session.sessionId, { kind: 'pressKey', key }, session.activeTargetId).catch(
-                    () => {},
-                  )
-                }}
+                onPressKey={key => dispatchBrowserKeyInput({ ws: wsRef.current, api, session, key })}
               />
             )
             : null}

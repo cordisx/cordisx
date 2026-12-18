@@ -237,6 +237,20 @@ export type BrowserLightInteractAction =
     readonly clickCount?: number | undefined
   }
   | {
+    readonly kind: 'mouseDown'
+    readonly x: number
+    readonly y: number
+    readonly button?: 'left' | 'right' | 'middle' | undefined
+    readonly clickCount?: number | undefined
+  }
+  | {
+    readonly kind: 'mouseUp'
+    readonly x: number
+    readonly y: number
+    readonly button?: 'left' | 'right' | 'middle' | undefined
+    readonly clickCount?: number | undefined
+  }
+  | {
     readonly kind: 'hover'
     readonly x: number
     readonly y: number
