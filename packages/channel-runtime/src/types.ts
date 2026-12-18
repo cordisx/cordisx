@@ -227,6 +227,15 @@ export interface ChannelAdapterDescriptor {
   readonly secretState: 'missing' | 'ready' | 'unavailable'
 }
 
+export interface ChannelOutboundSourceSession {
+  readonly sessionId: string
+  readonly providerId?: string
+  readonly turnId?: string
+  readonly messageId?: string
+  readonly bindingId?: string
+  readonly origin?: 'cli' | 'binding' | 'manual'
+}
+
 export interface ChannelOutboundDelivery {
   readonly idempotencyKey?: string
   readonly content?: import('./outbound-richtext-v3.js').ChannelOutboundContentV3
@@ -244,6 +253,8 @@ export interface ChannelOutboundDelivery {
   readonly createdAt: string
   /** Launcher-only validated question payload; never part of plugin notifications. */
   readonly questionCard?: import('./question-card.js').ChannelQuestionCard
+  /** Optional provenance metadata identifying the AI task/CLI turn that initiated this outbound message. */
+  readonly sourceSession?: ChannelOutboundSourceSession
 }
 
 export interface ChannelSendResult {
@@ -335,6 +346,7 @@ export interface ChannelNotification {
   readonly kind: ChannelOutboundDelivery['kind']
   readonly text: string
   readonly media?: import('./outbound-media.js').ChannelOutboundMedia
+  readonly sourceSession?: ChannelOutboundSourceSession
 }
 
 export interface ChannelDeliveryHandle {

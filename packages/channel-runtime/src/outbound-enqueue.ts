@@ -2,6 +2,7 @@ import type {
   ChannelAdapterConnection,
   ChannelDeliveryHandle,
   ChannelNotification,
+  ChannelOutboundSourceSession,
   ChannelPermissionRequest,
   ChannelPluginIdentity,
   ChannelRuntimeOptions,
@@ -32,6 +33,35 @@ interface EnqueueContext {
     },
   ): StoredAuditRecord
 }
+function sanitizeSourceSession(
+  raw: ChannelOutboundSourceSession | undefined,
+): ChannelOutboundSourceSession | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const bounded = (value: unknown, max: number): string | undefined => {
+    if (typeof value !== 'string') return undefined
+    const trimmed = value.trim()
+    if (!trimmed || trimmed.length > max || /[\u0000-\u001f\u007f]/u.test(trimmed)) return undefined
+    return trimmed
+  }
+  const sessionId = bounded(raw.sessionId, 512)
+  if (!sessionId) return undefined
+  const providerId = bounded(raw.providerId, 128)
+  const turnId = bounded(raw.turnId, 512)
+  const messageId = bounded(raw.messageId, 512)
+  const bindingId = bounded(raw.bindingId, 512)
+  const origin = raw.origin === 'cli' || raw.origin === 'binding' || raw.origin === 'manual'
+    ? raw.origin
+    : undefined
+  return {
+    sessionId,
+    ...(providerId !== undefined ? { providerId } : {}),
+    ...(turnId !== undefined ? { turnId } : {}),
+    ...(messageId !== undefined ? { messageId } : {}),
+    ...(bindingId !== undefined ? { bindingId } : {}),
+    ...(origin !== undefined ? { origin } : {}),
+  }
+}
+
 export async function enqueueOutbound(
   context: EnqueueContext,
   notification: ChannelNotification,
@@ -170,6 +200,7 @@ export async function enqueueOutbound(
       listener(target)
     } catch {}
   }
+  const sourceSession = sanitizeSourceSession(notification.sourceSession)
   const now = context.now()
   await context.store.transaction(state => {
     if (state.adapters[key]?.generation !== adapter.generation) throw new context.FencedError()
@@ -205,6 +236,7 @@ export async function enqueueOutbound(
       ...(notification.outboundVersion === 3 ? { outboundVersion: 3 as const } : {}),
       ...(preparedImages ? { preparedImages } : {}),
       ...(questionCard ? { questionCard } : {}),
+      ...(sourceSession ? { sourceSession } : {}),
       createdAt: now,
       updatedAt: now,
       status: 'queued',

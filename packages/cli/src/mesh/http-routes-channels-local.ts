@@ -15,6 +15,7 @@ import {
   parsePatchConnectionBody,
   sanitizeMeshChannelAccount,
 } from './channel-proxy-types.js'
+import { handleMeshChannelChatLocalManagerRoutes } from './http-routes-channels-chat-local.js'
 import { parseOptionalZone, resolvePeerTarget } from './http-routes-capabilities-helpers.js'
 import { writeMeshJson as writeJson } from './http-routes-support.js'
 import type { MeshNodeService } from './node-service.js'
@@ -119,6 +120,10 @@ export async function handleMeshChannelLocalManagerRoutes(input: {
   readonly overviewTimeoutMs?: number
 }): Promise<boolean> {
   const { method, pathname, searchParams, body, principal, response, service } = input
+
+  if (await handleMeshChannelChatLocalManagerRoutes(input)) {
+    return true
+  }
 
   const isOverview = pathname === '/api/mesh/channels/overview'
   const createMatch = LOCAL_NODE_CONNS_RE.exec(pathname)

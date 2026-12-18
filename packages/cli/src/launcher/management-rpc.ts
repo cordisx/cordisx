@@ -70,6 +70,9 @@ export type PluginManagementRpcOperation =
     readonly input: unknown
     readonly context?: string
     readonly callerThreadId?: string
+    readonly callerTurnId?: string
+    readonly callerProviderId?: string
+    readonly callerMessageId?: string
   }
   | { readonly kind: 'refresh-catalog'; readonly sourceUrl?: string }
   | { readonly kind: 'query-catalog'; readonly query?: PluginManagementCatalogQuery }
@@ -283,9 +286,8 @@ export function parsePluginManagementRpcRequest(
       || !/^[a-z][a-z-]{0,48}$/u.test(operation.operation)
       || operation.context !== undefined
         && (typeof operation.context !== 'string' || !/^[a-f0-9]{48}$/u.test(operation.context))
-      || operation.callerThreadId !== undefined
-        && (typeof operation.callerThreadId !== 'string'
-          || !/^[a-zA-Z0-9._:-]{1,512}$/u.test(operation.callerThreadId)))
+      || [operation.callerThreadId, operation.callerTurnId, operation.callerProviderId, operation.callerMessageId]
+        .some(value => value !== undefined && (typeof value !== 'string' || !/^[a-zA-Z0-9._:-]{1,512}$/u.test(value))))
   ) throw new Error('invalid Channel operation')
   if (
     operation.kind === 'codex' && (typeof operation.operation !== 'string'
@@ -478,11 +480,21 @@ export async function startPluginManagementRpcServer(input: {
       ? await (input.channel?.(
         request.operation.operation,
         request.operation.input,
-        request.operation.context || request.operation.callerThreadId
+        request.operation.context || request.operation.callerThreadId || request.operation.callerTurnId
+          || request.operation.callerProviderId || request.operation.callerMessageId
           ? {
             ...(request.operation.context ? { 'cordisx/channelContext': request.operation.context } : {}),
             ...(request.operation.callerThreadId
               ? { 'openai/threadId': request.operation.callerThreadId }
+              : {}),
+            ...(request.operation.callerTurnId
+              ? { 'openai/turnId': request.operation.callerTurnId }
+              : {}),
+            ...(request.operation.callerProviderId
+              ? { 'cordisx/providerId': request.operation.callerProviderId }
+              : {}),
+            ...(request.operation.callerMessageId
+              ? { 'cordisx/messageId': request.operation.callerMessageId }
               : {}),
           }
           : undefined,

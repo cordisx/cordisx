@@ -180,12 +180,21 @@ export async function runConfiguredChannelCommand(
     if (identity !== 'alive') throw new Error('CHANNEL_HOST_IDENTITY_STALE')
   }
   const callRpc = async (payloadInput: unknown): Promise<unknown> => {
+    const callerThreadId = process.env.CORDISX_SESSION_ID
+      || process.env.CODEX_THREAD_ID
+      || process.env.CLAUDE_SESSION_ID
+    const callerTurnId = process.env.CORDISX_TURN_ID || process.env.CODEX_TURN_ID
+    const callerProviderId = process.env.CORDISX_PROVIDER_ID
+    const callerMessageId = process.env.CORDISX_MESSAGE_ID
     const request = {
       kind: 'channel' as const,
       operation,
       input: payloadInput,
       ...(options['--context'] ? { context: options['--context'] } : {}),
-      ...(process.env.CODEX_THREAD_ID ? { callerThreadId: process.env.CODEX_THREAD_ID } : {}),
+      ...(callerThreadId ? { callerThreadId } : {}),
+      ...(callerTurnId ? { callerTurnId } : {}),
+      ...(callerProviderId ? { callerProviderId } : {}),
+      ...(callerMessageId ? { callerMessageId } : {}),
     }
     if (Buffer.byteLength(JSON.stringify(request), 'utf8') + 1 >= 256 * 1024) {
       throw new Error('CHANNEL_RPC_INPUT_TOO_LARGE')

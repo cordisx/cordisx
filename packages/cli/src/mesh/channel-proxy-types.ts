@@ -1,5 +1,16 @@
 import { createHash } from 'node:crypto'
 import type { ChannelAdapterKind, ChannelTenantRef } from '@cordisx/channel-runtime'
+import type { RasterImageSnapshotV1 } from '@cordisx/protocol/raster-image/v1'
+import {
+  type MeshChannelBindingsResponse,
+  type MeshChannelConversationKind,
+  type MeshChannelConversationsResponse,
+  type MeshChannelMessageSourceMode,
+  type MeshChannelMessagesResponse,
+  type MeshChannelSendMessageRequest,
+  type MeshChannelSendMessageResponse,
+  sanitizeMeshChannelAvatar,
+} from './channel-chat-types.js'
 
 export type MeshChannelPlatform = 'feishu' | 'lark' | 'simulator'
 export type MeshChannelReceiveSelector = 'direct' | 'group' | 'mentions' | 'replies'
@@ -20,6 +31,7 @@ export interface MeshChannelAccountSummary {
   readonly adapterKind: ChannelAdapterKind
   readonly displayName?: string
   readonly accountName?: string
+  readonly accountAvatar?: RasterImageSnapshotV1
   readonly enabled?: boolean
   readonly connectionState: MeshChannelConnectionState
   readonly configurationState: MeshChannelConfigurationState
@@ -133,6 +145,30 @@ export interface MeshLocalChannelBridge {
     connectionToken: string,
     query: { readonly limit?: number; readonly cursor?: string },
   ): Promise<MeshChannelLogsResponse>
+  listConversations?(
+    connectionToken: string,
+    query: { readonly limit?: number; readonly cursor?: string },
+  ): Promise<MeshChannelConversationsResponse>
+  listMessages?(
+    connectionToken: string,
+    conversationId: string,
+    query: {
+      readonly kind: MeshChannelConversationKind
+      readonly limit?: number
+      readonly cursor?: string
+      readonly source?: MeshChannelMessageSourceMode
+    },
+  ): Promise<MeshChannelMessagesResponse>
+  listBindings?(
+    connectionToken: string,
+    conversationId: string,
+    query: { readonly kind: MeshChannelConversationKind },
+  ): Promise<MeshChannelBindingsResponse>
+  sendMessage?(
+    connectionToken: string,
+    conversationId: string,
+    input: MeshChannelSendMessageRequest,
+  ): Promise<MeshChannelSendMessageResponse>
 }
 
 const VALID_ADAPTER_KINDS = new Set<ChannelAdapterKind>([
@@ -263,6 +299,7 @@ export function sanitizeMeshChannelAccount(raw: unknown): MeshChannelAccountSumm
     : []
   const displayName = nonEmptyBoundedText(rec.displayName, 240)
   const accountName = nonEmptyBoundedText(rec.accountName, 256)
+  const accountAvatar = sanitizeMeshChannelAvatar(rec.accountAvatar)
   const cursorUpdatedAt = nonEmptyBoundedText(rec.cursorUpdatedAt, 128)
   const lastErrorCode = nonEmptyBoundedText(rec.lastErrorCode, 128)
   const appId = nonEmptyBoundedText(rec.appId, 512)
@@ -281,6 +318,7 @@ export function sanitizeMeshChannelAccount(raw: unknown): MeshChannelAccountSumm
     adapterKind,
     ...(displayName !== undefined ? { displayName } : {}),
     ...(accountName !== undefined ? { accountName } : {}),
+    ...(accountAvatar !== undefined ? { accountAvatar } : {}),
     ...(typeof rec.enabled === 'boolean' ? { enabled: rec.enabled } : {}),
     connectionState,
     configurationState,

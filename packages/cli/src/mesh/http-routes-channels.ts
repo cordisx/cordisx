@@ -8,6 +8,7 @@ import {
   parseCreateConnectionBody,
   parsePatchConnectionBody,
 } from './channel-proxy-types.js'
+import { handleMeshChannelChatPeerRoutes } from './http-routes-channels-chat.js'
 import {
   handleMeshChannelLocalManagerRoutes,
   parseMeshChannelLogsQuery,
@@ -70,6 +71,10 @@ export async function handleMeshChannelPeerRoutes(input: {
   const pathname = url.pathname
   if (pathname !== '/mesh/v1/channels/snapshot' && !pathname.startsWith('/mesh/v1/channels/connections')) {
     return false
+  }
+
+  if (await handleMeshChannelChatPeerRoutes(input)) {
+    return true
   }
 
   const isSnapshot = pathname === '/mesh/v1/channels/snapshot'

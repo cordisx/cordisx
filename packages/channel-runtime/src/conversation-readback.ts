@@ -1,5 +1,5 @@
 import type { ChannelStoreState } from './store.js'
-import type { ChannelConversationRef, ChannelTenantRef } from './types.js'
+import type { ChannelConversationRef, ChannelOutboundSourceSession, ChannelTenantRef } from './types.js'
 import { sanitizedThread } from './runtime-validation.js'
 
 export interface ChannelTransportActivity {
@@ -21,7 +21,10 @@ export interface ChannelTransportActivity {
   readonly text: string
   readonly actorId?: string
   readonly eventId?: string
+  readonly externalMessageId?: string
+  readonly replyToMessageId?: string
   readonly sessionId?: string
+  readonly sourceSession?: ChannelOutboundSourceSession
   readonly code?: string
 }
 
@@ -65,6 +68,10 @@ export function conversationReadback(
       text: record.envelope.input.content.filter(block => block.type === 'text').map(block => block.text).join('\n'),
       ...(event.actor === undefined ? {} : { actorId: event.actor.userId }),
       eventId: event.eventId,
+      ...(event.messageId === undefined ? {} : { externalMessageId: event.messageId }),
+      ...(event.semantics !== 'conversation' && event.threadId && event.threadId !== event.conversationId
+        ? { replyToMessageId: event.threadId }
+        : {}),
       ...(record.errorCode === undefined ? {} : { code: record.errorCode }),
     })
   }
@@ -87,8 +94,15 @@ export function conversationReadback(
         : record.status,
       occurredAt: record.createdAt,
       text: record.text,
-      ...(record.caller.source === 'cordisx:native-channel' && record.caller.pluginId === 'host-channel-tools'
-          && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(record.caller.generation)
+      ...(record.externalMessageId === undefined ? {} : { externalMessageId: record.externalMessageId }),
+      ...(record.target.semantics !== 'conversation' && record.target.threadId
+          && record.target.threadId !== record.target.conversationId
+        ? { replyToMessageId: record.target.threadId }
+        : {}),
+      ...(record.sourceSession !== undefined
+        ? { sessionId: record.sourceSession.sessionId, sourceSession: record.sourceSession }
+        : record.caller.source === 'cordisx:native-channel' && record.caller.pluginId === 'host-channel-tools'
+            && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(record.caller.generation)
         ? { sessionId: record.caller.generation }
         : {}),
       ...(record.errorCode === undefined ? {} : { code: record.errorCode }),

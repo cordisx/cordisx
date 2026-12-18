@@ -143,6 +143,11 @@ export async function startOwnerWebManager(
       readonly configuredOwner?: ReturnType<typeof createConfiguredChannelOwner> | undefined
       readonly lifecycle?: ManagedServicePluginLifecycleRuntime | undefined
       readonly channel?: {
+        readonly channel?: {
+          readonly consumer?:
+            | import('../launcher/channel-conversation-consumer.js').ChannelConversationConsumer
+            | undefined
+        } | undefined
         readonly managerChannelOwner?:
           | { readonly plugin: CordisXConfigPlugin; readonly service: LocalChannelService }
           | undefined
@@ -170,6 +175,7 @@ export async function startOwnerWebManager(
   let activePublicOrigin: string | undefined
   const cordisxVersion = await resolveOwningPackageVersion(import.meta.url, 'cordisx').catch(() => undefined)
   const localHistory = input.localHistory ?? input.platform?.()?.localHistory
+  let resolveSelfNodeId: () => string | undefined = () => undefined
   const resolvedChannelBridgeInput = input.channelBridge
     ?? (input.channelOwner?.channel?.managerChannelOwner
       ? {
@@ -184,6 +190,8 @@ export async function startOwnerWebManager(
             service: ch.managerChannelOwner.service,
           }
         },
+        getConsumer: () => input.channelOwner?.channel?.channel?.consumer,
+        getNodeId: () => resolveSelfNodeId(),
       }
       : undefined)
   const localChannelBridge = resolvedChannelBridgeInput
@@ -231,6 +239,7 @@ export async function startOwnerWebManager(
     getFleet: () => input.platform?.()?.getFleet?.(),
     getRealtimeHub: () => input.realtimeHub ?? input.platform?.()?.realtimeHub,
   })
+  resolveSelfNodeId = () => meshService.getSelfNodeIdSync()
   const readSharedSession = input.platform
     ? async (target: { readonly providerId: string; readonly remoteSessionId: string }) => {
       const platform = input.platform?.()

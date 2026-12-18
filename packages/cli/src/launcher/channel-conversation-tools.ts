@@ -803,6 +803,28 @@ export class ChannelConversationTools {
             terminalExisting = !reservation.created
           }
           let attempted = 0
+          const metaRecord = metadata && typeof metadata === 'object' && !Array.isArray(metadata)
+            ? (metadata as Record<string, unknown>)
+            : undefined
+          const rawProviderId = typeof metaRecord?.['cordisx/providerId'] === 'string'
+            ? metaRecord['cordisx/providerId'].trim() || undefined
+            : undefined
+          const rawMessageId = typeof metaRecord?.['cordisx/messageId'] === 'string'
+            ? metaRecord['cordisx/messageId'].trim() || undefined
+            : undefined
+          const externalSession = callerSession
+            ? this.consumer?.profileLogicalOwner().store.snapshot().externalSessions?.[callerSession]
+            : undefined
+          const resolvedProviderId = rawProviderId ?? externalSession?.providerId
+          const outboundSourceSession = callerSession
+            ? {
+              sessionId: externalSession?.nativeId ?? callerSession,
+              ...(resolvedProviderId ? { providerId: resolvedProviderId } : {}),
+              ...(outboundCaller.turnId ? { turnId: outboundCaller.turnId } : {}),
+              ...(rawMessageId ? { messageId: rawMessageId } : {}),
+              origin: 'cli' as const,
+            }
+            : undefined
           try {
             for (let index = 0; index < count; index += 1) {
               if (this.lifetime.signal.aborted || this.access()?.generation !== current.generation) {
@@ -818,6 +840,7 @@ export class ChannelConversationTools {
                   kind: 'reply' as const,
                   text: sendText ?? '',
                   ...(contents ? contents[index]! : {}),
+                  ...(outboundSourceSession ? { sourceSession: outboundSourceSession } : {}),
                 }
                 if (input.terminal !== undefined) {
                   await current.runtime.notifyTerminalOnce(notification, caller, deliveryId)
@@ -832,12 +855,7 @@ export class ChannelConversationTools {
                     }
                   })
                 } else {await current.runtime.notifyOnce(
-                    {
-                      target: parsed[index]!,
-                      kind: 'reply',
-                      text: sendText ?? '',
-                      ...(contents ? contents[index]! : {}),
-                    },
+                    notification,
                     caller,
                     deliveryId,
                   )}
