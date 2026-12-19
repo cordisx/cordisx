@@ -21,10 +21,10 @@ export type UsageFilterKind = 'node' | 'runtime' | 'provider' | 'model'
 export type UsageToolbarDensity = 'full' | 'compact-status' | 'icon'
 
 export const USAGE_FILTER_FULL_WIDTHS: Readonly<Record<UsageFilterKind, number>> = Object.freeze({
-  node: 138,
-  runtime: 132,
-  provider: 142,
-  model: 152,
+  node: 136,
+  runtime: 152,
+  provider: 148,
+  model: 144,
 })
 
 const TOOLBAR_GAP_PX = 10
