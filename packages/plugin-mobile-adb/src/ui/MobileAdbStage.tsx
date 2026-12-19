@@ -9,6 +9,7 @@ import type {
   MobileVisualActionEffect,
 } from '../types.js'
 import { formatAndroidWidgetBadge, mapDeviceBoxToStage, type PhoneViewportRect } from '../ui-xml-parser.js'
+import { computeHighlightTagPlacement } from './mobile-adb-pane-utils.js'
 import { MobileActionOverlay } from './MobileActionOverlay.js'
 import { MobileAdbEmptyState } from './MobileAdbEmptyState.js'
 import { MobileCommentPopover } from './MobileCommentPopover.js'
@@ -96,10 +97,38 @@ export function MobileAdbStage({
   onSubmitComment,
   onCancelComment,
 }: MobileAdbStageProps) {
-  const highlightStyle = hoverUiNode && mode === 'review'
+  const highlightGeometry = hoverUiNode && mode === 'review'
     ? (() => {
       const mapped = mapDeviceBoxToStage(hoverUiNode.bounds, viewportRect)
-      return { left: `${mapped.x}px`, top: `${mapped.y}px`, width: `${mapped.width}px`, height: `${mapped.height}px` }
+      const label = formatAndroidWidgetBadge(hoverUiNode)
+      const stageWidth = stageRef.current?.clientWidth
+        || Math.round(viewportRect.offsetX * 2 + viewportRect.renderWidth)
+      const stageHeight = stageRef.current?.clientHeight
+        || Math.round(viewportRect.offsetY * 2 + viewportRect.renderHeight)
+      const tag = computeHighlightTagPlacement({
+        boxLeft: mapped.x,
+        boxTop: mapped.y,
+        boxWidth: mapped.width,
+        boxHeight: mapped.height,
+        stageWidth,
+        stageHeight,
+        label,
+      })
+      return {
+        label,
+        boxStyle: {
+          left: `${mapped.x}px`,
+          top: `${mapped.y}px`,
+          width: `${mapped.width}px`,
+          height: `${mapped.height}px`,
+        },
+        tagPlacement: tag.placement,
+        tagStyle: {
+          left: `${Math.round((tag.left - mapped.x - 1.5) * 2) / 2}px`,
+          top: `${Math.round((tag.top - mapped.y - 1.5) * 2) / 2}px`,
+          maxWidth: `${tag.maxWidth}px`,
+        },
+      }
     })()
     : undefined
 
@@ -136,10 +165,16 @@ export function MobileAdbStage({
                 height: `${Math.round(viewportRect.renderHeight)}px`,
               }}
             />
-            {highlightStyle && hoverUiNode
+            {highlightGeometry && hoverUiNode
               ? (
-                <div className="cxm-highlight-box" data-android-ui-highlight="true" style={highlightStyle}>
-                  <span className="cxm-highlight-tag">{formatAndroidWidgetBadge(hoverUiNode)}</span>
+                <div className="cxm-highlight-box" data-android-ui-highlight="true" style={highlightGeometry.boxStyle}>
+                  <span
+                    className="cxm-highlight-tag"
+                    data-placement={highlightGeometry.tagPlacement}
+                    style={highlightGeometry.tagStyle}
+                  >
+                    {highlightGeometry.label}
+                  </span>
                 </div>
               )
               : null}

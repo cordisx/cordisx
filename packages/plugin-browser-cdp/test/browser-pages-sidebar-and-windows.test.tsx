@@ -17,6 +17,8 @@ import { BrowserCdpPane } from '../src/ui/BrowserCdpPane.js'
 import {
   BrowserPagesSidebar,
   type BrowserPagesSidebarMode,
+  COMPACT_HOVER_CLOSE_DELAY_MS,
+  COMPACT_HOVER_OPEN_DELAY_MS,
   PAGES_SIDEBAR_MODE_STORAGE_KEY,
 } from '../src/ui/BrowserPagesSidebar.js'
 import { createBrowserCdpPaneProvider } from '../src/ui/conversation-pane-register.js'
@@ -289,19 +291,63 @@ describe('Multi-window CDP grouping (#1892) & 3-mode non-squeezing BrowserPagesS
     expect(sidebarCss).toContain('min-width: 244px;')
     expect(sidebarCss).toContain('white-space: nowrap;')
 
-    // Mouse enter -> overlay expands while outer rail stays compact
-    await act(async () => {
-      panel.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
-    })
-    expect(outerRail.getAttribute('data-sidebar-mode')).toBe('compact')
-    expect(panel.getAttribute('data-hover-expanded')).toBe('true')
-    expect(panel.querySelector('[data-action="filter-pages-input"]')).not.toBeNull()
+    // Hover-intent debounce: quick < 240ms brush & pointer-pressed drag do NOT expand;
+    // intentional >= 240ms hover expands cleanly, and leaving honors 150ms close grace delay!
+    vi.useFakeTimers()
+    try {
+      // Accidental quick brush (< 240ms) -> stays compact
+      await act(async () => {
+        panel.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, buttons: 0 }))
+        vi.advanceTimersByTime(COMPACT_HOVER_OPEN_DELAY_MS - 80)
+        panel.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }))
+        vi.advanceTimersByTime(COMPACT_HOVER_OPEN_DELAY_MS)
+      })
+      expect(panel.getAttribute('data-hover-expanded')).toBe('false')
 
-    // Mouse leave -> collapses overlay cleanly back to 44px
-    await act(async () => {
-      panel.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }))
-    })
-    expect(panel.getAttribute('data-hover-expanded')).toBe('false')
+      // Dragging splitter across rail with mouse button pressed (`buttons: 1`) -> stays compact
+      await act(async () => {
+        panel.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, buttons: 1 }))
+        vi.advanceTimersByTime(COMPACT_HOVER_OPEN_DELAY_MS + 60)
+      })
+      expect(panel.getAttribute('data-hover-expanded')).toBe('false')
+      await act(async () => {
+        panel.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }))
+      })
+
+      // Intentional hover (>= 240ms) -> overlay expands while outer rail stays compact
+      await act(async () => {
+        panel.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, buttons: 0 }))
+        vi.advanceTimersByTime(COMPACT_HOVER_OPEN_DELAY_MS - 10)
+      })
+      expect(panel.getAttribute('data-hover-expanded')).toBe('false')
+      await act(async () => {
+        vi.advanceTimersByTime(20)
+      })
+      expect(outerRail.getAttribute('data-sidebar-mode')).toBe('compact')
+      expect(panel.getAttribute('data-hover-expanded')).toBe('true')
+      expect(panel.querySelector('[data-action="filter-pages-input"]')).not.toBeNull()
+
+      // Brief leave (< 150ms) and re-enter cancels collapse so expanded panel stays steady
+      await act(async () => {
+        panel.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }))
+        vi.advanceTimersByTime(COMPACT_HOVER_CLOSE_DELAY_MS - 50)
+      })
+      expect(panel.getAttribute('data-hover-expanded')).toBe('true')
+      await act(async () => {
+        panel.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, buttons: 0 }))
+        vi.advanceTimersByTime(COMPACT_HOVER_CLOSE_DELAY_MS + 50)
+      })
+      expect(panel.getAttribute('data-hover-expanded')).toBe('true')
+
+      // Full mouse leave (>= 150ms) -> collapses overlay cleanly back to compact rail
+      await act(async () => {
+        panel.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }))
+        vi.advanceTimersByTime(COMPACT_HOVER_CLOSE_DELAY_MS + 10)
+      })
+      expect(panel.getAttribute('data-hover-expanded')).toBe('false')
+    } finally {
+      vi.useRealTimers()
+    }
 
     // Clicking search button in compact mode auto-expands to 'expanded'
     const compactSearchBtn = panel.querySelector('[data-action="sidebar-compact-search"]') as HTMLButtonElement

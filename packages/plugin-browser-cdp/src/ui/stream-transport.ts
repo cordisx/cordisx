@@ -193,7 +193,7 @@ export function formatTransportShortLabel(transport: BrowserActiveTransport): st
 
 export function formatStreamMetricsPillText(snapshot: BrowserStreamMetricsSnapshot): string {
   const label = formatTransportShortLabel(snapshot.activeTransport)
-  return `${label} · ${snapshot.fps} fps`
+  return snapshot.fps > 0 ? `${label} · ${snapshot.fps} fps` : label
 }
 
 export function formatStreamAutoReason(

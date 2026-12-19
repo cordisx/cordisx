@@ -24,9 +24,13 @@ const STREAM_QUALITY_OPTIONS: readonly BrowserStreamQualityPreset[] = ['smooth',
 export const BrowserStreamFpsPill = memo(function BrowserStreamFpsPill({
   metricsStore,
   zh,
+  expanded = false,
+  onClick,
 }: {
   readonly metricsStore: BrowserStreamMetricsStore
   readonly zh: boolean
+  readonly expanded?: boolean | undefined
+  readonly onClick?: (() => void) | undefined
 }) {
   const snapshot = useSyncExternalStore(
     metricsStore.subscribe,
@@ -42,6 +46,27 @@ export const BrowserStreamFpsPill = memo(function BrowserStreamFpsPill({
     !autoReasonLabel && snapshot.fallbackReason ? (zh ? '已自动回退' : 'Auto fallback') : undefined,
   ].filter(Boolean)
   const title = detailParts.join(' · ')
+  const ariaLabel = zh ? `当前视频流：${title}` : `Active stream: ${title}`
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        className="cxb-stream-pill cxb-stream-pill--interactive"
+        data-browser-stream-pill="true"
+        data-active-transport={snapshot.activeTransport}
+        data-auto-reason={snapshot.autoReason ?? ''}
+        aria-haspopup="menu"
+        aria-expanded={expanded}
+        title={title}
+        aria-label={ariaLabel}
+        onClick={onClick}
+      >
+        <span className="cxb-stream-pill-dot" aria-hidden="true" />
+        <span className="cxb-stream-pill-text">{label}</span>
+      </button>
+    )
+  }
 
   return (
     <span
@@ -50,7 +75,7 @@ export const BrowserStreamFpsPill = memo(function BrowserStreamFpsPill({
       data-active-transport={snapshot.activeTransport}
       data-auto-reason={snapshot.autoReason ?? ''}
       title={title}
-      aria-label={zh ? `当前视频流：${title}` : `Active stream: ${title}`}
+      aria-label={ariaLabel}
     >
       <span className="cxb-stream-pill-dot" aria-hidden="true" />
       <span className="cxb-stream-pill-text">{label}</span>

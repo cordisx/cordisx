@@ -1,4 +1,11 @@
-import { useMemo, useRef, useState } from 'react'
+import {
+  type FocusEvent as ReactFocusEvent,
+  type MouseEvent as ReactMouseEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -13,6 +20,8 @@ import type { BrowserScopedPageItem } from './BrowserManageSubViews.js'
 export type BrowserPagesSidebarMode = 'expanded' | 'compact' | 'hidden'
 
 export const PAGES_SIDEBAR_MODE_STORAGE_KEY = 'cordisx:browser-cdp:pages-sidebar-mode:v1'
+export const COMPACT_HOVER_OPEN_DELAY_MS = 240
+export const COMPACT_HOVER_CLOSE_DELAY_MS = 150
 
 export function loadPagesSidebarMode(): BrowserPagesSidebarMode {
   try {
@@ -74,7 +83,32 @@ export function BrowserPagesSidebar({
   const [collapsedWindows, setCollapsedWindows] = useState<readonly string[]>([])
   const [hovered, setHovered] = useState(false)
   const [searchFocused, setSearchFocused] = useState(false)
+  const [keyboardFocused, setKeyboardFocused] = useState(false)
   const searchWrapRef = useRef<HTMLDivElement>(null)
+  const openTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  const clearHoverTimers = () => {
+    if (openTimerRef.current !== undefined) {
+      clearTimeout(openTimerRef.current)
+      openTimerRef.current = undefined
+    }
+    if (closeTimerRef.current !== undefined) {
+      clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = undefined
+    }
+  }
+
+  useEffect(() => {
+    if (mode !== 'compact') {
+      clearHoverTimers()
+      setHovered(false)
+      setKeyboardFocused(false)
+    }
+    return () => {
+      clearHoverTimers()
+    }
+  }, [mode])
 
   const filteredPages = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -122,8 +156,59 @@ export function BrowserPagesSidebar({
   if (mode === 'hidden') return null
 
   const isCompact = mode === 'compact'
-  const isHoverExpanded = isCompact && (hovered || searchFocused)
+  const isHoverExpanded = isCompact && (hovered || searchFocused || keyboardFocused)
   const showFullContent = !isCompact || isHoverExpanded
+
+  const handlePanelMouseEnter = (event: ReactMouseEvent<HTMLElement>) => {
+    if (!isCompact) return
+    if (closeTimerRef.current !== undefined) {
+      clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = undefined
+    }
+    if (hovered) return
+    // Do not pop open while dragging a splitter or holding a mouse button down.
+    if (event.buttons !== 0) return
+    if (openTimerRef.current !== undefined) return
+    openTimerRef.current = setTimeout(() => {
+      openTimerRef.current = undefined
+      setHovered(true)
+    }, COMPACT_HOVER_OPEN_DELAY_MS)
+  }
+
+  const handlePanelMouseLeave = () => {
+    if (openTimerRef.current !== undefined) {
+      clearTimeout(openTimerRef.current)
+      openTimerRef.current = undefined
+    }
+    if (!hovered) return
+    if (closeTimerRef.current !== undefined) {
+      clearTimeout(closeTimerRef.current)
+    }
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = undefined
+      setHovered(false)
+    }, COMPACT_HOVER_CLOSE_DELAY_MS)
+  }
+
+  const handlePanelFocus = (event: ReactFocusEvent<HTMLElement>) => {
+    if (!isCompact) return
+    let focusVisible = false
+    try {
+      focusVisible = event.target instanceof HTMLElement && event.target.matches(':focus-visible')
+    } catch {
+      focusVisible = false
+    }
+    if (focusVisible) {
+      clearHoverTimers()
+      setKeyboardFocused(true)
+    }
+  }
+
+  const handlePanelBlur = (event: ReactFocusEvent<HTMLElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setKeyboardFocused(false)
+    }
+  }
 
   const toggleWindowGroup = (key: string) => {
     setCollapsedWindows(prev => (prev.includes(key) ? prev.filter(item => item !== key) : [...prev, key]))
@@ -200,11 +285,15 @@ export function BrowserPagesSidebar({
         data-pages-rail-panel="true"
         data-sidebar-mode={mode}
         data-hover-expanded={isHoverExpanded ? 'true' : 'false'}
-        onMouseEnter={() => {
-          if (isCompact) setHovered(true)
-        }}
-        onMouseLeave={() => {
-          setHovered(false)
+        onMouseEnter={handlePanelMouseEnter}
+        onMouseLeave={handlePanelMouseLeave}
+        onFocus={handlePanelFocus}
+        onBlur={handlePanelBlur}
+        onKeyUp={event => {
+          if (isCompact && event.key === 'Tab') {
+            clearHoverTimers()
+            setKeyboardFocused(true)
+          }
         }}
       >
         <div className="cxb-pages-sidebar-head" data-sidebar-head-rows="2">
@@ -220,7 +309,9 @@ export function BrowserPagesSidebar({
                 : (zh ? '收起为窄轨' : 'Collapse to compact rail')}
               data-action={isCompact ? 'toggle-sidebar-expand' : 'toggle-sidebar-compact'}
               onClick={() => {
+                clearHoverTimers()
                 setHovered(false)
+                setKeyboardFocused(false)
                 onModeChange(isCompact ? 'expanded' : 'compact')
               }}
             >

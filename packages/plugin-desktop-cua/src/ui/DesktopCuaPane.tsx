@@ -29,6 +29,7 @@ import { DesktopCuaInteractBar } from './DesktopCuaInteractBar.js'
 import {
   accessLevelLabel,
   clampAnchor,
+  computeHighlightTagPlacement,
   cropRegionFromCanvas,
   formatDisplayKey,
   formatDisplayLabel,
@@ -751,10 +752,37 @@ export function DesktopCuaPane({
     [canInteract, client, emitActivity, pushLocalEffect, selectedNode, selectedWindow, showToast],
   )
 
-  const highlightStyle = useMemo(() => {
+  const highlightGeometry = useMemo(() => {
     if (!hoverAxNode || mode !== 'review') return undefined
     const mapped = mapScreenshotBoxToStage(hoverAxNode.normalizedBounds, viewportRect)
-    return { left: `${mapped.x}px`, top: `${mapped.y}px`, width: `${mapped.width}px`, height: `${mapped.height}px` }
+    const label = formatAxBadge(hoverAxNode)
+    const stageWidth = stageRef.current?.clientWidth || Math.round(viewportRect.offsetX * 2 + viewportRect.renderWidth)
+    const stageHeight = stageRef.current?.clientHeight
+      || Math.round(viewportRect.offsetY * 2 + viewportRect.renderHeight)
+    const tag = computeHighlightTagPlacement({
+      boxLeft: mapped.x,
+      boxTop: mapped.y,
+      boxWidth: mapped.width,
+      boxHeight: mapped.height,
+      stageWidth,
+      stageHeight,
+      label,
+    })
+    return {
+      label,
+      boxStyle: {
+        left: `${mapped.x}px`,
+        top: `${mapped.y}px`,
+        width: `${mapped.width}px`,
+        height: `${mapped.height}px`,
+      },
+      tagPlacement: tag.placement,
+      tagStyle: {
+        left: `${Math.round((tag.left - mapped.x - 1.5) * 2) / 2}px`,
+        top: `${Math.round((tag.top - mapped.y - 1.5) * 2) / 2}px`,
+        maxWidth: `${tag.maxWidth}px`,
+      },
+    }
   }, [hoverAxNode, mode, viewportRect])
 
   const dragBoxStyle = useMemo(() => {
@@ -851,10 +879,16 @@ export function DesktopCuaPane({
                 theme={theme}
                 persistent={persistentVisualEffects}
               />
-              {highlightStyle && hoverAxNode
+              {highlightGeometry && hoverAxNode
                 ? (
-                  <div className="cxc-highlight-box" data-ax-highlight="true" style={highlightStyle}>
-                    <span className="cxc-highlight-tag">{formatAxBadge(hoverAxNode)}</span>
+                  <div className="cxc-highlight-box" data-ax-highlight="true" style={highlightGeometry.boxStyle}>
+                    <span
+                      className="cxc-highlight-tag"
+                      data-placement={highlightGeometry.tagPlacement}
+                      style={highlightGeometry.tagStyle}
+                    >
+                      {highlightGeometry.label}
+                    </span>
                   </div>
                 )
                 : null}

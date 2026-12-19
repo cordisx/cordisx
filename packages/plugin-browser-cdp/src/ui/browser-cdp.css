@@ -151,17 +151,35 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid var(--cxb-border);
-  border-radius: 999px;
-  background: var(--cxb-surface);
+  height: 26px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
   color: var(--cxb-text-muted);
+  font-family: inherit;
   font-size: 11px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   line-height: 1;
   white-space: nowrap;
   user-select: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.cxb-stream-pill--interactive {
+  cursor: pointer;
+}
+
+.cxb-stream-pill--interactive:hover,
+.cxb-stream-pill--interactive[aria-expanded="true"] {
+  background: var(--cxb-surface-hover);
+  color: var(--cxb-text);
+}
+
+.cxb-stream-pill--interactive:focus-visible {
+  outline: 1.5px solid var(--cxb-border-strong);
+  outline-offset: 1px;
 }
 
 .cxb-stream-pill-dot {
@@ -169,14 +187,14 @@
   height: 6px;
   border-radius: 50%;
   background: var(--cxb-text-muted);
-  opacity: 0.65;
+  opacity: 0.55;
   flex: none;
 }
 
 .cxb-stream-pill[data-active-transport="webrtc"] .cxb-stream-pill-dot,
 .cxb-stream-pill[data-active-transport="h264"] .cxb-stream-pill-dot {
   background: var(--cxb-accent);
-  opacity: 1;
+  opacity: 0.9;
 }
 
 .cxb-stream-menu-badge {
@@ -219,6 +237,7 @@
 .cxb-popover-panel {
   padding: 0;
   overflow: visible;
+  z-index: 2147483640;
 }
 
 .cxb-identity-menu-wrap {
@@ -563,8 +582,9 @@
 
 .cxb-highlight-tag {
   position: absolute;
-  left: 0;
-  bottom: calc(100% + 4px);
+  z-index: 6;
+  pointer-events: none;
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -574,6 +594,7 @@
   background: var(--cxb-accent);
   color: var(--cxb-accent-fg);
   font-size: 11px;
+  line-height: 1.45;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   white-space: nowrap;
   overflow: hidden;
@@ -593,6 +614,7 @@
 .cxb-popover {
   position: absolute;
   z-index: 12;
+  box-sizing: border-box;
   width: 316px;
   max-width: calc(100% - 20px);
   padding: 12px;

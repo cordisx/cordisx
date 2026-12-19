@@ -1,4 +1,11 @@
-import type { CSSProperties, PointerEvent as ReactPointerEvent, RefObject } from 'react'
+import {
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { type OverlayViewportRect, PaneActionOverlay, type PaneVisualEffectEvent } from 'cordisx/pane-effects/ui'
 import type {
   BrowserInspectResult,
@@ -7,6 +14,11 @@ import type {
   PublicOpenBrowserWindow,
   ViewportBox,
 } from '../types.js'
+import {
+  computeHighlightTagPlacement,
+  type DomHighlightRect,
+  estimateHighlightTagWidth,
+} from './browser-cdp-pane-utils.js'
 import {
   BrowserAddressBanner,
   type BrowserAddressBannerState,
@@ -44,6 +56,7 @@ export interface BrowserCdpStageProps {
   readonly frameDimensions: { readonly width: number; readonly height: number }
   readonly persistentVisualEffects: boolean
   readonly highlightStyle?: CSSProperties | undefined
+  readonly highlightRect?: DomHighlightRect | undefined
   readonly hoverInspect?: BrowserInspectResult | undefined
   readonly dragBoxStyle?: CSSProperties | undefined
   readonly pendingComment?: BrowserPendingCommentTarget | undefined
@@ -74,6 +87,13 @@ export interface BrowserCdpStageProps {
     | undefined
 }
 
+function parseCssPx(value: string | number | undefined): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0
+  if (typeof value !== 'string') return 0
+  const parsed = Number.parseFloat(value)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
 export function BrowserCdpStage({
   zh,
   locale,
@@ -96,6 +116,7 @@ export function BrowserCdpStage({
   frameDimensions,
   persistentVisualEffects,
   highlightStyle,
+  highlightRect,
   hoverInspect,
   dragBoxStyle,
   pendingComment,
@@ -118,6 +139,51 @@ export function BrowserCdpStage({
   onLoadThumbnail,
   onLoadFavicon,
 }: BrowserCdpStageProps) {
+  const highlightTagRef = useRef<HTMLSpanElement>(null)
+  const [measuredTagSize, setMeasuredTagSize] = useState<{ readonly width: number; readonly height: number } | null>(
+    null,
+  )
+  const highlightLabel = hoverInspect
+    ? `${hoverInspect.selector} · ${hoverInspect.box.width}×${hoverInspect.box.height}`
+    : ''
+  const resolvedHighlightRect: DomHighlightRect | undefined = highlightRect
+    ?? (highlightStyle
+      ? {
+        left: parseCssPx(highlightStyle.left),
+        top: parseCssPx(highlightStyle.top),
+        width: parseCssPx(highlightStyle.width),
+        height: parseCssPx(highlightStyle.height),
+        stageWidth: stageRef.current?.clientWidth || frameDimensions.width,
+        stageHeight: stageRef.current?.clientHeight || frameDimensions.height,
+      }
+      : undefined)
+
+  useLayoutEffect(() => {
+    const el = highlightTagRef.current
+    if (!el || !highlightLabel) {
+      setMeasuredTagSize(null)
+      return
+    }
+    const width = Math.ceil(el.offsetWidth)
+    const height = Math.ceil(el.offsetHeight)
+    if (width > 0 && height > 0) {
+      setMeasuredTagSize(prev => (prev && prev.width === width && prev.height === height ? prev : { width, height }))
+    }
+  }, [highlightLabel, resolvedHighlightRect?.stageWidth])
+
+  const tagPlacement = resolvedHighlightRect && hoverInspect
+    ? computeHighlightTagPlacement({
+      boxLeft: resolvedHighlightRect.left,
+      boxTop: resolvedHighlightRect.top,
+      boxWidth: resolvedHighlightRect.width,
+      boxHeight: resolvedHighlightRect.height,
+      stageWidth: resolvedHighlightRect.stageWidth,
+      stageHeight: resolvedHighlightRect.stageHeight,
+      tagWidth: measuredTagSize?.width ?? estimateHighlightTagWidth(highlightLabel, 280),
+      tagHeight: measuredTagSize?.height ?? 22,
+    })
+    : undefined
+
   return (
     <div
       ref={stageRef}
@@ -186,11 +252,26 @@ export function BrowserCdpStage({
             />
             {highlightStyle && hoverInspect
               ? (
-                <div className="cxb-highlight-box" data-dom-highlight="true" style={highlightStyle}>
-                  <span className="cxb-highlight-tag">
-                    {hoverInspect.selector} · {hoverInspect.box.width}×{hoverInspect.box.height}
-                  </span>
-                </div>
+                <>
+                  <div className="cxb-highlight-box" data-dom-highlight="true" style={highlightStyle} />
+                  {tagPlacement
+                    ? (
+                      <span
+                        ref={highlightTagRef}
+                        className="cxb-highlight-tag"
+                        data-dom-highlight-tag="true"
+                        data-placement={tagPlacement.placement}
+                        style={{
+                          left: `${tagPlacement.left}px`,
+                          top: `${tagPlacement.top}px`,
+                          maxWidth: `${tagPlacement.maxWidth}px`,
+                        }}
+                      >
+                        {highlightLabel}
+                      </span>
+                    )
+                    : null}
+                </>
               )
               : null}
             {dragBoxStyle

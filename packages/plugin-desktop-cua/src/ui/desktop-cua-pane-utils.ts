@@ -49,14 +49,80 @@ export function selectInitialDisplay(
   return displays.find(d => d.isMain) ?? displays[0]
 }
 
+export type HighlightTagPlacementKind = 'above' | 'below' | 'inside'
+
+export interface HighlightTagPlacement {
+  readonly left: number
+  readonly top: number
+  readonly maxWidth: number
+  readonly placement: HighlightTagPlacementKind
+}
+
+export function computeHighlightTagPlacement(input: {
+  readonly boxLeft: number
+  readonly boxTop: number
+  readonly boxWidth: number
+  readonly boxHeight: number
+  readonly stageWidth: number
+  readonly stageHeight: number
+  readonly label?: string | undefined
+  readonly tagWidth?: number | undefined
+  readonly tagHeight?: number | undefined
+  readonly margin?: number | undefined
+  readonly gap?: number | undefined
+  readonly maxTagWidth?: number | undefined
+}): HighlightTagPlacement {
+  const margin = input.margin ?? 6
+  const gap = input.gap ?? 6
+  const tagHeight = Math.max(1, input.tagHeight ?? 22)
+  const capWidth = input.maxTagWidth ?? 320
+  const stageWidth = Math.max(0, input.stageWidth)
+  const stageHeight = Math.max(0, input.stageHeight)
+  const maxWidth = stageWidth > 0 ? Math.min(capWidth, Math.max(0, stageWidth - margin * 2)) : capWidth
+  const estimatedWidth = input.label
+    ? Math.min(maxWidth, Math.max(64, Math.ceil(input.label.length * 6.8 + 16)))
+    : maxWidth
+  const effectiveTagWidth = Math.min(maxWidth, Math.max(0, input.tagWidth ?? estimatedWidth))
+  const maxTop = Math.max(margin, stageHeight - tagHeight - margin)
+  const aboveTop = input.boxTop - tagHeight - gap
+  const belowTop = input.boxTop + input.boxHeight + gap
+
+  let placement: HighlightTagPlacementKind
+  let top: number
+  if (aboveTop >= margin && aboveTop <= maxTop) {
+    placement = 'above'
+    top = aboveTop
+  } else if (belowTop >= margin && belowTop + tagHeight <= stageHeight - margin) {
+    placement = 'below'
+    top = belowTop
+  } else {
+    placement = 'inside'
+    top = Math.max(margin, Math.min(maxTop, input.boxTop + gap))
+  }
+
+  const maxLeft = Math.max(margin, stageWidth - effectiveTagWidth - margin)
+  const left = Math.max(margin, Math.min(maxLeft, input.boxLeft))
+  return { left: Math.round(left), top: Math.round(top), maxWidth: Math.round(maxWidth), placement }
+}
+
 export function clampAnchor(box: CuaBounds, stageWidth: number, stageHeight: number): { left: number; top: number } {
+  const margin = 10
   const popoverWidth = 316
-  const popoverHeight = 196
-  const preferredLeft = box.x + box.width + 10
-  const left = preferredLeft + popoverWidth <= stageWidth - 10
-    ? preferredLeft
-    : Math.max(10, Math.min(Math.max(10, stageWidth - popoverWidth - 10), box.x))
-  const top = Math.max(10, Math.min(Math.max(10, stageHeight - popoverHeight - 10), box.y))
+  const popoverHeight = 220
+  const effectiveWidth = stageWidth > 0 ? Math.min(popoverWidth, Math.max(0, stageWidth - margin * 2)) : popoverWidth
+  const effectiveHeight = stageHeight > 0
+    ? Math.min(popoverHeight, Math.max(0, stageHeight - margin * 2))
+    : popoverHeight
+  const maxLeft = Math.max(margin, stageWidth - effectiveWidth - margin)
+  const maxTop = Math.max(margin, stageHeight - effectiveHeight - margin)
+  const rightCandidate = box.x + box.width + margin
+  const leftCandidate = box.x - effectiveWidth - margin
+  const left = rightCandidate + effectiveWidth <= stageWidth - margin
+    ? Math.max(margin, rightCandidate)
+    : leftCandidate >= margin
+    ? Math.min(maxLeft, leftCandidate)
+    : Math.max(margin, Math.min(maxLeft, box.x))
+  const top = Math.max(margin, Math.min(maxTop, box.y))
   return { left: Math.round(left), top: Math.round(top) }
 }
 

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { Button, IconButton, Input, Popover, Switch } from 'cordisx/ui'
 import type {
   BrowserHistoryEntry,
@@ -159,6 +159,25 @@ export function BrowserCdpToolbar({
   const [activeSubmenu, setActiveSubmenu] = useState<'account' | 'device' | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsSubmenu, setSettingsSubmenu] = useState<'history' | 'stream' | null>(null)
+  const streamMenuOpenRef = useRef(false)
+  const streamMenuDismissedAtRef = useRef(0)
+  streamMenuOpenRef.current = settingsOpen && settingsSubmenu === 'stream'
+
+  const handleToggleStreamMenuFromPill = useCallback(() => {
+    if (Date.now() - streamMenuDismissedAtRef.current < 250) {
+      streamMenuDismissedAtRef.current = 0
+      return
+    }
+    if (streamMenuOpenRef.current) {
+      setSettingsOpen(false)
+      setSettingsSubmenu(null)
+      return
+    }
+    setConnectionOpen(false)
+    setActiveSubmenu(null)
+    setSettingsOpen(true)
+    setSettingsSubmenu('stream')
+  }, [])
 
   const selectedNode = nodes.find(node => node.nodeId === selectedNodeId) ?? nodes[0]
   const isLocalNodeSelected = !selectedNode || selectedNode.isSelf
@@ -522,7 +541,16 @@ export function BrowserCdpToolbar({
       </form>
 
       <div className="cxb-toolbar-cluster">
-        {session && streamMetricsStore ? <BrowserStreamFpsPill metricsStore={streamMetricsStore} zh={zh} /> : null}
+        {session && streamMetricsStore
+          ? (
+            <BrowserStreamFpsPill
+              metricsStore={streamMetricsStore}
+              zh={zh}
+              expanded={settingsOpen && settingsSubmenu === 'stream'}
+              onClick={onStreamModeChange ? handleToggleStreamMenuFromPill : undefined}
+            />
+          )
+          : null}
         <IconButton
           size="medium"
           icon={<CommentIcon size={16} />}
@@ -542,6 +570,9 @@ export function BrowserCdpToolbar({
         <Popover
           open={settingsOpen}
           onOpenChange={open => {
+            if (!open && settingsOpen && settingsSubmenu === 'stream') {
+              streamMenuDismissedAtRef.current = Date.now()
+            }
             setSettingsOpen(open)
             if (!open) setSettingsSubmenu(null)
             if (open) closeConnectionMenu()

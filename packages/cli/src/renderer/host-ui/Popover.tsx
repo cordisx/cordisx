@@ -3,6 +3,7 @@ import * as React from 'react'
 import { createPortal } from 'react-dom'
 import type { PopoverProps } from '../../ui.js'
 import { HostThemeProjection } from '../host-theme.js'
+import { resolveOverlayPortalTarget } from './portal-target.js'
 
 const VIEWPORT_EDGE = 8
 const POPOVER_GAP = 6
@@ -45,11 +46,19 @@ export function Popover({
       setPortalTarget(null)
       return
     }
-    const target = dialogPortal
-      ?? triggerRef.current?.closest<HTMLElement>('.cxr-root')
-      ?? triggerRef.current?.ownerDocument.body
-      ?? null
-    setPortalTarget(current => current === target ? current : target)
+    const updateTarget = () => {
+      const target = resolveOverlayPortalTarget(triggerRef.current, { dialogPortal, preferCxrRoot: true })
+      setPortalTarget(current => current === target ? current : target)
+    }
+    updateTarget()
+    const doc = triggerRef.current?.ownerDocument
+    if (!doc) return
+    doc.addEventListener('fullscreenchange', updateTarget)
+    doc.addEventListener('webkitfullscreenchange', updateTarget)
+    return () => {
+      doc.removeEventListener('fullscreenchange', updateTarget)
+      doc.removeEventListener('webkitfullscreenchange', updateTarget)
+    }
   }, [dialogPortal, open])
 
   React.useLayoutEffect(() => {
