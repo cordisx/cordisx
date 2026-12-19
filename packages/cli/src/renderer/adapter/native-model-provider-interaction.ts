@@ -70,6 +70,8 @@ export const nativeModelProviderObservedAttributes = [
   'data-codex-intelligence-trigger',
   'data-composer-navigation-target',
   'data-selected-reasoning-effort',
+  'data-codex-composer-root',
+  'aria-haspopup',
   'aria-busy',
   'disabled',
 ]

@@ -5,6 +5,7 @@ import type {
   AdapterBundle,
   AdapterContext,
   AdapterModule,
+  DegradedAdapterCapability,
   NativeAccountCapabilityDescriptor,
   NativeResourceTransform,
 } from '@cordisx/codex-adapter'
@@ -18,6 +19,7 @@ export interface AdapterSelection {
   readonly accountCapability?: NativeAccountCapabilityDescriptor
   readonly modules: readonly { id: string; identity: string; version: string }[]
   readonly rejected: readonly { id: string; identity: string; reason: string }[]
+  readonly degraded?: readonly DegradedAdapterCapability[]
 }
 const digest = (source: string) => createHash('sha256').update(source).digest('hex')
 
@@ -82,9 +84,10 @@ export function selectAdapterModules(
     selected: Map<string, Entry>
     owners: Map<string, string>
     transforms: readonly NativeResourceTransform[]
+    degraded: readonly DegradedAdapterCapability[]
     accountCapability?: NativeAccountCapabilityDescriptor
   }
-  const empty = (): State => ({ selected: new Map(), owners: new Map(), transforms: [] })
+  const empty = (): State => ({ selected: new Map(), owners: new Map(), transforms: [], degraded: [] })
   const add = (entry: Entry, prior: State, visiting: Set<string>): State => {
     const { module, candidate } = entry
     const present = prior.selected.get(module.id)
@@ -148,10 +151,15 @@ export function selectAdapterModules(
         throw new Error('Adapter account capability invalid')
       }
     }
+    const moduleDegraded = (result.degraded ?? []).filter(entry =>
+      entry && typeof entry.capability === 'string' && typeof entry.module === 'string'
+      && typeof entry.reason === 'string'
+    )
     return {
       selected: new Map([...state.selected, [module.id, entry]]),
       owners,
       transforms,
+      degraded: [...state.degraded, ...moduleDegraded],
       ...(result.accountCapability ?? state.accountCapability
         ? { accountCapability: result.accountCapability ?? state.accountCapability! }
         : {}),
@@ -200,5 +208,6 @@ export function selectAdapterModules(
       version: e.candidate.bundle.version,
     })),
     rejected,
+    ...(state.degraded.length > 0 ? { degraded: state.degraded } : {}),
   }
 }

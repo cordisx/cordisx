@@ -15,7 +15,7 @@ export function asyncQuestionSubmission(
 ): void {
   const matches: { request: SyntaxNode; callback: SyntaxNode }[] = []
   visitSyntax(plan.ast, (node, parents) => {
-    if (node.type !== 'CallExpression' || node.arguments.length !== 2) return
+    if (node.type !== 'CallExpression' || node.arguments.length < 2) return
     const request = node.arguments[0]
     const fields = properties(request)
     if (
@@ -47,6 +47,10 @@ export function asyncQuestionSubmission(
     `await (async __cxRequest=>{
     if(typeof globalThis.__cordisxNativeSubmitHook!=='function')return __cxRequest;
     if(__cxRequest.hostId!=='local'||__cxRequest.managerHostId!=='local')return __cxRequest;
+    if(typeof globalThis.__cordisxNativeSubmissionAuthority?.snapshotQuestion!=='function'){
+      try{console.warn?.('[cordisx] question reply authority unavailable; passing through to native Codex')}catch{}
+      return __cxRequest;
+    }
     const __cxThread=__cxRequest.targetConversationId;
     const __cxSnapshot=await globalThis.__cordisxNativeSubmissionAuthority?.snapshotQuestion?.(__cxThread);
     const __cxScope=__cxSnapshot?.scope;

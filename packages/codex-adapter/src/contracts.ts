@@ -44,9 +44,16 @@ export interface AdapterContext {
   readonly resources: readonly NativeScriptResource[]
   readonly transforms: readonly NativeResourceTransform[]
 }
+export interface DegradedAdapterCapability {
+  readonly capability: string
+  readonly module: string
+  readonly reason: string
+  readonly url?: string
+}
 export interface AdapterModuleResult {
   readonly transforms?: readonly NativeResourceTransform[]
   readonly accountCapability?: NativeAccountCapabilityDescriptor
+  readonly degraded?: readonly DegradedAdapterCapability[]
 }
 export interface AdapterModule {
   readonly id: string

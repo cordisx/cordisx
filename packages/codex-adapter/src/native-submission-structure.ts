@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { NativeResourceTransform } from './contracts.js'
+import type { DegradedAdapterCapability, NativeResourceTransform } from './contracts.js'
 import { modelReasoningEfforts } from './reasoning.js'
 import { resolveNativeVariable } from './native-source-bindings.js'
 import { assertPreparedOperationOrigin } from './native-prepared-operation.js'
@@ -40,6 +40,7 @@ export interface NativeScriptResource {
 export interface NativeSubmissionTransformAnalysis {
   readonly transforms: readonly NativeResourceTransform[]
   readonly syntaxByResource: ReadonlyMap<NativeScriptResource, SyntaxNode>
+  readonly degraded: readonly DegradedAdapterCapability[]
 }
 const TOKEN = 'cordisx.operation_token'
 const carrier = '__cordisxOperationToken'
@@ -141,10 +142,16 @@ class ResourcePlan {
   }
   serviceTier(object: SyntaxNode, context?: string): void {
     const value = properties(object).get('serviceTier')
-    if (!value) throw new Error('Native capability serviceTier: missing request field')
     const selectedTier = context === undefined
       ? tier
       : `(${context}.__cordisxServiceTier==='priority'||${context}.__cordisxServiceTier==='default'?${context}.__cordisxServiceTier:${tier})`
+    if (!value) {
+      this.insert(
+        object.end - 1,
+        `,...(${selectedTier}==='priority'?{serviceTier:'priority'}:${selectedTier}==='default'?{serviceTier:null}:{})`,
+      )
+      return
+    }
     this.replace(
       value,
       `(${selectedTier}==='priority'?'priority':${selectedTier}==='default'?null:${this.text(value)})`,
@@ -179,10 +186,53 @@ function queueMetadataReader(
   return reader
 }
 
+function hasEditOverlap(edits: readonly SourceEdit[]): boolean {
+  let boundary = Number.POSITIVE_INFINITY
+  for (const edit of [...edits].sort((a, b) => b.start - a.start || b.end - a.end)) {
+    if (edit.end > boundary) return true
+    boundary = edit.start
+  }
+  return false
+}
+
+function runOptionalCapability<T>(
+  plan: ResourcePlan,
+  capability: string,
+  run: () => T,
+  degraded: DegradedAdapterCapability[],
+): T | undefined {
+  const editsLen = plan.edits.length
+  const capsLen = plan.capabilities.length
+  const ownersSnapshot = new Map(plan.capabilityOwners)
+  const readersSnapshot = new Map(plan.metadataReaders)
+  try {
+    const value = run()
+    if (plan.edits.length > editsLen && hasEditOverlap(plan.edits)) {
+      throw new Error(`Native capability ${capability}: edits overlap`)
+    }
+    return value
+  } catch (error) {
+    plan.edits.length = editsLen
+    plan.capabilities.length = capsLen
+    plan.capabilityOwners.clear()
+    for (const [key, owner] of ownersSnapshot) plan.capabilityOwners.set(key, owner)
+    plan.metadataReaders.clear()
+    for (const [key, reader] of readersSnapshot) plan.metadataReaders.set(key, reader)
+    degraded.push({
+      capability,
+      module: 'submission',
+      url: plan.resource.url,
+      reason: error instanceof Error ? error.message : String(error),
+    })
+    return undefined
+  }
+}
+
 function submitGuard(
   plan: ResourcePlan,
   fn: SyntaxNode,
   metadataHelper: ReturnType<typeof nativeQueueMetadataFactory>,
+  degraded: DegradedAdapterCapability[],
 ): void {
   const input = inputPattern(plan, fn, ['submitTarget', 'isResponseInProgress', 'options'])!
   const bind = (name: string): string => plan.binding(input, name)
@@ -243,7 +293,12 @@ function submitGuard(
       bind('threadReferenceHostId')
     })}catch{return null}})():void 0)`
   }
-  const continuationContext = continuationComposerSend(plan, fn, input, decision)
+  const continuationContext = runOptionalCapability(
+    plan,
+    'continuation-composer-send',
+    () => continuationComposerSend(plan, fn, input, decision),
+    degraded,
+  )
   plan.insert(
     optionsStatement.end,
     `;let ${decision}={allow:true};if(typeof globalThis.__cordisxNativeSubmitHook==='function'){
@@ -374,7 +429,7 @@ function existingRequest(plan: ResourcePlan, fn: SyntaxNode): void {
     fn.body,
     n =>
       n.type === 'ObjectExpression'
-      && has(n, ['threadId', 'turnTrigger', 'clientUserMessageId', 'input', 'multiAgentMode', 'serviceTier']),
+      && has(n, ['threadId', 'turnTrigger', 'clientUserMessageId', 'input']),
     'existing-request',
   )
   const token = valid(`${context}.${carrier}`)
@@ -401,7 +456,7 @@ function draftConfigForward(plan: ResourcePlan, fn: SyntaxNode): void {
   plan.capabilities.push('draft-config-forward')
 }
 
-function normalizedRequest(plan: ResourcePlan, fn: SyntaxNode): void {
+function normalizedRequest(plan: ResourcePlan, fn: SyntaxNode, degraded: DegradedAdapterCapability[]): void {
   const declaration = plan.require(fn.body, n =>
     n.type === 'VariableDeclarator'
     && has(n.id, ['inheritThreadSettings', 'usePermissionSelection', 'useAppServerPermissionDefault'])
@@ -414,7 +469,9 @@ function normalizedRequest(plan: ResourcePlan, fn: SyntaxNode): void {
     fn.body,
     n =>
       n.type === 'ObjectExpression'
-      && has(n, ['input', 'multiAgentMode', 'serviceTier', 'cyberAccessProgram'])
+      && has(n, ['input'])
+      && !has(n, ['approvalPolicy'])
+      && !has(n, ['sandboxPolicy'])
       && (has(n, ['model', 'effort']) || n.properties.some((property: SyntaxNode) => {
         const branch = property.type === 'SpreadElement' ? property.argument : undefined
         return branch?.type === 'ConditionalExpression'
@@ -445,10 +502,21 @@ function normalizedRequest(plan: ResourcePlan, fn: SyntaxNode): void {
     plan.replace(assignment.right, config(token, plan.text(assignment.right)))
   }
   plan.serviceTier(request, `(${operation}.context??{})`)
-  const params = plan.require(fn.body, n =>
-    n.type === 'ObjectExpression' && n !== request
-    && has(n, ['model', 'effort', 'multiAgentMode', 'serviceTier']), 'normalized-params')
-  plan.serviceTier(params, `(${operation}.context??{})`)
+  runOptionalCapability(
+    plan,
+    'normalized-params',
+    () => {
+      const params = plan.require(
+        fn.body,
+        n =>
+          n.type === 'ObjectExpression' && n !== request
+          && has(n, ['model', 'effort', 'serviceTier']),
+        'normalized-params',
+      )
+      plan.serviceTier(params, `(${operation}.context??{})`)
+    },
+    degraded,
+  )
   plan.capabilities.push('normalized-request')
 }
 
@@ -553,7 +621,7 @@ function firstTurn(plan: ResourcePlan, fn: SyntaxNode): void {
   if (incomingConfig === undefined) throw new Error('Native capability first-turn-input: missing config source')
   const request = plan.require(fn.body, n =>
     n.type === 'ObjectExpression'
-    && has(n, ['model', 'effort', 'multiAgentMode', 'input', 'toolOutput', 'collaborationMode']), 'first-turn-request')
+    && has(n, ['model', 'input', 'collaborationMode']), 'first-turn-request')
   const token = valid(`${incomingConfig}?.[${JSON.stringify(TOKEN)}]`)
   const receipt = plan.require(fn.body, n =>
     n.type === 'VariableDeclarator' && has(n.id, ['conversationResponse'])
@@ -564,7 +632,7 @@ function firstTurn(plan: ResourcePlan, fn: SyntaxNode): void {
     throw new Error('Native capability first-turn-receipt: model is not bound to the creation response')
   }
   const mode = properties(request).get('collaborationMode')!
-  const requestEffort = properties(request).get('effort')!
+  const requestEffort = properties(request).get('effort')
   const effort = `${incomingConfig}?.model_reasoning_effort`
   const validEffort = `${token}!==void 0&&${JSON.stringify(modelReasoningEfforts)}.includes(${effort})`
   // The intermediary already routes this first turn to the receipt's model. Seed the
@@ -577,7 +645,7 @@ function firstTurn(plan: ResourcePlan, fn: SyntaxNode): void {
       plan.text(mode)
     },${response}.model,${validEffort}?${effort}:void 0))`,
   )
-  plan.replace(requestEffort, `(${validEffort}?${effort}:${plan.text(requestEffort)})`)
+  if (requestEffort) plan.replace(requestEffort, `(${validEffort}?${effort}:${plan.text(requestEffort)})`)
   plan.addConfig(request, token)
   // Native task first turns can skip the renderer wire normalizer. The
   // main-process builder retains client metadata while dropping config.
@@ -621,10 +689,6 @@ function modelCompletion(plan: ResourcePlan): void {
     ...callbacks.map(callback => callback.right ?? callback.init),
   ], 'model-completion')
   const body = fn.body
-  if (fn.params.length !== 2 || body.type !== 'BlockStatement' || body.body.length !== 1) {
-    throw new Error('Native capability model-completion: unsupported callback shape')
-  }
-  const statement = body.body[0]
   const isUndefinedLiteral = (node: SyntaxNode | undefined): boolean =>
     node?.type === 'Identifier' && node.name === 'undefined'
     || node?.type === 'UnaryExpression' && node.operator === 'void' && literal(node.argument) === 0
@@ -632,11 +696,26 @@ function modelCompletion(plan: ResourcePlan): void {
     typeof literal(node) === 'boolean'
     || node?.type === 'UnaryExpression' && node.operator === '!'
       && (literal(node.argument) === 0 || literal(node.argument) === 1)
+  const isPureOptionValue = (node: SyntaxNode | undefined): boolean => {
+    if (!node) return false
+    if (literal(node) !== undefined || isUndefinedLiteral(node) || isBooleanConstant(node)) return true
+    if (node.type === 'Identifier') return true
+    if (node.type === 'MemberExpression' && !node.computed) return isPureOptionValue(node.object)
+    if (node.type === 'ObjectExpression') {
+      return (node.properties as SyntaxNode[]).every(prop =>
+        prop.type === 'Property' && !prop.computed && prop.kind === 'init' && isPureOptionValue(prop.value)
+      )
+    }
+    return false
+  }
   const isPersistOptions = (node: SyntaxNode | undefined): boolean => {
     if (!node) return false
     if (node.type === 'ObjectExpression') {
       const fields = properties(node)
-      return node.properties.length === 1 && fields.size === 1 && isBooleanConstant(fields.get('persistAsDefault'))
+      return fields.has('persistAsDefault') && isBooleanConstant(fields.get('persistAsDefault'))
+        && (node.properties as SyntaxNode[]).every(prop =>
+          prop.type === 'Property' && !prop.computed && prop.kind === 'init' && isPureOptionValue(prop.value)
+        )
     }
     if (
       node.type === 'ConditionalExpression'
@@ -653,22 +732,40 @@ function modelCompletion(plan: ResourcePlan): void {
     }
     return false
   }
-  const forwardedArgs = statement.type === 'ExpressionStatement' && statement.expression.type === 'CallExpression'
-    ? statement.expression.arguments
-    : undefined
-  if (
-    forwardedArgs !== undefined
-    && (forwardedArgs.length === 2 || forwardedArgs.length === 3 && isPersistOptions(forwardedArgs[2]))
-    && forwardedArgs.slice(0, 2).every((arg: SyntaxNode, i: number) =>
-      arg.type === 'Identifier' && arg.name === fn.params[i].name
+  const validForwardedArgs = (args: readonly SyntaxNode[] | undefined): boolean =>
+    args !== undefined
+    && (args.length === 2 || args.length === 3 && isPersistOptions(args[2]))
+    && args.slice(0, 2).every((arg: SyntaxNode, i: number) =>
+      arg.type === 'Identifier' && arg.name === fn.params[i]?.name
     )
-  ) {
-    plan.insert(statement.start, 'return ')
-  } else if (
-    statement.type !== 'ReturnStatement' || statement.argument?.type !== 'CallExpression'
-    || !plan.nodes(statement.argument.callee, n => member(n, 'selectModelAndReasoningEffort')).length
-  ) {
-    throw new Error('Native capability model-completion: native update completion is unavailable')
+  if (fn.params.length < 2 || fn.params[0]?.type !== 'Identifier' || fn.params[1]?.type !== 'Identifier') {
+    throw new Error('Native capability model-completion: unsupported callback shape')
+  }
+  if (body.type !== 'BlockStatement') {
+    if (
+      body.type !== 'CallExpression'
+      || (!validForwardedArgs(body.arguments)
+        && !plan.nodes(body.callee, n => member(n, 'selectModelAndReasoningEffort')).length)
+    ) {
+      throw new Error('Native capability model-completion: unsupported callback shape')
+    }
+  } else {
+    if (body.body.length !== 1) {
+      throw new Error('Native capability model-completion: unsupported callback shape')
+    }
+    const statement = body.body[0]
+    const forwardedArgs = statement.type === 'ExpressionStatement' && statement.expression.type === 'CallExpression'
+      ? statement.expression.arguments
+      : undefined
+    if (validForwardedArgs(forwardedArgs)) {
+      plan.insert(statement.start, 'return ')
+    } else if (
+      statement.type !== 'ReturnStatement' || statement.argument?.type !== 'CallExpression'
+      || (!plan.nodes(statement.argument.callee, n => member(n, 'selectModelAndReasoningEffort')).length
+        && !validForwardedArgs(statement.argument.arguments))
+    ) {
+      throw new Error('Native capability model-completion: native update completion is unavailable')
+    }
   }
   plan.capabilities.push('model-completion')
   plan.claimCapability('model-completion', fn)
@@ -678,30 +775,54 @@ function modelCompletion(plan: ResourcePlan): void {
 export function analyzeNativeSubmissionTransforms(
   resources: readonly NativeScriptResource[],
 ): NativeSubmissionTransformAnalysis {
+  const degraded: DegradedAdapterCapability[] = []
   const plans = resources.map(resource => new ResourcePlan(resource))
-  const metadataHelper = nativeQueueMetadataFactory(
-    plans.map(plan => ({ source: plan.resource.source, ast: plan.ast })),
-  )
-  for (const plan of plans) {
-    continuationLocalSend(plan)
-    queueLocalSubmission(plan)
-    queueSendNowSubmission(plan)
-    queueRetryButtonObservation(plan)
-    asyncQuestionSubmission(plan, fn => queueMetadataReader(plan, fn, metadataHelper))
-    editLastUserTurnSubmission(plan)
-    interruptedResumeSubmission(plan)
-    interruptedResumeCarrier(plan)
-    interruptedResumeRpcDispatch(plan)
-    directAnnotationSubmission(plan, fn => {
-      const input = inputPattern(plan, fn, ['scope'])
-      const reader = queueMetadataReader(plan, fn, metadataHelper)
-      if (!input || !reader) return undefined
-      return `${reader}(${plan.binding(input, 'scope')},'local')`
+  let metadataHelper: ReturnType<typeof nativeQueueMetadataFactory>
+  try {
+    metadataHelper = nativeQueueMetadataFactory(
+      plans.map(plan => ({ source: plan.resource.source, ast: plan.ast })),
+    )
+  } catch (error) {
+    degraded.push({
+      capability: 'queue-metadata-factory',
+      module: 'submission',
+      reason: error instanceof Error ? error.message : String(error),
     })
+  }
+  for (const plan of plans) {
+    // Secondary / enhancement capabilities are strictly isolated and fail-open:
+    // a mismatch or unexpected AST shape in any secondary feature rolls back only
+    // its own edits and never cascades to break core model selection & routing.
+    runOptionalCapability(plan, 'continuation-local-send', () => continuationLocalSend(plan), degraded)
+    runOptionalCapability(plan, 'queue-local-submission', () => queueLocalSubmission(plan), degraded)
+    runOptionalCapability(plan, 'queue-send-now', () => queueSendNowSubmission(plan), degraded)
+    runOptionalCapability(plan, 'queue-retry-button-observation', () => queueRetryButtonObservation(plan), degraded)
+    runOptionalCapability(
+      plan,
+      'async-question-submission',
+      () => asyncQuestionSubmission(plan, fn => queueMetadataReader(plan, fn, metadataHelper)),
+      degraded,
+    )
+    runOptionalCapability(plan, 'edit-last-user-turn-submission', () => editLastUserTurnSubmission(plan), degraded)
+    runOptionalCapability(plan, 'interrupted-resume-submission', () => interruptedResumeSubmission(plan), degraded)
+    runOptionalCapability(plan, 'interrupted-resume-carrier', () => interruptedResumeCarrier(plan), degraded)
+    runOptionalCapability(plan, 'interrupted-resume-rpc-dispatch', () => interruptedResumeRpcDispatch(plan), degraded)
+    runOptionalCapability(
+      plan,
+      'direct-annotation-submission',
+      () =>
+        directAnnotationSubmission(plan, fn => {
+          const input = inputPattern(plan, fn, ['scope'])
+          const reader = queueMetadataReader(plan, fn, metadataHelper)
+          if (!input || !reader) return undefined
+          return `${reader}(${plan.binding(input, 'scope')},'local')`
+        }),
+      degraded,
+    )
     for (const fn of plan.functions) {
       const before = plan.capabilities.length
       if (inputPattern(plan, fn, ['submitTarget', 'isResponseInProgress', 'options'])) {
-        submitGuard(plan, fn, metadataHelper)
+        submitGuard(plan, fn, metadataHelper, degraded)
       }
       if (inputPattern(plan, fn, ['context', 'prompt', 'serviceTier'])) {
         draftRequest(plan, fn)
@@ -737,7 +858,7 @@ export function analyzeNativeSubmissionTransforms(
           && has(n.id, ['inheritThreadSettings', 'usePermissionSelection', 'useAppServerPermissionDefault'])
           && !has(n.id, ['localTurnMetadata'])
         )
-      ) normalizedRequest(plan, fn)
+      ) normalizedRequest(plan, fn, degraded)
       if (
         declarations.some(n =>
           n.type === 'VariableDeclarator'
@@ -756,23 +877,39 @@ export function analyzeNativeSubmissionTransforms(
     }
     if (plan.resource.source.includes('onSelectModelOption')) modelCompletion(plan)
   }
-  const required = [
-    'submit-guard',
+  const mandatoryCore = ['submit-guard', 'final-dispatch'] as const
+  const degradableCore = [
     'model-completion',
     'draft-request',
     'draft-config-forward',
     'existing-request',
     'normalized-request',
-    'final-dispatch',
     'first-turn',
+  ] as const
+  const ownersFor = (capability: string) => [
+    ...new Set(plans.flatMap(plan =>
+      plan.capabilities.filter(c => c === capability)
+        .map(c => plan.capabilityOwners.get(c) ?? plan.resource.url)
+    )),
   ]
-  for (const capability of required) {
-    one([
-      ...new Set(plans.flatMap(plan =>
-        plan.capabilities.filter(c => c === capability)
-          .map(c => plan.capabilityOwners.get(c) ?? plan.resource.url)
-      )),
-    ], capability)
+  for (const capability of mandatoryCore) {
+    one(ownersFor(capability), capability)
+  }
+  const hasModelOptionHint = plans.some(plan => plan.resource.source.includes('onSelectModelOption'))
+  for (const capability of degradableCore) {
+    const owners = ownersFor(capability)
+    if (owners.length > 1) {
+      one(owners, capability)
+    } else if (owners.length === 0) {
+      if (capability === 'model-completion' && hasModelOptionHint) {
+        one(owners, capability)
+      }
+      degraded.push({
+        capability,
+        module: 'submission',
+        reason: `Native capability ${capability}: not matched; degraded to native behavior`,
+      })
+    }
   }
   const transforms = plans.filter(plan => plan.edits.length > 0).map(plan => {
     const sha256 = hash(plan.resource.source)
@@ -815,6 +952,7 @@ export function analyzeNativeSubmissionTransforms(
   return {
     transforms,
     syntaxByResource: new Map(plans.map(plan => [plan.resource, plan.ast])),
+    degraded,
   }
 }
 

@@ -8,7 +8,7 @@ import {
   visitSyntax,
 } from './native-source-structure.js'
 
-const isSafeMetadataMerge = (key: string, value: SyntaxNode, referenceName: string): boolean => {
+export const isSafeMetadataMerge = (key: string, value: SyntaxNode, referenceName: string): boolean => {
   if (
     (key !== 'responsesapiClientMetadata' && key !== 'responsesapiClientMetadataPatch')
     || value.type !== 'ObjectExpression'
@@ -32,12 +32,21 @@ const isSafeMetadataMerge = (key: string, value: SyntaxNode, referenceName: stri
   return preservesPrior
 }
 
+/**
+ * Semantic invariant instead of a fragile property allowlist:
+ * accept any shallow-spread replacement `e = { ...e, ... }` as long as `...e` is preserved,
+ * `config` and CordisX-owned keys are never overwritten, and any metadata replacement preserves
+ * the prior CordisX metadata carrier.
+ */
 const isSafeReplacementProperty = (property: SyntaxNode, referenceName: string): boolean => {
   if (property.type !== 'Property' || property.computed || property.kind !== 'init') return false
   const key = property.key.type === 'Identifier' ? property.key.name : literal(property.key)
   if (typeof key !== 'string') return false
-  if (key === 'sandboxPolicy' || key === 'runtimeWorkspaceRoots') return literal(property.value) === null
-  return isSafeMetadataMerge(key, property.value, referenceName)
+  if (key === 'config' || key.startsWith('cordisx.') || key.startsWith('__cordisx')) return false
+  if (key === 'responsesapiClientMetadata' || key === 'responsesapiClientMetadataPatch') {
+    return isSafeMetadataMerge(key, property.value, referenceName)
+  }
+  return true
 }
 
 /** A lazy normalizer is a local synchronous factory, not an arbitrary dispatch call. */
@@ -53,7 +62,8 @@ export function resolveNativeLazyWireRequest(root: SyntaxNode, call: SyntaxNode)
   const binding = resolveNativeVariable(root, call.callee, capability)
   const factory = binding.init
   if (
-    binding.end > call.start || factory.type !== 'ArrowFunctionExpression'
+    binding.end > call.start
+    || (factory.type !== 'ArrowFunctionExpression' && factory.type !== 'FunctionExpression')
     || factory.async || factory.params.length !== 0 || factory.body.type !== 'BlockStatement'
   ) throw nativeStructureMismatch(`Native capability ${capability}: expected synchronous block factory`)
   const returns: SyntaxNode[] = []

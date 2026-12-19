@@ -1,4 +1,5 @@
 import { resolveNativeVariable } from './native-source-bindings.js'
+import { isSafeMetadataMerge } from './native-lazy-wire-request.js'
 import { member, one, properties, type SyntaxNode, visitSyntax } from './native-source-structure.js'
 
 const has = (node: SyntaxNode | undefined, keys: readonly string[]): boolean =>
@@ -99,22 +100,19 @@ export function assertPreparedOperationOrigin(fn: SyntaxNode, origin: SyntaxNode
     return identifier(target, resultName)
       || target?.type === 'MemberExpression' && identifier(target.object, resultName)
   })
-  const safeMetadataWrite = (node: SyntaxNode): boolean => {
+  const safeResultWrite = (node: SyntaxNode): boolean => {
     if (
       node.type !== 'AssignmentExpression' || node.operator !== '='
-      || !member(node.left, 'responsesapiClientMetadata') || !identifier(node.left.object, resultName)
-      || node.right?.type !== 'ObjectExpression' || node.right.properties.length !== 4
+      || node.left?.type !== 'MemberExpression' || node.left.computed
+      || !identifier(node.left.object, resultName)
+      || node.left.property?.type !== 'Identifier'
     ) return false
-    const [original, ...updates] = node.right.properties
-    return original?.type === 'SpreadElement' && member(original.argument, 'responsesapiClientMetadata')
-      && identifier(original.argument.object, resultName)
-      && updates.every((property: SyntaxNode) =>
-        property.type === 'Property' && !property.computed
-        && ['daybreak_propagation_release', 'daybreak_propagation_source', 'daybreak_propagation_expected'].includes(
-          property.key?.name,
-        )
-      )
-      && new Set(updates.map((property: SyntaxNode) => property.key.name)).size === 3
+    const key = node.left.property.name as string
+    if (key === 'config' || key.startsWith('cordisx.') || key.startsWith('__cordisx')) return false
+    if (key === 'responsesapiClientMetadata' || key === 'responsesapiClientMetadataPatch') {
+      return isSafeMetadataMerge(key, node.right, resultName)
+    }
+    return true
   }
-  if (writes.length > 1 || writes.some(node => !safeMetadataWrite(node))) return fail()
+  if (writes.some(node => !safeResultWrite(node))) return fail()
 }

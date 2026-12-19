@@ -1,17 +1,23 @@
 import { fixedNativeTransform } from './fixed-transform.js'
-import type { AdapterBundle, NativeScriptResource } from './contracts.js'
+import type {
+  AdapterBundle,
+  DegradedAdapterCapability,
+  NativeResourceTransform,
+  NativeScriptResource,
+} from './contracts.js'
 import { analyzeNativeSubmissionTransforms } from './native-submission-structure.js'
 import { legacyNativeSubmissionResources } from './native-submission-legacy-resources.js'
 import { nativeAgentTaskTransforms } from './native-agent-task-transform.js'
 import { discoverNativeAccountCapabilityFromSyntax } from './native-account-structure.js'
 import { parseNativeSource, type SyntaxNode } from './native-source-structure.js'
-import { nativeSideChatTransforms } from './native-side-chat-transform.js'
+import { analyzeNativeSideChatTransforms } from './native-side-chat-transform.js'
 import { nativeBrowserSessionTransforms } from './native-browser-session-transform.js'
 export type {
   AdapterBundle,
   AdapterContext,
   AdapterModule,
   AdapterModuleResult,
+  DegradedAdapterCapability,
   NativeAccountCapabilityDescriptor,
   NativeResourceTransform,
   NativeResourceTransformResult,
@@ -55,11 +61,44 @@ export const bundle: AdapterBundle = {
       requires: [],
       composes: [],
       analyze({ resources }) {
+        const degraded: DegradedAdapterCapability[] = []
+        const appendSideChat = (
+          base: readonly NativeResourceTransform[],
+        ): readonly NativeResourceTransform[] => {
+          try {
+            const sideChat = analyzeNativeSideChatTransforms(resources)
+            degraded.push(...sideChat.degraded)
+            const urls = new Set(base.map(transform => transform.url))
+            const admitted = sideChat.transforms.filter(transform => {
+              if (!urls.has(transform.url)) return true
+              degraded.push({
+                capability: 'side-chat',
+                module: 'submission',
+                url: transform.url,
+                reason: `Skipped duplicate side-chat transform for ${transform.url}`,
+              })
+              return false
+            })
+            return [...base, ...admitted]
+          } catch (error) {
+            degraded.push({
+              capability: 'side-chat',
+              module: 'submission',
+              reason: error instanceof Error ? error.message : String(error),
+            })
+            return base
+          }
+        }
         const legacy = legacyNativeSubmissionResources(resources)
-        if (legacy) return { transforms: [...legacy, ...nativeSideChatTransforms(resources)] }
+        if (legacy) {
+          const transforms = appendSideChat(legacy)
+          return { transforms, ...(degraded.length > 0 ? { degraded } : {}) }
+        }
         const result = analyzeNativeSubmissionTransforms(resources)
+        degraded.push(...result.degraded)
         syntaxes.set(resources, result.syntaxByResource)
-        return { transforms: [...result.transforms.map(fixedNativeTransform), ...nativeSideChatTransforms(resources)] }
+        const transforms = appendSideChat(result.transforms.map(fixedNativeTransform))
+        return { transforms, ...(degraded.length > 0 ? { degraded } : {}) }
       },
     },
     {
@@ -109,7 +148,18 @@ export const bundle: AdapterBundle = {
       requires: [],
       composes: [],
       analyze({ resources, transforms }) {
-        return { transforms: [...transforms, ...nativeBrowserSessionTransforms(resources)] }
+        try {
+          return { transforms: [...transforms, ...nativeBrowserSessionTransforms(resources)] }
+        } catch (error) {
+          return {
+            transforms,
+            degraded: [{
+              capability: 'browser-session',
+              module: 'browser-session',
+              reason: error instanceof Error ? error.message : String(error),
+            }],
+          }
+        }
       },
     },
   ],

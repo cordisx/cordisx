@@ -140,7 +140,7 @@ async function openRuntime(root: string, frozen: boolean, signal?: AbortSignal):
     },
     identity,
     rejected,
-    async selected({ modules, rejected: selectionRejected }, selectionSignal) {
+    async selected({ modules, rejected: selectionRejected, degraded }, selectionSignal) {
       checkPreparationSignal(selectionSignal)
       if (reservationClosed) throw new Error('Adapter preparation reservation closed')
       for (const module of modules) {
@@ -192,7 +192,14 @@ async function openRuntime(root: string, frozen: boolean, signal?: AbortSignal):
         event: 'codex-adapter-selected',
         modules: JSON.stringify(modules),
         rejected: JSON.stringify([...rejected, ...selectionRejected]),
+        ...(degraded && degraded.length > 0 ? { degraded: JSON.stringify(degraded) } : {}),
       })
+      if (degraded && degraded.length > 0) {
+        diagnostic({
+          event: 'codex-adapter-degraded',
+          capabilities: JSON.stringify(degraded),
+        })
+      }
       return {
         async lifecycle(target, status) {
           if (closed) return

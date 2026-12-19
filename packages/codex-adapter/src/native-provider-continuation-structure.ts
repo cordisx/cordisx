@@ -19,13 +19,16 @@ const has = (node: SyntaxNode, keys: readonly string[]) => keys.every(key => pro
 export function continuationLocalSend(plan: ContinuationPlan): void {
   const matches = plan.functions.flatMap(fn => {
     if (
-      !fn.async || fn.body.type !== 'BlockStatement' || fn.params.length !== 10
-      || !fn.params.every((param: SyntaxNode) => param.type === 'Identifier')
+      !fn.async || fn.body.type !== 'BlockStatement' || fn.params.length < 2
+      || fn.params[0]?.type !== 'Identifier' || fn.params[1]?.type !== 'Identifier'
     ) return []
     const context = fn.params[0].name
     const follow = fn.params[1].name
-    const calls = plan.nodes(fn.body, node =>
+    const calls = plan.nodes(fn.body, (node, parents) =>
       node.type === 'ObjectExpression'
+      && !parents.some(parent =>
+        parent !== fn && /^(?:FunctionExpression|FunctionDeclaration|ArrowFunctionExpression)$/u.test(parent.type)
+      )
       && has(node, [
         'scope',
         'context',
@@ -39,11 +42,17 @@ export function continuationLocalSend(plan: ContinuationPlan): void {
       && properties(node).get('context')?.name === context
       && member(properties(node).get('targetConversationId'), 'localConversationId')
       && properties(node).get('targetConversationId')?.object.name === follow)
-    return calls.length === 1 ? [{ fn, context, follow }] : []
+    if (calls.length !== 1) return []
+    const restoreNode = properties(calls[0]!).get('restoreMessage')
+    const restore = restoreNode?.type === 'Identifier'
+      ? restoreNode.name
+      : fn.params[4]?.type === 'Identifier'
+      ? fn.params[4].name
+      : undefined
+    return [{ fn, context, follow, restore }]
   })
   if (matches.length === 0) return
-  for (const { fn, context, follow } of matches) {
-    const restore = fn.params[4].name
+  for (const { fn, context, follow, restore } of matches) {
     plan.insert(
       fn.body.start + 1,
       `
@@ -55,7 +64,11 @@ export function continuationLocalSend(plan: ContinuationPlan): void {
           ||typeof ${context}.${carrier}!=='string')throw new Error('Native continuation target changed');
         ${follow}={...${follow},localConversationId:__cxBranch.threadId};
         ${context}={...${context},messageThreadId:__cxBranch.threadId};
-        if(${restore}!=null)${restore}={...${restore},context:{...${restore}.context,messageThreadId:__cxBranch.threadId}};
+        ${
+        restore === undefined
+          ? ''
+          : `if(${restore}!=null&&typeof ${restore}==='object')${restore}={...${restore},context:{...${restore}.context,messageThreadId:__cxBranch.threadId}};`
+      }
       }
     `,
     )
@@ -80,13 +93,13 @@ export function continuationComposerSend(
     node.argument.arguments.length >= 7
     && !member(node.argument.arguments[4], 'executionOptions')
   )
-  if (local.length !== 1) throw new Error('Native capability continuation-submit: ambiguous local submission')
+  if (local.length !== 1) return undefined
   const names = new Set(plan.nodes(fn, node => node.type === 'Identifier').map(node => node.name))
   let witness = '__cxContinuationSubmission'
   while (names.has(witness)) witness += '_'
   const call = local[0]!
   const callback = call.argument.arguments[7]
-  if (!callback) throw new Error('Native capability continuation-submit: missing message callback')
+  if (!callback) return undefined
   let deferred = '__cxContinuationMessageAdded'
   while (names.has(deferred)) deferred += '_'
   plan.insert(fn.body.start + 1, `let ${witness},${deferred};try{`)

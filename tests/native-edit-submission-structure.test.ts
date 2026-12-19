@@ -99,12 +99,10 @@ it('supplies a single native callback without dropping native edit options', asy
   expect(h.calls).toEqual(['follow-up', 'destructive-edit', 'dispose'])
 })
 
-it('fails closed without the helper and preserves nonlocal native editing', async () => {
+it('fails open to native editing without the helper and preserves nonlocal native editing', async () => {
   const absent = setup()
-  await expect(absent.world.edit(absent.scope, 'local', 'thread', { message: 'edited' })).rejects.toThrow(
-    'Edit owner unavailable',
-  )
-  expect(absent.edit).not.toHaveBeenCalled()
+  await expect(absent.world.edit(absent.scope, 'local', 'thread', { message: 'edited' })).resolves.toBe('edited')
+  expect(absent.edit).toHaveBeenCalledOnce()
   const hook = vi.fn()
   const remote = setup(hook)
   await remote.world.edit(remote.scope, 'remote-host', 'thread', { message: 'edited' })

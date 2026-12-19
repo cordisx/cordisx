@@ -31,19 +31,23 @@ function executionEdits(plan: TaskSource): void {
   if (!hasKeys(options, ['scope', 'sourceThreadId', 'target', 'model', 'prompt', 'parentTurnId', 'rootTurnId'])) {
     throw new Error('Native task creation input unavailable')
   }
+  const safeConfigExpr = (node: SyntaxNode | undefined): boolean =>
+    node !== undefined
+    && ['Identifier', 'MemberExpression', 'Literal', 'ChainExpression', 'LogicalExpression', 'ConditionalExpression']
+      .includes(node.type)
   const modelNode = properties(options).get('model')!
-  if (!['Identifier', 'MemberExpression', 'Literal'].includes(modelNode.type)) {
+  if (!safeConfigExpr(modelNode)) {
     throw new Error('Native task model binding unavailable')
   }
   const thinkingNode = properties(options).get('thinking')
   const tierNode = properties(options).get('serviceTier')
-  if (
-    [thinkingNode, tierNode].some(node => node && !['Identifier', 'MemberExpression', 'Literal'].includes(node.type))
-  ) {
+  if ([thinkingNode, tierNode].some(node => node !== undefined && !safeConfigExpr(node))) {
     throw new Error('Native task configuration binding unavailable')
   }
   const targetNode = properties(options).get('target')!
-  if (targetNode.type !== 'Identifier') throw new Error('Native task target binding unavailable')
+  if (targetNode.type !== 'Identifier' && targetNode.type !== 'MemberExpression') {
+    throw new Error('Native task target binding unavailable')
+  }
   const target = plan.text(targetNode)
   // Wrap this one native call, preserving original permission, registration and settlement helpers.
   plan.replace(

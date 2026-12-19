@@ -44,6 +44,10 @@ export function directAnnotationSubmission(
       `await (async __cxDirect=>{
       if(${message!.name}?.type!=='response-text-annotation-direct-submit'||__cxDirect?.target?.type!=='local'
         ||typeof globalThis.__cordisxNativeSubmitHook!=='function')return __cxDirect;
+      if(typeof globalThis.__cordisxNativeSubmissionAuthority?.snapshot!=='function'){
+        try{console.warn?.('[cordisx] direct annotation authority unavailable; passing through to native Codex')}catch{}
+        return __cxDirect;
+      }
       const __cxSnapshot=globalThis.__cordisxNativeSubmissionAuthority?.snapshot?.();
       const __cxScope=__cxSnapshot?.scope,__cxThread=__cxScope?.threadId;
       const __cxTarget=__cxScope?.targetId,__cxComposer=__cxScope?.composerId;
