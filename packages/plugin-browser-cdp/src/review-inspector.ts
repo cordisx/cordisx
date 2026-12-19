@@ -397,17 +397,12 @@ export async function performLightInteraction(
       const y = Math.round(action.y)
       const button = action.button ?? 'left'
       const clickCount = Math.max(1, Math.min(3, action.clickCount ?? 1))
-      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, cdpSessionId)
-      await cdp.send(
-        'Input.dispatchMouseEvent',
-        { type: 'mousePressed', x, y, button, clickCount },
-        cdpSessionId,
-      )
-      await cdp.send(
-        'Input.dispatchMouseEvent',
-        { type: 'mouseReleased', x, y, button, clickCount },
-        cdpSessionId,
-      )
+      // Pipeline all 3 sends over the single CDP WebSocket (strict FIFO execution) to cut click RTT ~3x.
+      await Promise.all([
+        cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, cdpSessionId),
+        cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount }, cdpSessionId),
+        cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount }, cdpSessionId),
+      ])
       return
     }
     case 'mouseDown': {

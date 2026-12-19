@@ -39,6 +39,7 @@ import { BrowserPagesSidebar } from './BrowserPagesSidebar.js'
 import { useBrowserAddressOpen } from './use-browser-address-open.js'
 import { useBrowserManageAndPages } from './use-browser-manage-actions.js'
 import {
+  applyTargetSwitchedToPaneState,
   dispatchBrowserClickInput,
   dispatchBrowserInsertTextInput,
   dispatchBrowserKeyInput,
@@ -210,6 +211,7 @@ export function BrowserCdpPane({
     hasPaintedFrameRef,
     wsRef,
     onFocusRect: setFocusRect,
+    onTargetSwitched: payload => applyTargetSwitchedToPaneState(payload, { setTargets, setSession, setUrlInput }),
   })
 
   useEffect(() => {

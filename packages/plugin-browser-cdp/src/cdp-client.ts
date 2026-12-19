@@ -59,12 +59,43 @@ export interface ScreencastHandle {
   stop(): Promise<void>
 }
 
+export interface CdpTargetCreatedEvent {
+  readonly targetId: string
+  readonly type: 'page'
+  readonly title: string
+  readonly url: string
+  readonly attached: boolean
+  readonly openerId?: string | undefined
+}
+
+export interface CdpTargetDestroyedEvent {
+  readonly targetId: string
+}
+
 interface TargetInfoWire {
   readonly targetId?: string | undefined
   readonly type?: string | undefined
   readonly title?: string | undefined
   readonly url?: string | undefined
   readonly attached?: boolean | undefined
+  readonly openerId?: string | undefined
+}
+
+function isTrackablePageTarget(
+  info: TargetInfoWire | undefined,
+): info is TargetInfoWire & { readonly targetId: string } {
+  if (!info || info.type !== 'page' || typeof info.targetId !== 'string' || !info.targetId) {
+    return false
+  }
+  const normalizedUrl = typeof info.url === 'string' ? info.url.trim().toLowerCase() : ''
+  if (
+    normalizedUrl.startsWith('devtools://')
+    || normalizedUrl.startsWith('chrome-devtools://')
+    || normalizedUrl.startsWith('chrome-extension://')
+  ) {
+    return false
+  }
+  return true
 }
 
 interface HistoryEntryWire {
@@ -171,6 +202,9 @@ export class CdpClient extends EventEmitter {
     this.connectPromise = promise
     try {
       await promise
+      if (this.isConnected) {
+        await this.send('Target.setDiscoverTargets', { discover: true }).catch(() => {})
+      }
     } finally {
       if (this.connectPromise === promise) {
         this.connectPromise = undefined
@@ -207,12 +241,35 @@ export class CdpClient extends EventEmitter {
     }
 
     if (typeof message.method === 'string') {
+      const params = message.params ?? {}
+      if (message.method === 'Target.targetCreated') {
+        const rawInfo = params.targetInfo && typeof params.targetInfo === 'object'
+          ? (params.targetInfo as TargetInfoWire)
+          : undefined
+        if (isTrackablePageTarget(rawInfo)) {
+          const createdEvent: CdpTargetCreatedEvent = {
+            targetId: rawInfo.targetId,
+            type: 'page',
+            title: typeof rawInfo.title === 'string' ? rawInfo.title : '',
+            url: typeof rawInfo.url === 'string' && rawInfo.url ? rawInfo.url : 'about:blank',
+            attached: Boolean(rawInfo.attached),
+            ...(typeof rawInfo.openerId === 'string' && rawInfo.openerId ? { openerId: rawInfo.openerId } : {}),
+          }
+          this.emit('targetCreated', createdEvent)
+        }
+      } else if (message.method === 'Target.targetDestroyed') {
+        const destroyedId = typeof params.targetId === 'string' && params.targetId ? params.targetId : undefined
+        if (destroyedId) {
+          this.attachedSessions.delete(destroyedId)
+          this.emit('targetDestroyed', { targetId: destroyedId } satisfies CdpTargetDestroyedEvent)
+        }
+      }
       this.emit('cdp-event', {
         method: message.method,
-        params: message.params ?? {},
+        params,
         sessionId: message.sessionId,
       })
-      this.emit(`event:${message.method}`, message.params ?? {}, message.sessionId)
+      this.emit(`event:${message.method}`, params, message.sessionId)
     }
   }
 
@@ -266,6 +323,20 @@ export class CdpClient extends EventEmitter {
         }
       })
     })
+  }
+
+  onTargetCreated(listener: (event: CdpTargetCreatedEvent) => void): () => void {
+    this.on('targetCreated', listener)
+    return () => {
+      this.off('targetCreated', listener)
+    }
+  }
+
+  onTargetDestroyed(listener: (event: CdpTargetDestroyedEvent) => void): () => void {
+    this.on('targetDestroyed', listener)
+    return () => {
+      this.off('targetDestroyed', listener)
+    }
   }
 
   async getBrowserVersion(): Promise<

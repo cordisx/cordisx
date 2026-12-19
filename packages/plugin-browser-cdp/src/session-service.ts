@@ -45,17 +45,24 @@ import { emitBrowserInteractionVisualEffect } from './session-visual-effects.js'
 import {
   type ActiveBrowserSession,
   applyOrderedSessionTargets,
+  applySessionViewport,
+  type BrowserTargetSwitchedEvent,
+  type BrowserTargetSwitchRegistration,
   defaultEmitVisualEffect,
+  disposeSessionTargetLifecycle,
   makeSessionError as makeError,
+  notifySessionTargetSwitched,
+  prepareSessionWebRtcCompanion,
   toPublicSession,
+  wireSessionTargetLifecycle,
 } from './session-service-helpers.js'
+
+export type { BrowserTargetSwitchedEvent, BrowserTargetSwitchRegistration }
 import { parseNavigableUrl, urlsEffectivelyMatch } from './url-utils.js'
-import {
-  isWebRtcCapturableUrl,
-  resolveBundledWebRtcExtensionDir,
+import type {
   WebRtcCompanionBridge,
-  type WebRtcCompanionInboundSignal,
-  type WebRtcCompanionOutboundSignal,
+  WebRtcCompanionInboundSignal,
+  WebRtcCompanionOutboundSignal,
 } from './webrtc-companion.js'
 
 export interface BrowserCdpActionContext {
@@ -410,11 +417,18 @@ export class BrowserCdpSessionService {
           viewportMode: profile?.viewportMode ?? 'fit-pane',
           activeScreencasts: new Set(),
           viewportRebinders: new Set(),
+          targetSwitchListeners: new Set(),
+          targetLifecycleCleanups: new Set(),
           createdAt: new Date().toISOString(),
           conversationId: input.conversationId?.trim() || undefined,
           paneId: input.paneId?.trim() || undefined,
         }
         this.sessions.set(sessionId, created)
+        wireSessionTargetLifecycle(created, {
+          refreshTargets: appended => this.listTargets(sessionId, appended),
+          applyOrderedTargets: (raw, appended) => this.applyOrderedTargets(created, raw, appended),
+          syncMeshProjection: () => this.syncMeshProjection(created),
+        })
         this.syncMeshProjection(created)
         this.emitActivity(created, {
           action: 'pane_open',
@@ -424,6 +438,7 @@ export class BrowserCdpSessionService {
         })
 
         client.once('close', () => {
+          disposeSessionTargetLifecycle(created)
           this.connectionPool.releaseSession(wsUrl, sessionId)
           created.webrtcBridge?.dispose()
           if (created.status !== 'closed') {
@@ -471,6 +486,7 @@ export class BrowserCdpSessionService {
     const session = this.sessions.get(sessionId)
     if (!session) return false
     session.status = 'closed'
+    disposeSessionTargetLifecycle(session)
     session.webrtcBridge?.dispose()
     this.connectionPool.releaseSession(session.wsUrl, sessionId)
     this.sessions.delete(sessionId)
@@ -511,11 +527,31 @@ export class BrowserCdpSessionService {
 
   async createTarget(sessionId: string, url = 'about:blank'): Promise<readonly CdpTargetInfo[]> {
     const session = this.requireSession(sessionId)
+    const prevActiveTargetId = session.activeTargetId
     const targetId = await session.client.createTarget(url)
     session.activeTargetId = targetId
     await session.client.activateTarget(targetId).catch(() => {})
     await session.client.attachToTarget(targetId)
-    return await this.listTargets(sessionId, [targetId])
+    const targets = await this.listTargets(sessionId, [targetId])
+    const createdTarget = targets.find(t => t.targetId === targetId)
+    if (!createdTarget) {
+      session.activeTargetId = targetId
+      session.activeUrl = url
+      session.activeTitle = ''
+      this.syncMeshProjection(session)
+    }
+    notifySessionTargetSwitched(
+      session,
+      {
+        targetId,
+        url: createdTarget?.url ?? url,
+        title: createdTarget?.title ?? '',
+        targets,
+        reason: 'create-target',
+      },
+      { matchTargetId: prevActiveTargetId, fallbackToAll: true },
+    )
+    return targets
   }
 
   async activateTarget(sessionId: string, targetId: string): Promise<readonly CdpTargetInfo[]> {
@@ -587,6 +623,15 @@ export class BrowserCdpSessionService {
     return { ok: true, activeUrl: session.activeUrl }
   }
 
+  registerTargetSwitchListener(sessionId: string, registration: BrowserTargetSwitchRegistration): () => void {
+    const session = this.sessions.get(sessionId)
+    if (!session) return () => {}
+    session.targetSwitchListeners.add(registration)
+    return () => {
+      session.targetSwitchListeners.delete(registration)
+    }
+  }
+
   registerViewportRebinder(
     sessionId: string,
     rebinder: (opts: {
@@ -616,45 +661,7 @@ export class BrowserCdpSessionService {
       readonly targetId?: string | undefined
     },
   ): Promise<{ readonly mode: BrowserViewportMode }> {
-    const session = this.requireSession(sessionId)
-    const targetId = viewport.targetId ?? session.activeTargetId
-    const mode: BrowserViewportMode = viewport.mode === 'native' ? 'native' : 'fit-pane'
-    session.viewportMode = mode
-    if (!targetId) return { mode }
-
-    if (mode === 'native') {
-      const nextKey = `native|${targetId}|${viewport.pageScaleFactor ?? ''}`
-      if (session.lastViewportKey === nextKey) return { mode }
-      session.lastViewportKey = nextKey
-      await session.client.clearViewport(targetId)
-      if (typeof viewport.pageScaleFactor === 'number' && Number.isFinite(viewport.pageScaleFactor)) {
-        await session.client.setPageScaleFactor(targetId, viewport.pageScaleFactor).catch(() => {})
-      }
-      await Promise.all(
-        [...session.viewportRebinders].map(fn => fn({ mode: 'native', targetId }).catch(() => {})),
-      )
-      return { mode }
-    }
-
-    const width = Math.max(320, Math.min(3840, Math.round(viewport.width ?? session.viewportWidth ?? 1280)))
-    const height = Math.max(240, Math.min(2160, Math.round(viewport.height ?? session.viewportHeight ?? 800)))
-    const rawDpr = Number(viewport.deviceScaleFactor ?? 1)
-    const deviceScaleFactor = Number.isFinite(rawDpr) ? Math.max(1, Math.min(3, rawDpr)) : 1
-    const nextKey = `fit-pane|${targetId}|${width}|${height}|${deviceScaleFactor}|${viewport.pageScaleFactor ?? ''}`
-    if (session.lastViewportKey === nextKey) return { mode }
-    session.lastViewportKey = nextKey
-    session.viewportWidth = width
-    session.viewportHeight = height
-    await session.client.setViewport(targetId, { width, height, deviceScaleFactor })
-    if (typeof viewport.pageScaleFactor === 'number' && Number.isFinite(viewport.pageScaleFactor)) {
-      await session.client.setPageScaleFactor(targetId, viewport.pageScaleFactor).catch(() => {})
-    }
-    await Promise.all(
-      [...session.viewportRebinders].map(fn =>
-        fn({ mode: 'fit-pane', width, height, deviceScaleFactor, targetId }).catch(() => {})
-      ),
-    )
-    return { mode }
+    return await applySessionViewport(this.requireSession(sessionId), viewport)
   }
 
   async getFavicon(
@@ -869,7 +876,16 @@ export class BrowserCdpSessionService {
     const resolvedTargetId = input.targetId ?? session.activeTargetId
     if (!resolvedTargetId) return 'default'
     if (input.dispatchMouseMove) {
-      // Fire-and-forget mouseMoved so hover never blocks cursor resolution or subsequent input events.
+      if (input.skipCursorProbe) {
+        // Await lightweight mouseMoved when cursor probe is skipped so coordinator coalesces in-flight CDP sends.
+        await performLightInteraction(session.client, resolvedTargetId, {
+          kind: 'hover',
+          x: input.x,
+          y: input.y,
+        }).catch(() => {})
+        return undefined
+      }
+      // Fire-and-forget mouseMoved when probing cursor so hover never blocks cursor resolution.
       void performLightInteraction(session.client, resolvedTargetId, {
         kind: 'hover',
         x: input.x,
@@ -935,28 +951,7 @@ export class BrowserCdpSessionService {
     | { readonly available: true; readonly bridge: WebRtcCompanionBridge; readonly targetUrl?: string | undefined }
     | { readonly available: false; readonly reason: string }
   > {
-    const session = this.sessions.get(sessionId)
-    if (!session || session.status === 'closed') return { available: false, reason: 'session-not-found' }
-    if (session.mode !== 'managed-launch') return { available: false, reason: 'not-managed-chrome' }
-    const targetUrl = await this.resolveTargetUrl(session, targetId)
-    if (!isWebRtcCapturableUrl(targetUrl)) return { available: false, reason: 'restricted-url' }
-    const extensionDir = session.webrtcExtensionDir ?? resolveBundledWebRtcExtensionDir()
-    if (!extensionDir) return { available: false, reason: 'extension-dir-missing' }
-    if (!session.webrtcBridge) {
-      session.webrtcBridge = new WebRtcCompanionBridge(session.client)
-    }
-    const loaded = await session.webrtcBridge.ensureLoaded(extensionDir)
-    if (!loaded.available) {
-      return { available: false, reason: loaded.reason ?? 'extension-load-failed' }
-    }
-    return { available: true, bridge: session.webrtcBridge, targetUrl }
-  }
-
-  private async resolveTargetUrl(session: ActiveBrowserSession, targetId?: string): Promise<string | undefined> {
-    const resolvedId = targetId ?? session.activeTargetId
-    const targets = await session.client.listTargets(resolvedId).catch(() => [])
-    const matched = targets.find(t => t.targetId === resolvedId) ?? targets[0]
-    return matched?.url ?? session.activeUrl
+    return await prepareSessionWebRtcCompanion(this.sessions.get(sessionId), targetId)
   }
 
   sendWebRtcSignal(sessionId: string, signal: WebRtcCompanionInboundSignal): Promise<boolean> {

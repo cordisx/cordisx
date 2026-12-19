@@ -30,7 +30,7 @@ import {
   type StreamQualityMode,
 } from './screencast-frame-codec.js'
 import type { BrowserCdpSessionService } from './session-service.js'
-import type { ScreencastFramePayload } from './types.js'
+import type { CdpTargetInfo, ScreencastFramePayload } from './types.js'
 import { WEBRTC_NEGOTIATION_TIMEOUT_MS } from './webrtc-companion.js'
 import {
   createClientAckWindow,
@@ -160,6 +160,7 @@ export function attachBrowserCdpWebSocket(
       let streamGeneration = 0
       let streamQueue: Promise<void> = Promise.resolve()
       let unregisterRebinder = () => {}
+      let unregisterTargetSwitch = () => {}
       let lastSentCursor: SafeBrowserCursor = 'default'
       let requestedTransport: RequestedStreamTransport = queryTransport ?? 'binary'
       let activeTransport: ActiveStreamTransport = legacyJsonMode ? 'json' : 'binary'
@@ -295,7 +296,7 @@ export function attachBrowserCdpWebSocket(
             x: input.x,
             y: input.y,
             targetId: input.targetId ?? currentTargetId,
-            dispatchMouseMove: canInteract,
+            dispatchMouseMove: canInteract && !input.skipMouseMove,
             skipCursorProbe: input.skipCursorProbe,
           }),
         onCursor: sendCursorIfChanged,
@@ -508,6 +509,8 @@ export function attachBrowserCdpWebSocket(
             return
           }
           screencast = handle
+          currentTargetId = handle.targetId
+          lastStreamOpts = { ...lastStreamOpts, targetId: handle.targetId }
           if (opts.immediateCapture) {
             void handle
               .captureNow({
@@ -687,6 +690,37 @@ export function attachBrowserCdpWebSocket(
         }
       }
 
+      const switchStreamToTarget = (
+        nextTargetId: string,
+        meta?: {
+          readonly url?: string | undefined
+          readonly title?: string | undefined
+          readonly targets?: readonly CdpTargetInfo[] | undefined
+          readonly emitToClient?: boolean | undefined
+        },
+      ) => {
+        if (closed || !nextTargetId) return
+        if (meta?.emitToClient && currentTargetId === nextTargetId) return
+        focusProbeCoordinator.reset()
+        wheelCoalescer.reset()
+        hoverCoordinator.reset()
+        adaptiveQuality.resetRuntimeMetrics()
+        sendCursorIfChanged('default')
+        sendJson({ type: 'focusRect', editable: false, x: 0, y: 0, width: 0, height: 0 })
+        stopWebRtcSession()
+        currentTargetId = nextTargetId
+        if (meta?.emitToClient) {
+          sendJson({
+            type: 'targetSwitched',
+            targetId: nextTargetId,
+            ...(meta.url !== undefined ? { url: meta.url } : {}),
+            ...(meta.title !== undefined ? { title: meta.title } : {}),
+            ...(meta.targets ? { targets: meta.targets } : {}),
+          })
+        }
+        void startStream({ ...lastStreamOpts, targetId: nextTargetId, immediateCapture: true }).catch(() => {})
+      }
+
       const handleAdaptiveEval = (evalResult: AdaptiveQualityEvaluation) => {
         if (evalResult.changed) {
           applyResolvedQualityChange()
@@ -706,6 +740,18 @@ export function attachBrowserCdpWebSocket(
             .catch(() => {})
         }
         if (closed) return
+
+        unregisterTargetSwitch = options.service.registerTargetSwitchListener?.(sessionId, {
+          getCurrentTargetId: () => currentTargetId,
+          onSwitch: event => {
+            switchStreamToTarget(event.targetId, {
+              url: event.url,
+              title: event.title,
+              targets: event.targets,
+              emitToClient: true,
+            })
+          },
+        }) ?? (() => {})
 
         // Register rebinder AFTER initial setViewport so connecting runs ONE clean startStream (no double stop/start).
         unregisterRebinder = options.service.registerViewportRebinder(sessionId, async update => {
@@ -851,14 +897,7 @@ export function attachBrowserCdpWebSocket(
               void startStream({ ...lastStreamOpts, immediateCapture: true }).catch(() => {})
             }
           } else if (msg.type === 'switchTarget' && typeof msg.targetId === 'string') {
-            focusProbeCoordinator.reset()
-            wheelCoalescer.reset()
-            hoverCoordinator.reset()
-            adaptiveQuality.resetRuntimeMetrics()
-            sendCursorIfChanged('default')
-            sendJson({ type: 'focusRect', editable: false, x: 0, y: 0, width: 0, height: 0 })
-            stopWebRtcSession()
-            void startStream({ targetId: msg.targetId, immediateCapture: true }).catch(() => {})
+            switchStreamToTarget(msg.targetId)
           } else {
             dispatchWsClientInputMessage({
               msg,
@@ -886,6 +925,7 @@ export function attachBrowserCdpWebSocket(
         ackWindow.dispose()
         stopWebRtcSession()
         disposeH264Encoder()
+        unregisterTargetSwitch()
         unregisterRebinder()
         activeSockets.delete(ws)
         void enqueueStreamOp(async () => {

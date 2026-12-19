@@ -96,7 +96,7 @@ export function useCachedStageRect(stageRef: RefObject<HTMLDivElement | null>) {
   return { stageSize, getStageRect }
 }
 
-const WS_HOVER_THROTTLE_MS = 85
+const WS_HOVER_FRAME_MS = 16
 const WHEEL_REMAINDER_RESET_MS = 150
 
 /**
@@ -117,7 +117,8 @@ export function dampMicroCrossAxisDelta(
 }
 
 /**
- * Throttled (~85ms) WebSocket hover sender for dynamic remote page cursor tracking.
+ * `requestAnimationFrame` (~16ms / 60Hz) coalesced WebSocket hover sender with leading-edge
+ * dispatch for low-latency hover highlights and dynamic remote page cursor tracking.
  * Sends lightweight `{ type: 'hover', x, y, targetId }` frames over the existing
  * `/api/browser-cdp/stream` WebSocket without spamming HTTP requests, and automatically
  * suppresses hover RPCs during active wheel scrolling or pointer dragging.
@@ -131,18 +132,27 @@ export function useBrowserWsHoverSender(options: {
 }) {
   const { wsRef, session, resetRemoteCursor, suppressHoverUntilRef, pointerDownRef } = options
   const lastSentAtRef = useRef(0)
-  const trailingTimerRef = useRef<number | undefined>(undefined)
+  const rafIdRef = useRef<number | undefined>(undefined)
+  const fallbackTimerRef = useRef<number | undefined>(undefined)
   const pendingCoordsRef = useRef<{ readonly x: number; readonly y: number } | undefined>(undefined)
+
+  const clearScheduledFlush = useCallback(() => {
+    if (rafIdRef.current !== undefined && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafIdRef.current)
+      rafIdRef.current = undefined
+    }
+    if (fallbackTimerRef.current !== undefined) {
+      window.clearTimeout(fallbackTimerRef.current)
+      fallbackTimerRef.current = undefined
+    }
+  }, [])
 
   useEffect(() => {
     return () => {
-      if (trailingTimerRef.current !== undefined) {
-        window.clearTimeout(trailingTimerRef.current)
-        trailingTimerRef.current = undefined
-      }
+      clearScheduledFlush()
       pendingCoordsRef.current = undefined
     }
-  }, [session?.sessionId, session?.activeTargetId])
+  }, [clearScheduledFlush, session?.sessionId, session?.activeTargetId])
 
   const isSuppressed = useCallback(() => {
     if (pointerDownRef?.current) return true
@@ -171,46 +181,42 @@ export function useBrowserWsHoverSender(options: {
   const sendHover = useCallback(
     (x: number, y: number, inViewport: boolean) => {
       if (!session || !inViewport) {
-        if (trailingTimerRef.current !== undefined) {
-          window.clearTimeout(trailingTimerRef.current)
-          trailingTimerRef.current = undefined
-        }
+        clearScheduledFlush()
         pendingCoordsRef.current = undefined
         resetRemoteCursor()
         return
       }
       if (isSuppressed()) return
       const elapsed = Date.now() - lastSentAtRef.current
-      if (elapsed >= WS_HOVER_THROTTLE_MS) {
-        if (trailingTimerRef.current !== undefined) {
-          window.clearTimeout(trailingTimerRef.current)
-          trailingTimerRef.current = undefined
-        }
+      if (rafIdRef.current === undefined && fallbackTimerRef.current === undefined && elapsed >= WS_HOVER_FRAME_MS) {
         pendingCoordsRef.current = undefined
         emitNow(x, y)
         return
       }
       pendingCoordsRef.current = { x, y }
-      if (trailingTimerRef.current === undefined) {
-        trailingTimerRef.current = window.setTimeout(() => {
-          trailingTimerRef.current = undefined
+      if (rafIdRef.current === undefined && fallbackTimerRef.current === undefined) {
+        const flush = () => {
+          rafIdRef.current = undefined
+          fallbackTimerRef.current = undefined
           const next = pendingCoordsRef.current
           pendingCoordsRef.current = undefined
           if (next) emitNow(next.x, next.y)
-        }, WS_HOVER_THROTTLE_MS - elapsed)
+        }
+        if (typeof requestAnimationFrame === 'function') {
+          rafIdRef.current = requestAnimationFrame(flush)
+        } else {
+          fallbackTimerRef.current = window.setTimeout(flush, WS_HOVER_FRAME_MS)
+        }
       }
     },
-    [emitNow, isSuppressed, resetRemoteCursor, session],
+    [clearScheduledFlush, emitNow, isSuppressed, resetRemoteCursor, session],
   )
 
   const cancelHover = useCallback(() => {
-    if (trailingTimerRef.current !== undefined) {
-      window.clearTimeout(trailingTimerRef.current)
-      trailingTimerRef.current = undefined
-    }
+    clearScheduledFlush()
     pendingCoordsRef.current = undefined
     resetRemoteCursor()
-  }, [resetRemoteCursor])
+  }, [clearScheduledFlush, resetRemoteCursor])
 
   return { sendHover, cancelHover }
 }
