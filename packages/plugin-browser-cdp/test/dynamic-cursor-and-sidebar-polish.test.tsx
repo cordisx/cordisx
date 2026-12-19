@@ -689,17 +689,20 @@ describe('Dynamic remote cursor, BrowserPagesSidebar 2-row/56px alignment, favic
     ).not.toBeNull()
   })
 
-  it('renders BrowserCdpNewTabView with compact 1/2/3-col container grid, bounded per-group scroll, and 10-item IntersectionObserver lazy-load', async () => {
+  it('renders BrowserCdpNewTabView with compact 1/2/3-col container grid, exact 4-row per-group scroll, and progressive 4-row lazy-load', async () => {
     const settingsCss = readFileSync(path.join(PLUGIN_ROOT, 'src/ui/browser-cdp-settings.css'), 'utf8')
     expect(settingsCss).toContain('.cxb-newtab {\n  container-type: inline-size;')
-    expect(settingsCss).toContain(
-      '.cxb-newtab-cards-scroll {\n  max-height: 280px;\n  overflow-y: auto;\n  overscroll-behavior: contain;',
-    )
+    expect(settingsCss).toContain('--cxb-card-height: 62px;')
+    expect(settingsCss).toContain('--cxb-card-gap: 8px;')
+    expect(settingsCss).toContain('max-height: calc(4 * var(--cxb-card-height) + 3 * var(--cxb-card-gap));')
+    expect(settingsCss).toContain('grid-auto-rows: var(--cxb-card-height);')
+    expect(settingsCss).toContain('overflow-y: auto;\n  overscroll-behavior: contain;')
     expect(settingsCss).toContain('@container (min-width: 500px)')
     expect(settingsCss).toContain('grid-template-columns: repeat(2, minmax(0, 1fr));')
     expect(settingsCss).toContain('@container (min-width: 800px)')
     expect(settingsCss).toContain('grid-template-columns: repeat(3, minmax(0, 1fr));')
 
+    vi.useFakeTimers()
     let intersectCb: ((entries: Array<{ isIntersecting: boolean }>) => void) | undefined
     const origIo = globalThis.IntersectionObserver
     class FakeIntersectionObserver {
@@ -712,7 +715,7 @@ describe('Dynamic remote cursor, BrowserPagesSidebar 2-row/56px alignment, favic
     }
     ;(globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = FakeIntersectionObserver
 
-    const manyWindows = Array.from({ length: 23 }, (_, idx) => ({
+    const manyWindows = Array.from({ length: 28 }, (_, idx) => ({
       id: `win-${idx + 1}`,
       nodeId: 'self',
       nodeLabel: '本机',
@@ -734,37 +737,47 @@ describe('Dynamic remote cursor, BrowserPagesSidebar 2-row/56px alignment, favic
         )
       })
 
-      // Initial cap: 10 cards rendered inside bounded per-group scroll container
-      expect(container.querySelector('[data-group-scroll="true"]')).not.toBeNull()
-      expect(container.querySelectorAll('[data-open-window-item]')).toHaveLength(10)
+      // Initial cap: 12 cards (3 cols × 4 rows) rendered inside exact 4-row per-group scroll container
+      const scrollEl = container.querySelector('[data-group-scroll="true"]') as HTMLElement
+      expect(scrollEl).not.toBeNull()
+      expect(scrollEl.getAttribute('data-page-size')).toBe('12')
+      expect(container.querySelectorAll('[data-open-window-item]')).toHaveLength(12)
       const loadMoreBtn = container.querySelector('[data-action="load-more-windows"]') as HTMLButtonElement
-      expect(loadMoreBtn?.textContent).toContain('10 / 23')
+      expect(loadMoreBtn?.textContent).toContain('剩余 16 个')
 
-      // Trigger IntersectionObserver -> loads +10 (20 visible)
+      // Trigger IntersectionObserver -> enters brief loading state, then reveals +12 (24 visible)
       await act(async () => {
         intersectCb?.([{ isIntersecting: true }])
       })
-      expect(container.querySelectorAll('[data-open-window-item]')).toHaveLength(20)
-      expect(container.querySelector('[data-action="load-more-windows"]')?.textContent).toContain('20 / 23')
+      expect(scrollEl.getAttribute('data-loading-more')).toBe('true')
+      await act(async () => {
+        vi.advanceTimersByTime(160)
+      })
+      expect(container.querySelectorAll('[data-open-window-item]')).toHaveLength(24)
+      expect(container.querySelector('[data-action="load-more-windows"]')?.textContent).toContain('剩余 4 个')
 
-      // Clicking fallback button loads remaining 3 (23 visible, sentinel & button removed)
+      // Clicking fallback button loads remaining 4 (28 visible, sentinel & button removed)
       const loadMoreBtn2 = container.querySelector('[data-action="load-more-windows"]') as HTMLButtonElement
       await act(async () => {
         loadMoreBtn2.click()
       })
-      expect(container.querySelectorAll('[data-open-window-item]')).toHaveLength(23)
+      await act(async () => {
+        vi.advanceTimersByTime(160)
+      })
+      expect(container.querySelectorAll('[data-open-window-item]')).toHaveLength(28)
       expect(container.querySelector('[data-action="load-more-windows"]')).toBeNull()
 
-      // Changing search query resets lazy window back to 10 items
+      // Changing search query resets lazy window back to 12 items (1st 4 rows)
       const searchInput = container.querySelector('.cxb-newtab-search-bar input') as HTMLInputElement
       await act(async () => {
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
         setter.call(searchInput, 'Page')
         searchInput.dispatchEvent(new Event('input', { bubbles: true }))
       })
-      expect(container.querySelectorAll('[data-open-window-item]')).toHaveLength(10)
+      expect(container.querySelectorAll('[data-open-window-item]')).toHaveLength(12)
     } finally {
       ;(globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = origIo
+      vi.useRealTimers()
     }
   })
 })
