@@ -34,6 +34,11 @@ export interface ScreencastOptions {
   readonly everyNthFrame?: number | undefined
   readonly bootstrapDelayMs?: number | undefined
   readonly fallbackPollMs?: number | undefined
+  readonly emulateFocus?: boolean | undefined
+}
+
+export interface CreateTargetOptions {
+  readonly background?: boolean | undefined
 }
 
 export interface CdpClientOptions {
@@ -119,6 +124,7 @@ export class CdpClient extends EventEmitter {
   private nextId = 1
   private readonly pending = new Map<number, CdpPendingRequest>()
   private readonly attachedSessions = new Map<string, string>() // targetId -> cdpSessionId
+  private readonly focusEmulatedTargets = new Set<string>()
   private screencastSeq = 0
   private closed = false
 
@@ -261,6 +267,7 @@ export class CdpClient extends EventEmitter {
         const destroyedId = typeof params.targetId === 'string' && params.targetId ? params.targetId : undefined
         if (destroyedId) {
           this.attachedSessions.delete(destroyedId)
+          this.focusEmulatedTargets.delete(destroyedId)
           this.emit('targetDestroyed', { targetId: destroyedId } satisfies CdpTargetDestroyedEvent)
         }
       }
@@ -275,6 +282,7 @@ export class CdpClient extends EventEmitter {
 
   private handleSocketClosed(): void {
     this.attachedSessions.clear()
+    this.focusEmulatedTargets.clear()
     const error = new Error('CDP WebSocket connection closed')
     for (const [id, req] of this.pending.entries()) {
       clearTimeout(req.timer)
@@ -378,8 +386,12 @@ export class CdpClient extends EventEmitter {
     })
   }
 
-  async createTarget(url = 'about:blank'): Promise<string> {
-    const result = await this.send<{ targetId?: string }>('Target.createTarget', { url })
+  async createTarget(url = 'about:blank', options: CreateTargetOptions = {}): Promise<string> {
+    const params: Record<string, unknown> = { url }
+    if (options.background) {
+      params.background = true
+    }
+    const result = await this.send<{ targetId?: string }>('Target.createTarget', params)
     if (typeof result.targetId !== 'string' || !result.targetId) {
       throw new Error('CDP Target.createTarget did not return a targetId')
     }
@@ -405,11 +417,58 @@ export class CdpClient extends EventEmitter {
       }
     }
     this.attachedSessions.delete(targetId)
+    this.focusEmulatedTargets.delete(targetId)
     return closed
   }
 
   async activateTarget(targetId: string): Promise<void> {
     await this.send('Target.activateTarget', { targetId })
+  }
+
+  /**
+   * Toggle DevTools focus emulation (`Emulation.setFocusEmulationEnabled`) on `targetId`.
+   * Enabling focus emulation marks a background Chrome tab as visible/focused to Blink's
+   * compositor so `Page.startScreencast`, `requestAnimationFrame`, hover (`mouseMoved`),
+   * and scroll (`mouseWheel`) run at full speed without calling `Target.activateTarget`
+   * or stealing OS window focus.
+   */
+  async setFocusEmulation(targetId: string, enabled: boolean): Promise<void> {
+    if (!this.isConnected) return
+    const cdpSessionId = enabled ? await this.attachToTarget(targetId) : this.attachedSessions.get(targetId)
+    if (!cdpSessionId) {
+      if (!enabled) this.focusEmulatedTargets.delete(targetId)
+      return
+    }
+    await this.send('Emulation.setFocusEmulationEnabled', { enabled }, cdpSessionId).catch(() => {})
+    if (enabled) {
+      this.focusEmulatedTargets.add(targetId)
+    } else {
+      this.focusEmulatedTargets.delete(targetId)
+    }
+  }
+
+  /** Best-effort disable focus emulation on all tracked targets before disconnecting. */
+  async clearFocusEmulation(timeoutMs = 150): Promise<void> {
+    if (!this.isConnected || this.focusEmulatedTargets.size === 0) {
+      this.focusEmulatedTargets.clear()
+      return
+    }
+    const targets = [...this.focusEmulatedTargets]
+    this.focusEmulatedTargets.clear()
+    const clears = Promise.all(
+      targets.map(targetId => {
+        const cdpSessionId = this.attachedSessions.get(targetId)
+        if (!cdpSessionId) return Promise.resolve()
+        return this.send('Emulation.setFocusEmulationEnabled', { enabled: false }, cdpSessionId).catch(() => {})
+      }),
+    )
+    await Promise.race([
+      clears,
+      new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, timeoutMs)
+        timer.unref?.()
+      }),
+    ])
   }
 
   async attachToTarget(targetId: string): Promise<string> {
@@ -554,10 +613,13 @@ export class CdpClient extends EventEmitter {
     options: ScreencastOptions = {},
   ): Promise<ScreencastHandle> {
     const cdpSessionId = await this.attachToTarget(targetId)
+    if (options.emulateFocus !== false) {
+      await this.setFocusEmulation(targetId, true).catch(() => {})
+    }
     const format = options.format ?? 'jpeg'
     const quality = options.quality ?? STREAM_JPEG_QUALITY
     const bootstrapDelayMs = options.bootstrapDelayMs ?? 35
-    const fallbackPollMs = options.fallbackPollMs ?? 550
+    const fallbackPollMs = options.fallbackPollMs ?? 400
     const defaultLiveIdleThresholdMs = 350
 
     let stopped = false

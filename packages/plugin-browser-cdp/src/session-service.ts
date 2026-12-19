@@ -43,6 +43,7 @@ import { captureAnnotatedRegion, inspectPoint, performLightInteraction } from '.
 import { dispatchBrowserCdpMeshAction } from './session-mesh-actions.js'
 import { emitBrowserInteractionVisualEffect } from './session-visual-effects.js'
 import {
+  activateSessionTarget,
   type ActiveBrowserSession,
   applyOrderedSessionTargets,
   applySessionViewport,
@@ -50,12 +51,13 @@ import {
   type BrowserTargetSwitchedEvent,
   type BrowserTargetSwitchRegistration,
   closeSessionTarget,
+  createSessionTarget,
   defaultEmitVisualEffect,
   disposeSessionTargetLifecycle,
   executeSessionNavigation,
   makeSessionError as makeError,
-  notifySessionTargetSwitched,
   prepareSessionWebRtcCompanion,
+  shouldActivateOsTarget,
   toPublicSession,
   wireSessionTargetLifecycle,
 } from './session-service-helpers.js'
@@ -257,6 +259,7 @@ export class BrowserCdpSessionService {
     let wsUrl: string
     let isDevToolsActivePort = false
     let mode: BrowserProfileMode = 'auto-discover'
+    let headless = false
     let profileName = 'Chrome CDP'
     let managedInstanceId: string | undefined
     let managedPid: number | undefined
@@ -358,6 +361,7 @@ export class BrowserCdpSessionService {
         managedInstanceId = launched.instance.instanceId
         managedPid = launched.instance.pid
         webrtcExtensionDir = launched.instance.webrtcExtensionDir
+        headless = Boolean(profile.launchConfig?.headless || launched.spawnSpec.args.includes('--headless=new'))
       }
     }
 
@@ -381,8 +385,9 @@ export class BrowserCdpSessionService {
         const version = await client.getBrowserVersion().catch(() => ({ product: undefined }))
         let targets = await client.listTargets().catch(() => [])
         if (targets.length === 0) {
+          const initialTargetUrl = normalizedInitialUrl ?? profile?.launchConfig?.startUrl ?? 'about:blank'
           const createdId = await client
-            .createTarget(normalizedInitialUrl ?? profile?.launchConfig?.startUrl ?? 'about:blank')
+            .createTarget(initialTargetUrl, headless ? undefined : { background: true })
             .catch(() => undefined)
           if (createdId) {
             targets = await client.listTargets(createdId).catch(() => [])
@@ -391,6 +396,9 @@ export class BrowserCdpSessionService {
         const primary = targets[0]
         if (primary) {
           await client.attachToTarget(primary.targetId).catch(() => {})
+          if (!headless && typeof client.setFocusEmulation === 'function') {
+            await client.setFocusEmulation(primary.targetId, true).catch(() => {})
+          }
         }
 
         const created: ActiveBrowserSession = {
@@ -401,6 +409,7 @@ export class BrowserCdpSessionService {
           profileId: profile?.id,
           profileName,
           mode,
+          headless,
           status: 'connected',
           client,
           activeTargetId: primary?.targetId,
@@ -501,6 +510,9 @@ export class BrowserCdpSessionService {
       summary: `Closed browser session "${session.profileName}"`,
       url: session.activeUrl,
     })
+    if (typeof session.client.clearFocusEmulation === 'function') {
+      await session.client.clearFocusEmulation().catch(() => {})
+    }
     await session.client.close().catch(() => {})
     if (session.managedInstanceId) {
       await this.processManager.stop(session.managedInstanceId).catch(() => {})
@@ -537,39 +549,24 @@ export class BrowserCdpSessionService {
 
   async createTarget(sessionId: string, url = 'about:blank'): Promise<readonly CdpTargetInfo[]> {
     const session = this.requireSession(sessionId)
-    const prevActiveTargetId = session.activeTargetId
-    const targetId = await session.client.createTarget(url)
-    session.activeTargetId = targetId
-    await session.client.activateTarget(targetId).catch(() => {})
-    await session.client.attachToTarget(targetId)
-    const targets = await this.listTargets(sessionId, [targetId])
-    const createdTarget = targets.find(t => t.targetId === targetId)
-    if (!createdTarget) {
-      session.activeTargetId = targetId
-      session.activeUrl = url
-      session.activeTitle = ''
-      this.syncMeshProjection(session)
-    }
-    notifySessionTargetSwitched(
-      session,
-      {
-        targetId,
-        url: createdTarget?.url ?? url,
-        title: createdTarget?.title ?? '',
-        targets,
-        reason: 'create-target',
-      },
-      { matchTargetId: prevActiveTargetId, fallbackToAll: true },
-    )
-    return targets
+    return await createSessionTarget(session, url, {
+      listTargets: appended => this.listTargets(sessionId, appended),
+      syncMeshProjection: () => this.syncMeshProjection(session),
+    })
   }
 
-  async activateTarget(sessionId: string, targetId: string): Promise<readonly CdpTargetInfo[]> {
+  async activateTarget(
+    sessionId: string,
+    targetId: string,
+    options?: { readonly bringToFront?: boolean | undefined },
+  ): Promise<readonly CdpTargetInfo[]> {
     const session = this.requireSession(sessionId)
-    await session.client.activateTarget(targetId)
-    await session.client.attachToTarget(targetId)
-    session.activeTargetId = targetId
-    return await this.listTargets(sessionId)
+    return await activateSessionTarget(
+      session,
+      targetId,
+      { listTargets: () => this.listTargets(sessionId) },
+      options,
+    )
   }
 
   async closeTarget(sessionId: string, targetId: string): Promise<readonly CdpTargetInfo[]> {
@@ -918,13 +915,25 @@ export class BrowserCdpSessionService {
         })).catch(() => undefined)
       }
     }
-    const handle = await session.client.startScreencast(targetId, sessionId, wrappedOnFrame, options)
+    const handle = await session.client.startScreencast(targetId, sessionId, wrappedOnFrame, {
+      ...options,
+      emulateFocus: options.emulateFocus ?? !shouldActivateOsTarget(session),
+    })
     session.activeScreencasts.add(handle)
     return {
       ...handle,
       stop: async () => {
         session.activeScreencasts.delete(handle)
         await handle.stop()
+        const stillStreamed = [...session.activeScreencasts].some(sc => sc.targetId === targetId)
+        if (
+          !stillStreamed
+          && session.activeTargetId !== targetId
+          && !shouldActivateOsTarget(session)
+          && typeof session.client.setFocusEmulation === 'function'
+        ) {
+          await session.client.setFocusEmulation(targetId, false).catch(() => {})
+        }
       },
     }
   }

@@ -291,9 +291,11 @@ export async function handleBrowserCdpHttpRequest(context: BrowserCdpHttpRouteCo
     const activateMatch = /^\/sessions\/([^/]+)\/targets\/([^/]+)\/activate$/u.exec(subPath)
     if (activateMatch && method === 'POST') {
       if (!requireCapability(response, policy, 'interact')) return true
+      const body: Record<string, unknown> = await readJsonBody(request).catch(() => ({}))
       const targets = await service.activateTarget(
         decodeURIComponent(activateMatch[1]!),
         decodeURIComponent(activateMatch[2]!),
+        body.bringToFront === true ? { bringToFront: true } : undefined,
       )
       sendJson(response, 200, { targets })
       return true
