@@ -14,15 +14,19 @@ export interface WebCodecsH264RendererOptions {
   readonly onFramePainted?: ((info: PaintedCanvasFrameInfo) => void) | undefined
   readonly onChunkSkipped?: ((seq: number) => void) | undefined
   readonly onFatalError?: ((error: Error) => void) | undefined
+  readonly onStallTimeout?: ((reason: string) => void) | undefined
+  readonly stallTimeoutMs?: number | undefined
 }
 
 export interface WebCodecsH264Renderer {
   enqueueChunk(chunk: H264EncodedChunkInput): boolean
+  armStartupWatchdog(timeoutMs?: number): void
   reset(): void
   dispose(): void
 }
 
 export const DEFAULT_H264_CODEC = 'avc1.42E01F'
+export const DEFAULT_H264_STALL_TIMEOUT_MS = 2000
 const MAX_DECODE_QUEUE_SIZE = 3
 const FRAME_TIMESTAMP_STEP_US = 33_333
 
@@ -126,11 +130,35 @@ export function createWebCodecsH264Renderer(
   let nextTimestampUs = 0
   let disposed = false
   let fatalReported = false
+  let stallTimer: ReturnType<typeof setTimeout> | undefined
+  const defaultStallTimeoutMs = options.stallTimeoutMs ?? DEFAULT_H264_STALL_TIMEOUT_MS
   const frameMetaByTs = new Map<number, {
     readonly seq: number
     readonly deviceWidth: number
     readonly deviceHeight: number
   }>()
+
+  const clearStallTimer = () => {
+    if (stallTimer !== undefined) {
+      clearTimeout(stallTimer)
+      stallTimer = undefined
+    }
+  }
+
+  const armStallTimer = (reason: string, timeoutMs = defaultStallTimeoutMs) => {
+    if (disposed || fatalReported || timeoutMs <= 0 || stallTimer !== undefined) return
+    stallTimer = setTimeout(() => {
+      stallTimer = undefined
+      if (disposed || fatalReported) return
+      fatalReported = true
+      closeDecoder()
+      if (options.onStallTimeout) {
+        options.onStallTimeout(reason)
+      } else {
+        options.onFatalError?.(new Error(reason))
+      }
+    }, timeoutMs)
+  }
 
   const resolveContext = (canvas: HTMLCanvasElement): CanvasRenderingContext2D | null => {
     if (cachedCanvas === canvas && cachedCtx) return cachedCtx
@@ -140,6 +168,7 @@ export function createWebCodecsH264Renderer(
   }
 
   const closeDecoder = () => {
+    clearStallTimer()
     const active = decoder
     decoder = null
     configuredCodec = undefined
@@ -190,6 +219,7 @@ export function createWebCodecsH264Renderer(
       if (canvas.width !== drawWidth) canvas.width = drawWidth
       if (canvas.height !== drawHeight) canvas.height = drawHeight
       ctx2d.drawImage(videoFrame as unknown as CanvasImageSource, 0, 0, drawWidth, drawHeight)
+      clearStallTimer()
 
       options.onFramePainted?.({
         seq: meta?.seq ?? 0,
@@ -295,12 +325,18 @@ export function createWebCodecsH264Renderer(
           data: chunk.data as unknown as BufferSource,
         })
         active.decode(encoded)
+        armStallTimer('h264-decode-stall')
         return true
       } catch (err) {
         frameMetaByTs.delete(timestamp)
         reportFatal(err)
         return false
       }
+    },
+    armStartupWatchdog(timeoutMs?: number) {
+      if (disposed || fatalReported) return
+      clearStallTimer()
+      armStallTimer('h264-stall-timeout', timeoutMs ?? defaultStallTimeoutMs)
     },
     reset() {
       fatalReported = false

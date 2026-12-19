@@ -287,7 +287,7 @@ describe('Phase 2 binary H.264 codec, quality presets, Annex-B parser & ffmpeg e
     expect(parseAnnexBNalUnits(emitted[2]!.data).map(n => n.nalType)).toEqual([7, 8, 5])
   })
 
-  it('auto-detects h264_videotoolbox on macOS, libx264 on Linux, and reports available:false when ffmpeg is absent', async () => {
+  it('prefers zero-latency libx264 (with VideoToolbox fallback on macOS), supports VideoToolbox-only macOS, and reports available:false when ffmpeg is absent', async () => {
     const macCaps = await detectH264EncoderCapabilities({
       platform: 'darwin',
       execFileFn: ((_cmd: string, _args: unknown, _opts: unknown, cb: (e: Error | null, out: string) => void) => {
@@ -297,8 +297,20 @@ describe('Phase 2 binary H.264 codec, quality presets, Annex-B parser & ffmpeg e
     expect(macCaps).toEqual({
       available: true,
       ffmpegPath: 'ffmpeg',
+      encoder: 'libx264',
+      fallbackEncoder: 'h264_videotoolbox',
+    })
+
+    const macVtOnlyCaps = await detectH264EncoderCapabilities({
+      platform: 'darwin',
+      execFileFn: ((_cmd: string, _args: unknown, _opts: unknown, cb: (e: Error | null, out: string) => void) => {
+        cb(null, ' V..... h264_videotoolbox\n')
+      }) as never,
+    })
+    expect(macVtOnlyCaps).toEqual({
+      available: true,
+      ffmpegPath: 'ffmpeg',
       encoder: 'h264_videotoolbox',
-      fallbackEncoder: 'libx264',
     })
 
     const linuxCaps = await detectH264EncoderCapabilities({

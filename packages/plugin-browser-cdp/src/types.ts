@@ -309,6 +309,8 @@ export interface PublicBrowserSessionSummary {
   readonly meshDeviceId?: string | undefined
   readonly browserVersion?: string | undefined
   readonly managedPid?: number | undefined
+  readonly webrtcAvailable?: boolean | undefined
+  readonly webrtcUnavailableReason?: string | undefined
   readonly createdAt: string
   readonly error?: string | undefined
 }

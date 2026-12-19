@@ -10,11 +10,8 @@ import {
 } from 'react'
 import type {
   BrowserFocusedInputRect,
-  BrowserHistoryEntry,
-  BrowserMeshNodeSummary,
   BrowserViewportMode,
   CdpTargetInfo,
-  PublicBrowserProfile,
   PublicBrowserSessionSummary,
   ScreencastFramePayload,
 } from '../types.js'
@@ -27,14 +24,6 @@ import {
   isArrayBufferLike,
 } from '../screencast-frame-codec.js'
 import type { BrowserCdpApiClient } from './browser-cdp-api.js'
-import {
-  clearBrowserHistory,
-  loadBrowserHistory,
-  recordBrowserHistory,
-  removeBrowserHistoryEntry,
-  subscribeBrowserHistory,
-} from './browser-history-store.js'
-import { attachPersistedBrowserSession } from './browser-cdp-pane-utils.js'
 import { createScreencastCanvasRenderer, type ScreencastCanvasRenderer } from './screencast-canvas-renderer.js'
 import {
   type BrowserActiveTransport,
@@ -56,105 +45,11 @@ import {
   type WebCodecsH264Renderer,
 } from './webcodecs-h264-renderer.js'
 
-export function useBrowserPaneHistoryAndFullscreen(options: {
-  readonly paneRootRef: RefObject<HTMLDivElement | null>
-  readonly initialHistory?: readonly BrowserHistoryEntry[] | undefined
-  readonly session?: PublicBrowserSessionSummary | undefined
-  readonly faviconDataUrl?: string | undefined
-  readonly selectedNode?: BrowserMeshNodeSummary | undefined
-  readonly activeProfile?: PublicBrowserProfile | undefined
-}) {
-  const { paneRootRef, initialHistory, session, faviconDataUrl, selectedNode, activeProfile } = options
-  const [isFullscreen, setIsFullscreen] = useState(false)
-  const [historyEntries, setHistoryEntries] = useState<readonly BrowserHistoryEntry[]>(() =>
-    initialHistory ? [...initialHistory] : loadBrowserHistory()
-  )
-
-  useEffect(() => {
-    if (initialHistory) return
-    return subscribeBrowserHistory(() => setHistoryEntries(loadBrowserHistory()))
-  }, [initialHistory])
-
-  // Record every visited http(s) URL inside CordisX Browser tabs (bounded 200 entries)
-  useEffect(() => {
-    if (initialHistory || !session?.activeUrl) return
-    if (!/^https?:\/\//iu.test(session.activeUrl)) return
-    const next = recordBrowserHistory({
-      url: session.activeUrl,
-      title: session.activeTitle,
-      faviconDataUrl,
-      deviceLabel: selectedNode?.displayName,
-      accountLabel: activeProfile?.accountLabel ?? activeProfile?.name ?? session.profileName,
-    })
-    setHistoryEntries(next)
-  }, [
-    activeProfile?.accountLabel,
-    activeProfile?.name,
-    faviconDataUrl,
-    initialHistory,
-    selectedNode?.displayName,
-    session?.activeTitle,
-    session?.activeUrl,
-    session?.profileName,
-  ])
-
-  // Track native Fullscreen API state + Esc exit for CSS overlay fallback
-  useEffect(() => {
-    if (typeof document === 'undefined') return
-    const onFsChange = () => {
-      if (paneRootRef.current && document.fullscreenElement === paneRootRef.current) {
-        setIsFullscreen(true)
-      } else if (!document.fullscreenElement) {
-        setIsFullscreen(false)
-      }
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && isFullscreen) {
-        setIsFullscreen(false)
-        if (document.fullscreenElement) {
-          void document.exitFullscreen?.().catch(() => {})
-        }
-      }
-    }
-    document.addEventListener('fullscreenchange', onFsChange)
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('fullscreenchange', onFsChange)
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [isFullscreen, paneRootRef])
-
-  const handleToggleFullscreen = useCallback(() => {
-    if (isFullscreen) {
-      setIsFullscreen(false)
-      if (typeof document !== 'undefined' && document.fullscreenElement) {
-        void document.exitFullscreen?.().catch(() => {})
-      }
-      return
-    }
-    setIsFullscreen(true)
-    const el = paneRootRef.current
-    if (el && typeof el.requestFullscreen === 'function') {
-      void el.requestFullscreen().catch(() => {})
-    }
-  }, [isFullscreen, paneRootRef])
-
-  const handleRemoveHistoryEntry = useCallback((id: string) => {
-    setHistoryEntries(removeBrowserHistoryEntry(id))
-  }, [])
-
-  const handleClearHistory = useCallback(() => {
-    setHistoryEntries(clearBrowserHistory())
-  }, [])
-
-  return {
-    isFullscreen,
-    historyEntries,
-    handleToggleFullscreen,
-    handleRemoveHistoryEntry,
-    handleClearHistory,
-  }
-}
+export {
+  useBrowserInitialAttach,
+  useBrowserPaneHistoryAndFullscreen,
+  useBrowserViewportResizeSync,
+} from './use-browser-pane-lifecycle.js'
 
 export {
   type CachedStageRect,
@@ -411,6 +306,10 @@ export function useBrowserScreencastCanvas(options: {
         metricsStoreRef.current?.setTransport('binary', { fallbackReason: 'webcodecs-error' })
         sendWsJson({ type: 'setTransport', transport: 'binary' })
       },
+      onStallTimeout: reason => {
+        metricsStoreRef.current?.setTransport('binary', { fallbackReason: reason })
+        sendWsJson({ type: 'setTransport', transport: 'binary' })
+      },
     })
   }
 
@@ -454,6 +353,15 @@ export function useBrowserScreencastCanvas(options: {
   }, [])
 
   useEffect(() => {
+    if (!session) return
+    const webrtcAvailable = session.webrtcAvailable ?? session.mode === 'managed-launch'
+    const webrtcUnavailableReason = webrtcAvailable
+      ? undefined
+      : (session.webrtcUnavailableReason ?? 'not-managed-chrome')
+    metricsStoreRef.current?.setStreamState({ webrtcAvailable, webrtcUnavailableReason })
+  }, [session?.mode, session?.sessionId, session?.webrtcAvailable, session?.webrtcUnavailableReason])
+
+  useEffect(() => {
     webrtcClientRef.current?.stop()
     h264RendererRef.current?.reset()
     rendererRef.current?.reset()
@@ -494,9 +402,9 @@ export function useBrowserScreencastCanvas(options: {
       if (nextMode !== 'webrtc' && nextMode !== 'auto') {
         webrtcClientRef.current?.stop()
       }
-      if (nextMode !== 'h264') {
-        h264RendererRef.current?.reset()
-      }
+      // Always clear any sticky fatalReported error before (re-)entering or leaving H.264.
+      h264RendererRef.current?.reset()
+      if (nextMode === 'h264') h264RendererRef.current?.armStartupWatchdog()
       sendWsJson({ type: 'setTransport', transport: nextMode })
     },
     [sendWsJson],
@@ -608,6 +516,7 @@ export function useBrowserScreencastCanvas(options: {
 
     const openSocket = () => {
       if (disposed) return
+      h264RendererRef.current?.reset()
       setStreamStateIfChanged(retryIndex === 0 ? 'connecting' : 'reconnecting')
       const rect = stageRef.current?.getBoundingClientRect()
       const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
@@ -668,6 +577,11 @@ export function useBrowserScreencastCanvas(options: {
             autoReason?: BrowserStreamAutoReason
             encoder?: string
             fallbackReason?: string
+            reason?: string
+            fallbackTransport?: BrowserActiveTransport
+            webrtcAvailable?: boolean
+            webrtcUnavailableReason?: string
+            h264Available?: boolean
             sdp?: string
             candidate?: Record<string, unknown>
             targetId?: string
@@ -711,13 +625,15 @@ export function useBrowserScreencastCanvas(options: {
               autoReason: parsed.autoReason,
               encoder: parsed.encoder,
               fallbackReason: parsed.fallbackReason,
+              webrtcAvailable: typeof parsed.webrtcAvailable === 'boolean' ? parsed.webrtcAvailable : undefined,
+              webrtcUnavailableReason: parsed.webrtcUnavailableReason,
+              h264Available: typeof parsed.h264Available === 'boolean' ? parsed.h264Available : undefined,
             })
             if (parsed.activeTransport !== 'webrtc') {
               webrtcClientRef.current?.stop()
             }
-            if (parsed.activeTransport !== 'h264') {
-              h264RendererRef.current?.reset()
-            }
+            h264RendererRef.current?.reset()
+            if (parsed.activeTransport === 'h264') h264RendererRef.current?.armStartupWatchdog()
           } else if (parsed.type === 'streamState') {
             const resolvedQuality = parsed.resolvedQuality ?? parsed.qualityPreset
             metricsStoreRef.current?.setStreamState({
@@ -726,6 +642,9 @@ export function useBrowserScreencastCanvas(options: {
               resolvedQuality,
               qualityPreset: resolvedQuality,
               rttMs: typeof parsed.rttMs === 'number' && Number.isFinite(parsed.rttMs) ? parsed.rttMs : undefined,
+              webrtcAvailable: typeof parsed.webrtcAvailable === 'boolean' ? parsed.webrtcAvailable : undefined,
+              webrtcUnavailableReason: parsed.webrtcUnavailableReason,
+              h264Available: typeof parsed.h264Available === 'boolean' ? parsed.h264Available : undefined,
             })
           } else if (parsed.type === 'webrtc-offer' && typeof parsed.sdp === 'string') {
             void webrtcClientRef.current?.handleOffer(parsed.sdp)
@@ -733,6 +652,9 @@ export function useBrowserScreencastCanvas(options: {
             void webrtcClientRef.current?.handleIceCandidate(parsed.candidate)
           } else if (parsed.type === 'webrtc-fallback') {
             webrtcClientRef.current?.stop()
+            metricsStoreRef.current?.setTransport(parsed.fallbackTransport ?? 'binary', {
+              fallbackReason: parsed.reason ?? 'webrtc-fallback',
+            })
           } else if (parsed.type === 'cursor') {
             remoteCursorRef.current = sanitizeRemoteCursor(parsed.cursor)
             applyCanvasCursorDom()
@@ -853,122 +775,4 @@ export function useBrowserScreencastCanvas(options: {
     resetRemoteCursor,
     retryStream,
   }
-}
-
-export function useBrowserViewportResizeSync(options: {
-  readonly session?: PublicBrowserSessionSummary | undefined
-  readonly viewportMode: BrowserViewportMode
-  readonly disableWebSocket: boolean
-  readonly stageRef: RefObject<HTMLDivElement | null>
-  readonly sendViewportToSession: (
-    targetSession: PublicBrowserSessionSummary,
-    nextMode: BrowserViewportMode,
-    sizeOverride?: { readonly width: number; readonly height: number },
-  ) => void
-}): void {
-  const { session, viewportMode, disableWebSocket, stageRef, sendViewportToSession } = options
-  const syncedKeyRef = useRef<string | undefined>(undefined)
-
-  useEffect(() => {
-    if (!session) {
-      syncedKeyRef.current = undefined
-      return
-    }
-    const syncKey = `${session.sessionId}|${session.activeTargetId ?? ''}|${viewportMode}`
-    if (disableWebSocket || syncedKeyRef.current !== undefined) {
-      sendViewportToSession(session, viewportMode)
-    }
-    syncedKeyRef.current = syncKey
-    const el = stageRef.current
-    if (!el || viewportMode !== 'fit-pane' || typeof ResizeObserver === 'undefined') return
-    let timer: number | undefined
-    const observer = new ResizeObserver(entries => {
-      const rect = entries[0]?.contentRect
-      if (!rect || rect.width < 120 || rect.height < 120) return
-      window.clearTimeout(timer)
-      timer = window.setTimeout(() => {
-        sendViewportToSession(session, 'fit-pane', { width: rect.width, height: rect.height })
-      }, 100)
-    })
-    observer.observe(el)
-    return () => {
-      window.clearTimeout(timer)
-      observer.disconnect()
-    }
-  }, [disableWebSocket, sendViewportToSession, session, stageRef, viewportMode])
-}
-
-/**
- * One-shot mount attach for persisted sessionId or explicit launcher-click discoveredEndpointId.
- * Uses stable refs + `attemptedKeyRef` so React re-renders (profiles/nodes/context updates) or
- * Chrome 144+ user declines NEVER trigger repeated `startSession` / WebSocket connection loops.
- */
-export function useBrowserInitialAttach(options: {
-  readonly api: BrowserCdpApiClient
-  readonly initialSession?: PublicBrowserSessionSummary | undefined
-  readonly session?: PublicBrowserSessionSummary | undefined
-  readonly params: Readonly<Record<string, unknown>>
-  readonly onAttached: (
-    session: PublicBrowserSessionSummary,
-    targets: readonly CdpTargetInfo[],
-    activeTarget?: CdpTargetInfo,
-  ) => void
-  readonly onExplicitConnectFailed: (message: string) => void
-}): void {
-  const { api, initialSession, session, params, onAttached, onExplicitConnectFailed } = options
-  const paramSessionId = typeof params.sessionId === 'string' ? params.sessionId : undefined
-  const paramDiscoveredEndpointId = typeof params.discoveredEndpointId === 'string'
-    ? params.discoveredEndpointId
-    : undefined
-  const paramExplicitConnect = params.explicitConnect === true
-  const paramTargetId = typeof params.targetId === 'string' ? params.targetId : undefined
-  const paramUrl = typeof params.url === 'string' ? params.url : undefined
-  const paramCreateNewTarget = params.createNewTarget === true
-
-  const attemptedKeyRef = useRef<string | undefined>(undefined)
-  const onAttachedRef = useRef(onAttached)
-  onAttachedRef.current = onAttached
-  const onFailedRef = useRef(onExplicitConnectFailed)
-  onFailedRef.current = onExplicitConnectFailed
-
-  useEffect(() => {
-    if (initialSession || session) return
-    if (!paramSessionId && !(paramDiscoveredEndpointId && paramExplicitConnect)) return
-    const attachKey = `${paramSessionId ?? ''}|${paramDiscoveredEndpointId ?? ''}|${paramExplicitConnect ? '1' : '0'}|${
-      paramTargetId ?? ''
-    }|${paramCreateNewTarget ? '1' : '0'}`
-    if (attemptedKeyRef.current === attachKey) return
-    attemptedKeyRef.current = attachKey
-
-    let active = true
-    void attachPersistedBrowserSession(api, {
-      sessionId: paramSessionId,
-      discoveredEndpointId: paramDiscoveredEndpointId,
-      explicitConnect: paramExplicitConnect,
-      targetId: paramTargetId,
-      url: paramUrl,
-      createNewTarget: paramCreateNewTarget,
-    })
-      .then(attached => {
-        if (!active || !attached) return
-        onAttachedRef.current(attached.session, attached.targets, attached.activeTarget)
-      })
-      .catch(err => {
-        if (!active || !paramDiscoveredEndpointId) return
-        onFailedRef.current(err instanceof Error ? err.message : 'Failed to connect browser')
-      })
-    return () => {
-      active = false
-    }
-  }, [
-    api,
-    initialSession,
-    paramCreateNewTarget,
-    paramDiscoveredEndpointId,
-    paramExplicitConnect,
-    paramSessionId,
-    paramTargetId,
-    paramUrl,
-    session,
-  ])
 }

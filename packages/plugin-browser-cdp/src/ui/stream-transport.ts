@@ -75,6 +75,9 @@ export interface BrowserStreamMetricsSnapshot {
   readonly autoReason?: BrowserStreamAutoReason | undefined
   readonly encoder?: string | undefined
   readonly fallbackReason?: string | undefined
+  readonly webrtcAvailable?: boolean | undefined
+  readonly webrtcUnavailableReason?: string | undefined
+  readonly h264Available?: boolean | undefined
 }
 
 export interface BrowserStreamMetricsStore {
@@ -87,6 +90,9 @@ export interface BrowserStreamMetricsStore {
     readonly autoReason?: BrowserStreamAutoReason | undefined
     readonly encoder?: string | undefined
     readonly fallbackReason?: string | undefined
+    readonly webrtcAvailable?: boolean | undefined
+    readonly webrtcUnavailableReason?: string | undefined
+    readonly h264Available?: boolean | undefined
   }): void
   setStreamState(meta: {
     readonly activeTransport?: BrowserActiveTransport | undefined
@@ -94,6 +100,9 @@ export interface BrowserStreamMetricsStore {
     readonly resolvedQuality?: ResolvedStreamQuality | undefined
     readonly qualityPreset?: ResolvedStreamQuality | undefined
     readonly rttMs?: number | undefined
+    readonly webrtcAvailable?: boolean | undefined
+    readonly webrtcUnavailableReason?: string | undefined
+    readonly h264Available?: boolean | undefined
   }): void
   start(): void
   stop(): void
@@ -141,6 +150,9 @@ export function createBrowserStreamMetricsStore(options: {
       && snapshot.autoReason === next.autoReason
       && snapshot.encoder === next.encoder
       && snapshot.fallbackReason === next.fallbackReason
+      && snapshot.webrtcAvailable === next.webrtcAvailable
+      && snapshot.webrtcUnavailableReason === next.webrtcUnavailableReason
+      && snapshot.h264Available === next.h264Available
     ) {
       return
     }
@@ -165,6 +177,14 @@ export function createBrowserStreamMetricsStore(options: {
     setTransport(activeTransport, meta) {
       const nextResolved = meta?.resolvedQuality ?? meta?.qualityPreset ?? snapshot.resolvedQuality
         ?? snapshot.qualityPreset
+      const nextWebRtcAvailable = meta?.webrtcAvailable !== undefined
+        ? meta.webrtcAvailable
+        : snapshot.webrtcAvailable
+      const nextWebRtcReason = meta?.webrtcAvailable === true
+        ? undefined
+        : meta?.webrtcUnavailableReason !== undefined
+        ? meta.webrtcUnavailableReason
+        : snapshot.webrtcUnavailableReason
       updateSnapshot({
         activeTransport,
         fps: snapshot.fps,
@@ -175,11 +195,22 @@ export function createBrowserStreamMetricsStore(options: {
         autoReason: meta?.autoReason,
         encoder: meta?.encoder,
         fallbackReason: meta?.fallbackReason,
+        webrtcAvailable: nextWebRtcAvailable,
+        webrtcUnavailableReason: nextWebRtcReason,
+        h264Available: meta?.h264Available !== undefined ? meta.h264Available : snapshot.h264Available,
       })
     },
     setStreamState(meta) {
       const nextResolved = meta.resolvedQuality ?? meta.qualityPreset ?? snapshot.resolvedQuality
         ?? snapshot.qualityPreset
+      const nextWebRtcAvailable = meta.webrtcAvailable !== undefined
+        ? meta.webrtcAvailable
+        : snapshot.webrtcAvailable
+      const nextWebRtcReason = meta.webrtcAvailable === true
+        ? undefined
+        : meta.webrtcUnavailableReason !== undefined
+        ? meta.webrtcUnavailableReason
+        : snapshot.webrtcUnavailableReason
       updateSnapshot({
         ...snapshot,
         activeTransport: meta.activeTransport ?? snapshot.activeTransport,
@@ -187,6 +218,9 @@ export function createBrowserStreamMetricsStore(options: {
         resolvedQuality: nextResolved,
         qualityPreset: nextResolved,
         rttMs: meta.rttMs !== undefined ? Math.round(meta.rttMs) : snapshot.rttMs,
+        webrtcAvailable: nextWebRtcAvailable,
+        webrtcUnavailableReason: nextWebRtcReason,
+        h264Available: meta.h264Available !== undefined ? meta.h264Available : snapshot.h264Available,
       })
     },
     start() {
@@ -211,6 +245,9 @@ export function createBrowserStreamMetricsStore(options: {
         qualityMode: snapshot.qualityMode,
         resolvedQuality: snapshot.resolvedQuality,
         qualityPreset: snapshot.qualityPreset,
+        webrtcAvailable: snapshot.webrtcAvailable,
+        webrtcUnavailableReason: snapshot.webrtcUnavailableReason,
+        h264Available: snapshot.h264Available,
       })
     },
     getSnapshot() {
@@ -277,6 +314,43 @@ export function getStreamModeSegmentLabel(mode: BrowserStreamMode, zh: boolean):
 export function getStreamModeTooltip(mode: BrowserStreamMode, zh: boolean): string {
   if (mode === 'auto') return zh ? '自动选择最佳串流方案' : 'Auto-select best transport'
   return getStreamModeOptionLabel(mode, zh)
+}
+
+export function getStreamModeUnavailableTooltip(
+  mode: BrowserStreamMode,
+  reason: string | undefined,
+  zh: boolean,
+): string {
+  if (mode === 'webrtc') {
+    if (reason === 'extension-dir-missing') {
+      return zh ? '仅托管浏览器可用（WebRTC 扩展未就绪）' : 'Managed Chrome only (WebRTC extension missing)'
+    }
+    return zh ? '仅托管浏览器可用' : 'Managed Chrome only'
+  }
+  if (mode === 'h264') {
+    return zh ? '当前环境不支持 H.264 视频流' : 'H.264 video unavailable in this environment'
+  }
+  return getStreamModeTooltip(mode, zh)
+}
+
+export function formatStreamFallbackReason(reason: string | undefined, zh: boolean): string | undefined {
+  if (!reason) return undefined
+  if (reason === 'not-managed-chrome') {
+    return zh ? 'WebRTC 仅托管浏览器可用，已切换极速逐帧流' : 'WebRTC requires Managed Chrome · using Fast frames'
+  }
+  if (reason === 'restricted-url') {
+    return zh ? '当前页面不支持 WebRTC，已切换极速逐帧流' : 'Page unsupported by WebRTC · using Fast frames'
+  }
+  if (reason === 'webrtc-negotiation-timeout' || reason === 'client-webrtc-timeout') {
+    return zh ? 'WebRTC 连接超时，已自动回退极速逐帧流' : 'WebRTC timed out · fell back to Fast frames'
+  }
+  if (reason === 'h264-stall-timeout' || reason === 'h264-decode-stall' || reason.includes('stalled')) {
+    return zh ? 'H.264 画面超时，已自动回退极速逐帧流' : 'H.264 timed out · fell back to Fast frames'
+  }
+  if (reason === 'webcodecs-error' || reason === 'h264-unavailable') {
+    return zh ? 'H.264 不可用，已自动回退极速逐帧流' : 'H.264 unavailable · fell back to Fast frames'
+  }
+  return zh ? '已自动回退极速逐帧流' : 'Fell back to Fast frames'
 }
 
 export function formatStreamModeSectionHint(

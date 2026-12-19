@@ -33,12 +33,17 @@ import type { BrowserCdpSessionService } from './session-service.js'
 import type { CdpTargetInfo, ScreencastFramePayload } from './types.js'
 import { WEBRTC_NEGOTIATION_TIMEOUT_MS } from './webrtc-companion.js'
 import {
+  buildWsStreamCapabilitiesPayload,
   createClientAckWindow,
   createWsFocusProbeCoordinator,
   createWsHoverCoordinator,
   createWsWheelCoalescer,
   dispatchWsClientInputMessage,
   MAX_IN_FLIGHT_CLIENT_FRAMES,
+  parseRequestedStreamTransport,
+  parseWsStreamUpgradeParams,
+  rejectWsUpgrade,
+  resolveNonWebRtcFallbackTransport,
   type WsIncomingClientMessage,
 } from './ws-stream-flow-control.js'
 
@@ -54,11 +59,6 @@ export type StreamAutoSelectionReason =
   | 'fallback-binary'
 
 const WS_BACKPRESSURE_HIGH_WATER_BYTES = 256 * 1024
-
-function parseRequestedTransport(raw: unknown): RequestedStreamTransport | undefined {
-  if (raw === 'auto' || raw === 'binary' || raw === 'h264' || raw === 'webrtc') return raw
-  return undefined
-}
 
 export interface BrowserCdpWsUpgradeAuthResult {
   readonly principal: BrowserPrincipalLike
@@ -81,14 +81,6 @@ export interface AttachBrowserCdpWebSocketOptions {
 
 export interface BrowserCdpWebSocketController {
   close(): Promise<void>
-}
-
-function rejectUpgrade(socket: Duplex, status: number, reason: string): void {
-  if (socket.destroyed) return
-  try {
-    socket.write(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
-  } catch { /* ignore */ }
-  socket.destroy()
 }
 
 /**
@@ -121,34 +113,34 @@ export function attachBrowserCdpWebSocket(
 
     const auth = await options.authenticateUpgrade(request, parsed).catch(() => undefined)
     if (!auth) {
-      rejectUpgrade(socket, 401, 'Unauthorized')
+      rejectWsUpgrade(socket, 401, 'Unauthorized')
       return
     }
     if (!authorizeBrowserCapability(auth.policy, 'view').allowed) {
-      rejectUpgrade(socket, 403, 'Forbidden')
+      rejectWsUpgrade(socket, 403, 'Forbidden')
       return
     }
 
     const sessionId = parsed.searchParams.get('sessionId')?.trim()
     const sessionSummary = sessionId ? options.service.getSessionSummary(sessionId) : undefined
     if (!sessionId || !sessionSummary) {
-      rejectUpgrade(socket, 404, 'Not Found')
+      rejectWsUpgrade(socket, 404, 'Not Found')
       return
     }
 
-    const targetId = parsed.searchParams.get('targetId')?.trim() || undefined
-    const initialMode = parsed.searchParams.get('mode') === 'native' ? 'native' : 'fit-pane'
-    const initialWidth = Number(parsed.searchParams.get('width') ?? 1280) || 1280
-    const initialHeight = Number(parsed.searchParams.get('height') ?? 800) || 800
-    const initialDpr = Math.max(1, Math.min(3, Number(parsed.searchParams.get('dpr') ?? 1) || 1))
-    const queryTransport = parseRequestedTransport(parsed.searchParams.get('transport'))
+    const {
+      targetId,
+      initialMode,
+      initialWidth,
+      initialHeight,
+      initialDpr,
+      queryTransport,
+      isRemoteMeshHint,
+      clientSupportsWebCodecs,
+      legacyJsonMode,
+    } = parseWsStreamUpgradeParams(parsed.searchParams)
     const initialQualityMode: StreamQualityMode = parseStreamQualityMode(parsed.searchParams.get('quality'))
       ?? DEFAULT_STREAM_QUALITY_MODE
-    const useBinaryQuery = parsed.searchParams.get('binary') === '1' || parsed.searchParams.get('binary') === 'true'
-    const isRemoteMeshHint = parsed.searchParams.get('remote') === '1' || parsed.searchParams.get('remote') === 'true'
-    const clientSupportsWebCodecs = parsed.searchParams.get('webcodecs') !== '0'
-      && parsed.searchParams.get('webcodecs') !== 'false'
-    const legacyJsonMode = !queryTransport && !useBinaryQuery
 
     wss.handleUpgrade(request, socket, head, ws => {
       activeSockets.add(ws)
@@ -164,6 +156,7 @@ export function attachBrowserCdpWebSocket(
       let lastSentCursor: SafeBrowserCursor = 'default'
       let requestedTransport: RequestedStreamTransport = queryTransport ?? 'binary'
       let activeTransport: ActiveStreamTransport = legacyJsonMode ? 'json' : 'binary'
+      let h264Available: boolean | undefined = clientSupportsWebCodecs ? undefined : false
       let streamStarted = false
       const adaptiveQuality = createAdaptiveQualityController({
         ...options.adaptiveQualityConfig,
@@ -195,6 +188,16 @@ export function attachBrowserCdpWebSocket(
         } catch { /* ignore */ }
       }
 
+      const getCapabilitiesPayload = (): Record<string, unknown> => {
+        const current = options.service.getSessionSummary(sessionId) ?? sessionSummary
+        return buildWsStreamCapabilitiesPayload({
+          mode: current.mode,
+          webrtcAvailable: current.webrtcAvailable,
+          webrtcUnavailableReason: current.webrtcUnavailableReason,
+          h264Available,
+        })
+      }
+
       const emitTransportStatus = (extra?: {
         readonly encoder?: string | undefined
         readonly fallbackReason?: string | undefined
@@ -210,6 +213,7 @@ export function attachBrowserCdpWebSocket(
           qualityPreset: snap.resolvedQuality,
           qualityMode: snap.qualityMode,
           resolvedQuality: snap.resolvedQuality,
+          ...getCapabilitiesPayload(),
           ...(snap.rttMs !== undefined ? { rttMs: snap.rttMs } : {}),
           ...(resolvedAutoReason ? { autoReason: resolvedAutoReason } : {}),
           ...(extra?.encoder ? { encoder: extra.encoder } : {}),
@@ -227,6 +231,7 @@ export function attachBrowserCdpWebSocket(
           qualityPreset: snap.resolvedQuality,
           qualityMode: snap.qualityMode,
           resolvedQuality: snap.resolvedQuality,
+          ...getCapabilitiesPayload(),
           ...(snap.rttMs !== undefined ? { rttMs: snap.rttMs } : {}),
         })
       }
@@ -334,7 +339,9 @@ export function attachBrowserCdpWebSocket(
         ws.send(packet, err => {
           if (!err && !closed && !paused) {
             adaptiveQuality.recordFrameSent()
-            ackWindow.markInFlight(chunk.seq)
+            if (chunk.seq > 0) {
+              ackWindow.markInFlight(chunk.seq)
+            }
           }
         })
       }
@@ -344,6 +351,9 @@ export function attachBrowserCdpWebSocket(
         disposeH264Encoder()
         activeTransport = 'binary'
         emitTransportStatus({ fallbackReason: reason })
+        if (!paused) {
+          void screencast?.captureNow({ onlyIfIdle: false }).catch(() => {})
+        }
       }
 
       const ensureH264Encoder = async (): Promise<boolean> => {
@@ -357,6 +367,7 @@ export function attachBrowserCdpWebSocket(
           available: false,
           reason: 'ffmpeg-check-failed',
         }))
+        h264Available = caps.available
         if (!caps.available || !caps.ffmpegPath || !caps.encoder || closed || paused) {
           return false
         }
@@ -523,18 +534,17 @@ export function attachBrowserCdpWebSocket(
         })
       }
 
-      const resolveNonWebRtcFallback = async (): Promise<'h264' | 'binary'> => {
-        if (
-          requestedTransport === 'h264' || (requestedTransport === 'auto' && isRemoteMeshHint)
-          || requestedTransport === 'webrtc'
-        ) {
-          if (clientSupportsWebCodecs && (requestedTransport !== 'auto' || isRemoteMeshHint)) {
+      const resolveNonWebRtcFallback = (): Promise<'h264' | 'binary'> =>
+        resolveNonWebRtcFallbackTransport({
+          requestedTransport,
+          isRemoteMeshHint,
+          clientSupportsWebCodecs,
+          detectH264Available: async () => {
             const caps = await detectH264().catch((): H264EncoderCapabilities => ({ available: false }))
-            if (caps.available) return 'h264'
-          }
-        }
-        return 'binary'
-      }
+            h264Available = caps.available
+            return caps.available
+          },
+        })
 
       const triggerWebRtcFallback = async (reason: string): Promise<void> => {
         if (closed) return
@@ -666,6 +676,7 @@ export function attachBrowserCdpWebSocket(
         stopWebRtcSession()
         if (isRemoteMeshHint && clientSupportsWebCodecs) {
           const caps = await detectH264().catch((): H264EncoderCapabilities => ({ available: false }))
+          h264Available = caps.available
           if (caps.available) {
             lastAutoReason = 'remote-bandwidth'
             await startCdpScreencast(opts, 'h264')
@@ -740,6 +751,20 @@ export function attachBrowserCdpWebSocket(
             .catch(() => {})
         }
         if (closed) return
+        if (!legacyJsonMode && h264Available === undefined) {
+          // Probe ffmpeg H.264 capability asynchronously so initial binary/WebRTC startup has 0ms added latency.
+          void detectH264()
+            .then(caps => {
+              if (closed || h264Available === caps.available) return
+              h264Available = caps.available
+              emitStreamState()
+            })
+            .catch(() => {
+              if (closed || h264Available === false) return
+              h264Available = false
+              emitStreamState()
+            })
+        }
 
         unregisterTargetSwitch = options.service.registerTargetSwitchListener?.(sessionId, {
           getCurrentTargetId: () => currentTargetId,
@@ -837,7 +862,7 @@ export function attachBrowserCdpWebSocket(
               }
             }
           } else if (msg.type === 'setTransport') {
-            const nextTransport = parseRequestedTransport(msg.transport)
+            const nextTransport = parseRequestedStreamTransport(msg.transport)
             if (nextTransport) {
               requestedTransport = nextTransport
               void startStream({ ...lastStreamOpts, immediateCapture: true }).catch(() => {})
