@@ -60,7 +60,7 @@ function extractRuleBlock(css: string, selector: string): string {
 
 function parseDeclarations(block: string): Record<string, string> {
   const decls: Record<string, string> = {}
-  for (const part of block.split(';')) {
+  for (const part of block.replace(/\/\*[\s\S]*?\*\//gu, '').split(';')) {
     const idx = part.indexOf(':')
     if (idx < 0) continue
     const prop = part.slice(0, idx).trim()
@@ -329,20 +329,23 @@ describe('Pane plugins dark-mode inheritance & per-pane canDetachHide (#1674 + #
     ).toBe(true)
   })
 
-  it('aligns all pane toolbars to --cx-column-inset (12px) and enforces single-layer Popover menu padding', () => {
+  it('aligns all pane toolbars to the shared 16px leading icon axis (9px start + --cx-column-inset end) and enforces single-layer Popover menu padding', () => {
     const browserCss = readFileSync(path.join(REPO_ROOT, PANE_CSS_FILES[0]), 'utf8')
     const desktopCss = readFileSync(path.join(REPO_ROOT, PANE_CSS_FILES[2]), 'utf8')
     const mobileCss = readFileSync(path.join(REPO_ROOT, PANE_CSS_FILES[3]), 'utf8')
 
-    expect(parseDeclarations(extractRuleBlock(browserCss, '.cxb-toolbar')).padding).toBe(
-      '0 var(--cx-column-inset, 12px)',
-    )
-    expect(parseDeclarations(extractRuleBlock(desktopCss, '.cxc-toolbar')).padding).toBe(
-      '0 var(--cx-column-inset, 12px)',
-    )
-    expect(parseDeclarations(extractRuleBlock(mobileCss, '.cxm-toolbar')).padding).toBe(
-      '0 var(--cx-column-inset, 12px)',
-    )
+    for (
+      const [css, selector] of [
+        [browserCss, '.cxb-toolbar'],
+        [desktopCss, '.cxc-toolbar'],
+        [mobileCss, '.cxm-toolbar'],
+      ] as const
+    ) {
+      const decls = parseDeclarations(extractRuleBlock(css, selector))
+      expect(decls['padding-block']).toBe('0')
+      expect(decls['padding-inline-start']).toBe('9px')
+      expect(decls['padding-inline-end']).toBe('var(--cx-column-inset, 12px)')
+    }
 
     expect(parseDeclarations(extractRuleBlock(browserCss, '.cxb-toolbar-cluster')).gap).toBe('4px')
     expect(parseDeclarations(extractRuleBlock(desktopCss, '.cxc-toolbar-cluster')).gap).toBe('4px')
