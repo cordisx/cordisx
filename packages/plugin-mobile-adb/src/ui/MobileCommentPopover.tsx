@@ -88,8 +88,8 @@ export function MobileCommentPopover({
         value={comment}
         disabled={submitting}
         placeholder={zh
-          ? '输入安卓 UI 审查意见或修改建议（原生中文输入法，⌘/Ctrl+Enter 插入草稿）…'
-          : 'Write Android review comment (⌘/Ctrl+Enter to insert draft)…'}
+          ? '输入安卓 UI 审查意见或修改建议（原生中文输入法，⌘/Ctrl+Enter 添加批注）…'
+          : 'Write Android review comment (⌘/Ctrl+Enter to add comment)…'}
         aria-label={zh ? '批注内容' : 'Comment text'}
         onCompositionStart={() => {
           composingRef.current = true
@@ -118,7 +118,7 @@ export function MobileCommentPopover({
           data-submit-mode="draft"
           onClick={() => triggerSubmit('draft')}
         >
-          {zh ? '插入左侧草稿' : 'Insert draft'}
+          {zh ? '添加批注' : 'Add comment'}
         </Button>
         <Button
           size="small"

@@ -1,5 +1,6 @@
 export * from './browser-cdp-api.js'
 export * from './BrowserCommentPopover.js'
+export * from './BrowserReviewCommentsPopover.js'
 export * from './BrowserInlineImeProxy.js'
 export * from './BrowserCdpPane.js'
 export * from './BrowserProfileDetailPage.js'

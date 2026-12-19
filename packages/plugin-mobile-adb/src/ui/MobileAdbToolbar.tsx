@@ -1,6 +1,11 @@
 import { useState } from 'react'
 import { Button, IconButton, Popover, Select, Switch } from 'cordisx/ui'
-import type { AdbDeviceDescriptor, AdbMeshNodeSummary, MobileAdbPaneMode } from '../types.js'
+import type {
+  AdbDeviceDescriptor,
+  AdbMeshNodeSummary,
+  ConversationPaneReviewCommentsController,
+  MobileAdbPaneMode,
+} from '../types.js'
 import {
   ActionEffectsIcon,
   CheckIcon,
@@ -16,6 +21,7 @@ import {
   WifiIcon,
 } from './mobile-adb-icons.js'
 import { accessLevelLabel, formatDeviceLabel } from './mobile-adb-pane-utils.js'
+import { MobileReviewCommentsPopover } from './MobileReviewCommentsPopover.js'
 
 export interface MobileAdbToolbarProps {
   readonly zh: boolean
@@ -31,6 +37,7 @@ export interface MobileAdbToolbarProps {
   readonly showEffects?: boolean | undefined
   readonly interactDisabledTooltip?: string | undefined
   readonly settingsHref?: string | undefined
+  readonly reviewComments?: ConversationPaneReviewCommentsController | undefined
   readonly onNodeChange: (nodeId: string) => void
   readonly onDeviceChange: (serial: string) => void
   readonly onModeChange: (mode: MobileAdbPaneMode) => void
@@ -70,6 +77,7 @@ export function MobileAdbToolbar({
   showEffects = true,
   interactDisabledTooltip,
   settingsHref,
+  reviewComments,
   onNodeChange,
   onDeviceChange,
   onModeChange,
@@ -80,6 +88,7 @@ export function MobileAdbToolbar({
   const [deviceMenuOpen, setDeviceMenuOpen] = useState(false)
   const [activeSubmenu, setActiveSubmenu] = useState<'device' | 'node' | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [reviewPopoverOpen, setReviewPopoverOpen] = useState(false)
 
   const deviceOptions = devices.map(dev => ({
     value: dev.serial,
@@ -111,6 +120,7 @@ export function MobileAdbToolbar({
   const openNodesSettings = () => {
     closeConnectionMenu()
     setSettingsOpen(false)
+    setReviewPopoverOpen(false)
     if (onOpenNodesSettings) {
       onOpenNodesSettings()
     } else if (typeof window !== 'undefined') {
@@ -148,7 +158,10 @@ export function MobileAdbToolbar({
           onOpenChange={open => {
             setDeviceMenuOpen(open)
             if (!open) setActiveSubmenu(null)
-            if (open) setSettingsOpen(false)
+            if (open) {
+              setSettingsOpen(false)
+              setReviewPopoverOpen(false)
+            }
           }}
           placement="bottom"
           align="start"
@@ -169,6 +182,10 @@ export function MobileAdbToolbar({
                 setDeviceMenuOpen(open => {
                   const next = !open
                   if (!next) setActiveSubmenu(null)
+                  if (next) {
+                    setSettingsOpen(false)
+                    setReviewPopoverOpen(false)
+                  }
                   return next
                 })
               }}
@@ -340,42 +357,59 @@ export function MobileAdbToolbar({
         : <div className="cxm-toolbar-spacer" aria-hidden="true" />}
 
       <div className="cxm-toolbar-cluster">
-        <IconButton
-          size="small"
-          icon={<CommentIcon size={16} />}
-          label={zh ? '批注模式' : 'Annotate mode'}
-          title={!canObserve
-            ? (interactDisabledTooltip
-              ?? (zh ? '请先在节点设置中启用安卓手机能力' : 'Enable mobile-adb in node settings first'))
-            : isAnnotating
-            ? (zh
-              ? (canInteract ? '批注模式已开启（点击切换回操作模式）' : '批注模式已开启（点击退出批注模式）')
-              : (canInteract
-                ? 'Annotate mode ON (click to return to operate mode)'
-                : 'Annotate mode ON (click to exit annotate mode)'))
-            : (zh
-              ? (canInteract
-                ? '批注模式（开启后点击或框选元素评论；关闭为操作模式）'
-                : '批注模式（开启后点击或框选元素评论；当前节点仅支持查看与批注）')
-              : (canInteract
-                ? 'Annotate mode (click or drag to comment; off = operate mode)'
-                : 'Annotate mode (click or drag to comment; node is read-only)'))}
-          active={isAnnotating}
-          aria-pressed={isAnnotating}
-          disabled={!canObserve}
-          data-action="toggle-annotate-mode"
-          data-adb-mode-toggle="true"
-          onClick={() => {
-            if (!canObserve) return
-            onModeChange(isAnnotating ? 'interact' : 'review')
-          }}
-        />
+        <div className="cxm-annotate-anchor">
+          <IconButton
+            size="small"
+            icon={<CommentIcon size={16} />}
+            label={zh ? '批注模式' : 'Annotate mode'}
+            title={!canObserve
+              ? (interactDisabledTooltip
+                ?? (zh ? '请先在节点设置中启用安卓手机能力' : 'Enable mobile-adb in node settings first'))
+              : isAnnotating
+              ? (zh
+                ? (canInteract ? '批注模式已开启（点击切换回操作模式）' : '批注模式已开启（点击退出批注模式）')
+                : (canInteract
+                  ? 'Annotate mode ON (click to return to operate mode)'
+                  : 'Annotate mode ON (click to exit annotate mode)'))
+              : (zh
+                ? (canInteract
+                  ? '批注模式（开启后点击或框选元素评论；关闭为操作模式）'
+                  : '批注模式（开启后点击或框选元素评论；当前节点仅支持查看与批注）')
+                : (canInteract
+                  ? 'Annotate mode (click or drag to comment; off = operate mode)'
+                  : 'Annotate mode (click or drag to comment; node is read-only)'))}
+            active={isAnnotating}
+            aria-pressed={isAnnotating}
+            disabled={!canObserve}
+            data-action="toggle-annotate-mode"
+            data-adb-mode-toggle="true"
+            onClick={() => {
+              if (!canObserve) return
+              onModeChange(isAnnotating ? 'interact' : 'review')
+            }}
+          />
+          <MobileReviewCommentsPopover
+            zh={zh}
+            open={reviewPopoverOpen}
+            onOpenChange={open => {
+              setReviewPopoverOpen(open)
+              if (open) {
+                closeConnectionMenu()
+                setSettingsOpen(false)
+              }
+            }}
+            reviewComments={reviewComments}
+          />
+        </div>
 
         <Popover
           open={settingsOpen}
           onOpenChange={open => {
             setSettingsOpen(open)
-            if (open) closeConnectionMenu()
+            if (open) {
+              closeConnectionMenu()
+              setReviewPopoverOpen(false)
+            }
           }}
           placement="bottom"
           align="end"
@@ -390,7 +424,16 @@ export function MobileAdbToolbar({
               aria-haspopup="menu"
               aria-expanded={settingsOpen}
               data-action="adb-settings-menu"
-              onClick={() => setSettingsOpen(open => !open)}
+              onClick={() => {
+                setSettingsOpen(open => {
+                  const next = !open
+                  if (next) {
+                    closeConnectionMenu()
+                    setReviewPopoverOpen(false)
+                  }
+                  return next
+                })
+              }}
             />
           }
           content={

@@ -838,6 +838,7 @@ export function DesktopCuaPane({
         showEffects={showEffects}
         interactDisabledTooltip={interactDisabledTooltip}
         settingsHref={settingsHref}
+        reviewComments={context.reviewComments}
         onNodeChange={handleNodeChange}
         onWindowChange={handleWindowChange}
         onModeChange={handleModeChange}

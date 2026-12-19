@@ -1,6 +1,12 @@
 import { useState } from 'react'
 import { Button, IconButton, Popover, Select, Switch } from 'cordisx/ui'
-import type { CuaDisplayInfo, CuaMeshNodeSummary, CuaWindowInfo, DesktopCuaPaneMode } from '../types.js'
+import type {
+  ConversationPaneReviewCommentsController,
+  CuaDisplayInfo,
+  CuaMeshNodeSummary,
+  CuaWindowInfo,
+  DesktopCuaPaneMode,
+} from '../types.js'
 import {
   ActionEffectsIcon,
   CheckIcon,
@@ -14,6 +20,7 @@ import {
   WindowIcon,
 } from './desktop-cua-icons.js'
 import { accessLevelLabel, formatDisplayKey, formatDisplayLabel, formatWindowLabel } from './desktop-cua-pane-utils.js'
+import { DesktopReviewCommentsPopover } from './DesktopReviewCommentsPopover.js'
 
 export interface DesktopCuaToolbarProps {
   readonly zh: boolean
@@ -29,6 +36,7 @@ export interface DesktopCuaToolbarProps {
   readonly showEffects: boolean
   readonly interactDisabledTooltip?: string | undefined
   readonly settingsHref?: string | undefined
+  readonly reviewComments?: ConversationPaneReviewCommentsController | undefined
   readonly onNodeChange: (nodeId: string) => void
   readonly onWindowChange: (windowKey: string) => void
   readonly onModeChange: (mode: DesktopCuaPaneMode) => void
@@ -67,6 +75,7 @@ export function DesktopCuaToolbar({
   showEffects,
   interactDisabledTooltip,
   settingsHref,
+  reviewComments,
   onNodeChange,
   onWindowChange,
   onModeChange,
@@ -76,6 +85,7 @@ export function DesktopCuaToolbar({
   const [nodeMenuOpen, setNodeMenuOpen] = useState(false)
   const [activeSubmenu, setActiveSubmenu] = useState<'window' | 'node' | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [reviewPopoverOpen, setReviewPopoverOpen] = useState(false)
 
   const targetOptions = [
     ...displays.map(display => ({
@@ -118,6 +128,7 @@ export function DesktopCuaToolbar({
   const openNodesSettings = () => {
     closeConnectionMenu()
     setSettingsOpen(false)
+    setReviewPopoverOpen(false)
     if (onOpenNodesSettings) {
       onOpenNodesSettings()
     } else if (typeof window !== 'undefined') {
@@ -155,7 +166,10 @@ export function DesktopCuaToolbar({
           onOpenChange={open => {
             setNodeMenuOpen(open)
             if (!open) setActiveSubmenu(null)
-            if (open) setSettingsOpen(false)
+            if (open) {
+              setSettingsOpen(false)
+              setReviewPopoverOpen(false)
+            }
           }}
           placement="bottom"
           align="start"
@@ -176,6 +190,10 @@ export function DesktopCuaToolbar({
                 setNodeMenuOpen(open => {
                   const next = !open
                   if (!next) setActiveSubmenu(null)
+                  if (next) {
+                    setSettingsOpen(false)
+                    setReviewPopoverOpen(false)
+                  }
                   return next
                 })
               }}
@@ -355,42 +373,59 @@ export function DesktopCuaToolbar({
         : <div className="cxc-toolbar-spacer" aria-hidden="true" />}
 
       <div className="cxc-toolbar-cluster">
-        <IconButton
-          size="small"
-          icon={<CommentIcon size={16} />}
-          label={zh ? '批注模式' : 'Annotate mode'}
-          title={!canObserve
-            ? (interactDisabledTooltip
-              ?? (zh ? '请先在节点设置中启用桌面应用能力' : 'Enable desktop-cua in node settings first'))
-            : isAnnotating
-            ? (zh
-              ? (canInteract ? '批注模式已开启（点击切换回操作模式）' : '批注模式已开启（点击退出批注模式）')
-              : (canInteract
-                ? 'Annotate mode ON (click to return to operate mode)'
-                : 'Annotate mode ON (click to exit annotate mode)'))
-            : (zh
-              ? (canInteract
-                ? '批注模式（开启后点击或框选元素评论；关闭为操作模式）'
-                : '批注模式（开启后点击或框选元素评论；当前节点仅支持查看与批注）')
-              : (canInteract
-                ? 'Annotate mode (click or drag to comment; off = operate mode)'
-                : 'Annotate mode (click or drag to comment; node is read-only)'))}
-          active={isAnnotating}
-          aria-pressed={isAnnotating}
-          disabled={!canObserve}
-          data-action="toggle-annotate-mode"
-          data-cua-mode-toggle="true"
-          onClick={() => {
-            if (!canObserve) return
-            onModeChange(isAnnotating ? 'interact' : 'review')
-          }}
-        />
+        <div className="cxc-annotate-anchor">
+          <IconButton
+            size="small"
+            icon={<CommentIcon size={16} />}
+            label={zh ? '批注模式' : 'Annotate mode'}
+            title={!canObserve
+              ? (interactDisabledTooltip
+                ?? (zh ? '请先在节点设置中启用桌面应用能力' : 'Enable desktop-cua in node settings first'))
+              : isAnnotating
+              ? (zh
+                ? (canInteract ? '批注模式已开启（点击切换回操作模式）' : '批注模式已开启（点击退出批注模式）')
+                : (canInteract
+                  ? 'Annotate mode ON (click to return to operate mode)'
+                  : 'Annotate mode ON (click to exit annotate mode)'))
+              : (zh
+                ? (canInteract
+                  ? '批注模式（开启后点击或框选元素评论；关闭为操作模式）'
+                  : '批注模式（开启后点击或框选元素评论；当前节点仅支持查看与批注）')
+                : (canInteract
+                  ? 'Annotate mode (click or drag to comment; off = operate mode)'
+                  : 'Annotate mode (click or drag to comment; node is read-only)'))}
+            active={isAnnotating}
+            aria-pressed={isAnnotating}
+            disabled={!canObserve}
+            data-action="toggle-annotate-mode"
+            data-cua-mode-toggle="true"
+            onClick={() => {
+              if (!canObserve) return
+              onModeChange(isAnnotating ? 'interact' : 'review')
+            }}
+          />
+          <DesktopReviewCommentsPopover
+            zh={zh}
+            open={reviewPopoverOpen}
+            onOpenChange={open => {
+              setReviewPopoverOpen(open)
+              if (open) {
+                closeConnectionMenu()
+                setSettingsOpen(false)
+              }
+            }}
+            reviewComments={reviewComments}
+          />
+        </div>
 
         <Popover
           open={settingsOpen}
           onOpenChange={open => {
             setSettingsOpen(open)
-            if (open) closeConnectionMenu()
+            if (open) {
+              closeConnectionMenu()
+              setReviewPopoverOpen(false)
+            }
           }}
           placement="bottom"
           align="end"
@@ -405,7 +440,16 @@ export function DesktopCuaToolbar({
               aria-haspopup="menu"
               aria-expanded={settingsOpen}
               data-action="cua-settings-menu"
-              onClick={() => setSettingsOpen(open => !open)}
+              onClick={() => {
+                setSettingsOpen(open => {
+                  const next = !open
+                  if (next) {
+                    closeConnectionMenu()
+                    setReviewPopoverOpen(false)
+                  }
+                  return next
+                })
+              }}
             />
           }
           content={
