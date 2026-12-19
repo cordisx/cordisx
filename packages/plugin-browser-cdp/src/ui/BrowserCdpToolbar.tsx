@@ -41,7 +41,7 @@ import { ANONYMOUS_ACCOUNT_RE, detectKnownBrowserBrand } from './browser-cdp-pan
 import { BROWSER_ZOOM_STEPS, formatHistoryRelativeTime, stepBrowserZoom } from './browser-history-store.js'
 import type { BrowserPagesSidebarMode } from './BrowserPagesSidebar.js'
 import { BrowserStreamFpsPill, BrowserStreamModeMenuPanel } from './BrowserStreamModeMenu.js'
-import type { BrowserStreamMetricsStore, BrowserStreamMode, BrowserStreamQualityPreset } from './stream-transport.js'
+import type { BrowserStreamMetricsStore, BrowserStreamMode, StreamQualityMode } from './stream-transport.js'
 
 export interface BrowserCdpToolbarProps {
   readonly zh: boolean
@@ -57,7 +57,7 @@ export interface BrowserCdpToolbarProps {
   readonly mode: 'review' | 'interact'
   readonly viewportMode: BrowserViewportMode
   readonly streamMode?: BrowserStreamMode | undefined
-  readonly streamQuality?: BrowserStreamQualityPreset | undefined
+  readonly streamQuality?: StreamQualityMode | undefined
   readonly streamMetricsStore?: BrowserStreamMetricsStore | undefined
   readonly autoConnectDefault?: boolean | undefined
   readonly zoomPercent: number
@@ -67,7 +67,7 @@ export interface BrowserCdpToolbarProps {
   readonly onSelectSource: (source: string) => void
   readonly onPagesSidebarModeChange?: ((next: BrowserPagesSidebarMode) => void) | undefined
   readonly onStreamModeChange?: ((next: BrowserStreamMode) => void) | undefined
-  readonly onStreamQualityChange?: ((next: BrowserStreamQualityPreset) => void) | undefined
+  readonly onStreamQualityChange?: ((next: StreamQualityMode) => void) | undefined
   readonly onNavigate: (action: 'goto' | 'back' | 'forward' | 'reload', url?: string) => void
   readonly onCopyUrl: (url: string) => void
   readonly onOpenExternalUrl: (url: string) => void
@@ -128,7 +128,7 @@ export function BrowserCdpToolbar({
   mode,
   viewportMode,
   streamMode = 'auto',
-  streamQuality = 'balanced',
+  streamQuality = 'auto',
   streamMetricsStore,
   autoConnectDefault = true,
   zoomPercent,

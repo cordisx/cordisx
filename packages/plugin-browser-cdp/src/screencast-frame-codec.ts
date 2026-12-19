@@ -1,4 +1,6 @@
-import type { ScreencastFramePayload } from './types.js'
+import type { ResolvedStreamQuality, ScreencastFramePayload, StreamQualityMode } from './types.js'
+
+export type { ResolvedStreamQuality, StreamQualityMode }
 
 /**
  * Compact 16-byte little-endian binary wire header for live CDP screencast & video WS frames:
@@ -25,27 +27,37 @@ export const SCREENCAST_H264_FLAG_KEYFRAME = 0x01
 export const STREAM_MAX_DPR = 1.5
 export const STREAM_JPEG_QUALITY = 64
 
-export type BrowserStreamQualityPreset = 'smooth' | 'balanced' | 'sharp'
+export type BrowserStreamQualityPreset = ResolvedStreamQuality
+
+export const DEFAULT_STREAM_QUALITY_MODE: StreamQualityMode = 'auto'
+export const DEFAULT_RESOLVED_STREAM_QUALITY: ResolvedStreamQuality = 'balanced'
 
 export interface StreamQualityConfig {
-  readonly preset: BrowserStreamQualityPreset
+  readonly preset: ResolvedStreamQuality
   readonly maxDpr: number
   readonly jpegQuality: number
   readonly h264BitrateKbps: number
 }
 
-export const STREAM_QUALITY_PRESETS: Readonly<Record<BrowserStreamQualityPreset, StreamQualityConfig>> = {
+export const STREAM_QUALITY_PRESETS: Readonly<Record<ResolvedStreamQuality, StreamQualityConfig>> = {
   smooth: { preset: 'smooth', maxDpr: 1.0, jpegQuality: 50, h264BitrateKbps: 2000 },
   balanced: { preset: 'balanced', maxDpr: STREAM_MAX_DPR, jpegQuality: STREAM_JPEG_QUALITY, h264BitrateKbps: 4000 },
   sharp: { preset: 'sharp', maxDpr: 2.0, jpegQuality: 80, h264BitrateKbps: 8000 },
 }
 
-export function parseStreamQualityPreset(raw: unknown): BrowserStreamQualityPreset | undefined {
+export function parseStreamQualityPreset(raw: unknown): ResolvedStreamQuality | undefined {
   if (raw === 'smooth' || raw === 'balanced' || raw === 'sharp') return raw
   return undefined
 }
 
-export function getStreamQualityConfig(preset: BrowserStreamQualityPreset = 'balanced'): StreamQualityConfig {
+export function parseStreamQualityMode(raw: unknown): StreamQualityMode | undefined {
+  if (raw === 'auto') return 'auto'
+  return parseStreamQualityPreset(raw)
+}
+
+export function getStreamQualityConfig(
+  preset: ResolvedStreamQuality = DEFAULT_RESOLVED_STREAM_QUALITY,
+): StreamQualityConfig {
   return STREAM_QUALITY_PRESETS[preset] ?? STREAM_QUALITY_PRESETS.balanced
 }
 
@@ -94,7 +106,12 @@ export type DecodedBinaryStreamPacket =
   | ({ readonly kind: 'image' } & DecodedBinaryScreencastFrame)
   | ({ readonly kind: 'h264' } & DecodedBinaryH264Frame)
 
-export function clampStreamDpr(dpr: number, preset: BrowserStreamQualityPreset = 'balanced'): number {
+export function clampRawClientDpr(dpr: number): number {
+  if (!Number.isFinite(dpr)) return 1
+  return Math.max(1, Math.min(3, Math.round(dpr * 100) / 100))
+}
+
+export function clampStreamDpr(dpr: number, preset: ResolvedStreamQuality = DEFAULT_RESOLVED_STREAM_QUALITY): number {
   if (!Number.isFinite(dpr)) return 1
   const maxDpr = getStreamQualityConfig(preset).maxDpr
   return Math.max(1, Math.min(maxDpr, Math.round(dpr * 100) / 100))

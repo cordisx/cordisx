@@ -10,6 +10,7 @@ import type {
   PublicBrowserSessionSummary,
   PublicDiscoveredChromeEndpoint,
   PublicOpenBrowserWindow,
+  StreamQualityMode,
   ViewportBox,
 } from '../types.js'
 
@@ -94,7 +95,7 @@ export interface BrowserCdpApiClient {
       readonly dpr?: number | undefined
       readonly binary?: boolean | undefined
       readonly transport?: 'auto' | 'binary' | 'h264' | 'webrtc' | undefined
-      readonly quality?: 'smooth' | 'balanced' | 'sharp' | undefined
+      readonly quality?: StreamQualityMode | undefined
       readonly remote?: boolean | undefined
       readonly webcodecs?: boolean | undefined
     },
