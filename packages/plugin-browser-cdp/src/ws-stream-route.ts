@@ -711,7 +711,13 @@ export function attachBrowserCdpWebSocket(
         },
       ) => {
         if (closed || !nextTargetId) return
-        if (meta?.emitToClient && currentTargetId === nextTargetId) return
+        if (
+          currentTargetId === nextTargetId
+          && (meta?.emitToClient
+            || (streamStarted && !paused && (screencast?.targetId === nextTargetId || webrtcConnected)))
+        ) {
+          return
+        }
         focusProbeCoordinator.reset()
         wheelCoalescer.reset()
         hoverCoordinator.reset()

@@ -246,8 +246,16 @@ describe('Browser CDP auto-switch on new pages & hover/click latency reductions'
     await new Promise(r => setTimeout(r, 60))
 
     expect(service.getSessionSummary(session.sessionId)?.activeTargetId).toBe('t-child')
+    // Attached/headed sessions MUST NOT call Target.activateTarget (prevents macOS/OS focus stealing);
+    // instead they attach + enable Emulation.setFocusEmulationEnabled(true) so background tabs render live.
+    expect(mock.calls.some(c => c.method === 'Target.activateTarget')).toBe(false)
     expect(
-      mock.calls.some(c => c.method === 'Target.activateTarget' && c.params.targetId === 't-child'),
+      mock.calls.some(
+        c =>
+          c.method === 'Emulation.setFocusEmulationEnabled'
+          && c.sessionId === 'cdp-sess-t-child'
+          && c.params.enabled === true,
+      ),
     ).toBe(true)
     expect(
       mock.calls.some(c => c.method === 'Page.startScreencast' && c.sessionId === 'cdp-sess-t-child'),
@@ -264,6 +272,10 @@ describe('Browser CDP auto-switch on new pages & hover/click latency reductions'
 
     expect(createdTargets.find(t => t.targetId === 't-created-1')?.active).toBe(true)
     expect(service.getSessionSummary(session.sessionId)?.activeTargetId).toBe('t-created-1')
+    expect(mock.calls.some(c => c.method === 'Target.activateTarget')).toBe(false)
+    expect(
+      mock.calls.some(c => c.method === 'Target.createTarget' && c.params.background === true),
+    ).toBe(true)
     expect(
       mock.calls.some(c => c.method === 'Page.startScreencast' && c.sessionId === 'cdp-sess-t-created-1'),
     ).toBe(true)

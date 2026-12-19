@@ -17,7 +17,7 @@ export interface BrowserTargetSwitchedEvent {
   readonly url: string
   readonly title: string
   readonly targets: readonly CdpTargetInfo[]
-  readonly reason: 'target-created' | 'create-target' | 'target-closed' | 'target-destroyed'
+  readonly reason: 'target-created' | 'create-target' | 'activate-target' | 'target-closed' | 'target-destroyed'
   readonly openerId?: string | undefined
 }
 
@@ -40,6 +40,7 @@ export interface ActiveBrowserSession {
   readonly profileId?: string | undefined
   readonly profileName: string
   readonly mode: BrowserProfileMode
+  readonly headless: boolean
   status: 'connecting' | 'connected' | 'closed' | 'error'
   readonly client: CdpClient
   activeTargetId?: string | undefined
@@ -103,6 +104,58 @@ export function makeSessionError(
   err.code = code
   err.status = status
   return err
+}
+
+/**
+ * Whether routine tab operations may invoke CDP `Target.activateTarget` (which foregrounds
+ * the host Chrome OS window and steals focus on macOS/Windows/Linux).
+ * Only headless managed-launch sessions have no OS window to steal focus; attached and headed
+ * sessions remain focus-safe unless the caller explicitly requests `bringToFront: true`.
+ */
+export function shouldActivateOsTarget(
+  session: Pick<ActiveBrowserSession, 'mode' | 'headless'>,
+  options?: { readonly bringToFront?: boolean | undefined },
+): boolean {
+  if (options?.bringToFront) return true
+  return session.mode === 'managed-launch' && session.headless === true
+}
+
+/**
+ * Prepare a target for viewing/interaction without stealing OS window focus on headed/attached Chrome.
+ * - Releases focus emulation on `previousTargetId` if no active screencast still views it.
+ * - Calls `Target.activateTarget` only for headless managed-launch sessions (or explicit `bringToFront: true`).
+ * - Attaches via `Target.attachToTarget` and enables `Emulation.setFocusEmulationEnabled(true)` on
+ *   non-OS-activating sessions so background tabs continue emitting 60fps screencast frames and
+ *   accepting hover/wheel/click/keyboard input smoothly.
+ */
+export async function prepareSessionTargetFocus(
+  session: ActiveBrowserSession,
+  targetId: string,
+  options: {
+    readonly previousTargetId?: string | undefined
+    readonly bringToFront?: boolean | undefined
+    readonly strictActivate?: boolean | undefined
+  } = {},
+): Promise<void> {
+  const prevTargetId = options.previousTargetId
+  if (prevTargetId && prevTargetId !== targetId) {
+    const stillStreamed = [...session.activeScreencasts].some(sc => sc.targetId === prevTargetId)
+    if (!stillStreamed && typeof session.client.setFocusEmulation === 'function') {
+      await session.client.setFocusEmulation(prevTargetId, false).catch(() => {})
+    }
+  }
+  const activateOs = shouldActivateOsTarget(session, options)
+  if (activateOs) {
+    if (options.strictActivate) {
+      await session.client.activateTarget(targetId)
+    } else {
+      await session.client.activateTarget(targetId).catch(() => {})
+    }
+  }
+  await session.client.attachToTarget(targetId)
+  if (!activateOs && typeof session.client.setFocusEmulation === 'function') {
+    await session.client.setFocusEmulation(targetId, true).catch(() => {})
+  }
 }
 
 export function resolveSessionWebRtcAvailability(
@@ -286,6 +339,72 @@ export async function executeSessionNavigation(
   return { targetId, activeUrl: session.activeUrl }
 }
 
+export async function createSessionTarget(
+  session: ActiveBrowserSession,
+  url: string,
+  hooks: {
+    readonly listTargets: (appendedTargetIds?: readonly string[]) => Promise<readonly CdpTargetInfo[]>
+    readonly syncMeshProjection: () => void
+  },
+): Promise<readonly CdpTargetInfo[]> {
+  const prevActiveTargetId = session.activeTargetId
+  const activateOs = shouldActivateOsTarget(session)
+  const targetId = await session.client.createTarget(url, activateOs ? undefined : { background: true })
+  session.activeTargetId = targetId
+  await prepareSessionTargetFocus(session, targetId, { previousTargetId: prevActiveTargetId })
+  const targets = await hooks.listTargets([targetId])
+  const createdTarget = targets.find(t => t.targetId === targetId)
+  if (!createdTarget) {
+    session.activeTargetId = targetId
+    session.activeUrl = url
+    session.activeTitle = ''
+    hooks.syncMeshProjection()
+  }
+  notifySessionTargetSwitched(
+    session,
+    {
+      targetId,
+      url: createdTarget?.url ?? url,
+      title: createdTarget?.title ?? '',
+      targets,
+      reason: 'create-target',
+    },
+    { matchTargetId: prevActiveTargetId, fallbackToAll: true },
+  )
+  return targets
+}
+
+export async function activateSessionTarget(
+  session: ActiveBrowserSession,
+  targetId: string,
+  hooks: { readonly listTargets: () => Promise<readonly CdpTargetInfo[]> },
+  options?: { readonly bringToFront?: boolean | undefined },
+): Promise<readonly CdpTargetInfo[]> {
+  const prevActiveTargetId = session.activeTargetId
+  await prepareSessionTargetFocus(session, targetId, {
+    previousTargetId: prevActiveTargetId,
+    bringToFront: options?.bringToFront,
+    strictActivate: true,
+  })
+  session.activeTargetId = targetId
+  const targets = await hooks.listTargets()
+  if (prevActiveTargetId !== targetId) {
+    const activeTarget = targets.find(t => t.targetId === targetId)
+    notifySessionTargetSwitched(
+      session,
+      {
+        targetId,
+        url: activeTarget?.url ?? session.activeUrl ?? '',
+        title: activeTarget?.title ?? session.activeTitle ?? '',
+        targets,
+        reason: 'activate-target',
+      },
+      { matchTargetId: prevActiveTargetId, fallbackToAll: true },
+    )
+  }
+  return targets
+}
+
 const TARGET_CLOSE_POLL_TIMEOUT_MS = 250
 const TARGET_CLOSE_POLL_INTERVAL_MS = 40
 
@@ -351,8 +470,7 @@ export async function closeSessionTarget(
     if (wasActive || hasViewingStream) {
       const fallback = pickFallbackTargetAfterClose(previousOrder, ordered, targetId, openerId)
       if (fallback) {
-        await session.client.activateTarget(fallback.targetId).catch(() => {})
-        await session.client.attachToTarget(fallback.targetId).catch(() => {})
+        await prepareSessionTargetFocus(session, fallback.targetId, { previousTargetId: targetId }).catch(() => {})
         session.activeTargetId = fallback.targetId
         session.activeUrl = fallback.url
         session.activeTitle = fallback.title
@@ -434,8 +552,7 @@ export function wireSessionTargetLifecycle(
         session.activeTargetId = event.targetId
         session.activeUrl = event.url
         session.activeTitle = event.title
-        await session.client.activateTarget(event.targetId).catch(() => {})
-        await session.client.attachToTarget(event.targetId).catch(() => {})
+        await prepareSessionTargetFocus(session, event.targetId, { previousTargetId: event.openerId }).catch(() => {})
         if (isClosed()) return
         let targets = await hooks.refreshTargets([event.targetId]).catch(() => [] as readonly CdpTargetInfo[])
         if (!targets.some(t => t.targetId === event.targetId)) {
@@ -500,8 +617,9 @@ export function wireSessionTargetLifecycle(
         const ordered = hooks.applyOrderedTargets(rawTargets)
         const fallback = pickFallbackTargetAfterClose(previousOrder, ordered, event.targetId, openerId)
         if (fallback) {
-          await session.client.activateTarget(fallback.targetId).catch(() => {})
-          await session.client.attachToTarget(fallback.targetId).catch(() => {})
+          await prepareSessionTargetFocus(session, fallback.targetId, { previousTargetId: event.targetId }).catch(
+            () => {},
+          )
           if (isClosed()) return
           session.activeTargetId = fallback.targetId
           session.activeUrl = fallback.url
