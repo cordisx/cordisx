@@ -158,6 +158,7 @@
   min-width: var(--cxb-toolbar-control-h);
   height: var(--cxb-toolbar-control-h);
   min-height: var(--cxb-toolbar-control-h);
+  max-height: var(--cxb-toolbar-control-h);
   margin: 0;
   box-sizing: border-box;
   border-radius: var(--cxb-toolbar-control-radius);
@@ -166,6 +167,8 @@
 .cxb-toolbar .cxr-ui-input.cxb-url-input {
   height: var(--cxb-toolbar-control-h);
   min-height: var(--cxb-toolbar-control-h);
+  max-height: var(--cxb-toolbar-control-h);
+  margin: 0;
   box-sizing: border-box;
   border-radius: var(--cxb-toolbar-control-radius);
 }
@@ -177,12 +180,19 @@
   flex: none;
 }
 
+.cxb-toolbar .cxb-stream-pill[data-browser-stream-pill],
+.cxb-toolbar
+  button.cxb-stream-pill.cxb-stream-pill--interactive[data-browser-stream-pill],
 .cxb-stream-pill {
+  appearance: none;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  flex: none;
   gap: 5px;
   height: var(--cxb-toolbar-control-h, 30px);
   min-height: var(--cxb-toolbar-control-h, 30px);
+  max-height: var(--cxb-toolbar-control-h, 30px);
   margin: 0;
   padding: 0 8px;
   box-sizing: border-box;
@@ -204,15 +214,30 @@
   cursor: pointer;
 }
 
+.cxb-toolbar
+  button.cxb-stream-pill.cxb-stream-pill--interactive[data-browser-stream-pill]:hover,
+.cxb-toolbar
+  button.cxb-stream-pill.cxb-stream-pill--interactive[data-browser-stream-pill][aria-expanded="true"],
 .cxb-stream-pill--interactive:hover,
 .cxb-stream-pill--interactive[aria-expanded="true"] {
   background: var(--cxb-surface-hover);
   color: var(--cxb-text);
 }
 
+.cxb-toolbar
+  button.cxb-stream-pill.cxb-stream-pill--interactive[data-browser-stream-pill]:focus-visible,
 .cxb-stream-pill--interactive:focus-visible {
   outline: 1.5px solid var(--cxb-border-strong);
   outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cxb-toolbar .cxb-stream-pill[data-browser-stream-pill],
+  .cxb-toolbar
+    button.cxb-stream-pill.cxb-stream-pill--interactive[data-browser-stream-pill],
+  .cxb-stream-pill {
+    transition: none;
+  }
 }
 
 .cxb-stream-pill-icon {
