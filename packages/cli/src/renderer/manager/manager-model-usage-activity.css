@@ -25,44 +25,6 @@
   --cxmu-heat-curve-fill-bottom: rgb(56 189 248 / 2%);
 }
 
-.cxmu-toolbar-leading {
-  display: inline-flex;
-  min-width: 0;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-
-.cxmu-progress-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 24px;
-  border: 1px solid
-    color-mix(in srgb, var(--cx-border, #353a42) 85%, transparent);
-  border-radius: 999px;
-  padding: 0 10px;
-  background: color-mix(
-    in srgb,
-    var(--cx-surface-raised, #20242b) 92%,
-    transparent
-  );
-  color: var(--cx-muted, #9ca5b5);
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.cxmu-progress-dot {
-  width: 6px;
-  height: 6px;
-  flex: none;
-  border-radius: 999px;
-  background: var(--cxmu-heat-3);
-  animation: cxmu-pulse 1.3s ease-in-out infinite;
-}
-
 .cxmu-kpi-pill--streak {
   background: color-mix(in srgb, var(--cxmu-heat-3) 14%, transparent);
   color: var(--cxmu-heat-3);
@@ -497,21 +459,7 @@
   }
 }
 
-@keyframes cxmu-pulse {
-  0%,
-  100% {
-    opacity: 0.4;
-    transform: scale(0.92);
-  }
-
-  50% {
-    opacity: 1;
-    transform: scale(1.1);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .cxmu-progress-dot,
   .cxmu-skeleton-line,
   .cxmu-skeleton-cell {
     animation: none;

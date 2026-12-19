@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
-import { Radio, RadioGroup } from 'tdesign-react/es/radio/index.js'
-import { Select } from 'tdesign-react/es/select/index.js'
 import {
   normalizeUsageFilterList,
   type UsageOverviewDayBucket,
@@ -14,7 +12,6 @@ import {
 } from '../../../usage-overview-contracts.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
-import { IconButton } from '../../host-ui/IconButton.js'
 import { HostThemeProjection } from '../../host-theme.js'
 import type { ManagerSnapshot } from '../../manager.js'
 import type { ManagerRouter } from '../model/routes.js'
@@ -23,19 +20,10 @@ import { buildModelOptionLabels, formatCostTooltip, formatDisplayModelName } fro
 import { buildUsageFilterCacheKey, runProgressiveUsageOverview } from './model-usage/progressive-loader.js'
 import { UsageActivityHeatmap } from './model-usage/UsageActivityHeatmap.js'
 import { UsageBreakdownTable, type UsageDimensionTab } from './model-usage/UsageBreakdownTable.js'
+import { UsageFilterToolbar } from './model-usage/UsageFilterToolbar.js'
 import { UsageColdSkeleton, UsageFilterPill, UsageKpiStrip } from './model-usage/UsageKpiStrip.js'
 import { UsageTrendChart } from './model-usage/UsageTrendChart.js'
 import { usageCopy, type UsageCopyKey } from './model-usage/usage-copy.js'
-
-const RANGE_OPTIONS: readonly {
-  readonly id: UsageOverviewRange
-  readonly copyKey: UsageCopyKey
-}[] = [
-  { id: '24h', copyKey: 'usage.range.24h' },
-  { id: '7d', copyKey: 'usage.range.7d' },
-  { id: '30d', copyKey: 'usage.range.30d' },
-  { id: 'all', copyKey: 'usage.range.all' },
-]
 
 export type LoadUsageOverviewFn = (
   query: UsageOverviewQuery,
@@ -71,18 +59,6 @@ async function defaultLoadUsageOverview(
     throw new Error(`HTTP_${response.status}`)
   }
   return await response.json() as UsageOverviewResponse
-}
-
-function normalizeSelectValues(value: unknown): readonly string[] {
-  if (!Array.isArray(value)) return []
-  const seen = new Set<string>()
-  const next: string[] = []
-  for (const item of value) {
-    if (typeof item !== 'string' || item.length === 0 || seen.has(item)) continue
-    seen.add(item)
-    next.push(item)
-  }
-  return next
 }
 
 function skippedNodeStatusCopyKey(status: UsageOverviewNodeStatus['status']): UsageCopyKey {
@@ -391,56 +367,7 @@ export function ModelUsagePage({
   }, [])
 
   const modelOptionLabels = useMemo(() => buildModelOptionLabels(availableModels), [availableModels])
-  const showNodeSelect = availableNodes.length > 1 || nodeIds.length > 0
-  const showRuntimeSelect = availableRuntimes.length > 1 || runtimes.length > 0
-  const showProviderSelect = availableProviders.length > 1 || providerIds.length > 0
-  const showModelSelect = availableModels.length > 1 || models.length > 0
   const hasActiveFilter = nodeIds.length > 0 || runtimes.length > 0 || providerIds.length > 0 || models.length > 0
-
-  const nodeSelectOptions = useMemo(
-    () =>
-      availableNodes.map(node => ({
-        label: node.displayName,
-        value: node.nodeId,
-        title: node.displayName,
-        content: (
-          <span className="cxmu-node-option">
-            <span
-              className="cxmu-node-dot"
-              data-online={node.online ? 'true' : 'false'}
-              aria-hidden="true"
-            />
-            <span className="cxmu-node-option-name">{node.displayName}</span>
-            {node.isSelf
-              ? <span className="cxmu-node-option-tag">{t('usage.filter.nodeSelf')}</span>
-              : !node.online
-              ? <span className="cxmu-node-option-tag">{t('usage.filter.nodeOffline')}</span>
-              : null}
-          </span>
-        ),
-      })),
-    [availableNodes, t],
-  )
-
-  const runtimeSelectOptions = useMemo(
-    () => availableRuntimes.map(item => ({ label: item.label, value: item.id })),
-    [availableRuntimes],
-  )
-
-  const providerSelectOptions = useMemo(
-    () => availableProviders.map(item => ({ label: item.label, value: item.id })),
-    [availableProviders],
-  )
-
-  const modelSelectOptions = useMemo(
-    () =>
-      availableModels.map(item => ({
-        label: modelOptionLabels.get(item) ?? item,
-        value: item,
-        title: item,
-      })),
-    [availableModels, modelOptionLabels],
-  )
 
   const nodeLabelById = useMemo(
     () => new Map(availableNodes.map(node => [node.nodeId, node.displayName])),
@@ -512,143 +439,48 @@ export function ModelUsagePage({
   }, [locale, summary])
 
   const showColdSkeleton = loading && data === null
+  const isMultiNodeProgress = !showColdSkeleton && nodeProgress.active && nodeProgress.total > 1
   const showProgressPill = showColdSkeleton
-    || (nodeProgress.active && nodeProgress.total > 1)
+    || isMultiNodeProgress
     || indexingInProgress
   const progressText = showColdSkeleton
     ? t('usage.loading')
-    : nodeProgress.active && nodeProgress.total > 1
+    : isMultiNodeProgress
     ? `${t('usage.progress.nodes')} ${nodeProgress.completed}/${nodeProgress.total} ${t('usage.progress.devicesUnit')}`
     : t('usage.progress.indexing')
+  const compactProgressText = isMultiNodeProgress ? `${nodeProgress.completed}/${nodeProgress.total}` : undefined
+
+  const handleOpenPricing = useMemo(
+    () => (router ? () => router.navigate({ kind: 'model-usage-pricing' }) : undefined),
+    [router],
+  )
 
   return (
     <div ref={rootRef} className="cxmu-page cxr-settings-column cxh-tdesign-root" data-model-usage-page="true">
-      <div className="cxmu-toolbar">
-        <div className="cxmu-toolbar-leading">
-          <RadioGroup
-            className="cxf-segmented"
-            theme="button"
-            variant="primary-filled"
-            aria-label={t('usage.range.label')}
-            value={range}
-            onChange={value => {
-              if (value === '24h' || value === '7d' || value === '30d' || value === 'all') {
-                setRange(value)
-              }
-            }}
-          >
-            {RANGE_OPTIONS.map(opt => (
-              <Radio.Button key={opt.id} value={opt.id} data-usage-range={opt.id}>
-                {t(opt.copyKey)}
-              </Radio.Button>
-            ))}
-          </RadioGroup>
-
-          {showProgressPill
-            ? (
-              <span
-                className="cxmu-progress-pill"
-                role="status"
-                data-usage-loading={showColdSkeleton ? 'true' : undefined}
-                data-usage-indexing={indexingInProgress ? 'true' : undefined}
-                data-usage-progress-pill="true"
-              >
-                <span className="cxmu-progress-dot" aria-hidden="true" />
-                <span>{progressText}</span>
-              </span>
-            )
-            : null}
-        </div>
-
-        <div className="cxmu-toolbar-controls cxf-control-seat">
-          {showNodeSelect
-            ? (
-              <div className="cxmu-select-wrap cxmu-select-wrap--node" data-usage-node-filter="true">
-                <Select
-                  multiple
-                  clearable
-                  minCollapsedNum={1}
-                  size="small"
-                  className="cxmu-select-field"
-                  aria-label={t('usage.filter.node')}
-                  placeholder={t('usage.filter.nodeAll')}
-                  value={[...nodeIds]}
-                  options={nodeSelectOptions}
-                  onChange={value => setNodeIds(normalizeSelectValues(value))}
-                />
-              </div>
-            )
-            : null}
-
-          {showRuntimeSelect
-            ? (
-              <div className="cxmu-select-wrap cxmu-select-wrap--runtime" data-usage-runtime-filter="true">
-                <Select
-                  multiple
-                  clearable
-                  minCollapsedNum={1}
-                  size="small"
-                  className="cxmu-select-field"
-                  aria-label={t('usage.filter.runtime')}
-                  placeholder={t('usage.filter.runtimeAll')}
-                  value={[...runtimes]}
-                  options={runtimeSelectOptions}
-                  onChange={value => setRuntimes(normalizeSelectValues(value))}
-                />
-              </div>
-            )
-            : null}
-
-          {showProviderSelect
-            ? (
-              <div className="cxmu-select-wrap" data-usage-provider-filter="true">
-                <Select
-                  multiple
-                  clearable
-                  minCollapsedNum={1}
-                  size="small"
-                  className="cxmu-select-field"
-                  aria-label={t('usage.filter.provider')}
-                  placeholder={t('usage.filter.providerAll')}
-                  value={[...providerIds]}
-                  options={providerSelectOptions}
-                  onChange={value => setProviderIds(normalizeSelectValues(value))}
-                />
-              </div>
-            )
-            : null}
-
-          {showModelSelect
-            ? (
-              <div className="cxmu-select-wrap cxmu-select-wrap--model" data-usage-model-filter="true">
-                <Select
-                  multiple
-                  clearable
-                  minCollapsedNum={1}
-                  size="small"
-                  className="cxmu-select-field"
-                  aria-label={t('usage.filter.model')}
-                  placeholder={t('usage.filter.modelAll')}
-                  value={[...models]}
-                  options={modelSelectOptions}
-                  onChange={value => setModels(normalizeSelectValues(value))}
-                />
-              </div>
-            )
-            : null}
-
-          {router
-            ? (
-              <IconButton
-                icon="settings"
-                label={t('usage.action.pricingRules')}
-                data-usage-pricing-entry="true"
-                onClick={() => router.navigate({ kind: 'model-usage-pricing' })}
-              />
-            )
-            : null}
-        </div>
-      </div>
+      <UsageFilterToolbar
+        locale={locale}
+        range={range}
+        onRangeChange={setRange}
+        showProgressPill={showProgressPill}
+        showColdSkeleton={showColdSkeleton}
+        indexingInProgress={indexingInProgress}
+        progressText={progressText}
+        compactProgressText={compactProgressText}
+        availableNodes={availableNodes}
+        availableRuntimes={availableRuntimes}
+        availableProviders={availableProviders}
+        availableModels={availableModels}
+        modelOptionLabels={modelOptionLabels}
+        nodeIds={nodeIds}
+        runtimes={runtimes}
+        providerIds={providerIds}
+        models={models}
+        onNodeIdsChange={setNodeIds}
+        onRuntimesChange={setRuntimes}
+        onProviderIdsChange={setProviderIds}
+        onModelsChange={setModels}
+        onOpenPricing={handleOpenPricing}
+      />
 
       {hasActiveFilter
         ? (
