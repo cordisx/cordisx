@@ -31,14 +31,96 @@ export function computeAspectFitViewportRect(
   }
 }
 
+export type HighlightTagPlacementKind = 'above' | 'below' | 'inside'
+
+export interface HighlightTagPlacementInput {
+  readonly boxLeft: number
+  readonly boxTop: number
+  readonly boxWidth: number
+  readonly boxHeight: number
+  readonly stageWidth: number
+  readonly stageHeight: number
+  readonly tagWidth?: number | undefined
+  readonly tagHeight?: number | undefined
+  readonly margin?: number | undefined
+  readonly gap?: number | undefined
+  readonly maxTagWidth?: number | undefined
+}
+
+export interface HighlightTagPlacement {
+  readonly left: number
+  readonly top: number
+  readonly maxWidth: number
+  readonly placement: HighlightTagPlacementKind
+}
+
+export interface DomHighlightRect {
+  readonly left: number
+  readonly top: number
+  readonly width: number
+  readonly height: number
+  readonly stageWidth: number
+  readonly stageHeight: number
+}
+
+export function estimateHighlightTagWidth(label: string, maxWidth: number): number {
+  if (maxWidth <= 0) return 0
+  return Math.min(maxWidth, Math.max(64, Math.ceil(label.length * 6.8 + 16)))
+}
+
+export function computeHighlightTagPlacement(input: HighlightTagPlacementInput): HighlightTagPlacement {
+  const margin = input.margin ?? 6
+  const gap = input.gap ?? 6
+  const tagHeight = Math.max(1, input.tagHeight ?? 22)
+  const capWidth = input.maxTagWidth ?? 280
+  const stageWidth = Math.max(0, input.stageWidth)
+  const stageHeight = Math.max(0, input.stageHeight)
+  const availableWidth = Math.max(0, stageWidth - margin * 2)
+  const maxWidth = stageWidth > 0 ? Math.min(capWidth, availableWidth) : capWidth
+  const effectiveTagWidth = Math.min(maxWidth, Math.max(0, input.tagWidth ?? maxWidth))
+
+  const boxBottom = input.boxTop + input.boxHeight
+  const maxTop = Math.max(margin, stageHeight - tagHeight - margin)
+  const aboveTop = input.boxTop - tagHeight - gap
+  const belowTop = boxBottom + gap
+
+  let placement: HighlightTagPlacementKind
+  let top: number
+  if (aboveTop >= margin && aboveTop <= maxTop) {
+    placement = 'above'
+    top = aboveTop
+  } else if (belowTop >= margin && belowTop + tagHeight <= stageHeight - margin) {
+    placement = 'below'
+    top = belowTop
+  } else {
+    placement = 'inside'
+    top = Math.max(margin, Math.min(maxTop, input.boxTop + gap))
+  }
+
+  const maxLeft = Math.max(margin, stageWidth - effectiveTagWidth - margin)
+  const left = Math.max(margin, Math.min(maxLeft, input.boxLeft))
+
+  return { left: Math.round(left), top: Math.round(top), maxWidth: Math.round(maxWidth), placement }
+}
+
 export function clampAnchor(box: ViewportBox, stageWidth: number, stageHeight: number): { left: number; top: number } {
+  const margin = 10
   const popoverWidth = 316
-  const popoverHeight = 190
-  const preferredLeft = box.x + box.width + 10
-  const left = preferredLeft + popoverWidth <= stageWidth - 10
-    ? preferredLeft
-    : Math.max(10, Math.min(stageWidth - popoverWidth - 10, box.x))
-  const top = Math.max(10, Math.min(Math.max(10, stageHeight - popoverHeight - 10), box.y))
+  const popoverHeight = 220
+  const effectiveWidth = stageWidth > 0 ? Math.min(popoverWidth, Math.max(0, stageWidth - margin * 2)) : popoverWidth
+  const effectiveHeight = stageHeight > 0
+    ? Math.min(popoverHeight, Math.max(0, stageHeight - margin * 2))
+    : popoverHeight
+  const maxLeft = Math.max(margin, stageWidth - effectiveWidth - margin)
+  const maxTop = Math.max(margin, stageHeight - effectiveHeight - margin)
+  const rightCandidate = box.x + box.width + margin
+  const leftCandidate = box.x - effectiveWidth - margin
+  const left = rightCandidate + effectiveWidth <= stageWidth - margin
+    ? Math.max(margin, rightCandidate)
+    : leftCandidate >= margin
+    ? Math.min(maxLeft, leftCandidate)
+    : Math.max(margin, Math.min(maxLeft, box.x))
+  const top = Math.max(margin, Math.min(maxTop, box.y))
   return { left: Math.round(left), top: Math.round(top) }
 }
 
@@ -537,22 +619,39 @@ export function mapStagePointerToViewport(
   }
 }
 
+export function computeDomHighlightRect(
+  stage: HTMLDivElement | null,
+  box: ViewportBox,
+  frameWidth: number,
+  frameHeight: number,
+): DomHighlightRect {
+  const stageWidth = stage?.clientWidth || frameWidth
+  const stageHeight = stage?.clientHeight || frameHeight
+  const painted = computeAspectFitViewportRect(stageWidth, stageHeight, frameWidth, frameHeight)
+  const sx = frameWidth > 0 ? painted.renderWidth / frameWidth : 1
+  const sy = frameHeight > 0 ? painted.renderHeight / frameHeight : 1
+  return {
+    left: Math.round(painted.offsetX + box.x * sx),
+    top: Math.round(painted.offsetY + box.y * sy),
+    width: Math.max(8, Math.round(box.width * sx)),
+    height: Math.max(8, Math.round(box.height * sy)),
+    stageWidth,
+    stageHeight,
+  }
+}
+
 export function computeDomHighlightStyle(
   stage: HTMLDivElement | null,
   box: ViewportBox,
   frameWidth: number,
   frameHeight: number,
 ): { readonly left: string; readonly top: string; readonly width: string; readonly height: string } {
-  const width = stage?.clientWidth || frameWidth
-  const height = stage?.clientHeight || frameHeight
-  const painted = computeAspectFitViewportRect(width, height, frameWidth, frameHeight)
-  const sx = frameWidth > 0 ? painted.renderWidth / frameWidth : 1
-  const sy = frameHeight > 0 ? painted.renderHeight / frameHeight : 1
+  const rect = computeDomHighlightRect(stage, box, frameWidth, frameHeight)
   return {
-    left: `${Math.round(painted.offsetX + box.x * sx)}px`,
-    top: `${Math.round(painted.offsetY + box.y * sy)}px`,
-    width: `${Math.max(8, Math.round(box.width * sx))}px`,
-    height: `${Math.max(8, Math.round(box.height * sy))}px`,
+    left: `${rect.left}px`,
+    top: `${rect.top}px`,
+    width: `${rect.width}px`,
+    height: `${rect.height}px`,
   }
 }
 

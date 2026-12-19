@@ -21,7 +21,7 @@ import {
   buildBrowserIconStack,
   clampAnchor,
   computeAspectFitViewportRect,
-  computeDomHighlightStyle,
+  computeDomHighlightRect,
   computeDragCommentTarget,
   computeDragSelectionStyle,
   cropRegionFromCanvas,
@@ -699,12 +699,25 @@ export function BrowserCdpPane({
     }
   }, [api, quickText, session, showToast])
 
-  const highlightStyle = useMemo(
+  const highlightRect = useMemo(
     () =>
       hoverInspect && mode === 'review'
-        ? computeDomHighlightStyle(stageRef.current, hoverInspect.box, frameDimensions.width, frameDimensions.height)
+        ? computeDomHighlightRect(stageRef.current, hoverInspect.box, frameDimensions.width, frameDimensions.height)
         : undefined,
     [frameDimensions.height, frameDimensions.width, hoverInspect, mode],
+  )
+
+  const highlightStyle = useMemo(
+    () =>
+      highlightRect
+        ? {
+          left: `${highlightRect.left}px`,
+          top: `${highlightRect.top}px`,
+          width: `${highlightRect.width}px`,
+          height: `${highlightRect.height}px`,
+        }
+        : undefined,
+    [highlightRect],
   )
 
   const dragBoxStyle = useMemo(
@@ -897,6 +910,7 @@ export function BrowserCdpPane({
             frameDimensions={frameDimensions}
             persistentVisualEffects={persistentVisualEffects}
             highlightStyle={highlightStyle}
+            highlightRect={highlightRect}
             hoverInspect={hoverInspect}
             dragBoxStyle={dragBoxStyle}
             pendingComment={pendingComment}

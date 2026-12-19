@@ -3,6 +3,7 @@ import * as React from 'react'
 import { createPortal } from 'react-dom'
 import type { HoverCardProps } from '../../ui.js'
 import { HostThemeProjection } from '../host-theme.js'
+import { resolveOverlayPortalTarget } from './portal-target.js'
 
 const HOVER_CARD_DELAY = Object.freeze({ open: 400, close: 120 })
 const VIEWPORT_EDGE = 8
@@ -146,7 +147,7 @@ export function HoverCard({
     .filter(Boolean)
     .join(' ') || undefined
   const dialogPortal = React.useContext(DialogOverlayContext)
-  const portalRoot = dialogPortal ?? triggerRef.current?.ownerDocument.body
+  const portalRoot = resolveOverlayPortalTarget(triggerRef.current, { dialogPortal })
   const card = open && portalRoot != null
     ? createPortal(
       <div

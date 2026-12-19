@@ -376,8 +376,9 @@
 
 .cxc-highlight-tag {
   position: absolute;
-  left: 0;
-  bottom: calc(100% + 4px);
+  z-index: 6;
+  pointer-events: none;
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -387,6 +388,7 @@
   background: var(--cxc-accent);
   color: var(--cxc-accent-fg);
   font-size: 11px;
+  line-height: 1.45;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   white-space: nowrap;
   overflow: hidden;
@@ -406,6 +408,7 @@
 .cxc-popover {
   position: absolute;
   z-index: 12;
+  box-sizing: border-box;
   width: 316px;
   max-width: calc(100% - 20px);
   padding: 12px;

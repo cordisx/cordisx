@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button, IconButton, Textarea } from 'cordisx/ui'
 import type { BrowserInspectResult, ViewportBox } from '../types.js'
 import { CloseIcon, SendIcon } from './browser-cdp-icons.js'
@@ -29,8 +29,31 @@ export function BrowserCommentPopover({
 }: BrowserCommentPopoverProps) {
   const zh = locale.toLowerCase().startsWith('zh')
   const [comment, setComment] = useState('')
+  const popoverRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const composingRef = useRef(false)
+  const [resolvedAnchor, setResolvedAnchor] = useState(anchor)
+
+  useEffect(() => {
+    setResolvedAnchor(anchor)
+  }, [anchor.left, anchor.top])
+
+  useLayoutEffect(() => {
+    const el = popoverRef.current
+    const parent = el?.offsetParent as HTMLElement | null
+    if (!el || !parent) return
+    const pw = parent.clientWidth
+    const ph = parent.clientHeight
+    const ew = el.offsetWidth
+    const eh = el.offsetHeight
+    if (pw <= 0 || ph <= 0 || ew <= 0 || eh <= 0) return
+    const margin = 10
+    const nextLeft = Math.round(Math.max(margin, Math.min(Math.max(margin, pw - ew - margin), anchor.left)))
+    const nextTop = Math.round(Math.max(margin, Math.min(Math.max(margin, ph - eh - margin), anchor.top)))
+    setResolvedAnchor(
+      prev => (prev.left === nextLeft && prev.top === nextTop ? prev : { left: nextLeft, top: nextTop }),
+    )
+  }, [anchor.left, anchor.top, inspected?.textSnippet])
 
   useEffect(() => {
     textareaRef.current?.focus()
@@ -49,11 +72,12 @@ export function BrowserCommentPopover({
 
   return (
     <div
+      ref={popoverRef}
       className="cxb-popover"
       role="dialog"
       aria-label={zh ? '添加页面评论批注' : 'Add page review comment'}
       data-browser-comment-popover="true"
-      style={{ left: `${anchor.left}px`, top: `${anchor.top}px` }}
+      style={{ left: `${resolvedAnchor.left}px`, top: `${resolvedAnchor.top}px` }}
       onClick={event => event.stopPropagation()}
       onPointerDown={event => event.stopPropagation()}
     >

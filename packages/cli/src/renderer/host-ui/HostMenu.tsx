@@ -1,6 +1,7 @@
 import { type KeyboardEvent, type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { HostThemeProjection } from '../host-theme.js'
+import { resolveOverlayPortalTarget } from './portal-target.js'
 
 export type HostMenuItem =
   | { readonly kind: 'heading'; readonly id: string; readonly label: string }
@@ -201,7 +202,7 @@ export function HostMenuSurface({
     >
       {children}
     </div>,
-    document.body,
+    resolveOverlayPortalTarget(anchorRef.current) ?? document.body,
   )
 }
 
