@@ -133,6 +133,7 @@ export interface BrowserInlineImeProxyProps {
   readonly fallbackPoint?: BrowserInlineImeAnchor | undefined
   readonly onInsertText: (text: string) => void
   readonly onKeyAction: (input: BrowserKeyboardInputPayload) => void
+  readonly onReload?: ((options?: { readonly ignoreCache?: boolean | undefined }) => void) | undefined
   readonly proxyRef?: Ref<BrowserInlineImeProxyHandle> | undefined
 }
 
@@ -152,6 +153,7 @@ export function BrowserInlineImeProxy({
   fallbackPoint,
   onInsertText,
   onKeyAction,
+  onReload,
   proxyRef,
 }: BrowserInlineImeProxyProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -285,8 +287,21 @@ export function BrowserInlineImeProxy({
       | (event.shiftKey ? 8 : 0)
     const hasPrimaryMod = event.metaKey || event.ctrlKey
 
+    if (event.key === 'F5' && !event.altKey && !event.metaKey && onReload) {
+      event.preventDefault()
+      event.stopPropagation()
+      onReload({ ignoreCache: event.ctrlKey || event.shiftKey })
+      return
+    }
+
     if (hasPrimaryMod && !event.altKey) {
       const lower = event.key.toLowerCase()
+      if (lower === 'r' && onReload) {
+        event.preventDefault()
+        event.stopPropagation()
+        onReload({ ignoreCache: event.shiftKey })
+        return
+      }
       // Let native paste fire so onPaste reads local clipboard and forwards insertText.
       if (lower === 'v') return
       if (EDITING_SHORTCUT_KEYS.has(lower)) {

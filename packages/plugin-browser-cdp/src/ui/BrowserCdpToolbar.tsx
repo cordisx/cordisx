@@ -225,7 +225,7 @@ export function BrowserCdpToolbar({
     ? (
       <BrowserBrandIcon
         brand={detectedBrowserBrand.icon}
-        size={17}
+        size={16}
         data-toolbar-identity-icon="browser"
       />
     )

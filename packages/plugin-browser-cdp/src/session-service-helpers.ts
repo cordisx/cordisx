@@ -8,7 +8,8 @@ import type {
 } from './types.js'
 import type { CdpClient, CdpTargetCreatedEvent, CdpTargetDestroyedEvent, ScreencastHandle } from './cdp-client.js'
 import { type FaviconCache, getCachedTargetFavicon } from './favicon-fetcher.js'
-import { reconcileStableTargetOrder } from './target-order.js'
+import { pickFallbackTargetAfterClose, reconcileStableTargetOrder } from './target-order.js'
+import { parseNavigableUrl } from './url-utils.js'
 import { isWebRtcCapturableUrl, resolveBundledWebRtcExtensionDir, WebRtcCompanionBridge } from './webrtc-companion.js'
 
 export interface BrowserTargetSwitchedEvent {
@@ -16,13 +17,19 @@ export interface BrowserTargetSwitchedEvent {
   readonly url: string
   readonly title: string
   readonly targets: readonly CdpTargetInfo[]
-  readonly reason: 'target-created' | 'create-target'
+  readonly reason: 'target-created' | 'create-target' | 'target-closed' | 'target-destroyed'
   readonly openerId?: string | undefined
+}
+
+export interface BrowserTargetDestroyedEvent {
+  readonly targetId: string
+  readonly targets: readonly CdpTargetInfo[]
 }
 
 export interface BrowserTargetSwitchRegistration {
   readonly getCurrentTargetId: () => string | undefined
   readonly onSwitch: (event: BrowserTargetSwitchedEvent) => void | Promise<void>
+  readonly onDestroyed?: ((event: BrowserTargetDestroyedEvent) => void | Promise<void>) | undefined
 }
 
 export interface ActiveBrowserSession {
@@ -39,6 +46,8 @@ export interface ActiveBrowserSession {
   activeUrl?: string | undefined
   activeTitle?: string | undefined
   targetOrder: string[]
+  readonly targetOpeners: Map<string, string>
+  readonly closingTargetIds: Set<string>
   readonly accountLabel?: string | undefined
   readonly accountAvatarUrl?: string | undefined
   readonly targetNodeId?: string | undefined
@@ -163,6 +172,218 @@ export function notifySessionTargetSwitched(
   }
 }
 
+export function notifySessionTargetDestroyed(
+  session: ActiveBrowserSession,
+  event: BrowserTargetDestroyedEvent,
+  options: { readonly matchTargetId?: string | undefined; readonly fallbackToAll?: boolean | undefined } = {},
+): void {
+  const listeners = [...session.targetSwitchListeners]
+  if (listeners.length === 0) return
+  const matched = options.matchTargetId
+    ? listeners.filter(entry => entry.getCurrentTargetId() === options.matchTargetId)
+    : listeners
+  const recipients = matched.length > 0 ? matched : (options.fallbackToAll ? listeners : [])
+  for (const entry of recipients) {
+    if (entry.onDestroyed) {
+      void Promise.resolve(entry.onDestroyed(event)).catch(() => {})
+    }
+  }
+}
+
+export async function stopSessionScreencastsForTarget(
+  session: ActiveBrowserSession,
+  targetId: string,
+): Promise<void> {
+  const matching = [...session.activeScreencasts].filter(sc => sc.targetId === targetId)
+  for (const sc of matching) {
+    session.activeScreencasts.delete(sc)
+    await sc.stop().catch(() => {})
+  }
+}
+
+/**
+ * Trigger an immediate capture + a short post-paint follow-up capture on any active screencast
+ * bound to `targetId` so `Page.reload` / `goto` / `back` / `forward` (including renderer swaps)
+ * never leave the live canvas frozen on the pre-navigation frame.
+ */
+export function refreshSessionScreencastsAfterNavigation(
+  session: ActiveBrowserSession,
+  targetId: string,
+): void {
+  const matching = [...session.activeScreencasts].filter(sc => sc.targetId === targetId)
+  for (const sc of matching) {
+    void sc.captureNow({ onlyIfIdle: false }).catch(() => {})
+    const timer = setTimeout(() => {
+      if (session.status === 'closed' || !session.activeScreencasts.has(sc)) return
+      void sc.captureNow({ onlyIfIdle: false }).catch(() => {})
+    }, 180)
+    timer.unref?.()
+  }
+}
+
+export async function executeSessionNavigation(
+  session: ActiveBrowserSession,
+  input: {
+    readonly action: 'goto' | 'back' | 'forward' | 'reload'
+    readonly url?: string | undefined
+    readonly targetId?: string | undefined
+    readonly ignoreCache?: boolean | undefined
+  },
+  hooks: {
+    readonly listTargets: () => Promise<readonly CdpTargetInfo[]>
+    readonly syncMeshProjection: () => void
+  },
+): Promise<{ readonly targetId: string; readonly activeUrl?: string | undefined }> {
+  let targetId = input.targetId ?? session.activeTargetId
+  if (!targetId) {
+    const targets = await hooks.listTargets().catch(() => [])
+    targetId = session.activeTargetId ?? targets[0]?.targetId
+  }
+  if (!targetId) throw makeSessionError('NO_ACTIVE_TARGET', 'No active page target in browser session.', 409)
+
+  if (input.action === 'goto') {
+    if (!input.url) throw makeSessionError('URL_REQUIRED', 'url is required for goto navigation.', 400)
+    const parsed = parseNavigableUrl(input.url)
+    if (!parsed.ok) {
+      if (parsed.reason === 'empty') {
+        throw makeSessionError('URL_REQUIRED', 'url is required for goto navigation.', 400)
+      }
+      if (parsed.reason === 'unsupported-scheme') {
+        throw makeSessionError('UNSUPPORTED_URL_SCHEME', 'Only http:, https:, and about: URLs are permitted.', 400)
+      }
+      throw makeSessionError('INVALID_URL', 'Please provide a valid http(s) URL or hostname.', 400)
+    }
+    await session.client.navigate(targetId, parsed.url)
+    session.activeUrl = parsed.url
+    hooks.syncMeshProjection()
+  } else if (input.action === 'back') {
+    await session.client.goBack(targetId)
+  } else if (input.action === 'forward') {
+    await session.client.goForward(targetId)
+  } else {
+    await session.client.reload(targetId, Boolean(input.ignoreCache))
+  }
+
+  refreshSessionScreencastsAfterNavigation(session, targetId)
+  return { targetId, activeUrl: session.activeUrl }
+}
+
+const TARGET_CLOSE_POLL_TIMEOUT_MS = 250
+const TARGET_CLOSE_POLL_INTERVAL_MS = 40
+
+/**
+ * Stop screencasts bound to `targetId`, close the target (waiting briefly until Chrome
+ * destroys it so `listTargets` never returns the closing target), and auto-switch
+ * active state + WS streams to the best fallback target (or clear active target when 0 remain).
+ */
+export async function closeSessionTarget(
+  session: ActiveBrowserSession,
+  targetId: string,
+  hooks: {
+    readonly applyOrderedTargets: (rawTargets: readonly CdpTargetInfo[]) => readonly CdpTargetInfo[]
+    readonly syncMeshProjection: () => void
+  },
+): Promise<readonly CdpTargetInfo[]> {
+  const previousOrder = [...session.targetOrder]
+  const wasActive = session.activeTargetId === targetId
+  const hasViewingStream = [...session.targetSwitchListeners].some(entry => entry.getCurrentTargetId() === targetId)
+  const openerId = session.targetOpeners.get(targetId)
+  session.closingTargetIds.add(targetId)
+
+  let destroyedObserved = false
+  let wakeDestroyed: (() => void) | undefined
+  const offDestroyed = typeof session.client.onTargetDestroyed === 'function'
+    ? session.client.onTargetDestroyed(event => {
+      if (event.targetId === targetId) {
+        destroyedObserved = true
+        wakeDestroyed?.()
+      }
+    })
+    : undefined
+
+  try {
+    await stopSessionScreencastsForTarget(session, targetId)
+    await session.client.closeTarget(targetId)
+
+    let rawTargets = await session.client.listTargets(wasActive ? undefined : session.activeTargetId).catch(() => [])
+    if (rawTargets.some(t => t.targetId === targetId) && !destroyedObserved) {
+      const deadline = Date.now() + TARGET_CLOSE_POLL_TIMEOUT_MS
+      while (rawTargets.some(t => t.targetId === targetId) && !destroyedObserved && Date.now() < deadline) {
+        const waitMs = Math.min(TARGET_CLOSE_POLL_INTERVAL_MS, Math.max(5, deadline - Date.now()))
+        await new Promise<void>(resolve => {
+          const timer = setTimeout(() => {
+            wakeDestroyed = undefined
+            resolve()
+          }, waitMs)
+          wakeDestroyed = () => {
+            clearTimeout(timer)
+            wakeDestroyed = undefined
+            resolve()
+          }
+        })
+        rawTargets = await session.client.listTargets(wasActive ? undefined : session.activeTargetId).catch(() => [])
+      }
+    }
+
+    const filteredRaw = rawTargets.filter(t => t.targetId !== targetId)
+    session.targetOpeners.delete(targetId)
+    session.targetOrder = session.targetOrder.filter(id => id !== targetId)
+    const ordered = hooks.applyOrderedTargets(filteredRaw)
+
+    if (wasActive || hasViewingStream) {
+      const fallback = pickFallbackTargetAfterClose(previousOrder, ordered, targetId, openerId)
+      if (fallback) {
+        await session.client.activateTarget(fallback.targetId).catch(() => {})
+        await session.client.attachToTarget(fallback.targetId).catch(() => {})
+        session.activeTargetId = fallback.targetId
+        session.activeUrl = fallback.url
+        session.activeTitle = fallback.title
+        const targets = ordered.map(t => ({ ...t, active: t.targetId === fallback.targetId }))
+        hooks.syncMeshProjection()
+        notifySessionTargetSwitched(
+          session,
+          {
+            targetId: fallback.targetId,
+            url: fallback.url,
+            title: fallback.title,
+            targets,
+            reason: 'target-closed',
+          },
+          { matchTargetId: targetId, fallbackToAll: wasActive },
+        )
+        return targets
+      }
+      session.activeTargetId = undefined
+      session.activeUrl = undefined
+      session.activeTitle = undefined
+      hooks.syncMeshProjection()
+      notifySessionTargetDestroyed(
+        session,
+        { targetId, targets: [] },
+        { matchTargetId: targetId, fallbackToAll: wasActive },
+      )
+      return []
+    }
+
+    const active = ordered.find(t => t.targetId === session.activeTargetId) ?? ordered[0]
+    if (active) {
+      session.activeTargetId = active.targetId
+      session.activeUrl = active.url
+      session.activeTitle = active.title
+    } else {
+      session.activeTargetId = undefined
+      session.activeUrl = undefined
+      session.activeTitle = undefined
+    }
+    hooks.syncMeshProjection()
+    return ordered.map(t => ({ ...t, active: t.targetId === session.activeTargetId }))
+  } finally {
+    wakeDestroyed = undefined
+    offDestroyed?.()
+    session.closingTargetIds.delete(targetId)
+  }
+}
+
 /**
  * Wire `Target.targetCreated` & `Target.targetDestroyed` on a session's CDP client so
  * `target="_blank"` / `window.open()` pages whose `openerId` matches an active stream
@@ -184,6 +405,7 @@ export function wireSessionTargetLifecycle(
   if (typeof session.client.onTargetCreated === 'function') {
     const offCreated = session.client.onTargetCreated((event: CdpTargetCreatedEvent) => {
       if (isClosed() || !event.openerId) return
+      session.targetOpeners.set(event.targetId, event.openerId)
       const listeners = [...session.targetSwitchListeners]
       const matchedListeners = listeners.filter(entry => entry.getCurrentTargetId() === event.openerId)
       if (matchedListeners.length === 0 && session.activeTargetId !== event.openerId) {
@@ -238,10 +460,59 @@ export function wireSessionTargetLifecycle(
   if (typeof session.client.onTargetDestroyed === 'function') {
     const offDestroyed = session.client.onTargetDestroyed((event: CdpTargetDestroyedEvent) => {
       if (session.status === 'closed') return
+      if (session.closingTargetIds.has(event.targetId)) return
+      const previousOrder = [...session.targetOrder]
+      const openerId = session.targetOpeners.get(event.targetId)
+      session.targetOpeners.delete(event.targetId)
       session.targetOrder = session.targetOrder.filter(id => id !== event.targetId)
-      if (session.activeTargetId === event.targetId) {
+      const wasActive = session.activeTargetId === event.targetId
+      const hasViewingStream = [...session.targetSwitchListeners].some(
+        entry => entry.getCurrentTargetId() === event.targetId,
+      )
+      if (!wasActive && !hasViewingStream) return
+      if (wasActive) {
         session.activeTargetId = undefined
       }
+      void (async () => {
+        if (isClosed()) return
+        await stopSessionScreencastsForTarget(session, event.targetId)
+        const rawTargets = (await session.client.listTargets(session.activeTargetId).catch(() => []))
+          .filter(t => t.targetId !== event.targetId)
+        if (isClosed()) return
+        const ordered = hooks.applyOrderedTargets(rawTargets)
+        const fallback = pickFallbackTargetAfterClose(previousOrder, ordered, event.targetId, openerId)
+        if (fallback) {
+          await session.client.activateTarget(fallback.targetId).catch(() => {})
+          await session.client.attachToTarget(fallback.targetId).catch(() => {})
+          if (isClosed()) return
+          session.activeTargetId = fallback.targetId
+          session.activeUrl = fallback.url
+          session.activeTitle = fallback.title
+          const targets = ordered.map(t => ({ ...t, active: t.targetId === fallback.targetId }))
+          hooks.syncMeshProjection()
+          notifySessionTargetSwitched(
+            session,
+            {
+              targetId: fallback.targetId,
+              url: fallback.url,
+              title: fallback.title,
+              targets,
+              reason: 'target-destroyed',
+            },
+            { matchTargetId: event.targetId, fallbackToAll: wasActive },
+          )
+        } else {
+          session.activeTargetId = undefined
+          session.activeUrl = undefined
+          session.activeTitle = undefined
+          hooks.syncMeshProjection()
+          notifySessionTargetDestroyed(
+            session,
+            { targetId: event.targetId, targets: [] },
+            { matchTargetId: event.targetId, fallbackToAll: wasActive },
+          )
+        }
+      })().catch(() => {})
     })
     session.targetLifecycleCleanups.add(offDestroyed)
   }

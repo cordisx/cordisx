@@ -65,6 +65,7 @@ export interface BrowserCdpStageProps {
   readonly imeProxyRef?: RefObject<BrowserInlineImeProxyHandle | null> | undefined
   readonly onInsertText?: ((text: string) => void) | undefined
   readonly onKeyAction?: ((input: BrowserKeyboardInputPayload) => void) | undefined
+  readonly onReload?: ((options?: { readonly ignoreCache?: boolean | undefined }) => void) | undefined
   readonly persistentVisualEffects: boolean
   readonly highlightStyle?: CSSProperties | undefined
   readonly highlightRect?: DomHighlightRect | undefined
@@ -130,6 +131,7 @@ export function BrowserCdpStage({
   imeProxyRef,
   onInsertText,
   onKeyAction,
+  onReload,
   persistentVisualEffects,
   highlightStyle,
   highlightRect,
@@ -256,6 +258,7 @@ export function BrowserCdpStage({
                   focusRect={focusRect}
                   onInsertText={onInsertText}
                   onKeyAction={onKeyAction}
+                  onReload={onReload}
                   proxyRef={imeProxyRef}
                 />
               )

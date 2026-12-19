@@ -175,7 +175,35 @@ export interface BrowserTargetSwitchedPayload {
   readonly targets?: readonly CdpTargetInfo[] | undefined
 }
 
+export interface BrowserTargetDestroyedPayload {
+  readonly targetId: string
+  readonly targets?: readonly CdpTargetInfo[] | undefined
+}
+
 const RECONNECT_DELAYS_MS = [600, 1200, 2400, 4000] as const
+
+export function applyTargetDestroyedToPaneState(
+  payload: BrowserTargetDestroyedPayload,
+  setters: {
+    readonly setTargets: Dispatch<SetStateAction<readonly CdpTargetInfo[]>>
+    readonly setSession: Dispatch<SetStateAction<PublicBrowserSessionSummary | undefined>>
+    readonly setUrlInput: (next: string) => void
+  },
+): void {
+  const remaining = payload.targets?.filter(t => t.targetId !== payload.targetId)
+  if (remaining) {
+    setters.setTargets(remaining)
+  } else {
+    setters.setTargets(prev => prev.filter(t => t.targetId !== payload.targetId))
+  }
+  if (!remaining || remaining.length === 0) {
+    setters.setSession(prev => {
+      if (!prev || prev.activeTargetId !== payload.targetId) return prev
+      return undefined
+    })
+    setters.setUrlInput('')
+  }
+}
 
 export function applyTargetSwitchedToPaneState(
   payload: BrowserTargetSwitchedPayload,
@@ -220,6 +248,7 @@ export function useBrowserScreencastCanvas(options: {
   readonly wsRef: MutableRefObject<WebSocket | null>
   readonly onFocusRect?: ((rect: BrowserFocusedInputRect) => void) | undefined
   readonly onTargetSwitched?: ((payload: BrowserTargetSwitchedPayload) => void) | undefined
+  readonly onTargetDestroyed?: ((payload: BrowserTargetDestroyedPayload) => void) | undefined
 }) {
   const {
     api,
@@ -236,6 +265,7 @@ export function useBrowserScreencastCanvas(options: {
     wsRef,
     onFocusRect,
     onTargetSwitched,
+    onTargetDestroyed,
   } = options
   const [frameDimensions, setFrameDimensions] = useState<{ width: number; height: number }>({
     width: 1280,
@@ -272,6 +302,8 @@ export function useBrowserScreencastCanvas(options: {
   onFocusRectRef.current = onFocusRect
   const onTargetSwitchedRef = useRef(onTargetSwitched)
   onTargetSwitchedRef.current = onTargetSwitched
+  const onTargetDestroyedRef = useRef(onTargetDestroyed)
+  onTargetDestroyedRef.current = onTargetDestroyed
   const activeTargetIdRef = useRef<string | undefined>(session?.activeTargetId)
   activeTargetIdRef.current = session?.activeTargetId
   const boundWsTargetIdRef = useRef<string | undefined>(session?.activeTargetId)
@@ -716,6 +748,16 @@ export function useBrowserScreencastCanvas(options: {
               targetId: parsed.targetId,
               url: typeof parsed.url === 'string' ? parsed.url : undefined,
               title: typeof parsed.title === 'string' ? parsed.title : undefined,
+              targets: Array.isArray(parsed.targets) ? parsed.targets : undefined,
+            })
+          } else if (parsed.type === 'targetDestroyed' && typeof parsed.targetId === 'string' && parsed.targetId) {
+            if (boundWsTargetIdRef.current === parsed.targetId) boundWsTargetIdRef.current = undefined
+            webrtcClientRef.current?.stop()
+            h264RendererRef.current?.reset()
+            remoteCursorRef.current = 'default'
+            applyCanvasCursorDom()
+            onTargetDestroyedRef.current?.({
+              targetId: parsed.targetId,
               targets: Array.isArray(parsed.targets) ? parsed.targets : undefined,
             })
           } else if (parsed.type === 'error') {

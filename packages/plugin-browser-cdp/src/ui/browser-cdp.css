@@ -135,7 +135,10 @@
   min-height: var(--cx-pane-bar-height, 44px);
   flex: 0 0 var(--cx-pane-bar-height, 44px);
   box-sizing: border-box;
-  padding: 0 var(--cx-column-inset, 12px);
+  /* 9px + (30px - 16px) / 2 = 16px leading icon left edge (matches dock tab & search bar axis) */
+  padding-block: 0;
+  padding-inline-start: 9px;
+  padding-inline-end: var(--cx-column-inset, 12px);
   background: var(--cxb-bg);
   border-top: none;
   border-bottom: 1px solid var(--cxb-border);

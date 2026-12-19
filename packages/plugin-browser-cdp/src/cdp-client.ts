@@ -387,9 +387,25 @@ export class CdpClient extends EventEmitter {
   }
 
   async closeTarget(targetId: string): Promise<boolean> {
+    const existingCdpSessionId = this.attachedSessions.get(targetId)
+    let closed = false
+    try {
+      const result = await this.send<{ success?: boolean }>('Target.closeTarget', { targetId })
+      closed = result.success !== false
+    } catch {
+      closed = false
+    }
+    if (!closed) {
+      try {
+        const cdpSessionId = existingCdpSessionId ?? await this.attachToTarget(targetId)
+        await this.send('Page.close', {}, cdpSessionId)
+        closed = true
+      } catch {
+        // Target may already be destroyed or detached
+      }
+    }
     this.attachedSessions.delete(targetId)
-    const result = await this.send<{ success?: boolean }>('Target.closeTarget', { targetId })
-    return Boolean(result.success ?? true)
+    return closed
   }
 
   async activateTarget(targetId: string): Promise<void> {
@@ -411,17 +427,23 @@ export class CdpClient extends EventEmitter {
     return result.sessionId
   }
 
+  private async ensurePageSession(targetId: string): Promise<string> {
+    const cdpSessionId = await this.attachToTarget(targetId)
+    await this.send('Page.enable', {}, cdpSessionId).catch(() => {})
+    return cdpSessionId
+  }
+
   async navigate(
     targetId: string,
     url: string,
   ): Promise<{ readonly frameId?: string | undefined; readonly errorText?: string | undefined }> {
-    const cdpSessionId = await this.attachToTarget(targetId)
+    const cdpSessionId = await this.ensurePageSession(targetId)
     const result = await this.send<{ frameId?: string; errorText?: string }>('Page.navigate', { url }, cdpSessionId)
     return { frameId: result.frameId, errorText: result.errorText }
   }
 
   async goBack(targetId: string): Promise<boolean> {
-    const cdpSessionId = await this.attachToTarget(targetId)
+    const cdpSessionId = await this.ensurePageSession(targetId)
     const history = await this.send<{ currentIndex?: number; entries?: readonly HistoryEntryWire[] }>(
       'Page.getNavigationHistory',
       {},
@@ -435,7 +457,7 @@ export class CdpClient extends EventEmitter {
   }
 
   async goForward(targetId: string): Promise<boolean> {
-    const cdpSessionId = await this.attachToTarget(targetId)
+    const cdpSessionId = await this.ensurePageSession(targetId)
     const history = await this.send<{ currentIndex?: number; entries?: readonly HistoryEntryWire[] }>(
       'Page.getNavigationHistory',
       {},
@@ -449,8 +471,14 @@ export class CdpClient extends EventEmitter {
   }
 
   async reload(targetId: string, ignoreCache = false): Promise<void> {
-    const cdpSessionId = await this.attachToTarget(targetId)
-    await this.send('Page.reload', { ignoreCache }, cdpSessionId)
+    const cdpSessionId = await this.ensurePageSession(targetId)
+    try {
+      await this.send('Page.reload', { ignoreCache }, cdpSessionId)
+    } catch {
+      this.attachedSessions.delete(targetId)
+      const freshSessionId = await this.ensurePageSession(targetId)
+      await this.send('Page.reload', { ignoreCache }, freshSessionId)
+    }
   }
 
   async setViewport(

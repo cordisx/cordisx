@@ -58,6 +58,7 @@ export interface BrowserCdpApiClient {
       readonly action: 'goto' | 'back' | 'forward' | 'reload'
       readonly url?: string | undefined
       readonly targetId?: string | undefined
+      readonly ignoreCache?: boolean | undefined
     },
   ): Promise<{ readonly activeUrl?: string | undefined }>
   setViewport(
