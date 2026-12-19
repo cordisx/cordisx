@@ -175,6 +175,19 @@ describe('cold-start production installation retry classification', () => {
       installedCount: 1,
       secondaryTargetRetries: retries,
     }))).toBeUndefined()
+
+    const secondaryWorkspace: CdpTarget = { ...workspaceTarget, id: 'workspace-secondary' }
+    expect(classifyOwnedInstallRetry(baseContext({
+      error: new CdpHandshakeError(500),
+      attemptedTarget: secondaryWorkspace,
+      ownedWorkspaceInstalled: true,
+      installedCount: 1,
+      secondaryTargetRetries: new Map(),
+    }))).toMatchObject({
+      kind: 'secondary-transient',
+      target: secondaryWorkspace,
+      count: 1,
+    })
   })
 })
 

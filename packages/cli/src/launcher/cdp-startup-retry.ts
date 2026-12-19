@@ -98,7 +98,7 @@ export function classifyOwnedInstallRetry(input: StartupRetryContext): StartupRe
         : 'native workspace reloaded during production renderer bootstrap; retrying',
     }
   }
-  if (input.ownedWorkspaceInstalled && !input.isWorkspaceTarget(input.attemptedTarget)) {
+  if (input.ownedWorkspaceInstalled && (!input.isWorkspaceTarget(input.attemptedTarget) || input.installedCount > 0)) {
     const attempts = input.secondaryTargetRetries.get(input.attemptedTarget.id) ?? 0
     if (attempts < MAX_STARTUP_TRANSIENT_RETRIES) {
       return {

@@ -357,6 +357,7 @@ export async function watchAndInject(options: WatchInjectionOptions): Promise<vo
   const retiredStartupTargets = new Set<string>()
   let startupTransientRetries = 0
   const secondaryTargetRetries = new Map<string, number>()
+  const skippedSecondaryTargets = new Set<string>()
   let startupInstallationDeadline: number | undefined
   let awaitingStartupReplacement = false
   const beginReadiness = (
@@ -459,8 +460,13 @@ export async function watchAndInject(options: WatchInjectionOptions): Promise<vo
           for (const targetId of secondaryTargetRetries.keys()) {
             if (!listedIds.has(targetId)) secondaryTargetRetries.delete(targetId)
           }
+          for (const targetId of skippedSecondaryTargets) {
+            if (!listedIds.has(targetId)) skippedSecondaryTargets.delete(targetId)
+          }
           const navigatingNative = nativeNavigation.retain(listedTargets, installed)
-          const candidates = injectableTargets(listedTargets).filter(target => !retiredStartupTargets.has(target.id))
+          const candidates = injectableTargets(listedTargets).filter(target =>
+            !retiredStartupTargets.has(target.id) && !skippedSecondaryTargets.has(target.id)
+          )
           const pendingStartupNavigation = startupNavigationPending ? startupNavigation : undefined
           let startupSeed: CdpTarget | undefined
           if (pendingStartupNavigation !== undefined) {
@@ -609,7 +615,6 @@ export async function watchAndInject(options: WatchInjectionOptions): Promise<vo
               nativeWorkspaceTarget(target) ? options.nativeSubmission : undefined,
               activateStartupDocument,
               options.launcherOwnedNativeTarget === true && nativeAppTarget(target)
-                && (!ownedWorkspaceInstalled || !nativeWorkspaceTarget(target))
                 ? session => observeCdpTargetRetirement(options.port, target, session)
                 : undefined,
               nativeWorkspaceTarget(target) ? options.agentContext : undefined,
@@ -618,6 +623,7 @@ export async function watchAndInject(options: WatchInjectionOptions): Promise<vo
               options.remoteMarketplaceArtifact,
             ).finally(() => installationDeadline?.release())
             installed.set(target.id, record)
+            attemptedTarget = undefined
             secondaryTargetRetries.delete(target.id)
             if (nativeWorkspaceTarget(target)) {
               ownedWorkspaceInstalled = true
@@ -690,6 +696,26 @@ export async function watchAndInject(options: WatchInjectionOptions): Promise<vo
           }
           options.onStatus?.(retryDisposition.statusMessage)
           if (retryDisposition.delayMs !== undefined) await delay(retryDisposition.delayMs, options.signal)
+          continue
+        }
+        const incompleteCleanup = error instanceof AggregateError && error.message.includes('cleanup was incomplete')
+        if (
+          options.launcherOwnedNativeTarget === true && !ownedHostExited()
+          && ownedWorkspaceInstalled && installed.size > 0
+          && attemptedTarget !== undefined
+          && !installed.has(attemptedTarget.id) && !incompleteCleanup
+        ) {
+          skippedSecondaryTargets.add(attemptedTarget.id)
+          secondaryTargetRetries.delete(attemptedTarget.id)
+          diagnostic({
+            event: 'cdp-secondary-target-install-skipped',
+            phase: 'installation',
+            resourceRef: diagnosticRef(attemptedTarget.id),
+            ...diagnosticError(error),
+          })
+          options.onStatus?.(
+            `secondary native target ${attemptedTarget.id} failed installation; skipping target while keeping primary workspace active`,
+          )
           continue
         }
         if (attemptedReloadTarget !== undefined) {
