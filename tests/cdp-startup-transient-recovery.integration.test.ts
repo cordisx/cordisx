@@ -20,6 +20,8 @@ type FailureMode =
   | 'entry-import-aborted'
   | 'entry-import-blocked'
   | 'helper-retired'
+  | 'helper-import-aborted-retired'
+  | 'helper-non-retired-failure'
 
 async function transientFixture(options: {
   readonly mode: FailureMode
@@ -31,6 +33,8 @@ async function transientFixture(options: {
   let port = 0
   let workspaceAttempts = 0
   let helperVisible = options.mode === 'helper-retired'
+    || options.mode === 'helper-import-aborted-retired'
+    || options.mode === 'helper-non-retired-failure'
   let helperAttempts = 0
 
   const target = (id: string, document = 'index.html'): CdpTarget => ({
@@ -125,6 +129,43 @@ async function transientFixture(options: {
             return
           }
           if (
+            id === 'detached-0' && options.mode === 'helper-import-aborted-retired'
+            && expression.includes('production-boot-pending')
+          ) {
+            // Reproduces Codex 26.1215.22330: dynamic ESM import rejects with TypeError right as
+            // Chromium destroys the hidden secondary target without Inspector.detached.
+            helperVisible = false
+            socket.send(JSON.stringify({
+              id: item.id,
+              result: {
+                result: {
+                  value: {
+                    ok: false,
+                    error: 'TypeError: Failed to fetch dynamically imported module: http://127.0.0.1:47123/entry.js',
+                  },
+                },
+              },
+            }))
+            scopes.get('browser')?.socket.send(JSON.stringify({
+              method: 'Target.targetDestroyed',
+              params: { targetId: 'detached-0' },
+            }))
+            socket.close()
+            return
+          }
+          if (
+            id === 'detached-0' && options.mode === 'helper-non-retired-failure'
+            && expression.includes('production-boot-pending')
+          ) {
+            result = {
+              result: {
+                value: {
+                  ok: false,
+                  error: 'fixture secondary target boot failure',
+                },
+              },
+            }
+          } else if (
             id === 'workspace-0'
             && (options.mode === 'entry-import-aborted' || options.mode === 'entry-import-blocked')
             && expression.includes('cordisx:production-boot-pending')
@@ -344,6 +385,46 @@ describe('cold-start production renderer transient recovery', () => {
       expect(app.unsubscribe).toHaveBeenCalledTimes(1)
       // Primary workspace still holds the shared origin loopback lease.
       expect(app.calls.some(call => call.endsWith(':Browser.setPermission:prompt'))).toBe(false)
+    } finally {
+      await app.stop()
+    }
+  })
+
+  it('keeps the healthy primary workspace alive when a secondary target rejects mid-import and silently destroys', async () => {
+    const app = await transientFixture({ mode: 'helper-import-aborted-retired' })
+    try {
+      let watcherError: unknown
+      app.start().then(result => watcherError = result.error)
+      await vi.waitFor(() => expect(app.ready).toHaveBeenCalledOnce(), { timeout: 5_000 })
+      await vi.waitFor(
+        () => expect(app.statuses).toContain('secondary native target retired during installation; continuing'),
+        { timeout: 5_000 },
+      )
+      expect(watcherError).toBeUndefined()
+      expect(app.helperAttempts()).toBe(1)
+      expect(app.unsubscribe).toHaveBeenCalledTimes(1)
+      expect(app.calls.some(call => call.endsWith(':Browser.setPermission:prompt'))).toBe(false)
+    } finally {
+      await app.stop()
+    }
+  })
+
+  it('skips a failing secondary target without killing the healthy primary workspace', async () => {
+    const app = await transientFixture({ mode: 'helper-non-retired-failure' })
+    try {
+      let watcherError: unknown
+      app.start().then(result => watcherError = result.error)
+      await vi.waitFor(() => expect(app.ready).toHaveBeenCalledOnce(), { timeout: 5_000 })
+      await vi.waitFor(
+        () =>
+          expect(app.statuses).toContain(
+            'secondary native target detached-0 failed installation; skipping target while keeping primary workspace active',
+          ),
+        { timeout: 5_000 },
+      )
+      expect(watcherError).toBeUndefined()
+      expect(app.helperAttempts()).toBe(1)
+      expect(app.unsubscribe).toHaveBeenCalledTimes(1)
     } finally {
       await app.stop()
     }

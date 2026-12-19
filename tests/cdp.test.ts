@@ -102,11 +102,17 @@ describe('injectableTargets', () => {
     ])).toEqual([])
   })
 
-  it('continues to exclude the native avatar overlay after it receives a title', () => {
-    expect(injectableTargets([
-      target('avatar', 'ChatGPT', 'app://-/index.html?initialRoute=%2Favatar-overlay'),
-      target('retitled-avatar', '回应问候', 'app://-/index.html?initialRoute=%2Favatar-overlay'),
-    ])).toEqual([])
+  it('continues to exclude the native avatar overlay and ephemeral hash routes after they receive a title', () => {
+    expect(
+      injectableTargets([
+        target('avatar', 'ChatGPT', 'app://-/index.html?initialRoute=%2Favatar-overlay'),
+        target('retitled-avatar', '回应问候', 'app://-/index.html?initialRoute=%2Favatar-overlay'),
+        target('spotlight', 'ChatGPT', 'app://-/index.html#initialRoute=%2Fspotlight'),
+        target('dictation', 'ChatGPT', 'app://-/index.html#initialRoute=%2Fglobal-dictation'),
+        target('dictation-setup', 'ChatGPT', 'app://-/index.html#initialRoute=%2Fglobal-dictation%2Fsetup'),
+        target('root-hash', 'ChatGPT', 'app://-/index.html#initialRoute=%2F'),
+      ]).map(item => item.id),
+    ).toEqual(['root-hash'])
   })
 })
 
