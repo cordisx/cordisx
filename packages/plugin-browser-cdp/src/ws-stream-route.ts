@@ -12,6 +12,7 @@ import {
   type H264StreamEncoderOptions,
 } from './h264-stream-encoder.js'
 import { authorizeBrowserCapability, type BrowserPolicyLike, type BrowserPrincipalLike } from './rbac.js'
+import { resolveKeyboardDispatch } from './review-inspector.js'
 import {
   type BrowserStreamQualityPreset,
   clampStreamDpr,
@@ -21,10 +22,11 @@ import {
   parseStreamQualityPreset,
 } from './screencast-frame-codec.js'
 import type { BrowserCdpSessionService } from './session-service.js'
-import type { BrowserLightInteractAction, ScreencastFramePayload } from './types.js'
+import type { ScreencastFramePayload } from './types.js'
 import { WEBRTC_NEGOTIATION_TIMEOUT_MS } from './webrtc-companion.js'
 import {
   createClientAckWindow,
+  createWsFocusProbeCoordinator,
   createWsHoverCoordinator,
   createWsWheelCoalescer,
   MAX_IN_FLIGHT_CLIENT_FRAMES,
@@ -42,17 +44,6 @@ export type StreamAutoSelectionReason =
   | 'fallback-binary'
 
 const WS_BACKPRESSURE_HIGH_WATER_BYTES = 256 * 1024
-
-const ALLOWED_WS_KEYS = new Set<Extract<BrowserLightInteractAction, { kind: 'pressKey' }>['key']>([
-  'Enter',
-  'Escape',
-  'Tab',
-  'Backspace',
-  'ArrowUp',
-  'ArrowDown',
-  'ArrowLeft',
-  'ArrowRight',
-])
 
 type MouseButtonKind = 'left' | 'right' | 'middle'
 
@@ -244,6 +235,22 @@ export function attachBrowserCdpWebSocket(
         lastSentCursor = cursor
         sendJson({ type: 'cursor', cursor })
       }
+
+      const focusProbeCoordinator = createWsFocusProbeCoordinator({
+        probe: probeTargetId => options.service.probeFocusedInputRect(sessionId, probeTargetId ?? currentTargetId),
+        onResult: rect => {
+          sendJson({
+            type: 'focusRect',
+            editable: rect.editable,
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+            ...(rect.fontSize !== undefined ? { fontSize: rect.fontSize } : {}),
+            ...(rect.lineHeight !== undefined ? { lineHeight: rect.lineHeight } : {}),
+          })
+        },
+      })
 
       const hoverCoordinator = createWsHoverCoordinator({
         dispatch: input =>
@@ -703,6 +710,9 @@ export function attachBrowserCdpWebSocket(
             button?: string
             clickCount?: number
             key?: string
+            code?: string
+            keyCode?: number
+            modifiers?: number
             text?: string
             probeCursor?: boolean
           }
@@ -833,7 +843,12 @@ export function attachBrowserCdpWebSocket(
                 msgTargetId,
                 { accountId: auth.principal.accountId, actor: 'user' },
               )
+              .then(() => {
+                focusProbeCoordinator.schedule(msgTargetId)
+              })
               .catch(() => {})
+          } else if (msg.type === 'probeFocus' && canInteract) {
+            focusProbeCoordinator.schedule(msgTargetId, 0)
           } else if (
             (msg.type === 'mousedown' || msg.type === 'mouseup')
             && canInteract
@@ -858,28 +873,42 @@ export function attachBrowserCdpWebSocket(
                 msgTargetId,
                 { accountId: auth.principal.accountId, actor: 'user' },
               )
+              .then(() => {
+                if (msg.type === 'mouseup') focusProbeCoordinator.schedule(msgTargetId)
+              })
               .catch(() => {})
-          } else if (
-            msg.type === 'key'
-            && canInteract
-            && typeof msg.key === 'string'
-            && ALLOWED_WS_KEYS.has(msg.key as Extract<BrowserLightInteractAction, { kind: 'pressKey' }>['key'])
-          ) {
-            void options.service
-              .interact(
-                sessionId,
-                { kind: 'pressKey', key: msg.key as Extract<BrowserLightInteractAction, { kind: 'pressKey' }>['key'] },
-                msgTargetId,
-                { accountId: auth.principal.accountId, actor: 'user' },
-              )
-              .catch(() => {})
+          } else if (msg.type === 'key' && canInteract && typeof msg.key === 'string') {
+            const resolvedKey = resolveKeyboardDispatch({
+              key: msg.key,
+              code: msg.code,
+              keyCode: msg.keyCode,
+              modifiers: msg.modifiers,
+              text: msg.text,
+            })
+            if (resolvedKey) {
+              void options.service
+                .interact(
+                  sessionId,
+                  {
+                    kind: 'pressKey',
+                    key: resolvedKey.key,
+                    code: resolvedKey.code,
+                    keyCode: resolvedKey.keyCode,
+                    modifiers: resolvedKey.modifiers,
+                    ...(resolvedKey.text ? { text: resolvedKey.text } : {}),
+                  },
+                  msgTargetId,
+                  { accountId: auth.principal.accountId, actor: 'user', skipActivityLog: true },
+                )
+                .catch(() => {})
+            }
           } else if (msg.type === 'insertText' && canInteract && typeof msg.text === 'string' && msg.text.length > 0) {
             void options.service
               .interact(
                 sessionId,
                 { kind: 'insertText', text: msg.text },
                 msgTargetId,
-                { accountId: auth.principal.accountId, actor: 'user' },
+                { accountId: auth.principal.accountId, actor: 'user', skipActivityLog: true },
               )
               .catch(() => {})
           } else if (msg.type === 'resize') {
@@ -893,9 +922,11 @@ export function attachBrowserCdpWebSocket(
               })
               .catch(() => {})
           } else if (msg.type === 'switchTarget' && typeof msg.targetId === 'string') {
+            focusProbeCoordinator.reset()
             wheelCoalescer.reset()
             hoverCoordinator.reset()
             sendCursorIfChanged('default')
+            sendJson({ type: 'focusRect', editable: false, x: 0, y: 0, width: 0, height: 0 })
             stopWebRtcSession()
             void startStream({ targetId: msg.targetId, immediateCapture: true }).catch(() => {})
           }
@@ -905,6 +936,7 @@ export function attachBrowserCdpWebSocket(
       ws.once('close', () => {
         closed = true
         streamGeneration += 1
+        focusProbeCoordinator.dispose()
         wheelCoalescer.dispose()
         hoverCoordinator.dispose()
         ackWindow.dispose()

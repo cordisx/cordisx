@@ -8,6 +8,7 @@ import {
 } from 'react'
 import { type OverlayViewportRect, PaneActionOverlay, type PaneVisualEffectEvent } from 'cordisx/pane-effects/ui'
 import type {
+  BrowserFocusedInputRect,
   BrowserInspectResult,
   BrowserViewportMode,
   PublicBrowserSessionSummary,
@@ -26,6 +27,11 @@ import {
 } from './BrowserAddressBanner.js'
 import { BrowserCdpNewTabView } from './BrowserCdpInteractBar.js'
 import { BrowserCommentPopover } from './BrowserCommentPopover.js'
+import {
+  BrowserInlineImeProxy,
+  type BrowserInlineImeProxyHandle,
+  type BrowserKeyboardInputPayload,
+} from './BrowserInlineImeProxy.js'
 import type { BrowserStreamConnectionState } from './use-browser-pane-controls.js'
 
 export interface BrowserPendingCommentTarget {
@@ -53,7 +59,12 @@ export interface BrowserCdpStageProps {
   readonly showEffects: boolean
   readonly visualEffects: readonly PaneVisualEffectEvent[]
   readonly viewportRect: OverlayViewportRect
+  readonly stageSize: { readonly width: number; readonly height: number }
   readonly frameDimensions: { readonly width: number; readonly height: number }
+  readonly focusRect?: BrowserFocusedInputRect | undefined
+  readonly imeProxyRef?: RefObject<BrowserInlineImeProxyHandle | null> | undefined
+  readonly onInsertText?: ((text: string) => void) | undefined
+  readonly onKeyAction?: ((input: BrowserKeyboardInputPayload) => void) | undefined
   readonly persistentVisualEffects: boolean
   readonly highlightStyle?: CSSProperties | undefined
   readonly highlightRect?: DomHighlightRect | undefined
@@ -113,7 +124,12 @@ export function BrowserCdpStage({
   showEffects,
   visualEffects,
   viewportRect,
+  stageSize,
   frameDimensions,
+  focusRect,
+  imeProxyRef,
+  onInsertText,
+  onKeyAction,
   persistentVisualEffects,
   highlightStyle,
   highlightRect,
@@ -229,6 +245,21 @@ export function BrowserCdpStage({
               data-webrtc-video="true"
               aria-label={zh ? '浏览器实时视频流' : 'Live browser WebRTC stream'}
             />
+            {onInsertText && onKeyAction
+              ? (
+                <BrowserInlineImeProxy
+                  zh={zh}
+                  enabled={mode === 'interact'}
+                  stageWidth={stageSize.width}
+                  stageHeight={stageSize.height}
+                  frameDimensions={frameDimensions}
+                  focusRect={focusRect}
+                  onInsertText={onInsertText}
+                  onKeyAction={onKeyAction}
+                  proxyRef={imeProxyRef}
+                />
+              )
+              : null}
             {!hasPaintedFrame && !disableWebSocket
                 && (streamState === 'connecting' || streamState === 'reconnecting' || streamState === 'error')
               ? (

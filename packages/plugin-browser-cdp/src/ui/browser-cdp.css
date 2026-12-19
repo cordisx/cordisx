@@ -544,6 +544,24 @@
   display: none;
 }
 
+.cxb-ime-proxy {
+  position: absolute;
+  z-index: 2;
+  opacity: 0;
+  pointer-events: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  outline: none;
+  box-shadow: none;
+  white-space: pre-wrap;
+}
+
 .cxb-stream-status {
   position: absolute;
   inset: 0;

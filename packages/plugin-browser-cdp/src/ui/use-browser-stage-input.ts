@@ -433,21 +433,30 @@ export function dispatchBrowserClickInput(options: {
 }
 
 /**
- * Dispatch a navigation key press over the open stream WebSocket, falling back cleanly to HTTP `POST /interact`.
+ * Dispatch a navigation / editing key press over the open stream WebSocket,
+ * falling back cleanly to HTTP `POST /interact`.
  */
 export function dispatchBrowserKeyInput(options: {
   readonly ws: WebSocket | null
   readonly api: BrowserCdpApiClient
   readonly session: PublicBrowserSessionSummary
   readonly key: Extract<BrowserLightInteractAction, { kind: 'pressKey' }>['key']
+  readonly code?: string | undefined
+  readonly keyCode?: number | undefined
+  readonly modifiers?: number | undefined
+  readonly text?: string | undefined
 }): void {
-  const { ws, api, session, key } = options
+  const { ws, api, session, key, code, keyCode, modifiers, text } = options
   if (ws && ws.readyState === WebSocket.OPEN) {
     try {
       ws.send(
         JSON.stringify({
           type: 'key',
           key,
+          ...(code ? { code } : {}),
+          ...(typeof keyCode === 'number' && keyCode > 0 ? { keyCode } : {}),
+          ...(typeof modifiers === 'number' && modifiers > 0 ? { modifiers } : {}),
+          ...(text ? { text } : {}),
           ...(session.activeTargetId ? { targetId: session.activeTargetId } : {}),
         }),
       )
@@ -456,5 +465,50 @@ export function dispatchBrowserKeyInput(options: {
       // Fall back to HTTP below.
     }
   }
-  void api.interact(session.sessionId, { kind: 'pressKey', key }, session.activeTargetId).catch(() => {})
+  void api
+    .interact(
+      session.sessionId,
+      {
+        kind: 'pressKey',
+        key,
+        ...(code ? { code } : {}),
+        ...(typeof keyCode === 'number' && keyCode > 0 ? { keyCode } : {}),
+        ...(typeof modifiers === 'number' && modifiers > 0 ? { modifiers } : {}),
+        ...(text ? { text } : {}),
+      },
+      session.activeTargetId,
+    )
+    .catch(() => {})
+}
+
+/**
+ * Dispatch committed IME / plain / pasted text over the open stream WebSocket,
+ * falling back cleanly to HTTP `POST /interact`.
+ */
+export function dispatchBrowserInsertTextInput(options: {
+  readonly ws: WebSocket | null
+  readonly api: BrowserCdpApiClient
+  readonly session: PublicBrowserSessionSummary
+  readonly text: string
+  readonly onError?: ((err: unknown) => void) | undefined
+}): void {
+  const { ws, api, session, text, onError } = options
+  if (!text) return
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    try {
+      ws.send(
+        JSON.stringify({
+          type: 'insertText',
+          text,
+          ...(session.activeTargetId ? { targetId: session.activeTargetId } : {}),
+        }),
+      )
+      return
+    } catch {
+      // Fall back to HTTP below.
+    }
+  }
+  void api
+    .interact(session.sessionId, { kind: 'insertText', text }, session.activeTargetId)
+    .catch(err => onError?.(err))
 }

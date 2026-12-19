@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type {
   BrowserCdpActivityHookPayload,
   BrowserCdpObservabilityHooks,
+  BrowserFocusedInputRect,
   BrowserInspectResult,
   BrowserLightInteractAction,
   BrowserMeshAccessLevel,
@@ -23,6 +24,7 @@ import { CdpClient, type CdpClientOptions, type ScreencastHandle, type Screencas
 import { CdpConnectionPool, type DevToolsDeclineRecord } from './cdp-connection-pool.js'
 import type { SafeBrowserCursor } from './cursor-utils.js'
 import { type DiscoverChromeOptions, discoverRunningChromeEndpoints, toPublicDiscoveredEndpoint } from './discovery.js'
+import { EMPTY_FOCUSED_INPUT_RECT } from './focus-rect-probe.js'
 import {
   captureCachedTargetThumbnail,
   extractPageFavicon,
@@ -61,6 +63,7 @@ export interface BrowserCdpActionContext {
   readonly paneId?: string | undefined
   readonly accountId?: string | undefined
   readonly actor?: 'ai' | 'user' | undefined
+  readonly skipActivityLog?: boolean | undefined
 }
 
 export interface BrowserCdpSessionServiceOptions {
@@ -810,7 +813,8 @@ export class BrowserCdpSessionService {
     if (!resolvedTargetId) throw makeError('NO_ACTIVE_TARGET', 'No active page target in browser session.', 409)
     await performLightInteraction(session.client, resolvedTargetId, action)
     if (
-      action.kind !== 'scroll'
+      !context?.skipActivityLog
+      && action.kind !== 'scroll'
       && action.kind !== 'hover'
       && action.kind !== 'mouseDown'
       && action.kind !== 'mouseUp'
@@ -874,6 +878,14 @@ export class BrowserCdpSessionService {
     }
     if (input.skipCursorProbe) return undefined
     return await session.client.queryCursorAtPoint(resolvedTargetId, input.x, input.y)
+  }
+
+  async probeFocusedInputRect(sessionId: string, targetId?: string): Promise<BrowserFocusedInputRect> {
+    const session = this.sessions.get(sessionId)
+    if (!session || session.status === 'closed') return EMPTY_FOCUSED_INPUT_RECT
+    const resolvedTargetId = targetId ?? session.activeTargetId
+    if (!resolvedTargetId) return EMPTY_FOCUSED_INPUT_RECT
+    return await session.client.probeFocusedInputRect(resolvedTargetId)
   }
 
   async startScreencast(

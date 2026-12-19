@@ -1,9 +1,11 @@
 import type { SafeBrowserCursor } from './cursor-utils.js'
+import type { BrowserFocusedInputRect } from './types.js'
 
 export const MAX_IN_FLIGHT_CLIENT_FRAMES = 2
 export const WS_CLIENT_ACK_TIMEOUT_MS = 120
 export const SCROLL_HOVER_SUPPRESS_MS = 180
 export const SCROLL_CURSOR_SUPPRESS_MS = 250
+export const FOCUS_PROBE_SETTLE_MS = 40
 
 export interface PendingWsWheel {
   readonly x: number
@@ -322,6 +324,66 @@ export function createClientAckWindow(options?: {
     dispose() {
       closed = true
       reset()
+    },
+  }
+}
+
+export interface WsFocusProbeCoordinator {
+  schedule(targetId?: string, delayMs?: number): void
+  reset(): void
+  dispose(): void
+}
+
+/**
+ * Coalesces best-effort remote focused-input rect probes triggered after WS clicks
+ * or explicit `probeFocus` requests, dropping stale out-of-order probe responses.
+ */
+export function createWsFocusProbeCoordinator(options: {
+  readonly probe: (targetId?: string) => Promise<BrowserFocusedInputRect>
+  readonly onResult: (rect: BrowserFocusedInputRect) => void
+  readonly defaultDelayMs?: number | undefined
+}): WsFocusProbeCoordinator {
+  const defaultDelayMs = options.defaultDelayMs ?? FOCUS_PROBE_SETTLE_MS
+  let closed = false
+  let seq = 0
+  let timer: NodeJS.Timeout | undefined
+
+  const clearTimer = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      timer = undefined
+    }
+  }
+
+  return {
+    schedule(targetId, delayMs = defaultDelayMs) {
+      if (closed) return
+      clearTimer()
+      const mySeq = ++seq
+      const run = () => {
+        timer = undefined
+        if (closed || mySeq !== seq) return
+        void options
+          .probe(targetId)
+          .then(rect => {
+            if (!closed && mySeq === seq) options.onResult(rect)
+          })
+          .catch(() => {})
+      }
+      if (delayMs <= 0) {
+        run()
+      } else {
+        timer = setTimeout(run, delayMs)
+      }
+    },
+    reset() {
+      clearTimer()
+      seq += 1
+    },
+    dispose() {
+      closed = true
+      clearTimer()
+      seq += 1
     },
   }
 }

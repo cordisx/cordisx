@@ -18,20 +18,116 @@ const KEY_STYLE_ALLOWLIST = new Set([
   'z-index',
 ])
 
+export interface ResolvedKeyboardDispatch {
+  readonly key: string
+  readonly code: string
+  readonly keyCode: number
+  readonly modifiers: number
+  readonly text?: string | undefined
+  readonly commands?: readonly string[] | undefined
+}
+
 const KEY_DEFINITIONS: Readonly<
-  Record<
-    Extract<BrowserLightInteractAction, { kind: 'pressKey' }>['key'],
-    { readonly key: string; readonly code: string; readonly keyCode: number }
-  >
+  Record<string, { readonly key: string; readonly code: string; readonly keyCode: number }>
 > = {
   Enter: { key: 'Enter', code: 'Enter', keyCode: 13 },
   Escape: { key: 'Escape', code: 'Escape', keyCode: 27 },
   Tab: { key: 'Tab', code: 'Tab', keyCode: 9 },
   Backspace: { key: 'Backspace', code: 'Backspace', keyCode: 8 },
+  Delete: { key: 'Delete', code: 'Delete', keyCode: 46 },
   ArrowUp: { key: 'ArrowUp', code: 'ArrowUp', keyCode: 38 },
   ArrowDown: { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40 },
   ArrowLeft: { key: 'ArrowLeft', code: 'ArrowLeft', keyCode: 37 },
   ArrowRight: { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39 },
+  Home: { key: 'Home', code: 'Home', keyCode: 36 },
+  End: { key: 'End', code: 'End', keyCode: 35 },
+  PageUp: { key: 'PageUp', code: 'PageUp', keyCode: 33 },
+  PageDown: { key: 'PageDown', code: 'PageDown', keyCode: 34 },
+}
+
+const SHORTCUT_KEY_DEFINITIONS: Readonly<
+  Record<
+    string,
+    {
+      readonly code: string
+      readonly keyCode: number
+      readonly command: string
+      readonly shiftCommand?: string | undefined
+    }
+  >
+> = {
+  a: { code: 'KeyA', keyCode: 65, command: 'selectAll' },
+  z: { code: 'KeyZ', keyCode: 90, command: 'undo', shiftCommand: 'redo' },
+  y: { code: 'KeyY', keyCode: 89, command: 'redo' },
+  x: { code: 'KeyX', keyCode: 88, command: 'cut' },
+  c: { code: 'KeyC', keyCode: 67, command: 'copy' },
+  v: { code: 'KeyV', keyCode: 86, command: 'paste' },
+}
+
+const MODIFIER_ALT = 1
+const MODIFIER_CTRL = 2
+const MODIFIER_META = 4
+const MODIFIER_SHIFT = 8
+
+/**
+ * Resolve a keyboard action (`pressKey` / WS `{ type: 'key' }`) into safe CDP `Input.dispatchKeyEvent`
+ * parameters, supporting navigation/editing keys, modifier bitmasks (`1=Alt, 2=Ctrl, 4=Meta, 8=Shift`),
+ * and standard editing shortcuts (`Cmd/Ctrl+A/Z/Shift+Z/Y/X/C/V`).
+ */
+export function resolveKeyboardDispatch(input: {
+  readonly key: string
+  readonly code?: string | undefined
+  readonly keyCode?: number | undefined
+  readonly modifiers?: number | undefined
+  readonly text?: string | undefined
+}): ResolvedKeyboardDispatch | undefined {
+  if (typeof input.key !== 'string' || !input.key) return undefined
+  const modifiers = typeof input.modifiers === 'number' && Number.isFinite(input.modifiers)
+    ? Math.trunc(input.modifiers) & 0x0f
+    : 0
+  const hasPrimaryModifier = (modifiers & (MODIFIER_CTRL | MODIFIER_META)) !== 0
+  const hasAlt = (modifiers & MODIFIER_ALT) !== 0
+  const hasShift = (modifiers & MODIFIER_SHIFT) !== 0
+
+  const named = KEY_DEFINITIONS[input.key]
+  if (named) {
+    const safeCode = typeof input.code === 'string' && /^[A-Za-z0-9]{1,32}$/u.test(input.code)
+      ? input.code
+      : named.code
+    const safeKeyCode = typeof input.keyCode === 'number' && Number.isFinite(input.keyCode) && input.keyCode > 0
+      ? Math.round(input.keyCode)
+      : named.keyCode
+    const enterText = named.key === 'Enter' && !hasPrimaryModifier && !hasAlt
+      ? (typeof input.text === 'string' && input.text.length > 0 && input.text.length <= 4 ? input.text : '\r')
+      : undefined
+    return {
+      key: named.key,
+      code: safeCode,
+      keyCode: safeKeyCode,
+      modifiers,
+      ...(enterText ? { text: enterText } : {}),
+    }
+  }
+
+  if (hasPrimaryModifier && !hasAlt && input.key.length === 1) {
+    const shortcut = SHORTCUT_KEY_DEFINITIONS[input.key.toLowerCase()]
+    if (shortcut) {
+      const command = hasShift ? shortcut.shiftCommand : shortcut.command
+      if (!command) return undefined
+      const safeCode = typeof input.code === 'string' && /^[A-Za-z0-9]{1,32}$/u.test(input.code)
+        ? input.code
+        : shortcut.code
+      return {
+        key: input.key,
+        code: safeCode,
+        keyCode: shortcut.keyCode,
+        modifiers,
+        commands: [command],
+      }
+    }
+  }
+
+  return undefined
 }
 
 interface DescribedNodeWire {
@@ -353,18 +449,34 @@ export async function performLightInteraction(
       return
     }
     case 'pressKey': {
-      const def = KEY_DEFINITIONS[action.key]
-      if (!def) {
+      const resolved = resolveKeyboardDispatch(action)
+      if (!resolved) {
         throw new Error(`Unsupported navigation key "${String(action.key)}"`)
       }
       await cdp.send(
         'Input.dispatchKeyEvent',
-        { type: 'keyDown', key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode },
+        {
+          type: 'keyDown',
+          key: resolved.key,
+          code: resolved.code,
+          windowsVirtualKeyCode: resolved.keyCode,
+          nativeVirtualKeyCode: resolved.keyCode,
+          ...(resolved.modifiers ? { modifiers: resolved.modifiers } : {}),
+          ...(resolved.text ? { text: resolved.text, unmodifiedText: resolved.text } : {}),
+          ...(resolved.commands && resolved.commands.length > 0 ? { commands: resolved.commands } : {}),
+        },
         cdpSessionId,
       )
       await cdp.send(
         'Input.dispatchKeyEvent',
-        { type: 'keyUp', key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode },
+        {
+          type: 'keyUp',
+          key: resolved.key,
+          code: resolved.code,
+          windowsVirtualKeyCode: resolved.keyCode,
+          nativeVirtualKeyCode: resolved.keyCode,
+          ...(resolved.modifiers ? { modifiers: resolved.modifiers } : {}),
+        },
         cdpSessionId,
       )
       return

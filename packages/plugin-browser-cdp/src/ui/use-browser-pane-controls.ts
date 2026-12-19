@@ -1,5 +1,6 @@
 import { type MutableRefObject, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import type {
+  BrowserFocusedInputRect,
   BrowserHistoryEntry,
   BrowserMeshNodeSummary,
   BrowserViewportMode,
@@ -9,6 +10,7 @@ import type {
   ScreencastFramePayload,
 } from '../types.js'
 import { type SafeBrowserCursor, sanitizeRemoteCursor } from '../cursor-utils.js'
+import { parseFocusedInputRect } from '../focus-rect-probe.js'
 import { clampStreamDpr, decodeBinaryStreamPacket, isArrayBufferLike } from '../screencast-frame-codec.js'
 import type { BrowserCdpApiClient } from './browser-cdp-api.js'
 import {
@@ -142,6 +144,7 @@ export function useBrowserPaneHistoryAndFullscreen(options: {
 export {
   type CachedStageRect,
   dispatchBrowserClickInput,
+  dispatchBrowserInsertTextInput,
   dispatchBrowserKeyInput,
   useBrowserStageWheel,
   useBrowserWsHoverSender,
@@ -165,6 +168,7 @@ export function useBrowserScreencastCanvas(options: {
   readonly videoRef?: RefObject<HTMLVideoElement | null> | undefined
   readonly hasPaintedFrameRef: MutableRefObject<boolean>
   readonly wsRef: MutableRefObject<WebSocket | null>
+  readonly onFocusRect?: ((rect: BrowserFocusedInputRect) => void) | undefined
 }) {
   const {
     api,
@@ -179,6 +183,7 @@ export function useBrowserScreencastCanvas(options: {
     videoRef,
     hasPaintedFrameRef,
     wsRef,
+    onFocusRect,
   } = options
   const [frameDimensions, setFrameDimensions] = useState<{ width: number; height: number }>({
     width: 1280,
@@ -211,6 +216,8 @@ export function useBrowserScreencastCanvas(options: {
   streamStateRef.current = streamState
   const streamErrorRef = useRef(streamError)
   streamErrorRef.current = streamError
+  const onFocusRectRef = useRef(onFocusRect)
+  onFocusRectRef.current = onFocusRect
   const remoteCursorRef = useRef<SafeBrowserCursor>('default')
   const rendererRef = useRef<ScreencastCanvasRenderer | null>(null)
   const h264RendererRef = useRef<WebCodecsH264Renderer | null>(null)
@@ -596,6 +603,8 @@ export function useBrowserScreencastCanvas(options: {
           } else if (parsed.type === 'cursor') {
             remoteCursorRef.current = sanitizeRemoteCursor(parsed.cursor)
             applyCanvasCursorDom()
+          } else if (parsed.type === 'focusRect') {
+            onFocusRectRef.current?.(parseFocusedInputRect(parsed))
           } else if (parsed.type === 'error') {
             receivedFatalError = true
             setStreamErrorIfChanged(parsed.message || 'Screencast error')
