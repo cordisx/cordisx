@@ -390,10 +390,16 @@ describe('Stage highlight tag 4-edge boundary placement, comment popover clampin
     const streamPopover = document.querySelector<HTMLElement>('[data-browser-stream-popover="true"]')
     expect(streamPopover).not.toBeNull()
     expect(document.querySelector('[data-browser-settings-popover="true"]')).toBeNull()
-    expect(streamPopover!.textContent).toContain('极速逐帧流')
+    expect(streamPopover!.textContent).toContain('逐帧')
+    expect(streamPopover!.querySelector<HTMLButtonElement>('[data-stream-mode-option="binary"]')?.title).toBe(
+      '极速逐帧流',
+    )
     expect(streamPopover!.textContent).not.toContain('二进制')
     expect(streamPopover!.textContent).not.toContain('Binary')
-    expect(streamPopover!.textContent).toContain('极速流畅')
+    expect(streamPopover!.textContent).toContain('流畅')
+    expect(streamPopover!.querySelector<HTMLButtonElement>('[data-stream-quality-option="smooth"]')?.title).toBe(
+      '极速流畅 · 1x · 2M',
+    )
     expect(streamPopover!.textContent).toContain('均衡')
     expect(streamPopover!.textContent).toContain('高清')
 

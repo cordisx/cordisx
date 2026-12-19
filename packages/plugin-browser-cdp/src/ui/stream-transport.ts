@@ -267,6 +267,29 @@ export function getStreamModeOptionLabel(mode: BrowserStreamMode, zh: boolean): 
   return zh ? '极速逐帧流' : 'Fast frames'
 }
 
+export function getStreamModeSegmentLabel(mode: BrowserStreamMode, zh: boolean): string {
+  if (mode === 'auto') return zh ? '自动' : 'Auto'
+  if (mode === 'webrtc') return 'WebRTC'
+  if (mode === 'h264') return 'H.264'
+  return zh ? '逐帧' : 'Frames'
+}
+
+export function getStreamModeTooltip(mode: BrowserStreamMode, zh: boolean): string {
+  if (mode === 'auto') return zh ? '自动选择最佳串流方案' : 'Auto-select best transport'
+  return getStreamModeOptionLabel(mode, zh)
+}
+
+export function formatStreamModeSectionHint(
+  streamMode: BrowserStreamMode,
+  activeTransport: BrowserActiveTransport,
+  zh: boolean,
+): string {
+  if (streamMode === 'auto') {
+    return formatTransportShortLabel(activeTransport, zh)
+  }
+  return getStreamModeOptionLabel(streamMode, zh)
+}
+
 export function getStreamQualityShortLabel(quality: ResolvedStreamQuality, zh: boolean): string {
   if (quality === 'smooth') return zh ? '极速' : 'Fast'
   if (quality === 'sharp') return zh ? '高清' : 'Sharp'
@@ -280,10 +303,41 @@ export function getStreamQualityOptionLabel(quality: StreamQualityMode, zh: bool
   return zh ? '均衡' : 'Balanced'
 }
 
+export function getStreamQualitySegmentLabel(quality: StreamQualityMode, zh: boolean): string {
+  if (quality === 'auto') return zh ? '自动' : 'Auto'
+  if (quality === 'smooth') return zh ? '流畅' : 'Smooth'
+  if (quality === 'sharp') return zh ? '高清' : 'Sharp'
+  return zh ? '均衡' : 'Balanced'
+}
+
 export function getStreamQualityDetailLabel(quality: ResolvedStreamQuality): string {
   if (quality === 'smooth') return '1x · 2M'
   if (quality === 'sharp') return '2x · 8M'
   return '1.5x · 4M'
+}
+
+export function getStreamQualityTooltip(quality: StreamQualityMode, zh: boolean): string {
+  if (quality === 'auto') {
+    return zh ? '自动画质（根据网络延迟动态调节）' : 'Auto quality (adapts to network latency)'
+  }
+  return `${getStreamQualityOptionLabel(quality, zh)} · ${getStreamQualityDetailLabel(quality)}`
+}
+
+export function formatStreamQualitySectionHint(
+  qualityMode: StreamQualityMode,
+  resolvedQuality: ResolvedStreamQuality,
+  rttMs: number | undefined,
+  zh: boolean,
+): string {
+  if (qualityMode === 'auto') {
+    if (rttMs !== undefined && Number.isFinite(rttMs)) {
+      const tier = getStreamQualityShortLabel(resolvedQuality, zh)
+      const detail = getStreamQualityDetailLabel(resolvedQuality)
+      return `${tier} · ${detail} · ${Math.round(rttMs)}ms`
+    }
+    return zh ? '探测中…' : 'Probing…'
+  }
+  return getStreamQualityDetailLabel(qualityMode)
 }
 
 export function formatStreamAutoQualityBadge(
