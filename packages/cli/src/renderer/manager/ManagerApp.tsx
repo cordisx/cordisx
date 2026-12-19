@@ -942,8 +942,6 @@ export function ManagerApp(
                 ? 'embedded'
                 : (modelServicesSecondaryPage !== undefined
                     || router.route.kind === 'model-connection-create'
-                    || router.route.kind === 'model-defaults'
-                    || router.route.kind === 'pane-observability'
                     || router.route.kind === 'marketplace-source-edit')
                 ? 'form'
                 : 'document'}
