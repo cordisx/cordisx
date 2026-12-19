@@ -168,6 +168,44 @@ describe('lazy native wire normalization', () => {
     )
     expect(results.map((result: any) => result.config['cordisx.operation_token'])).toEqual(tokens)
   })
+  it.each([false, true])(
+    'accepts Codex 26.1215+ shallow-spread client session metadata replacements (extension: %s)',
+    async extension => {
+      const metadataFactory =
+        'let makeWire=()=>{let current=prepared.request;(workspaceCurrent()||(current={...current,runtimeWorkspaceRoots:null,sandboxPolicy:null},recordWorkspace()));let session=clientSessionHeader();return (useExtension()&&session!=null?current={...current,responsesapiClientMetadataPatch:{...basePatch,...current.responsesapiClientMetadataPatch,ws_request_header_oai_client_session:session}}:!useExtension()&&session!=null&&(current={...current,responsesapiClientMetadata:{...current.responsesapiClientMetadata,ws_request_header_oai_client_session:session}}),useDirect()?current:normalizeWire(current,manager.requestClient.getAppServerVersion()));};'
+      const run = runtime(fixture(metadataFactory))
+      run.sandbox.useExtension = () => extension
+      run.sandbox.useDirect = () => true
+      Object.assign(run.sandbox, {
+        clientSessionHeader: () => 'session-hdr-261215',
+        basePatch: { base: 'patch-val' },
+      })
+      const token = 'synthetic-operation-token'
+      const request = {
+        input: 'hello',
+        sandboxPolicy: 'native',
+        config: { 'cordisx.operation_token': token },
+        responsesapiClientMetadata: { 'cordisx.operation_token': token },
+        responsesapiClientMetadataPatch: { 'cordisx.operation_token': token },
+      }
+      const result = await run.dispatch(request)
+      expect(result.config).toEqual({ 'cordisx.operation_token': token })
+      expect(result.sandboxPolicy).toBeNull()
+      expect(result.runtimeWorkspaceRoots).toBeNull()
+      if (extension) {
+        expect(result.responsesapiClientMetadataPatch).toEqual({
+          base: 'patch-val',
+          'cordisx.operation_token': token,
+          ws_request_header_oai_client_session: 'session-hdr-261215',
+        })
+      } else {
+        expect(result.responsesapiClientMetadata).toEqual({
+          'cordisx.operation_token': token,
+          ws_request_header_oai_client_session: 'session-hdr-261215',
+        })
+      }
+    },
+  )
   it.each([
     ['let makeWire=async()=>{return prepared.request;};', 'makeWire()'],
     ['let makeWire=(input)=>{return input;};', 'makeWire(prepared.request)'],
@@ -181,6 +219,22 @@ describe('lazy native wire normalization', () => {
     ['let makeWire=()=>{let current=prepared.request;return useDirect()?current:unknownRequest();};', 'makeWire()'],
     ['let makeWire=()=>{let current=prepared.request;current=unrelated.request;return current;};', 'makeWire()'],
     ['let makeWire=()=>{let current=prepared.request;current={...current,config:{}};return current;};', 'makeWire()'],
+    [
+      'let makeWire=()=>{let current=prepared.request;current={...current,responsesapiClientMetadata:{ws_request_header_oai_client_session:"s"}};return current;};',
+      'makeWire()',
+    ],
+    [
+      'let makeWire=()=>{let current=prepared.request;current={...current,responsesapiClientMetadata:{...current.responsesapiClientMetadata,...other}};return current;};',
+      'makeWire()',
+    ],
+    [
+      'let makeWire=()=>{let current=prepared.request;current={...current,responsesapiClientMetadata:{...current.responsesapiClientMetadata,"cordisx.operation_token":"forged"}};return current;};',
+      'makeWire()',
+    ],
+    [
+      'let makeWire=()=>{let current=prepared.request;current={...current,responsesapiClientMetadata:null};return current;};',
+      'makeWire()',
+    ],
     ['let makeWire=()=>{let current=prepared.request;return current++;};', 'makeWire()'],
     ['let current=prepared.request;let makeWire=()=>{return current;};', 'makeWire()'],
     [factory, 'unknownRequest()'],
@@ -188,5 +242,15 @@ describe('lazy native wire normalization', () => {
     [factory, 'manager.makeWire()'],
   ])('fails closed for unsupported/ambiguous factories: %s', (body, call) => {
     expect(() => analyzeNativeSubmissionTransforms(fixture(body, call))).toThrow()
+  })
+  it('tags lazy wire request replacement mismatches as NATIVE_RESOURCE_STRUCTURE_MISMATCH', () => {
+    const unsupported =
+      'let makeWire=()=>{let current=prepared.request;current={...current,config:{}};return current;};'
+    expect(() => analyzeNativeSubmissionTransforms(fixture(unsupported, 'makeWire()'))).toThrow(
+      expect.objectContaining({
+        code: 'NATIVE_RESOURCE_STRUCTURE_MISMATCH',
+        message: expect.stringContaining('unsupported request replacement'),
+      }),
+    )
   })
 })

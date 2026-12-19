@@ -4,6 +4,7 @@ import { fixedNativeTransform } from './fixed-transform.js'
 import {
   applySourceEdits,
   literal,
+  nativeStructureMismatch,
   parseNativeSource,
   properties,
   type SyntaxNode,
@@ -18,6 +19,11 @@ const isPersistentSideChatsCall = (node: SyntaxNode | undefined): boolean =>
   node?.type === 'CallExpression'
   && node.arguments.some((argument: SyntaxNode) => literal(argument) === 'persistentSideChats')
 
+const isUserSourceEquality = (node: SyntaxNode | undefined): boolean =>
+  node?.type === 'BinaryExpression' && node.operator === '==='
+  && ((literal(node.left) === 'user' && node.right?.type === 'Identifier')
+    || (literal(node.right) === 'user' && node.left?.type === 'Identifier'))
+
 const logicalAndTerms = (node: SyntaxNode): SyntaxNode[] =>
   node.type === 'LogicalExpression' && node.operator === '&&'
     ? [...logicalAndTerms(node.left), ...logicalAndTerms(node.right)]
@@ -28,10 +34,11 @@ type SideChatGate =
   | { readonly kind: 'ungated' }
 
 function classifySideChatGate(node: SyntaxNode, testName: string, source: string): SideChatGate | undefined {
-  if (
-    node.id.type !== 'Identifier' || node.id.name !== testName
-    || node.init?.type !== 'LogicalExpression' || node.init.operator !== '&&'
-  ) return undefined
+  if (node.id.type !== 'Identifier' || node.id.name !== testName) return undefined
+  // Codex 26.1215+ fully graduated persistentSideChats in the renderer helper,
+  // leaving only the user thread-source check (e.g. `let g = "user" === n;`).
+  if (isUserSourceEquality(node.init)) return { kind: 'ungated' }
+  if (node.init?.type !== 'LogicalExpression' || node.init.operator !== '&&') return undefined
   const left = node.init.left as SyntaxNode
   const right = node.init.right as SyntaxNode
   if (source.slice(left.start, left.end).includes('persistentSideChats')) {
@@ -72,14 +79,14 @@ export function nativeSideChatTransforms(
       if (branch.length === 1) candidates.push(branch[0]!.argument.test)
     })
     if (candidates.length === 0) return []
-    if (candidates.length !== 1) throw new Error('Native attached side chat creation is ambiguous')
+    if (candidates.length !== 1) throw nativeStructureMismatch('Native attached side chat creation is ambiguous')
     const test = candidates[0]!
-    if (test.type !== 'Identifier') throw new Error('Native attached side chat gate changed')
+    if (test.type !== 'Identifier') throw nativeStructureMismatch('Native attached side chat gate changed')
     const gates = declarations.flatMap(node => {
       const gate = classifySideChatGate(node, test.name, resource.source)
       return gate ? [gate] : []
     })
-    if (gates.length !== 1) throw new Error('Native attached side chat capability gate is ambiguous')
+    if (gates.length !== 1) throw nativeStructureMismatch('Native attached side chat capability gate is ambiguous')
     const gate = gates[0]!
     if (gate.kind === 'ungated') return []
     // Enable the native user-facing path while retaining its user action,

@@ -89,4 +89,16 @@ describe('independent adapter combinations', () => {
       })
     ).toThrow('incompatible')
   })
+  it('classifies side-chat gate structure mismatches as unsupported', () => {
+    const scripts = resources()
+    scripts.push({
+      url: 'app://-/assets/side-mismatch.js',
+      source: `async function create(u){
+        const attached = u && flag;
+        return fork({sourceConversationId:'p',...attached?{attachToSource:!0}:{ephemeral:!0},developerInstructions:'x',sideConversation:!0,sideConversationParentNavigationPath:'r'});
+      }`,
+    })
+    expect(() => selectAdapterModules([candidate('base')], { ...input(), resources: scripts }))
+      .toThrow(expect.objectContaining({ code: 'unsupported' }))
+  })
 })

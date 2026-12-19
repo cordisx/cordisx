@@ -8,17 +8,77 @@ import {
   visitSyntax,
 } from './native-source-structure.js'
 
+function runtimeRequireLocal(ast: SyntaxNode): string | undefined {
+  const exported: string[] = []
+  for (const statement of ast.body) {
+    if (statement.type !== 'ExportNamedDeclaration' || statement.source) continue
+    for (const specifier of statement.specifiers ?? []) {
+      if (specifier.exported?.name === '__webpack_require__' && specifier.local?.type === 'Identifier') {
+        exported.push(specifier.local.name)
+      }
+    }
+  }
+  if (exported.length !== 1) return undefined
+  let name = exported[0]!
+  const aliases = ast.body.flatMap((statement: SyntaxNode) =>
+    statement.type === 'VariableDeclaration'
+      ? statement.declarations.filter((declaration: SyntaxNode) =>
+        declaration.id?.type === 'Identifier' && declaration.id.name === name
+        && declaration.init?.type === 'Identifier'
+      )
+      : []
+  )
+  if (aliases.length === 1) name = aliases[0]!.init.name
+  return name
+}
+
+function runtimeModules(ast: SyntaxNode): SyntaxNode | undefined {
+  const requireName = runtimeRequireLocal(ast)
+  if (!requireName) return undefined
+  const assigned = new Set<string>()
+  for (const statement of ast.body) {
+    if (statement.type !== 'ExpressionStatement') continue
+    const expressions = statement.expression.type === 'SequenceExpression'
+      ? statement.expression.expressions
+      : [statement.expression]
+    for (const expression of expressions as SyntaxNode[]) {
+      if (
+        expression.type === 'AssignmentExpression' && expression.operator === '='
+        && member(expression.left, 'm') && expression.left.object.type === 'Identifier'
+        && expression.left.object.name === requireName
+        && expression.right?.type === 'Identifier'
+      ) assigned.add(expression.right.name)
+    }
+  }
+  if (assigned.size !== 1) return undefined
+  const modulesName = [...assigned][0]!
+  const objects = ast.body.flatMap((statement: SyntaxNode) =>
+    statement.type === 'VariableDeclaration'
+      ? statement.declarations.filter((declaration: SyntaxNode) =>
+        declaration.id?.type === 'Identifier' && declaration.id.name === modulesName
+        && declaration.init?.type === 'ObjectExpression'
+      )
+      : []
+  )
+  return objects.length === 1 ? objects[0]!.init : undefined
+}
+
 function factories(ast: SyntaxNode): Map<string, SyntaxNode> {
   const result = new Map<string, SyntaxNode>()
+  const collect = (object: SyntaxNode): void => {
+    for (const [id, factory] of properties(object)) {
+      if (factory.type === 'FunctionExpression' && factory.params.length >= 3) result.set(id, factory)
+    }
+  }
   for (const statement of ast.body) {
     if (statement.type !== 'ExportNamedDeclaration' || statement.declaration?.type !== 'VariableDeclaration') continue
     for (const declaration of statement.declaration.declarations) {
       if (declaration.id?.name !== '__webpack_modules__' || declaration.init?.type !== 'ObjectExpression') continue
-      for (const [id, factory] of properties(declaration.init)) {
-        if (factory.type === 'FunctionExpression' && factory.params.length >= 3) result.set(id, factory)
-      }
+      collect(declaration.init)
     }
   }
+  const inline = runtimeModules(ast)
+  if (inline) collect(inline)
   return result
 }
 
@@ -60,8 +120,8 @@ function queryModules(resource: NativeScriptResource, ast: SyntaxNode): Set<stri
 
 function serviceDefinition(resource: NativeScriptResource, moduleId: string): boolean | undefined {
   if (!resource.source.includes('appServices') || !resource.source.includes('setAppServices')) return undefined
-  const id = moduleId.replaceAll('$', '\$')
-  if (!new RegExp('(?:^|[,{])\s*(?:' + id + '|["\x27]' + id + '["\x27])\s*[:(]', 'u').test(resource.source)) {
+  const id = moduleId.replaceAll('$', '\\$')
+  if (!new RegExp('(?:^|[,{])\\s*(?:' + id + '|["\x27]' + id + '["\x27])\\s*[:(]', 'u').test(resource.source)) {
     return undefined
   }
   const factory = factories(parseNativeSource(resource.source)).get(moduleId)

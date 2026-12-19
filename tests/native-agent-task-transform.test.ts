@@ -232,6 +232,73 @@ describe('structural native task creation', () => {
     )
   })
 
+  it('links Rspack factories exporting creation as a live-binding FunctionDeclaration getter (Codex 26.1215+)', async () => {
+    const initial = taskInitialSource
+      .replace('settings!=null&&source!=null', 'null!=settings&&null!=source')
+      .replace('export {create as nativeCreate};', 'require.d(exports,{N:()=>create});')
+      .replace(
+        'globalThis.create=create;globalThis.local=local;globalThis.worktree=worktree;globalThis.first=first;',
+        '',
+      )
+    const dispatcher = `var native=require('A8df');
+      async function dispatch(message){return await (async function({scope:store,argumentsValue:args,sourceThreadId:source,parentTurnId:parent,rootTurnId:root}) {
+        const parsed=parse(args), target=parsed.target;
+        return await native.N({scope:store,turnTrigger:'app_tool_create_thread',sourceThreadId:source,target:target,model:parsed.model,prompt:parsed.prompt,parentTurnId:parent,rootTurnId:root});
+      })({scope:state,argumentsValue:message.arguments,sourceThreadId:'source',parentTurnId:'parent',rootTurnId:'root'})};
+      globalThis.dispatch=dispatch;`
+    const resources = [
+      {
+        url: 'app://-/assets/async/initial.abcdef1234.js',
+        source: `export const __webpack_modules__={A8df(module,exports,require){${initial}}};`,
+      },
+      {
+        url: 'app://-/assets/async/dispatch.abcdef1234.js',
+        source: `export const __webpack_modules__={XWE1(module,exports,require){${dispatcher}}};`,
+      },
+    ]
+    const firstTurn = {
+      url: 'app://-/assets/carrier.js',
+      sha256: 'unused',
+      taskFirstTurnCarrier: true,
+      transform: () => {
+        throw Error('not called')
+      },
+    }
+    const result = nativeAgentTaskTransforms('26.1215.22330', '43690', resources, [firstTurn])
+    expect(result.available).toBe(true)
+    const wrongGetter = resources.map((r, i) =>
+      i ? r : { ...r, source: r.source.replace('N:()=>create', 'N:()=>other') }
+    )
+    expect(nativeAgentTaskTransforms('26.1215.22330', '43690', wrongGetter, [firstTurn]).available).toBe(false)
+    const { value, handle, start } = world()
+    const exportsObj: Record<string, any> = {}
+    const requireModule: any = (id: string) => {
+      if (id !== 'A8df') throw Error('wrong module')
+      return exportsObj
+    }
+    requireModule.d = (target: any, getters: Record<string, () => unknown>) => {
+      for (const [key, get] of Object.entries(getters)) Object.defineProperty(target, key, { enumerable: true, get })
+    }
+    value.modules = {}
+    for (const resource of resources) {
+      const transformed = result.transforms.find(t => t.url === resource.url)!.transform(resource.source).source
+        .replace('export const __webpack_modules__=', 'globalThis.lastModules=')
+      runInNewContext(transformed, value)
+      Object.assign(value.modules, value.lastModules)
+    }
+    value.modules.A8df({}, exportsObj, requireModule)
+    value.modules.XWE1({}, {}, requireModule)
+    await value.dispatch({
+      callId: 'cordisx-task-261215',
+      arguments: { target: { type: 'projectless' }, model: 'native', prompt: 'fixture' },
+    })
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({
+      collaborationMode: { settings: { model: handle.model, thinking: undefined } },
+      config: { 'cordisx.operation_token': handle.token },
+      responsesapiClientMetadata: { 'cordisx.operation_token': handle.token },
+    }))
+  })
+
   it('fails only creation when structures are absent, ambiguous or prior composition is invalid', () => {
     const resources = [{ url: 'app://-/assets/initial.js', source: taskInitialSource }, {
       url: 'app://-/assets/execution.js',
