@@ -867,6 +867,7 @@ export function BrowserCdpPane({
         zoomPercent={zoomPercent}
         isFullscreen={isFullscreen}
         historyEntries={historyEntries}
+        reviewComments={context.reviewComments}
         onSelectNode={handleSelectNode}
         onSelectSource={setSelectedSource}
         onPagesSidebarModeChange={handlePagesSidebarModeChange}

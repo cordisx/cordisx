@@ -111,8 +111,8 @@ export function BrowserCommentPopover({
         value={comment}
         disabled={submitting}
         placeholder={zh
-          ? '输入修改建议或审查意见（支持原生中文输入法，⌘/Ctrl+Enter 插入草稿）…'
-          : 'Write review comment (⌘/Ctrl+Enter to insert draft)…'}
+          ? '输入修改建议或审查意见（支持原生中文输入法，⌘/Ctrl+Enter 添加批注）…'
+          : 'Write review comment (⌘/Ctrl+Enter to add comment)…'}
         aria-label={zh ? '批注内容' : 'Comment text'}
         onCompositionStart={() => {
           composingRef.current = true
@@ -141,7 +141,7 @@ export function BrowserCommentPopover({
           data-submit-mode="draft"
           onClick={() => triggerSubmit('draft')}
         >
-          {zh ? '插入左侧草稿' : 'Insert draft'}
+          {zh ? '添加批注' : 'Add comment'}
         </Button>
         <Button
           size="small"

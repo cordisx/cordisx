@@ -4,6 +4,7 @@ import type {
   BrowserHistoryEntry,
   BrowserMeshNodeSummary,
   BrowserViewportMode,
+  ConversationPaneReviewCommentsController,
   PublicBrowserProfile,
   PublicBrowserSessionSummary,
   PublicDiscoveredChromeEndpoint,
@@ -40,6 +41,7 @@ import {
 import { ANONYMOUS_ACCOUNT_RE, detectKnownBrowserBrand } from './browser-cdp-pane-utils.js'
 import { BROWSER_ZOOM_STEPS, formatHistoryRelativeTime, stepBrowserZoom } from './browser-history-store.js'
 import type { BrowserPagesSidebarMode } from './BrowserPagesSidebar.js'
+import { BrowserReviewCommentsPopover } from './BrowserReviewCommentsPopover.js'
 import { BrowserStreamFpsPill, BrowserStreamModeMenuPanel } from './BrowserStreamModeMenu.js'
 import type { BrowserStreamMetricsStore, BrowserStreamMode, StreamQualityMode } from './stream-transport.js'
 
@@ -63,6 +65,7 @@ export interface BrowserCdpToolbarProps {
   readonly zoomPercent: number
   readonly isFullscreen: boolean
   readonly historyEntries: readonly BrowserHistoryEntry[]
+  readonly reviewComments?: ConversationPaneReviewCommentsController | undefined
   readonly onSelectNode: (nodeId: string) => void
   readonly onSelectSource: (source: string) => void
   readonly onPagesSidebarModeChange?: ((next: BrowserPagesSidebarMode) => void) | undefined
@@ -134,6 +137,7 @@ export function BrowserCdpToolbar({
   zoomPercent,
   isFullscreen,
   historyEntries,
+  reviewComments,
   onSelectNode,
   onSelectSource,
   onPagesSidebarModeChange,
@@ -160,6 +164,7 @@ export function BrowserCdpToolbar({
   const [streamMenuOpen, setStreamMenuOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsSubmenu, setSettingsSubmenu] = useState<'history' | null>(null)
+  const [reviewPopoverOpen, setReviewPopoverOpen] = useState(false)
 
   const selectedNode = nodes.find(node => node.nodeId === selectedNodeId) ?? nodes[0]
   const isLocalNodeSelected = !selectedNode || selectedNode.isSelf
@@ -293,6 +298,7 @@ export function BrowserCdpToolbar({
               setStreamMenuOpen(false)
               setSettingsOpen(false)
               setSettingsSubmenu(null)
+              setReviewPopoverOpen(false)
             }
           }}
           placement="bottom"
@@ -318,6 +324,7 @@ export function BrowserCdpToolbar({
                     setStreamMenuOpen(false)
                     setSettingsOpen(false)
                     setSettingsSubmenu(null)
+                    setReviewPopoverOpen(false)
                   }
                   return next
                 })
@@ -543,6 +550,7 @@ export function BrowserCdpToolbar({
                       closeConnectionMenu()
                       setSettingsOpen(false)
                       setSettingsSubmenu(null)
+                      setReviewPopoverOpen(false)
                     }
                   }}
                   placement="bottom"
@@ -563,6 +571,7 @@ export function BrowserCdpToolbar({
                             closeConnectionMenu()
                             setSettingsOpen(false)
                             setSettingsSubmenu(null)
+                            setReviewPopoverOpen(false)
                           }
                           return next
                         })
@@ -598,21 +607,37 @@ export function BrowserCdpToolbar({
               )
           )
           : null}
-        <IconButton
-          size="small"
-          icon={<CommentIcon size={16} />}
-          label={zh ? '批注模式' : 'Annotate mode'}
-          title={isAnnotating
-            ? (zh ? '批注模式已开启（点击切换回操作模式）' : 'Annotate mode ON (click to return to operate mode)')
-            : (zh
-              ? '批注模式（开启后点击或框选元素评论；关闭为操作模式）'
-              : 'Annotate mode (click or drag to comment; off = operate mode)')}
-          active={isAnnotating}
-          aria-pressed={isAnnotating}
-          data-action="toggle-annotate-mode"
-          data-browser-mode-toggle="true"
-          onClick={() => onModeChange(isAnnotating ? 'interact' : 'review')}
-        />
+        <div className="cxb-annotate-anchor">
+          <IconButton
+            size="small"
+            icon={<CommentIcon size={16} />}
+            label={zh ? '批注模式' : 'Annotate mode'}
+            title={isAnnotating
+              ? (zh ? '批注模式已开启（点击切换回操作模式）' : 'Annotate mode ON (click to return to operate mode)')
+              : (zh
+                ? '批注模式（开启后点击或框选元素评论；关闭为操作模式）'
+                : 'Annotate mode (click or drag to comment; off = operate mode)')}
+            active={isAnnotating}
+            aria-pressed={isAnnotating}
+            data-action="toggle-annotate-mode"
+            data-browser-mode-toggle="true"
+            onClick={() => onModeChange(isAnnotating ? 'interact' : 'review')}
+          />
+          <BrowserReviewCommentsPopover
+            zh={zh}
+            open={reviewPopoverOpen}
+            onOpenChange={open => {
+              setReviewPopoverOpen(open)
+              if (open) {
+                closeConnectionMenu()
+                setStreamMenuOpen(false)
+                setSettingsOpen(false)
+                setSettingsSubmenu(null)
+              }
+            }}
+            reviewComments={reviewComments}
+          />
+        </div>
 
         <Popover
           open={settingsOpen}
@@ -622,6 +647,7 @@ export function BrowserCdpToolbar({
             if (open) {
               closeConnectionMenu()
               setStreamMenuOpen(false)
+              setReviewPopoverOpen(false)
             }
           }}
           placement="bottom"
@@ -644,6 +670,7 @@ export function BrowserCdpToolbar({
                   if (next) {
                     closeConnectionMenu()
                     setStreamMenuOpen(false)
+                    setReviewPopoverOpen(false)
                   }
                   return next
                 })

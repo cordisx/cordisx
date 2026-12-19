@@ -810,6 +810,7 @@ export function MobileAdbPane({
         showEffects={showEffects}
         interactDisabledTooltip={interactDisabledTooltip}
         settingsHref={settingsHref}
+        reviewComments={context.reviewComments}
         onNodeChange={handleNodeChange}
         onDeviceChange={handleDeviceChange}
         onModeChange={handleModeChange}

@@ -14,6 +14,9 @@ const PANE_CSS_FILES = [
   'packages/plugin-mobile-adb/src/ui/mobile-adb.css',
   'packages/plugin-browser-cdp/src/ui/browser-cdp-sidebar.css',
   'packages/plugin-browser-cdp/src/ui/browser-cdp-stream-popover.css',
+  'packages/plugin-browser-cdp/src/ui/browser-cdp-review-popover.css',
+  'packages/plugin-desktop-cua/src/ui/desktop-cua-review-popover.css',
+  'packages/plugin-mobile-adb/src/ui/mobile-adb-review-popover.css',
 ] as const
 
 /** Exact real CordisX Host dark theme tokens projected by the Web Manager (NO `--cx-bg`, NO `[data-theme="dark"]`). */
@@ -141,6 +144,9 @@ describe('Pane plugins dark-mode inheritance & per-pane canDetachHide (#1674 + #
     const browserSettingsCss = readFileSync(path.join(REPO_ROOT, PANE_CSS_FILES[1]), 'utf8')
     const desktopCss = readFileSync(path.join(REPO_ROOT, PANE_CSS_FILES[2]), 'utf8')
     const mobileCss = readFileSync(path.join(REPO_ROOT, PANE_CSS_FILES[3]), 'utf8')
+    const browserReviewCss = readFileSync(path.join(REPO_ROOT, PANE_CSS_FILES[6]), 'utf8')
+    const desktopReviewCss = readFileSync(path.join(REPO_ROOT, PANE_CSS_FILES[7]), 'utf8')
+    const mobileReviewCss = readFileSync(path.join(REPO_ROOT, PANE_CSS_FILES[8]), 'utf8')
 
     const browserDarkVars = {
       ...REAL_HOST_DARK_TOKENS,
@@ -194,6 +200,24 @@ describe('Pane plugins dark-mode inheritance & per-pane canDetachHide (#1674 + #
       { label: 'Mobile .cxm-pane', css: mobileCss, selector: '.cxm-pane', vars: mobileDarkVars },
       { label: 'Mobile .cxm-toolbar', css: mobileCss, selector: '.cxm-toolbar', vars: mobileDarkVars },
       { label: 'Mobile .cxm-browser-menu', css: mobileCss, selector: '.cxm-browser-menu', vars: mobileDarkVars },
+      {
+        label: 'Browser .cxb-review-popover',
+        css: browserReviewCss,
+        selector: '.cxb-review-popover',
+        vars: browserDarkVars,
+      },
+      {
+        label: 'Desktop .cxc-review-popover',
+        css: desktopReviewCss,
+        selector: '.cxc-review-popover',
+        vars: desktopDarkVars,
+      },
+      {
+        label: 'Mobile .cxm-review-popover',
+        css: mobileReviewCss,
+        selector: '.cxm-review-popover',
+        vars: mobileDarkVars,
+      },
     ]
 
     for (const target of darkTargets) {

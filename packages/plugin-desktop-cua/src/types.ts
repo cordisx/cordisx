@@ -214,6 +214,21 @@ export interface ConversationPaneReviewComment {
   readonly mode?: 'draft' | 'send' | undefined
 }
 
+export interface ConversationPanePendingReviewComment extends Omit<ConversationPaneReviewComment, 'mode'> {
+  readonly id: string
+  readonly createdAt: number
+  readonly updatedAt?: number | undefined
+  readonly paneId?: string | undefined
+}
+
+export interface ConversationPaneReviewCommentsController {
+  readonly items: readonly ConversationPanePendingReviewComment[]
+  readonly count: number
+  readonly updateComment: (id: string, comment: string) => void
+  readonly removeComment: (id: string) => void
+  readonly clearAll: (filter?: { readonly paneType?: string | undefined }) => void
+}
+
 export interface ConversationPaneRenderContext {
   readonly pane: ConversationPaneInstance
   readonly activeConversationId: string | null
@@ -223,6 +238,7 @@ export interface ConversationPaneRenderContext {
   ) => void
   readonly closePane: () => void
   readonly submitReviewComment: (payload: ConversationPaneReviewComment) => Promise<void>
+  readonly reviewComments?: ConversationPaneReviewCommentsController | undefined
 }
 
 export interface ConversationPaneLaunchTarget {
