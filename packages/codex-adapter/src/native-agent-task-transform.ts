@@ -263,6 +263,19 @@ function enclosingFactory(plan: TaskSource, node: SyntaxNode): { factory: Syntax
   return { factory: selected, id: factories.get(selected)! }
 }
 
+function exportsCreation(value: SyntaxNode | undefined, creation: SyntaxNode, factory: SyntaxNode): boolean {
+  if (value === creation) return true
+  if (
+    creation.type !== 'FunctionDeclaration' || !creation.id?.name
+    || !factory.body.body.includes(creation)
+    || value?.type !== 'ArrowFunctionExpression' || value.async || value.params.length !== 0
+    || value.body.type !== 'Identifier' || value.body.name !== creation.id.name
+  ) return false
+  return factory.body.body.filter((statement: SyntaxNode) =>
+    statement.type === 'FunctionDeclaration' && statement.id?.name === creation.id.name
+  ).length === 1
+}
+
 /** Prove the dispatcher calls the actual exported creation function by module identity. */
 function rspackTaskPlans(plans: readonly TaskPlan[], transforms: readonly NativeResourceTransform[]): {
   initial: readonly TaskPlan[]
@@ -324,7 +337,9 @@ function rspackTaskPlans(plans: readonly TaskPlan[], transforms: readonly Native
       && member(node.callee, 'd') && node.callee.object.type === 'Identifier'
       && node.callee.object.name === identity.factory.params[2]?.name
       && node.arguments[0]?.type === 'Identifier' && node.arguments[0].name === identity.factory.params[1]?.name
-      && node.arguments.some((arg: SyntaxNode) => properties(arg).get(exportName) === creation))
+      && node.arguments.some((arg: SyntaxNode) =>
+        exportsCreation(properties(arg).get(exportName), creation, identity.factory)
+      ))
     if (exports.length !== 1) throw new Error('Native task module export unavailable')
     initial.push(candidate)
   }
@@ -372,6 +387,8 @@ export function nativeAgentTaskTransforms(
     if (
       possibleInitial.length === 1 && possibleExecution.length === 1
       && discoverTaskInitial(possibleInitial[0]!.plan).id?.name !== undefined
+      && nativeModuleFactories(possibleInitial[0]!.plan.ast).size === 0
+      && nativeModuleFactories(possibleExecution[0]!.plan.ast).size === 0
     ) {
       initial = possibleInitial
       execution = possibleExecution[0]!

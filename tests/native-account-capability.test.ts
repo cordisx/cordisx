@@ -80,6 +80,59 @@ describe('native account structural capability', () => {
       rspack: { ...descriptor.rspack!, definitionModule: 'https://foreign.example/222.abcdef1234.js' },
     })).rejects.toThrow('invalid resource')
   })
+  it('discovers an Rspack account service defined inline in the runtime entry chunk (Codex 26.1215+)', async () => {
+    const query = {
+      url: 'app://-/assets/async/749749.7467f067ef.js',
+      source: `export const __webpack_modules__={qMod(e,t,n){
+        var s=n('GaA7');
+        async function read(){let d=s.appServices?.accountInfo;return d.readAccountInfo()}
+      }};`,
+    }
+    const runtime = {
+      url: 'app://-/assets/348410.5489b060c7.js',
+      source:
+        `var o={GaA7(e,a,d){let c,f;d.r(a),d.d(a,{appHost:()=>c,appServices:()=>f},{setAppHost:function(e){c=e},setAppServices:function(e){f=e}})}},l={};
+        function u(e){return l[e].exports}
+        u.m=o,u.c=l;
+        var p=u;
+        export {p as __webpack_require__};`,
+    }
+    const descriptor = discoverNativeAccountCapabilityFromSyntax(query, parseNativeSource(query.source), [
+      query,
+      runtime,
+    ])
+    expect(descriptor).toEqual({
+      module: runtime.url,
+      exportName: '__webpack_require__',
+      readerProperty: 'accountInfo',
+      rspack: { moduleId: 'GaA7', definitionModule: runtime.url },
+    })
+    // Fails closed if `.m = o` binding is missing or setter is tampered
+    expect(() =>
+      discoverNativeAccountCapabilityFromSyntax(query, parseNativeSource(query.source), [
+        query,
+        { ...runtime, source: runtime.source.replace('u.m=o,', '') },
+      ])
+    ).toThrow('native-account-service')
+    expect(() =>
+      discoverNativeAccountCapabilityFromSyntax(query, parseNativeSource(query.source), [
+        query,
+        { ...runtime, source: runtime.source.replace('f=e', 'c=e') },
+      ])
+    ).toThrow('native-account-service')
+    environment([runtime.url])
+    const readAccountInfo = vi.fn()
+    const exports = {
+      get appServices() {
+        return { accountInfo: { readAccountInfo } }
+      },
+    }
+    const runtimeFn = Object.assign(vi.fn(), { c: { GaA7: { exports } } })
+    const result = await nativeAccountCapability(async () => ({ __webpack_require__: runtimeFn }), descriptor)
+    expect(result.native.TW.accessInputs.readAccountInfo).toBe(readAccountInfo)
+    expect(runtimeFn).not.toHaveBeenCalled()
+    expect(readAccountInfo).not.toHaveBeenCalled()
+  })
   it('follows a query-owned named import to the local shared service export', async () => {
     const query = {
       url: 'app://-/assets/app-initial-future.js',

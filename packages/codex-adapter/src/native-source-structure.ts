@@ -40,11 +40,15 @@ export function literal(node: SyntaxNode | undefined): unknown {
   return undefined
 }
 
+export function nativeStructureMismatch(message: string): Error {
+  return Object.assign(new Error(message), {
+    code: 'NATIVE_RESOURCE_STRUCTURE_MISMATCH',
+  })
+}
+
 export function one<T>(values: readonly T[], capability: string): T {
   if (values.length !== 1) {
-    throw Object.assign(new Error(`Native capability ${capability}: expected one structure, found ${values.length}`), {
-      code: 'NATIVE_RESOURCE_STRUCTURE_MISMATCH',
-    })
+    throw nativeStructureMismatch(`Native capability ${capability}: expected one structure, found ${values.length}`)
   }
   return values[0]!
 }
