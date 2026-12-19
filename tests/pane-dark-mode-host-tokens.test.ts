@@ -368,8 +368,65 @@ describe('Pane plugins dark-mode inheritance & per-pane canDetachHide (#1674 + #
       'utf8',
     )
 
-    expect(browserToolbar.match(/style=\{\{ padding: 0, overflow: 'visible' \}\}/gu)?.length).toBe(2)
+    expect(browserToolbar.match(/style=\{\{ padding: 0, overflow: 'visible' \}\}/gu)?.length).toBe(3)
     expect(desktopToolbar.match(/style=\{\{ padding: 0, overflow: 'visible' \}\}/gu)?.length).toBe(2)
     expect(mobileToolbar.match(/style=\{\{ padding: 0, overflow: 'visible' \}\}/gu)?.length).toBe(2)
+
+    // Uniform 30px height and shared border-radius across every control in all three pane toolbars
+    const browserToolbarDecls = parseDeclarations(extractRuleBlock(browserCss, '.cxb-toolbar'))
+    const desktopToolbarDecls = parseDeclarations(extractRuleBlock(desktopCss, '.cxc-toolbar'))
+    const mobileToolbarDecls = parseDeclarations(extractRuleBlock(mobileCss, '.cxm-toolbar'))
+    expect(browserToolbarDecls['--cxb-toolbar-control-h']).toBe('30px')
+    expect(browserToolbarDecls['--cxb-toolbar-control-radius']).toBe('var(--cx-control-radius, 8px)')
+    expect(desktopToolbarDecls['--cxc-toolbar-control-h']).toBe('30px')
+    expect(desktopToolbarDecls['--cxc-toolbar-control-radius']).toBe('var(--cx-control-radius, 8px)')
+    expect(mobileToolbarDecls['--cxm-toolbar-control-h']).toBe('30px')
+    expect(mobileToolbarDecls['--cxm-toolbar-control-radius']).toBe('var(--cx-control-radius, 8px)')
+
+    for (
+      const [css, iconSel, fieldSel, hVar, rVar] of [
+        [
+          browserCss,
+          '.cxb-toolbar .cxr-ui-icon-button[data-size]',
+          '.cxb-toolbar .cxr-ui-input.cxb-url-input',
+          'var(--cxb-toolbar-control-h)',
+          'var(--cxb-toolbar-control-radius)',
+        ],
+        [
+          desktopCss,
+          '.cxc-toolbar .cxr-ui-icon-button[data-size]',
+          '.cxc-toolbar .cxr-ui-select.cxc-window-select .cxr-ui-select-trigger',
+          'var(--cxc-toolbar-control-h)',
+          'var(--cxc-toolbar-control-radius)',
+        ],
+        [
+          mobileCss,
+          '.cxm-toolbar .cxr-ui-icon-button[data-size]',
+          '.cxm-toolbar .cxr-ui-select.cxm-device-select .cxr-ui-select-trigger',
+          'var(--cxm-toolbar-control-h)',
+          'var(--cxm-toolbar-control-radius)',
+        ],
+      ] as const
+    ) {
+      const iconDecls = parseDeclarations(extractRuleBlock(css, iconSel))
+      expect(iconDecls.width).toBe(hVar)
+      expect(iconDecls['min-width']).toBe(hVar)
+      expect(iconDecls.height).toBe(hVar)
+      expect(iconDecls['min-height']).toBe(hVar)
+      expect(iconDecls['box-sizing']).toBe('border-box')
+      expect(iconDecls['border-radius']).toBe(rVar)
+
+      const fieldDecls = parseDeclarations(extractRuleBlock(css, fieldSel))
+      expect(fieldDecls.height).toBe(hVar)
+      expect(fieldDecls['min-height']).toBe(hVar)
+      expect(fieldDecls['box-sizing']).toBe('border-box')
+      expect(fieldDecls['border-radius']).toBe(rVar)
+    }
+
+    const streamPillDecls = parseDeclarations(extractRuleBlock(browserCss, '.cxb-stream-pill'))
+    expect(streamPillDecls.height).toBe('var(--cxb-toolbar-control-h, 30px)')
+    expect(streamPillDecls['min-height']).toBe('var(--cxb-toolbar-control-h, 30px)')
+    expect(streamPillDecls['box-sizing']).toBe('border-box')
+    expect(streamPillDecls['border-radius']).toBe('var(--cxb-toolbar-control-radius, 8px)')
   })
 })

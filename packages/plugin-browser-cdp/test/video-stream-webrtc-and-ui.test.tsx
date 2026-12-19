@@ -691,24 +691,22 @@ describe('Phase 2 WebCodecs H.264 renderer, WebRTC companion & toolbar mode/qual
     })
     expect(paneRenders).toBe(rendersAfterWarmup)
 
-    // Verify subtle live pill is rendered in toolbar AND video element exists for WebRTC
-    const pill = host.querySelector('[data-browser-stream-pill="true"]')
+    // Verify subtle live pill (icon + FPS + quality preset) is rendered in toolbar AND video element exists for WebRTC
+    const pill = host.querySelector<HTMLButtonElement>('[data-browser-stream-pill="true"]')
     expect(pill).not.toBeNull()
     expect(pill!.getAttribute('data-active-transport')).toBe('binary')
     expect(pill!.getAttribute('data-auto-reason')).toBe('local-low-latency')
+    expect(pill!.textContent).not.toContain('Binary')
+    expect(pill!.querySelector('[data-stream-transport-icon="binary"]')).not.toBeNull()
+    expect(pill!.querySelector('[data-stream-pill-quality="balanced"]')?.textContent).toBe('均衡')
     expect(host.querySelector('video[data-webrtc-video="true"]')).not.toBeNull()
 
-    // Open [⋮] settings menu -> open Stream & Quality submenu -> select H.264 & Sharp quality!
-    const settingsBtn = host.querySelector<HTMLButtonElement>('[data-action="browser-settings-menu"]')
-    expect(settingsBtn).not.toBeNull()
+    // Click the toolbar Stream/FPS/Quality button directly -> opens its own anchored dropdown (NOT [⋮] menu!) -> select H.264 & Sharp quality!
     await act(async () => {
-      settingsBtn!.click()
+      pill!.click()
     })
-    const streamTrigger = document.querySelector<HTMLButtonElement>('[data-action="menu-stream-mode-trigger"]')
-    expect(streamTrigger).not.toBeNull()
-    await act(async () => {
-      streamTrigger!.click()
-    })
+    expect(document.querySelector('[data-browser-stream-popover="true"]')).not.toBeNull()
+    expect(document.querySelector('[data-browser-settings-popover="true"]')).toBeNull()
     const h264Opt = document.querySelector<HTMLButtonElement>('[data-stream-mode-option="h264"]')
     expect(h264Opt).not.toBeNull()
     await act(async () => {
@@ -717,12 +715,9 @@ describe('Phase 2 WebCodecs H.264 renderer, WebRTC companion & toolbar mode/qual
     expect(loadBrowserStreamMode()).toBe('h264')
     expect(sentWsMessages.some(m => m.includes('"setTransport"') && m.includes('"h264"'))).toBe(true)
 
-    // Re-open menu and select Sharp quality preset
+    // Re-open anchored stream dropdown directly and select Sharp quality preset
     await act(async () => {
-      settingsBtn!.click()
-    })
-    await act(async () => {
-      document.querySelector<HTMLButtonElement>('[data-action="menu-stream-mode-trigger"]')!.click()
+      pill!.click()
     })
     const sharpOpt = document.querySelector<HTMLButtonElement>('[data-stream-quality-option="sharp"]')
     expect(sharpOpt).not.toBeNull()
@@ -731,6 +726,7 @@ describe('Phase 2 WebCodecs H.264 renderer, WebRTC companion & toolbar mode/qual
     })
     expect(loadBrowserStreamQuality()).toBe('sharp')
     expect(sentWsMessages.some(m => m.includes('"setQuality"') && m.includes('"sharp"'))).toBe(true)
+    expect(pill!.querySelector('[data-stream-pill-quality="sharp"]')?.textContent).toBe('高清')
 
     // Sanity check: pushing a type=2 H.264 chunk when VideoDecoder is absent sends automatic setTransport('binary') fallback!
     const origDecoder = (globalThis as Record<string, unknown>).VideoDecoder

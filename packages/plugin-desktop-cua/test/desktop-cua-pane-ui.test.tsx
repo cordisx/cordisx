@@ -602,7 +602,7 @@ describe('DesktopCuaPane UI, conversation-pane/v1 registration & fail-closed gat
     expect(client.listMeshCuaNodes).toHaveBeenCalledTimes(1)
   })
 
-  it('aligns all DesktopCuaToolbar IconButtons to medium (32px) with 24x24 stroke-width 1.75 icons and hides empty submenu divider', async () => {
+  it('aligns all DesktopCuaToolbar IconButtons to small (30px) matching compact Select with 24x24 stroke-width 1.75 icons and hides empty submenu divider', async () => {
     await act(async () => {
       root.render(
         React.createElement(DesktopCuaToolbar, {
@@ -625,7 +625,7 @@ describe('DesktopCuaPane UI, conversation-pane/v1 registration & fail-closed gat
     for (const action of ['cua-node-menu', 'toggle-annotate-mode', 'cua-settings-menu']) {
       const btn = domEnv.container.querySelector(`[data-action="${action}"]`) as HTMLButtonElement | null
       expect(btn).not.toBeNull()
-      expect(btn!.getAttribute('data-size')).toBe('medium')
+      expect(btn!.getAttribute('data-size')).toBe('small')
       const svg = btn!.querySelector('svg')
       expect(svg?.getAttribute('width')).toBe('16')
       expect(svg?.getAttribute('height')).toBe('16')
