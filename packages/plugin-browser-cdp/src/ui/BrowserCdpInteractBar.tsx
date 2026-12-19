@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Input, SidebarSearchBar } from 'cordisx/ui'
 import type { PublicOpenBrowserWindow } from '../types.js'
 import {
@@ -9,74 +9,11 @@ import {
   MonitorIcon,
   SendIcon,
 } from './browser-cdp-icons.js'
+import { LazyWindowGrid } from './BrowserNewTabWindowGrid.js'
 
 const COLLAPSED_STORAGE_KEY = 'cordisx:browser-cdp:newtab-collapsed:v1'
 const GROUP_ORDER_STORAGE_KEY = 'cordisx:browser-cdp:newtab-group-order:v1'
 const ANON_LABEL_RE = /^(?:anonymous|guest|incognito|default|游客|无痕|匿名)$/iu
-const INITIAL_VISIBLE_CARDS = 10
-const LOAD_MORE_STEP = 10
-
-interface LazyWindowGridProps {
-  readonly items: readonly PublicOpenBrowserWindow[]
-  readonly resetKey: string
-  readonly zh: boolean
-  readonly renderCard: (win: PublicOpenBrowserWindow) => ReactNode
-}
-
-function LazyWindowGrid({ items, resetKey, zh, renderCard }: LazyWindowGridProps) {
-  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_CARDS)
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const sentinelRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    setVisibleCount(INITIAL_VISIBLE_CARDS)
-  }, [resetKey])
-
-  const hasMore = visibleCount < items.length
-  const shown = Math.min(visibleCount, items.length)
-
-  useEffect(() => {
-    if (!hasMore || typeof IntersectionObserver === 'undefined') return
-    const rootEl = scrollRef.current
-    const targetEl = sentinelRef.current
-    if (!rootEl || !targetEl) return
-    const observer = new IntersectionObserver(
-      entries => {
-        if (entries.some(entry => entry.isIntersecting)) {
-          setVisibleCount(prev => Math.min(items.length, prev + LOAD_MORE_STEP))
-        }
-      },
-      { root: rootEl, rootMargin: '80px' },
-    )
-    observer.observe(targetEl)
-    return () => observer.disconnect()
-  }, [hasMore, items.length])
-
-  return (
-    <div ref={scrollRef} className="cxb-newtab-cards-scroll" data-group-scroll="true">
-      <div className="cxb-newtab-cards" data-card-grid="true">
-        {items.slice(0, shown).map(renderCard)}
-      </div>
-      {hasMore
-        ? (
-          <div className="cxb-newtab-lazy-footer">
-            <div ref={sentinelRef} className="cxb-newtab-lazy-sentinel" data-lazy-sentinel="true" aria-hidden="true" />
-            <button
-              type="button"
-              className="cxb-newtab-lazy-more"
-              data-action="load-more-windows"
-              onClick={() => setVisibleCount(prev => Math.min(items.length, prev + LOAD_MORE_STEP))}
-            >
-              {zh
-                ? `显示更多（已显示 ${shown} / ${items.length}）`
-                : `Show more (${shown} / ${items.length})`}
-            </button>
-          </div>
-        )
-        : null}
-    </div>
-  )
-}
 
 export interface BrowserCdpNewTabViewProps {
   readonly zh: boolean
@@ -167,66 +104,68 @@ export function BrowserCdpNewTabView({
   const [favicons, setFavicons] = useState<Record<string, string>>({})
   const attemptedThumbnailKeysRef = useRef<Set<string>>(new Set())
   const attemptedFaviconKeysRef = useRef<Set<string>>(new Set())
+  const mountedRef = useRef(true)
 
-  // Lazily fetch cached CDP JPEG thumbnails for session-backed windows missing a thumbnail (no retry loop on miss)
   useEffect(() => {
-    if (!onLoadThumbnail) return
-    let active = true
-    const pending = openWindows.filter(win => {
-      const cacheKey = `${win.id}\u0000${win.url}`
-      return Boolean(win.sessionId && !win.thumbnailDataUrl && !attemptedThumbnailKeysRef.current.has(cacheKey))
-    })
-    for (const win of pending.slice(0, 12)) {
-      const cacheKey = `${win.id}\u0000${win.url}`
-      attemptedThumbnailKeysRef.current.add(cacheKey)
-      void onLoadThumbnail(win.sessionId!, win.targetId)
-        .then(res => {
-          if (!active) {
-            attemptedThumbnailKeysRef.current.delete(cacheKey)
-            return
-          }
-          if (res?.thumbnailDataUrl) {
-            setThumbnails(prev => (prev[cacheKey] ? prev : { ...prev, [cacheKey]: res.thumbnailDataUrl! }))
-          }
-        })
-        .catch(() => {
-          if (!active) attemptedThumbnailKeysRef.current.delete(cacheKey)
-        })
-    }
+    mountedRef.current = true
     return () => {
-      active = false
+      mountedRef.current = false
     }
-  }, [onLoadThumbnail, openWindows])
+  }, [])
 
-  // Lazily fetch page favicons for session-backed windows missing a favicon (no retry loop on miss)
-  useEffect(() => {
-    if (!onLoadFavicon) return
-    let active = true
-    const pending = openWindows.filter(win => {
-      const cacheKey = `${win.id}\u0000${win.url}`
-      return Boolean(win.sessionId && !win.faviconDataUrl && !attemptedFaviconKeysRef.current.has(cacheKey))
-    })
-    for (const win of pending.slice(0, 12)) {
-      const cacheKey = `${win.id}\u0000${win.url}`
-      attemptedFaviconKeysRef.current.add(cacheKey)
-      void onLoadFavicon(win.sessionId!, win.targetId)
-        .then(res => {
-          if (!active) {
-            attemptedFaviconKeysRef.current.delete(cacheKey)
-            return
-          }
-          if (res?.faviconDataUrl) {
-            setFavicons(prev => (prev[cacheKey] ? prev : { ...prev, [cacheKey]: res.faviconDataUrl! }))
-          }
+  // Lazily fetch cached CDP JPEG thumbnails & page favicons for visible window batches (no retry loop on miss)
+  const hydrateWindowMedia = useCallback(
+    (windows: readonly PublicOpenBrowserWindow[]) => {
+      if (onLoadThumbnail) {
+        const pendingThumbs = windows.filter(win => {
+          const cacheKey = `${win.id}\u0000${win.url}`
+          return Boolean(win.sessionId && !win.thumbnailDataUrl && !attemptedThumbnailKeysRef.current.has(cacheKey))
         })
-        .catch(() => {
-          if (!active) attemptedFaviconKeysRef.current.delete(cacheKey)
+        for (const win of pendingThumbs.slice(0, 12)) {
+          const cacheKey = `${win.id}\u0000${win.url}`
+          attemptedThumbnailKeysRef.current.add(cacheKey)
+          void onLoadThumbnail(win.sessionId!, win.targetId)
+            .then(res => {
+              if (!mountedRef.current) {
+                attemptedThumbnailKeysRef.current.delete(cacheKey)
+                return
+              }
+              if (res?.thumbnailDataUrl) {
+                setThumbnails(prev => (prev[cacheKey] ? prev : { ...prev, [cacheKey]: res.thumbnailDataUrl! }))
+              }
+            })
+            .catch(() => {
+              if (!mountedRef.current) attemptedThumbnailKeysRef.current.delete(cacheKey)
+            })
+        }
+      }
+
+      if (onLoadFavicon) {
+        const pendingFavicons = windows.filter(win => {
+          const cacheKey = `${win.id}\u0000${win.url}`
+          return Boolean(win.sessionId && !win.faviconDataUrl && !attemptedFaviconKeysRef.current.has(cacheKey))
         })
-    }
-    return () => {
-      active = false
-    }
-  }, [onLoadFavicon, openWindows])
+        for (const win of pendingFavicons.slice(0, 12)) {
+          const cacheKey = `${win.id}\u0000${win.url}`
+          attemptedFaviconKeysRef.current.add(cacheKey)
+          void onLoadFavicon(win.sessionId!, win.targetId)
+            .then(res => {
+              if (!mountedRef.current) {
+                attemptedFaviconKeysRef.current.delete(cacheKey)
+                return
+              }
+              if (res?.faviconDataUrl) {
+                setFavicons(prev => (prev[cacheKey] ? prev : { ...prev, [cacheKey]: res.faviconDataUrl! }))
+              }
+            })
+            .catch(() => {
+              if (!mountedRef.current) attemptedFaviconKeysRef.current.delete(cacheKey)
+            })
+        }
+      }
+    },
+    [onLoadFavicon, onLoadThumbnail],
+  )
 
   const filtered = useMemo(() => {
     const q = filterQuery.trim().toLowerCase()
@@ -381,7 +320,7 @@ export function BrowserCdpNewTabView({
 
                     {!collapsed
                       ? (() => {
-                        const renderWindowCard = (win: PublicOpenBrowserWindow) => {
+                        const renderWindowCard = (win: PublicOpenBrowserWindow, progressiveReveal = false) => {
                           const cacheKey = `${win.id}\u0000${win.url}`
                           const domain = formatCleanHost(win.url)
                           const thumbSrc = win.thumbnailDataUrl ?? thumbnails[cacheKey]
@@ -400,6 +339,7 @@ export function BrowserCdpNewTabView({
                               className="cxb-newtab-card"
                               disabled={connecting}
                               data-open-window-item={win.id}
+                              data-progressive-reveal={progressiveReveal ? 'true' : undefined}
                               onClick={() => onAttachWindow(win)}
                             >
                               {/* Left: 16:10 (84×54) CDP screenshot thumbnail or subtle skeleton fallback */}
@@ -464,6 +404,7 @@ export function BrowserCdpNewTabView({
                               resetKey={`${group.key}|${filterQuery}`}
                               zh={zh}
                               renderCard={renderWindowCard}
+                              onVisibleItemsChange={hydrateWindowMedia}
                             />
                           )
                         }
@@ -517,6 +458,7 @@ export function BrowserCdpNewTabView({
                                           resetKey={`${subKey}|${filterQuery}`}
                                           zh={zh}
                                           renderCard={renderWindowCard}
+                                          onVisibleItemsChange={hydrateWindowMedia}
                                         />
                                       </div>
                                     )
@@ -531,6 +473,7 @@ export function BrowserCdpNewTabView({
                                   resetKey={`${group.key}:ungrouped|${filterQuery}`}
                                   zh={zh}
                                   renderCard={renderWindowCard}
+                                  onVisibleItemsChange={hydrateWindowMedia}
                                 />
                               )
                               : null}
