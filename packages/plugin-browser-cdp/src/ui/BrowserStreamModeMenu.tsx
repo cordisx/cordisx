@@ -14,6 +14,7 @@ import {
   type BrowserStreamMetricsStore,
   type BrowserStreamMode,
   formatStreamAutoReason,
+  formatStreamFallbackReason,
   formatStreamFpsText,
   formatStreamMetricsPillText,
   formatStreamModeSectionHint,
@@ -21,6 +22,7 @@ import {
   formatStreamQualityStatusSummary,
   getStreamModeSegmentLabel,
   getStreamModeTooltip,
+  getStreamModeUnavailableTooltip,
   getStreamQualitySegmentLabel,
   getStreamQualityShortLabel,
   getStreamQualityTooltip,
@@ -114,13 +116,14 @@ export const BrowserStreamFpsPill = memo(function BrowserStreamFpsPill({
   const qualitySummary = formatStreamQualityStatusSummary(effectiveMode, effectiveQuality, snapshot.rttMs, zh)
   const transportLabel = getTransportDisplayLabel(snapshot.activeTransport, zh)
   const autoReasonLabel = formatStreamAutoReason(snapshot.autoReason, zh)
+  const fallbackReasonLabel = formatStreamFallbackReason(snapshot.fallbackReason, zh)
   const detailParts = [
     transportLabel,
     snapshot.fps > 0 ? `${snapshot.fps} fps` : undefined,
     qualitySummary,
     autoReasonLabel,
     snapshot.encoder ? `(${snapshot.encoder})` : undefined,
-    !autoReasonLabel && snapshot.fallbackReason ? (zh ? '已自动回退' : 'Auto fallback') : undefined,
+    !autoReasonLabel ? fallbackReasonLabel : undefined,
   ].filter(Boolean)
   const title = detailParts.join(' · ')
   const ariaLabel = zh ? `串流与画质：${title}` : `Stream & quality: ${title}`
@@ -207,6 +210,9 @@ export function BrowserStreamModeMenuPanel({
   streamMode,
   streamQuality = 'auto',
   metricsStore,
+  webrtcAvailable,
+  webrtcUnavailableReason,
+  h264Available,
   onSelectStreamMode,
   onSelectStreamQuality,
 }: {
@@ -214,6 +220,9 @@ export function BrowserStreamModeMenuPanel({
   readonly streamMode: BrowserStreamMode
   readonly streamQuality?: StreamQualityMode | undefined
   readonly metricsStore?: BrowserStreamMetricsStore | undefined
+  readonly webrtcAvailable?: boolean | undefined
+  readonly webrtcUnavailableReason?: string | undefined
+  readonly h264Available?: boolean | undefined
   readonly onSelectStreamMode: (next: BrowserStreamMode) => void
   readonly onSelectStreamQuality?: ((next: StreamQualityMode) => void) | undefined
 }) {
@@ -222,13 +231,23 @@ export function BrowserStreamModeMenuPanel({
     metricsStore ? metricsStore.getSnapshot : GET_EMPTY_STREAM_METRICS_SNAPSHOT,
     metricsStore ? metricsStore.getSnapshot : GET_EMPTY_STREAM_METRICS_SNAPSHOT,
   )
+  const effectiveWebRtcAvailable = webrtcAvailable ?? snapshot.webrtcAvailable
+  const effectiveWebRtcReason = webrtcUnavailableReason ?? snapshot.webrtcUnavailableReason
+  const effectiveH264Available = h264Available ?? snapshot.h264Available
+  const isWebRtcDisabled = effectiveWebRtcAvailable === false
+  const isH264Disabled = effectiveH264Available === false
   const autoReasonText = formatStreamAutoReason(snapshot.autoReason, zh)
+  const fallbackReasonText = formatStreamFallbackReason(snapshot.fallbackReason, zh)
   const resolvedQuality: ResolvedStreamQuality = streamQuality === 'auto'
     ? (snapshot.resolvedQuality ?? snapshot.qualityPreset ?? 'balanced')
     : streamQuality
   const qualityStatusText = formatStreamQualityStatusSummary(streamQuality, resolvedQuality, snapshot.rttMs, zh)
   const showQualityStatusHeader = streamQuality === 'auto' || snapshot.rttMs !== undefined
-  const modeSectionHint = formatStreamModeSectionHint(streamMode, snapshot.activeTransport, zh)
+  const effectiveHintMode: BrowserStreamMode = (streamMode === 'webrtc' && isWebRtcDisabled)
+      || (streamMode === 'h264' && isH264Disabled)
+    ? 'auto'
+    : streamMode
+  const modeSectionHint = formatStreamModeSectionHint(effectiveHintMode, snapshot.activeTransport, zh)
   const qualitySectionHint = formatStreamQualitySectionHint(streamQuality, resolvedQuality, snapshot.rttMs, zh)
 
   return (
@@ -247,6 +266,13 @@ export function BrowserStreamModeMenuPanel({
               <span>{formatStreamMetricsPillText(snapshot, zh)}</span>
             </div>
             {autoReasonText ? <div className="cxb-stream-submenu-reason">{autoReasonText}</div> : null}
+            {!autoReasonText && fallbackReasonText
+              ? (
+                <div className="cxb-stream-submenu-reason" data-stream-fallback-status="true">
+                  {fallbackReasonText}
+                </div>
+              )
+              : null}
             {showQualityStatusHeader
               ? (
                 <div className="cxb-stream-submenu-reason" data-stream-quality-status="true">
@@ -278,21 +304,29 @@ export function BrowserStreamModeMenuPanel({
         >
           {STREAM_MODE_OPTIONS.map(option => {
             const selected = streamMode === option
-            const tooltip = getStreamModeTooltip(option, zh)
+            const isDisabled = (option === 'webrtc' && isWebRtcDisabled) || (option === 'h264' && isH264Disabled)
+            const tooltip = isDisabled
+              ? getStreamModeUnavailableTooltip(option, option === 'webrtc' ? effectiveWebRtcReason : undefined, zh)
+              : getStreamModeTooltip(option, zh)
             return (
               <button
                 key={option}
                 type="button"
                 role="radio"
                 aria-checked={selected}
+                aria-disabled={isDisabled ? 'true' : undefined}
+                disabled={isDisabled}
                 className="cxb-stream-segment-btn"
                 title={tooltip}
                 aria-label={tooltip}
                 data-active={selected ? 'true' : 'false'}
                 data-selected={selected ? 'true' : 'false'}
+                data-disabled={isDisabled ? 'true' : 'false'}
                 data-action={`stream-mode-${option}`}
                 data-stream-mode-option={option}
-                onClick={() => onSelectStreamMode(option)}
+                onClick={() => {
+                  if (!isDisabled) onSelectStreamMode(option)
+                }}
               >
                 <StreamModeOptionIcon mode={option} />
                 <span className="cxb-browser-menu-label cxb-stream-segment-label">

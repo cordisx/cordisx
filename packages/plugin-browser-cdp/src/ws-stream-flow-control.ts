@@ -722,3 +722,76 @@ export function dispatchWsClientInputMessage(input: {
 
   return false
 }
+
+export function buildWsStreamCapabilitiesPayload(input: {
+  readonly mode: string
+  readonly webrtcAvailable?: boolean | undefined
+  readonly webrtcUnavailableReason?: string | undefined
+  readonly h264Available?: boolean | undefined
+}): Record<string, unknown> {
+  const webrtcAvailable = input.webrtcAvailable ?? (input.mode === 'managed-launch')
+  const webrtcUnavailableReason = webrtcAvailable
+    ? undefined
+    : (input.webrtcUnavailableReason ?? 'not-managed-chrome')
+  return {
+    webrtcAvailable,
+    ...(webrtcUnavailableReason ? { webrtcUnavailableReason } : {}),
+    ...(input.h264Available !== undefined ? { h264Available: input.h264Available } : {}),
+  }
+}
+
+export async function resolveNonWebRtcFallbackTransport(input: {
+  readonly requestedTransport: 'auto' | 'binary' | 'h264' | 'webrtc'
+  readonly isRemoteMeshHint: boolean
+  readonly clientSupportsWebCodecs: boolean
+  readonly detectH264Available: () => Promise<boolean>
+}): Promise<'h264' | 'binary'> {
+  // On localhost or WebRTC fallback, fall back directly to low-latency binary JPEG (never H.264).
+  if (input.requestedTransport === 'h264' || (input.requestedTransport === 'auto' && input.isRemoteMeshHint)) {
+    if (input.clientSupportsWebCodecs && await input.detectH264Available()) {
+      return 'h264'
+    }
+  }
+  return 'binary'
+}
+
+export function parseRequestedStreamTransport(raw: unknown): 'auto' | 'binary' | 'h264' | 'webrtc' | undefined {
+  if (raw === 'auto' || raw === 'binary' || raw === 'h264' || raw === 'webrtc') return raw
+  return undefined
+}
+
+export function rejectWsUpgrade(
+  socket: { readonly destroyed: boolean; write: (chunk: string) => unknown; destroy: () => void },
+  status: number,
+  reason: string,
+): void {
+  if (socket.destroyed) return
+  try {
+    socket.write(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+  } catch { /* ignore */ }
+  socket.destroy()
+}
+
+export function parseWsStreamUpgradeParams(searchParams: URLSearchParams) {
+  const targetId = searchParams.get('targetId')?.trim() || undefined
+  const initialMode: 'native' | 'fit-pane' = searchParams.get('mode') === 'native' ? 'native' : 'fit-pane'
+  const initialWidth = Number(searchParams.get('width') ?? 1280) || 1280
+  const initialHeight = Number(searchParams.get('height') ?? 800) || 800
+  const initialDpr = Math.max(1, Math.min(3, Number(searchParams.get('dpr') ?? 1) || 1))
+  const queryTransport = parseRequestedStreamTransport(searchParams.get('transport'))
+  const useBinaryQuery = searchParams.get('binary') === '1' || searchParams.get('binary') === 'true'
+  const isRemoteMeshHint = searchParams.get('remote') === '1' || searchParams.get('remote') === 'true'
+  const clientSupportsWebCodecs = searchParams.get('webcodecs') !== '0' && searchParams.get('webcodecs') !== 'false'
+  const legacyJsonMode = !queryTransport && !useBinaryQuery
+  return {
+    targetId,
+    initialMode,
+    initialWidth,
+    initialHeight,
+    initialDpr,
+    queryTransport,
+    isRemoteMeshHint,
+    clientSupportsWebCodecs,
+    legacyJsonMode,
+  }
+}

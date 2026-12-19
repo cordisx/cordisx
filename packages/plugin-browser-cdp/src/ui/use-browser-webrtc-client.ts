@@ -4,6 +4,7 @@ export interface BrowserWebRtcClientOptions {
   readonly onActiveChange: (active: boolean) => void
   readonly onVideoDimensions?: ((width: number, height: number) => void) | undefined
   readonly onVideoFrame?: ((count?: number) => void) | undefined
+  readonly negotiationTimeoutMs?: number | undefined
 }
 
 export interface BrowserWebRtcClient {
@@ -19,20 +20,68 @@ type VideoWithFrameCallback = HTMLVideoElement & {
   getVideoPlaybackQuality?: () => { readonly totalVideoFrames?: number }
 }
 
+const DEFAULT_CLIENT_WEBRTC_NEGOTIATION_TIMEOUT_MS = 3000
+
+function isPeerIceConnected(peer: RTCPeerConnection): boolean {
+  const conn = peer.connectionState
+  const ice = peer.iceConnectionState
+  return conn === 'connected' || ice === 'connected' || ice === 'completed'
+}
+
+function isPeerFailedOrClosed(peer: RTCPeerConnection): string | undefined {
+  const conn = peer.connectionState
+  if (conn === 'failed' || conn === 'disconnected' || conn === 'closed') {
+    return conn
+  }
+  const ice = peer.iceConnectionState
+  if (ice === 'failed' || ice === 'disconnected' || ice === 'closed') {
+    return ice
+  }
+  return undefined
+}
+
 /**
  * Lightweight client-side WebRTC receiver that attaches a Managed Chrome companion
  * `MediaStream` track directly onto the Browser Pane's `<video>` element, relays SDP/ICE
  * over the existing stream WS, and feeds the 1Hz FPS meter without any per-frame React state.
+ *
+ * Strictly gates `webrtcActive = true` and outbound `webrtc-connected` on BOTH:
+ *   1. Peer/ICE connection reaching `connected` / `completed`, AND
+ *   2. The `<video>` element painting its first actual decoded video frame
+ *      (`requestVideoFrameCallback` or `loadeddata` with `videoWidth > 0`).
+ * Until both conditions hold, `<canvas>` + CDP fallback remain visible so the pane never goes black/frozen.
  */
 export function createBrowserWebRtcClient(options: BrowserWebRtcClientOptions): BrowserWebRtcClient {
+  const negotiationTimeoutMs = options.negotiationTimeoutMs ?? DEFAULT_CLIENT_WEBRTC_NEGOTIATION_TIMEOUT_MS
   let pc: RTCPeerConnection | null = null
   let remoteDescriptionSet = false
   let pendingIce: Record<string, unknown>[] = []
   let active = false
   let rvfcHandle: number | undefined
+  let firstFrameRvfcHandle: number | undefined
   let playbackPollTimer: ReturnType<typeof setInterval> | undefined
+  let negotiationTimer: ReturnType<typeof setTimeout> | undefined
+  let videoListenerCleanup = () => {}
   let lastTotalVideoFrames = 0
   let attachedVideo: VideoWithFrameCallback | null = null
+
+  const clearNegotiationTimer = () => {
+    if (negotiationTimer !== undefined) {
+      clearTimeout(negotiationTimer)
+      negotiationTimer = undefined
+    }
+  }
+
+  const clearFirstFrameWaiter = () => {
+    if (firstFrameRvfcHandle !== undefined && attachedVideo?.cancelVideoFrameCallback) {
+      try {
+        attachedVideo.cancelVideoFrameCallback(firstFrameRvfcHandle)
+      } catch { /* ignore */ }
+    }
+    firstFrameRvfcHandle = undefined
+    videoListenerCleanup()
+    videoListenerCleanup = () => {}
+  }
 
   const stopFrameMeter = () => {
     if (rvfcHandle !== undefined && attachedVideo?.cancelVideoFrameCallback) {
@@ -83,6 +132,8 @@ export function createBrowserWebRtcClient(options: BrowserWebRtcClientOptions): 
   }
 
   const stop = () => {
+    clearNegotiationTimer()
+    clearFirstFrameWaiter()
     stopFrameMeter()
     remoteDescriptionSet = false
     pendingIce = []
@@ -93,6 +144,7 @@ export function createBrowserWebRtcClient(options: BrowserWebRtcClientOptions): 
         current.ontrack = null
         current.onicecandidate = null
         current.onconnectionstatechange = null
+        current.oniceconnectionstatechange = null
         current.close()
       } catch { /* ignore */ }
     }
@@ -117,6 +169,49 @@ export function createBrowserWebRtcClient(options: BrowserWebRtcClientOptions): 
         const nextPc = new RTCPeerConnection({ iceServers: [] })
         pc = nextPc
 
+        let iceConnected = isPeerIceConnected(nextPc)
+        let firstFramePainted = false
+        let fallbackSent = false
+
+        const triggerFallback = (reason: string) => {
+          if (fallbackSent || pc !== nextPc) return
+          fallbackSent = true
+          stop()
+          options.sendSignal({ type: 'webrtc-fallback', reason })
+        }
+
+        const tryPromoteToActive = () => {
+          if (pc !== nextPc || active || !iceConnected || !firstFramePainted || !attachedVideo) return
+          clearNegotiationTimer()
+          clearFirstFrameWaiter()
+          setActive(true)
+          options.onVideoFrame?.(1)
+          startFrameMeter(attachedVideo)
+          options.sendSignal({ type: 'webrtc-connected' })
+        }
+
+        const handlePeerStateChange = () => {
+          if (pc !== nextPc) return
+          if (isPeerIceConnected(nextPc)) {
+            iceConnected = true
+            tryPromoteToActive()
+            return
+          }
+          const failureState = isPeerFailedOrClosed(nextPc)
+          if (failureState) {
+            triggerFallback(`client-ice-${failureState}`)
+          }
+        }
+
+        if (negotiationTimeoutMs > 0) {
+          negotiationTimer = setTimeout(() => {
+            negotiationTimer = undefined
+            if (pc === nextPc && !active) {
+              triggerFallback('client-webrtc-timeout')
+            }
+          }, negotiationTimeoutMs)
+        }
+
         nextPc.onicecandidate = event => {
           if (pc !== nextPc || !event.candidate) return
           const serialized = typeof event.candidate.toJSON === 'function'
@@ -129,30 +224,66 @@ export function createBrowserWebRtcClient(options: BrowserWebRtcClientOptions): 
           if (pc !== nextPc) return
           const stream = event.streams[0] ?? (typeof MediaStream === 'function' ? new MediaStream([event.track]) : null)
           const video = options.getVideoElement() as VideoWithFrameCallback | null
-          if (video && stream) {
-            video.srcObject = stream
-            video.onloadedmetadata = () => {
-              if (video.videoWidth > 0 && video.videoHeight > 0) {
-                options.onVideoDimensions?.(video.videoWidth, video.videoHeight)
-              }
+          if (!video || !stream) return
+
+          clearFirstFrameWaiter()
+          attachedVideo = video
+          video.srcObject = stream
+
+          const markFirstFramePainted = () => {
+            if (pc !== nextPc || firstFramePainted) return
+            firstFramePainted = true
+            if (video.videoWidth > 0 && video.videoHeight > 0) {
+              options.onVideoDimensions?.(video.videoWidth, video.videoHeight)
             }
-            void video.play?.().catch(() => {})
-            setActive(true)
-            startFrameMeter(video)
-            options.sendSignal({ type: 'webrtc-connected' })
+            tryPromoteToActive()
+          }
+
+          const onLoadedMetadata = () => {
+            if (pc !== nextPc) return
+            if (video.videoWidth > 0 && video.videoHeight > 0) {
+              options.onVideoDimensions?.(video.videoWidth, video.videoHeight)
+            }
+          }
+
+          const onLoadedDataOrPlaying = () => {
+            if (pc !== nextPc || firstFramePainted) return
+            if (video.videoWidth > 0) {
+              markFirstFramePainted()
+            }
+          }
+
+          video.addEventListener?.('loadedmetadata', onLoadedMetadata)
+          if (typeof video.requestVideoFrameCallback === 'function') {
+            firstFrameRvfcHandle = video.requestVideoFrameCallback(() => {
+              firstFrameRvfcHandle = undefined
+              markFirstFramePainted()
+            })
+            videoListenerCleanup = () => {
+              video.removeEventListener?.('loadedmetadata', onLoadedMetadata)
+            }
+          } else {
+            video.addEventListener?.('loadeddata', onLoadedDataOrPlaying)
+            video.addEventListener?.('playing', onLoadedDataOrPlaying)
+            videoListenerCleanup = () => {
+              video.removeEventListener?.('loadedmetadata', onLoadedMetadata)
+              video.removeEventListener?.('loadeddata', onLoadedDataOrPlaying)
+              video.removeEventListener?.('playing', onLoadedDataOrPlaying)
+            }
+            if (video.readyState >= 2 && video.videoWidth > 0) {
+              markFirstFramePainted()
+            }
+          }
+
+          void video.play?.().catch(() => {})
+          if (isPeerIceConnected(nextPc)) {
+            iceConnected = true
+            tryPromoteToActive()
           }
         }
 
-        nextPc.onconnectionstatechange = () => {
-          if (pc !== nextPc) return
-          if (
-            nextPc.connectionState === 'failed' || nextPc.connectionState === 'disconnected'
-            || nextPc.connectionState === 'closed'
-          ) {
-            stop()
-            options.sendSignal({ type: 'webrtc-fallback', reason: `client-ice-${nextPc.connectionState}` })
-          }
-        }
+        nextPc.onconnectionstatechange = handlePeerStateChange
+        nextPc.oniceconnectionstatechange = handlePeerStateChange
 
         await nextPc.setRemoteDescription({ type: 'offer', sdp })
         remoteDescriptionSet = true

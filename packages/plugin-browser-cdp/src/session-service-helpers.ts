@@ -105,7 +105,21 @@ export function makeSessionError(
   return err
 }
 
+export function resolveSessionWebRtcAvailability(
+  session: Pick<ActiveBrowserSession, 'mode' | 'webrtcExtensionDir'>,
+): { readonly webrtcAvailable: boolean; readonly webrtcUnavailableReason?: string | undefined } {
+  if (session.mode !== 'managed-launch') {
+    return { webrtcAvailable: false, webrtcUnavailableReason: 'not-managed-chrome' }
+  }
+  const extensionDir = session.webrtcExtensionDir ?? resolveBundledWebRtcExtensionDir()
+  if (!extensionDir) {
+    return { webrtcAvailable: false, webrtcUnavailableReason: 'extension-dir-missing' }
+  }
+  return { webrtcAvailable: true }
+}
+
 export function toPublicSession(session: ActiveBrowserSession): PublicBrowserSessionSummary {
+  const webrtcAvailability = resolveSessionWebRtcAvailability(session)
   return {
     sessionId: session.sessionId,
     profileId: session.profileId,
@@ -122,6 +136,10 @@ export function toPublicSession(session: ActiveBrowserSession): PublicBrowserSes
     meshDeviceId: session.meshDeviceId,
     browserVersion: session.browserVersion,
     managedPid: session.managedPid,
+    webrtcAvailable: webrtcAvailability.webrtcAvailable,
+    ...(webrtcAvailability.webrtcUnavailableReason
+      ? { webrtcUnavailableReason: webrtcAvailability.webrtcUnavailableReason }
+      : {}),
     createdAt: session.createdAt,
     error: session.error,
   }
