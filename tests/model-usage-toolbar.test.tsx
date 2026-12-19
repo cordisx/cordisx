@@ -286,8 +286,82 @@ describe('ModelUsagePage top filter toolbar', () => {
     expect(toolbarCss).toMatch(/\.cxmu-toolbar-leading\s*\{[^}]*flex-wrap:\s*nowrap;/su)
     expect(toolbarCss).toMatch(/\.cxmu-toolbar-controls\s*\{[^}]*flex-wrap:\s*nowrap;/su)
     expect(toolbarCss).toContain('[data-toolbar-density="icon"]')
-    expect(toolbarCss).toContain('@container cxmu-toolbar (max-width: 680px)')
-    expect(toolbarCss).toContain('@container cxmu-toolbar (max-width: 780px)')
+    expect(toolbarCss).toContain('@container cxmu-toolbar (max-width: 870px)')
+    expect(toolbarCss).toContain('@container cxmu-toolbar (max-width: 1015px)')
+    expect(toolbarCss).toMatch(
+      /\.cxmu-select-wrap\s+\.t-tag-input\s+\.t-input__prefix:not\(\.t-input__prefix-icon\):empty\s*\{[^}]*display:\s*none;/su,
+    )
+    expect(toolbarCss).toMatch(
+      /\.cxmu-select-wrap\s+\.t-tag-input\s+\.t-input__inner\s*\{[^}]*text-align:\s*left;/su,
+    )
+    expect(toolbarCss).toMatch(
+      /\.cxmu-select-wrap\s+\.t-tag-input\.t-is-empty\s+\.t-input__inner\s*\{[^}]*margin-left:\s*0;/su,
+    )
+    expect(toolbarCss).toMatch(
+      /\.cxmu-select-wrap\s+\.t-tag-input\s+\.t-input__inner\.t-input--soft-hidden\s*\{[^}]*flex:\s*0 0 0;/su,
+    )
+  })
+
+  it('keeps USAGE_FILTER_FULL_WIDTHS in lockstep with CSS trigger widths and switches to icon before truncation', async () => {
+    const { dom } = attachDom(1000, 'zh-CN')
+    try {
+      const repoRoot = fileURLToPath(new URL('..', import.meta.url))
+      const toolbarCss = readFileSync(
+        path.join(repoRoot, 'packages/cli/src/renderer/manager/manager-model-usage-toolbar.css'),
+        'utf8',
+      )
+      const { USAGE_FILTER_FULL_WIDTHS, resolveUsageToolbarDensity } = await import(
+        '../packages/cli/src/renderer/manager/pages/model-usage/UsageFilterToolbar.js'
+      )
+      for (const [kind, width] of Object.entries(USAGE_FILTER_FULL_WIDTHS)) {
+        expect(toolbarCss).toMatch(
+          new RegExp(
+            `\\.cxmu-select-wrap--${kind}\\s*\\{[^}]*width:\\s*${width}px;[^}]*min-width:\\s*${width}px;`,
+            'su',
+          ),
+        )
+      }
+
+      const fourFilters = ['node', 'runtime', 'provider', 'model'] as const
+      const fullRequiredNoPill = 220 + 10
+        + fourFilters.reduce((sum, kind) => sum + USAGE_FILTER_FULL_WIDTHS[kind], 0)
+        + 34 + 4 * 6
+      expect(
+        resolveUsageToolbarDensity({
+          toolbarWidth: 1000,
+          rangeWidth: 220,
+          showProgressPill: false,
+          fullProgressWidth: 0,
+          compactProgressWidth: 0,
+          visibleFilters: fourFilters,
+          hasPricingAction: true,
+        }),
+      ).toBe('full')
+      expect(
+        resolveUsageToolbarDensity({
+          toolbarWidth: fullRequiredNoPill,
+          rangeWidth: 220,
+          showProgressPill: false,
+          fullProgressWidth: 0,
+          compactProgressWidth: 0,
+          visibleFilters: fourFilters,
+          hasPricingAction: true,
+        }),
+      ).toBe('full')
+      expect(
+        resolveUsageToolbarDensity({
+          toolbarWidth: fullRequiredNoPill - 1,
+          rangeWidth: 220,
+          showProgressPill: false,
+          fullProgressWidth: 0,
+          compactProgressWidth: 0,
+          visibleFilters: fourFilters,
+          hasPricingAction: true,
+        }),
+      ).toBe('icon')
+    } finally {
+      dom.window.close()
+    }
   })
 
   it('resolves toolbar density progressively from full -> compact-status -> icon based on available width', async () => {
