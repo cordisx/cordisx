@@ -101,7 +101,7 @@ export function nativeModuleFactories(ast: SyntaxNode): ReadonlyMap<SyntaxNode, 
     for (const declaration of statement.declaration.declarations) {
       if (declaration.id.name !== '__webpack_modules__' || declaration.init?.type !== 'ObjectExpression') continue
       for (const [id, factory] of properties(declaration.init)) {
-        if (factory.type !== 'FunctionExpression' || factory.params.length !== 3) continue
+        if (factory.type !== 'FunctionExpression' || factory.params.length < 3) continue
         if (result.has(factory)) throw new Error('Duplicate native module factory')
         result.set(factory, String(id))
       }

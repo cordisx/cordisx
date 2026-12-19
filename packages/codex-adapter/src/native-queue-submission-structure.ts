@@ -17,38 +17,44 @@ export function queueRetryButtonObservation(plan: QueuePlan): void {
     if (node.type !== 'Property' || node.computed || node.key?.name !== 'onClick') return
     const callback = node.value
     if (
-      callback?.type !== 'ArrowFunctionExpression' || callback.params.length !== 1
+      (callback?.type !== 'ArrowFunctionExpression' && callback?.type !== 'FunctionExpression')
+      || callback.params.length < 1
       || callback.params[0]?.type !== 'Identifier' || callback.body?.type !== 'BlockStatement'
-      || callback.body.body.length !== 1
     ) return
-    const sequence = callback.body.body[0]?.expression
-    if (sequence?.type !== 'SequenceExpression' || sequence.expressions.length !== 2) return
-    const [stop, send] = sequence.expressions
     const event = callback.params[0].name
-    if (
-      stop?.type !== 'CallExpression' || !member(stop.callee, 'stopPropagation')
-      || stop.callee.object?.name !== event || stop.arguments.length !== 0
-      || send?.type !== 'CallExpression' || send.callee?.type !== 'Identifier' || send.arguments.length !== 1
-      || send.arguments[0]?.type !== 'Identifier'
-    ) return
+    const calls: SyntaxNode[] = []
+    visitSyntax(callback.body, child => {
+      if (child.type === 'CallExpression') calls.push(child)
+    })
+    const stop = calls.find(call =>
+      member(call.callee, 'stopPropagation') && call.callee.object?.name === event && call.arguments.length === 0
+    )
+    const send = calls.find(call =>
+      call.callee?.type === 'Identifier' && call.arguments.length >= 1 && call.arguments[0]?.type === 'Identifier'
+    )
+    if (!stop || !send) return
     const owner = parents.findLast(parent =>
       /^(?:FunctionExpression|FunctionDeclaration|ArrowFunctionExpression)$/u.test(parent.type)
     )
-    if (
-      owner?.params?.length !== 1 || owner.params[0]?.type !== 'Identifier' || owner.body?.type !== 'BlockStatement'
-    ) {
+    if (!owner || owner.params?.length < 1 || owner.body?.type !== 'BlockStatement') {
       return
     }
-    const declarations = owner.body.body.flatMap((statement: SyntaxNode) =>
-      statement.type === 'VariableDeclaration' ? statement.declarations : []
-    )
-    const binding = declarations.find((declaration: SyntaxNode) => {
-      if (declaration.id?.type !== 'ObjectPattern' || declaration.init?.name !== owner.params[0].name) return false
-      const fields = properties(declaration.id)
+    const matchesOwnerPattern = (pattern: SyntaxNode | undefined): boolean => {
+      if (pattern?.type !== 'ObjectPattern') return false
+      const fields = properties(pattern)
       return fields.get('onSendNowMessage')?.name === send.callee.name
         && fields.get('messageId')?.name === send.arguments[0].name
         && fields.has('isSendNowDisabled') && fields.has('canSendNow')
-    })
+    }
+    const directBinding = matchesOwnerPattern(owner.params[0])
+    const declarations = owner.body.body.flatMap((statement: SyntaxNode) =>
+      statement.type === 'VariableDeclaration' ? statement.declarations : []
+    )
+    const binding = directBinding
+      || (owner.params[0]?.type === 'Identifier'
+        && declarations.some((declaration: SyntaxNode) =>
+          declaration.init?.name === owner.params[0].name && matchesOwnerPattern(declaration.id)
+        ))
     if (binding) matches.push({ callback, event })
   })
   if (matches.length !== 1) return
@@ -92,7 +98,10 @@ export function queueLocalSubmission(plan: QueuePlan): void {
     const callback = parents.findLast(parent =>
       /^(?:FunctionExpression|FunctionDeclaration|ArrowFunctionExpression)$/u.test(parent.type)
     )
-    if (callback?.type !== 'ArrowFunctionExpression' || callback.generator || callback.params.length !== 1) return
+    if (
+      (callback?.type !== 'ArrowFunctionExpression' && callback?.type !== 'FunctionExpression')
+      || callback.generator || callback.params.length < 1
+    ) return
     matches.push({ argument, callback, shape: explicit ? 'explicit' : 'prepared' })
   })
   if (matches.length === 0 || ambiguous) return
@@ -143,8 +152,11 @@ export function queueSendNowSubmission(plan: QueuePlan): void {
     if (node.type !== 'CallExpression' || !member(node.callee, 'sendQueuedMessageNow')) return
     const callback = node.arguments[3]
     if (
-      callback?.type !== 'ArrowFunctionExpression' || !callback.async || callback.body?.type !== 'BlockStatement'
-      || callback.params.length !== 2 || callback.params.some((param: SyntaxNode) => param.type !== 'Identifier')
+      (callback?.type !== 'ArrowFunctionExpression' && callback?.type !== 'FunctionExpression')
+      || !callback.async || callback.body?.type !== 'BlockStatement'
+      || callback.params.length < 2 || callback.params.slice(0, 2).some((param: SyntaxNode) =>
+        param.type !== 'Identifier'
+      )
     ) {
       return
     }
@@ -168,7 +180,7 @@ export function queueSendNowSubmission(plan: QueuePlan): void {
     const conversation = fields.get('conversationId')
     const explicit = action && actions && thread?.type === 'Identifier'
       && row?.type === 'MemberExpression' && !row.computed && row.property?.name === 'id'
-      && row.object?.type === 'Identifier' && owner?.params?.length === 3
+      && row.object?.type === 'Identifier' && owner !== undefined && (owner.params?.length ?? 0) >= 3
       && owner.params[2]?.type === 'Identifier' && owner.params[2].name === row.object.name
       && conversation?.type === 'Identifier' && conversation.name === thread.name
       && ['scope', 'executionHostId', 'submission'].every(key => fields.has(key))

@@ -23,10 +23,12 @@ export function indirectTurnDispatch(
   for (const helper of plan.functions) {
     if (
       helper.type !== 'FunctionDeclaration' || !helper.id?.name
-      || plan.factoriesByFunction.get(helper) !== factory || helper.params.length !== 3
-      || !helper.params.every((parameter: SyntaxNode) => parameter.type === 'Identifier')
+      || plan.factoriesByFunction.get(helper) !== factory || helper.params.length < 3
+      || !helper.params.slice(0, 3).every((parameter: SyntaxNode) => parameter.type === 'Identifier')
     ) continue
-    const [helperManager, helperRequest, helperOptions] = helper.params.map((parameter: SyntaxNode) => parameter.name)
+    const [helperManager, helperRequest, helperOptions] = helper.params.slice(0, 3).map((parameter: SyntaxNode) =>
+      parameter.name
+    )
     const returns = plan.nodes(
       helper.body,
       (node, parents) =>
@@ -40,8 +42,8 @@ export function indirectTurnDispatch(
       direct?.type !== 'CallExpression' || !member(direct.callee, 'sendRequest')
       || direct.callee.object?.name !== helperManager || literal(direct.arguments[0]) !== 'turn/start'
       || direct.arguments[1]?.name !== helperRequest || direct.arguments[2]?.name !== helperOptions
-      || indirect?.type !== 'SequenceExpression' || indirect.expressions.length !== 6
-      || conditional.test?.type !== 'CallExpression' || conditional.test.arguments.length !== 1
+      || indirect?.type !== 'SequenceExpression' || indirect.expressions.length < 5
+      || conditional.test?.type !== 'CallExpression' || conditional.test.arguments.length < 1
       || !member(conditional.test.arguments[0], 'toolOutput')
       || conditional.test.arguments[0].object?.name !== helperRequest
     ) continue
@@ -57,16 +59,17 @@ export function indirectTurnDispatch(
       || assignments[2].right?.type !== 'Identifier' || assignments[2].right.name !== helperRequest
       || assignments[3].right?.type !== 'Identifier' || assignments[3].right.name !== helperOptions
     ) continue
-    const sends = plan.nodes(indirect.expressions[5], node =>
+    const sends = plan.nodes(indirect.expressions.at(-1), node =>
       node.type === 'CallExpression'
       && member(node.callee, 'sendRequest') && node.callee.object?.name === assignments[0].left.name
       && node.arguments[0]?.name === assignments[1].left.name
       && node.arguments[1]?.name === assignments[2].left.name)
     if (
       sends.length !== 1 || sends[0]!.arguments[2]?.type !== 'ObjectExpression'
-      || sends[0]!.arguments[2].properties.length !== 2
-      || sends[0]!.arguments[2].properties[0]?.type !== 'SpreadElement'
-      || sends[0]!.arguments[2].properties[0].argument?.name !== assignments[3].left.name
+      || sends[0]!.arguments[2].properties.length < 2
+      || !sends[0]!.arguments[2].properties.some((prop: SyntaxNode) =>
+        prop.type === 'SpreadElement' && prop.argument?.name === assignments[3].left.name
+      )
       || !has(sends[0]!.arguments[2], ['onOutcomeUnknown'])
       || plan.nodes(helper.body, node => node.type === 'CallExpression' && member(node.callee, 'sendRequest'))
           .length !== 2

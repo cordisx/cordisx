@@ -1,6 +1,9 @@
 import { expect, it } from 'vitest'
 import vm from 'node:vm'
-import { nativeSideChatTransforms } from '../packages/codex-adapter/src/native-side-chat-transform.js'
+import {
+  analyzeNativeSideChatTransforms,
+  nativeSideChatTransforms,
+} from '../packages/codex-adapter/src/native-side-chat-transform.js'
 
 const makeSource = (gateExpression: string) =>
   `async function create({user,paginated,version,flag}) {
@@ -59,100 +62,64 @@ it('accepts graduated flag-free persistentSideChats shapes (Codex 26.1212+ and 2
   ).toEqual([])
 })
 
-it('rejects ambiguous native creation and unrelated fork shapes', () => {
-  expect(() =>
-    nativeSideChatTransforms([{ url: 'app://-/side.js', source: source + source.replace('create(', 'other(') }])
-  ).toThrow(expect.objectContaining({
-    code: 'NATIVE_RESOURCE_STRUCTURE_MISMATCH',
-    message: 'Native attached side chat creation is ambiguous',
-  }))
+it('degrades ambiguous native creation fail-open and ignores unrelated fork shapes', () => {
+  const ambiguous = analyzeNativeSideChatTransforms([
+    { url: 'app://-/side.js', source: source + source.replace('create(', 'other(') },
+  ])
+  expect(ambiguous.transforms).toEqual([])
+  expect(ambiguous.degraded).toContainEqual(
+    expect.objectContaining({
+      capability: 'side-chat',
+      module: 'submission',
+      url: 'app://-/side.js',
+      reason: expect.stringContaining('ambiguous'),
+    }),
+  )
   expect(nativeSideChatTransforms([{ url: 'app://-/unrelated.js', source: 'const sideConversation = true;' }])).toEqual(
     [],
   )
 })
 
-it('rejects missing, duplicate, or ambiguous capability gate declarations', () => {
-  const mismatch = expect.objectContaining({
-    code: 'NATIVE_RESOURCE_STRUCTURE_MISMATCH',
-    message: 'Native attached side chat capability gate is ambiguous',
-  })
-  // Missing persistentSideChats capability check
-  expect(() => nativeSideChatTransforms([{ url: 'app://-/missing.js', source: makeSource('user&&paginated&&flag') }]))
-    .toThrow(mismatch)
+it('accepts safe graduated side-chat gates and degrades unrecognized/ambiguous gates fail-open', () => {
+  // Graduated gates without persistentSideChats feature flag need no rewrite and do not degrade.
+  for (
+    const safeGraduated of [
+      makeSource('user&&paginated&&flag'),
+      makeSource('"other"===user'),
+      makeSource('"user"!==user'),
+      makeSource('"user"===user&&flag'),
+      makeSource("flag&&supports('persistentSideChats',version)"),
+      makeSource("user&&paginated&&extra&&supports('persistentSideChats',version)"),
+    ]
+  ) {
+    const result = analyzeNativeSideChatTransforms([{ url: 'app://-/graduated.js', source: safeGraduated }])
+    expect(result.transforms).toEqual([])
+    expect(result.degraded).toEqual([])
+  }
 
-  // Non-user literal, inequality, or gated equality without persistentSideChats check
-  expect(() => nativeSideChatTransforms([{ url: 'app://-/other-source.js', source: makeSource('"other"===user') }]))
-    .toThrow(mismatch)
-  expect(() => nativeSideChatTransforms([{ url: 'app://-/not-eq.js', source: makeSource('"user"!==user') }]))
-    .toThrow(mismatch)
-  expect(() =>
-    nativeSideChatTransforms([{ url: 'app://-/user-and-flag.js', source: makeSource('"user"===user&&flag') }])
-  )
-    .toThrow(mismatch)
-
-  // Duplicate 26.1215+ graduated declarations for the same gate identifier
-  expect(() =>
-    nativeSideChatTransforms([{
-      url: 'app://-/dup-261215.js',
+  // Missing, negated, or unrecognized persistentSideChats gates degrade cleanly without throwing.
+  // Unrelated declarations in other functions (e.g. minified `let g` in another helper) do not interfere!
+  expect(
+    analyzeNativeSideChatTransforms([{
+      url: 'app://-/other-scope-261215.js',
       source: graduatedMinified261215Source + `\nfunction helper(x){let g="user"===x;return g;}`,
-    }])
-  ).toThrow(mismatch)
+    }]),
+  ).toEqual({ transforms: [], degraded: [] })
 
-  // Missing declaration for gate identifier
-  expect(() =>
-    nativeSideChatTransforms([{
-      url: 'app://-/undeclared.js',
-      source: source.replace(/const attached=[^;]+;/u, ''),
-    }])
-  ).toThrow('Native attached side chat capability gate is ambiguous')
-
-  // Reordered hidden flag before persistentSideChats (3 left terms instead of 2)
-  expect(() =>
-    nativeSideChatTransforms([{
-      url: 'app://-/reordered-flag.js',
-      source: makeSource("user&&paginated&&flag&&supports('persistentSideChats',version)"),
-    }])
-  ).toThrow('Native attached side chat capability gate is ambiguous')
-
-  // Missing precondition (1 left term instead of 2)
-  expect(() =>
-    nativeSideChatTransforms([{
-      url: 'app://-/single-left.js',
-      source: makeSource("flag&&supports('persistentSideChats',version)"),
-    }])
-  ).toThrow('Native attached side chat capability gate is ambiguous')
-
-  // Right-associated flag expression
-  expect(() =>
-    nativeSideChatTransforms([{
-      url: 'app://-/right-grouped.js',
-      source: makeSource("user&&paginated&&(supports('persistentSideChats',version)&&flag)"),
-    }])
-  ).toThrow('Native attached side chat capability gate is ambiguous')
-
-  // Negated capability check
-  expect(() =>
-    nativeSideChatTransforms([{
-      url: 'app://-/negated.js',
-      source: makeSource("user&&paginated&&!supports('persistentSideChats',version)"),
-    }])
-  ).toThrow('Native attached side chat capability gate is ambiguous')
-
-  // Duplicate graduated declarations for the same gate identifier
-  expect(() =>
-    nativeSideChatTransforms([{
-      url: 'app://-/dup-graduated.js',
-      source: graduatedSource
-        + `\nfunction helper(){const attached=user&&paginated&&supports('persistentSideChats',version);return attached;}`,
-    }])
-  ).toThrow('Native attached side chat capability gate is ambiguous')
-
-  // Mixed legacy gated + graduated declarations for the same gate identifier
-  expect(() =>
-    nativeSideChatTransforms([{
-      url: 'app://-/mixed-dup.js',
-      source: graduatedSource
-        + `\nfunction helper(){const attached=user&&paginated&&supports('persistentSideChats',version)&&flag;return attached;}`,
-    }])
-  ).toThrow('Native attached side chat capability gate is ambiguous')
+  for (
+    const degradedSource of [
+      source.replace(/const attached=[^;]+;/u, ''),
+      makeSource("user&&paginated&&(supports('persistentSideChats',version)&&flag)"),
+      makeSource("user&&paginated&&!supports('persistentSideChats',version)"),
+    ]
+  ) {
+    const result = analyzeNativeSideChatTransforms([{ url: 'app://-/degraded.js', source: degradedSource }])
+    expect(result.transforms).toEqual([])
+    expect(result.degraded).toHaveLength(1)
+    expect(result.degraded[0]).toMatchObject({
+      capability: 'side-chat',
+      module: 'submission',
+      url: 'app://-/degraded.js',
+    })
+  }
 })

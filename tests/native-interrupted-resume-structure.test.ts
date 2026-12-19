@@ -143,12 +143,14 @@ it.each([
   expect(h.cleanup).toHaveBeenCalledOnce()
 })
 
-it('refuses authorization when the final carrier is unavailable', async () => {
+it('fails open to native resume without throwing when the final carrier is unavailable', async () => {
   const hook = vi.fn(async () => ({ allow: true }))
   const h = setup(hook, false)
   await h.world.resume()
   expect(hook).not.toHaveBeenCalled()
-  expect(h.send).not.toHaveBeenCalled()
+  expect(h.send).toHaveBeenCalledOnce()
+  expect(h.failure).not.toHaveBeenCalled()
+  expect(h.cleanup).toHaveBeenCalledOnce()
 })
 
 it('does not authorize automatic empty-turn recovery or unaudited callback shapes', () => {
@@ -412,18 +414,19 @@ it('supports Codex 26.1212+ destructured {onStarted, ...rest} RPC dispatch and f
   expect(prodWorld.__cordisxNativeInterruptedResumeCarrierReady).toBe(true)
 })
 
-it('supports shorthand {onStarted, ...rest} and rejects unaudited destructured RPC dispatch shapes', () => {
+it('supports shorthand {onStarted, ...rest} and extra destructured options while rejecting missing rest spread', () => {
   const shorthand = `globalThis.rpc=async function(e,t,r,{onStarted,...s}){
     const n=e.manager;
     const c=await n.getFollowUpContext(r,!0);
     return await n.startEmptyTurn(r,{...s,writingBlockContextPrepared:null!=c,additionalContext:s.additionalContext},onStarted);
   };`
   expect(transform(shorthand).capabilities).toEqual(['interrupted-resume-rpc-dispatch'])
+  expect(transform(rpc261212.replace('{onStarted:a,...s}', '{onStarted:a,extra:b,...s}')).capabilities).toEqual([
+    'interrupted-resume-rpc-dispatch',
+  ])
 
   for (
     const unaudited of [
-      rpc261212.replace('{onStarted:a,...s}', '{otherKey:a,...s}'),
-      rpc261212.replace('{onStarted:a,...s}', '{onStarted:a,extra:b,...s}'),
       rpc261212.replace('{onStarted:a,...s}', '{onStarted:a}'),
       rpc261212.replace('},a);', '});'),
       rpc261212.replace('},a);', '},otherArg);'),

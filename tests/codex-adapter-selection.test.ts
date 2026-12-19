@@ -89,16 +89,24 @@ describe('independent adapter combinations', () => {
       })
     ).toThrow('incompatible')
   })
-  it('classifies side-chat gate structure mismatches as unsupported', () => {
+  it('degrades unrecognized side-chat gate shapes without failing submission', () => {
     const scripts = resources()
     scripts.push({
       url: 'app://-/assets/side-mismatch.js',
       source: `async function create(u){
-        const attached = u && flag;
+        const attached = u && !supports('persistentSideChats', v);
         return fork({sourceConversationId:'p',...attached?{attachToSource:!0}:{ephemeral:!0},developerInstructions:'x',sideConversation:!0,sideConversationParentNavigationPath:'r'});
       }`,
     })
-    expect(() => selectAdapterModules([candidate('base')], { ...input(), resources: scripts }))
-      .toThrow(expect.objectContaining({ code: 'unsupported' }))
+    const plan = selectAdapterModules([candidate('base')], { ...input(), resources: scripts })
+    expect(plan.modules.map(m => m.id)).toContain('submission')
+    expect(plan.transforms.length).toBeGreaterThanOrEqual(2)
+    expect(plan.degraded).toContainEqual(
+      expect.objectContaining({
+        capability: 'side-chat',
+        module: 'submission',
+        url: 'app://-/assets/side-mismatch.js',
+      }),
+    )
   })
 })

@@ -26,12 +26,18 @@ export function nativeBrowserSessionTransforms(
     const ast = parseNativeSource(resource.source)
     visitSyntax(ast, (node, parents) => {
       if (node.type !== 'CallExpression' || !member(node.callee, 'addStreamRoleStateCallback')) return
-      const fn = [...parents].reverse().find(parent => parent.type === 'FunctionDeclaration')
+      const fn = [...parents].reverse().find(parent =>
+        /^(?:FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/u.test(parent.type)
+        && parent.body?.type === 'BlockStatement'
+      )
       const callback = node.arguments[0]
-      if (!fn || fn.params.length !== 3 || fn.params.some((param: SyntaxNode) => param.type !== 'Identifier')) return
-      if (node.callee.object.type !== 'Identifier' || callback?.type !== 'ArrowFunctionExpression') return
+      if (!fn || fn.params.length < 2) return
+      if (
+        node.callee.object.type !== 'Identifier'
+        || (callback?.type !== 'ArrowFunctionExpression' && callback?.type !== 'FunctionExpression')
+      ) return
       const manager = node.callee.object.name
-      if (manager !== fn.params[1].name) return
+      if (!fn.params.some((param: SyntaxNode) => param.type === 'Identifier' && param.name === manager)) return
       // Reuse the original capture closure, including its session-ID normalization and native owner route.
       const captures: SyntaxNode[] = []
       visitSyntax(callback.body, child => {

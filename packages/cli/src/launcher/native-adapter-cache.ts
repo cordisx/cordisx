@@ -9,7 +9,7 @@ import { TransformMaterializationSession } from './codex-adapter/materialization
 import { checkPreparationSignal } from './codex-adapter/preparation-error.js'
 const NATIVE_SUBMISSION_CACHE_SCHEMA = 2
 /** Bump whenever structural discovery or its generated transform contract changes. */
-const NATIVE_SUBMISSION_ANALYZER_VERSION = 15
+const NATIVE_SUBMISSION_ANALYZER_VERSION = 16
 const SHA256 = /^[a-f0-9]{64}$/u
 
 export interface CachedNativeTransform {
@@ -30,6 +30,7 @@ export interface NativeSubmissionAnalysisCache {
   readonly identity: string
   readonly modules: AdapterSelection['modules']
   readonly rejected: AdapterSelection['rejected']
+  readonly degraded?: AdapterSelection['degraded']
   readonly transforms: readonly CachedNativeTransform[]
   readonly accountCapability?: NativeAccountCapabilityDescriptor
 }
@@ -149,6 +150,11 @@ export async function readAnalysisCache(
         record && typeof record.id === 'string'
         && typeof record.identity === 'string' && typeof record.reason === 'string'
       )
+      || (value.degraded !== undefined && (!Array.isArray(value.degraded)
+        || !value.degraded.every(entry =>
+          entry && typeof entry.capability === 'string' && typeof entry.module === 'string'
+          && typeof entry.reason === 'string' && (entry.url === undefined || typeof entry.url === 'string')
+        )))
       || !Array.isArray(value.transforms) || value.transforms.length === 0
       || !value.transforms.every(transform => validCachedTransform(transform, resources))
       || new Set(value.transforms.map(transform => transform.url)).size !== value.transforms.length
@@ -246,6 +252,7 @@ export async function discoverNativeAdapterAnalysis(
       transforms: captured,
       modules: discovered.modules,
       rejected: discovered.rejected,
+      ...(discovered.degraded === undefined ? {} : { degraded: discovered.degraded }),
       ...(discovered.accountCapability === undefined ? {} : { accountCapability: discovered.accountCapability }),
     },
   }

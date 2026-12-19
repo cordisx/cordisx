@@ -18,34 +18,40 @@ const tokenValid = `(typeof __cxToken==='string'&&__cxToken.length>=16&&__cxToke
 /** Only the explicit user callback receives a grant; automatic empty turns are not authorized. */
 export function interruptedResumeSubmission(plan: ResumePlan): void {
   visitSyntax(plan.ast, (node, parents) => {
-    if (node.type !== 'CallExpression' || node.arguments.length !== 4) return
+    if (node.type !== 'CallExpression' || node.arguments.length < 4) return
     const options = node.arguments[3]
     const [scope, host, thread] = node.arguments
+    const extraArgs = node.arguments.slice(4) as SyntaxNode[]
     if (
-      options?.type !== 'ObjectExpression' || options.properties.length !== 2
+      options?.type !== 'ObjectExpression'
       || !has(options, ['collaborationMode', 'turnTrigger'])
       || literal(properties(options).get('turnTrigger')) !== trigger
     ) return
-    const callback = parents.findLast(parent => parent.type === 'ArrowFunctionExpression')
-    if (!callback || callback.params.length !== 0 || callback.body.type !== 'BlockStatement') return
+    const callback = parents.findLast(parent =>
+      parent.type === 'ArrowFunctionExpression' || parent.type === 'FunctionExpression'
+    )
+    if (!callback) return
     if (
       scope?.type !== 'Identifier' || thread?.type !== 'Identifier'
       || host?.type !== 'CallExpression' || !member(host.callee, 'get')
-      || host.callee.object?.name !== scope.name || host.arguments.length !== 2
+      || host.callee.object?.name !== scope.name || host.arguments.length < 2
       || host.arguments[1]?.name !== thread.name
       || !parents.some(parent => parent.type === 'LogicalExpression' && parent.operator === '&&')
     ) return
     // Keep the native catch/finally lifecycle around the replacement promise.
     const chain = parents.slice(parents.indexOf(callback) + 1)
     if (!chain.some(parent => member(parent, 'catch')) || !chain.some(parent => member(parent, 'finally'))) return
+    const extraArgList = extraArgs.length > 0 ? `,${extraArgs.map(arg => plan.text(arg)).join(',')}` : ''
     plan.replace(
       node,
-      `(async (__cxSend,__cxNativeScope,__cxHost,__cxThread,__cxOptions)=>{
+      `(async (__cxSend,__cxNativeScope,__cxHost,__cxThread,__cxOptions,...__cxRest)=>{
       const __cxResume=globalThis.__cordisxNativeResumeInterrupted;
       if(__cxHost!=='local'||typeof __cxResume!=='function')
-        return __cxSend(__cxNativeScope,__cxHost,__cxThread,__cxOptions);
-      if(globalThis.__cordisxNativeInterruptedResumeCarrierReady!==true)
-        throw new Error('Interrupted resume carrier unavailable');
+        return __cxSend(__cxNativeScope,__cxHost,__cxThread,__cxOptions,...__cxRest);
+      if(globalThis.__cordisxNativeInterruptedResumeCarrierReady!==true){
+        try{console.warn?.('[cordisx] interrupted resume carrier unavailable; passing through to native Codex')}catch{}
+        return __cxSend(__cxNativeScope,__cxHost,__cxThread,__cxOptions,...__cxRest);
+      }
       const __cxDecision=await __cxResume(__cxThread,__cxHost);
       const __cxToken=__cxDecision?.operationToken;
       if(__cxDecision?.allow!==true||__cxDecision.continuation!==void 0
@@ -55,8 +61,10 @@ export function interruptedResumeSubmission(plan: ResumePlan): void {
         throw new Error('Interrupted resume admission rejected');
       return __cxSend(__cxNativeScope,__cxHost,__cxThread,{...__cxOptions,
         ...(__cxToken===void 0?{}:{__cordisxOperationToken:__cxToken}),
-        ...(__cxDecision.serviceTier===void 0?{}:{__cordisxServiceTier:__cxDecision.serviceTier})});
-    })((${plan.text(node.callee)}),${plan.text(scope)},${plan.text(host)},${plan.text(thread)},${plan.text(options)})`,
+        ...(__cxDecision.serviceTier===void 0?{}:{__cordisxServiceTier:__cxDecision.serviceTier})},...__cxRest);
+    })((${plan.text(node.callee)}),${plan.text(scope)},${plan.text(host)},${plan.text(thread)},${
+        plan.text(options)
+      }${extraArgList})`,
     )
     plan.capabilities.push('interrupted-resume-submission')
     plan.claimCapability('interrupted-resume-submission', callback)
@@ -128,13 +136,17 @@ function extractRpcOptionsParam(param: SyntaxNode | undefined): RpcOptionsParam 
     }
     if (property.type === 'Property' && !property.computed) {
       const key = property.key.type === 'Identifier' ? property.key.name : literal(property.key)
-      if (key !== 'onStarted' || onStartedName !== undefined || property.value?.type !== 'Identifier') return undefined
-      onStartedName = property.value.name
+      if (key === 'onStarted') {
+        const target = property.value?.type === 'AssignmentPattern' ? property.value.left : property.value
+        if (onStartedName !== undefined || target?.type !== 'Identifier') return undefined
+        onStartedName = target.name
+      }
+      // Accept additional destructured native properties as long as `...rest` forwards CordisX carriers.
       continue
     }
     return undefined
   }
-  return optionsName && onStartedName ? { optionsName, onStartedName } : undefined
+  return optionsName ? { optionsName, ...(onStartedName ? { onStartedName } : {}) } : undefined
 }
 
 /** Main-process RPC ignores renderer-only empty-turn options. Carry an admitted
@@ -142,7 +154,7 @@ function extractRpcOptionsParam(param: SyntaxNode | undefined): RpcOptionsParam 
 export function interruptedResumeRpcDispatch(plan: ResumePlan): void {
   for (const fn of plan.functions) {
     if (
-      !fn.async || fn.params.length !== 4
+      !fn.async || fn.params.length < 4
       || fn.params.slice(0, 3).some((p: SyntaxNode) => p.type !== 'Identifier')
     ) continue
     const [, host, thread] = fn.params
@@ -153,10 +165,10 @@ export function interruptedResumeRpcDispatch(plan: ResumePlan): void {
       node.type === 'CallExpression'
       && member(node.callee, 'startEmptyTurn')
       && (onStartedName !== undefined
-        ? (node.arguments.length === 3
+        ? (node.arguments.length >= 3
           && node.arguments[2]?.type === 'Identifier'
           && node.arguments[2].name === onStartedName)
-        : node.arguments.length === 2)
+        : node.arguments.length >= 2)
       && node.arguments[0]?.name === thread.name
       && has(node.arguments[1], ['writingBlockContextPrepared', 'additionalContext'])
       && node.arguments[1].properties.some((p: SyntaxNode) =>
@@ -173,13 +185,16 @@ export function interruptedResumeRpcDispatch(plan: ResumePlan): void {
       && (literal(node.arguments[1]) === true || node.arguments[1]?.type === 'UnaryExpression'
           && node.arguments[1].operator === '!' && literal(node.arguments[1].argument) === 0))
     if (reads.length !== 1 || reads[0]!.start >= call.start) continue
+    const extraStart = onStartedName !== undefined ? 3 : 2
+    const extraArgs = (call.arguments.slice(extraStart) as SyntaxNode[]).map(arg => plan.text(arg))
     const passThroughCall = onStartedName !== undefined
-      ? '__cxManager.startEmptyTurn(__cxThread,__cxOptions,__cxOnStarted)'
-      : '__cxManager.startEmptyTurn(__cxThread,__cxOptions)'
-    const onStartedArg = onStartedName !== undefined ? `,${plan.text(call.arguments[2])}` : ''
+      ? '__cxManager.startEmptyTurn(__cxThread,__cxOptions,__cxOnStarted,...__cxExtra)'
+      : '__cxManager.startEmptyTurn(__cxThread,__cxOptions,...__cxExtra)'
+    const onStartedArg = onStartedName !== undefined ? `,${plan.text(call.arguments[2])}` : ',void 0'
+    const extraArgList = extraArgs.length > 0 ? `,${extraArgs.join(',')}` : ''
     plan.replace(
       call,
-      `(async (__cxManager,__cxThread,__cxOptions,__cxHost,__cxOnStarted)=>{
+      `(async (__cxManager,__cxThread,__cxOptions,__cxHost,__cxOnStarted,...__cxExtra)=>{
       const __cxToken=__cxOptions.__cordisxOperationToken;
       if(__cxToken===void 0)return ${passThroughCall};
       const __cxTier=__cxOptions.__cordisxServiceTier;
@@ -206,7 +221,9 @@ export function interruptedResumeRpcDispatch(plan: ResumePlan): void {
         }catch{}
       }
       return __cxResult;
-    })(${plan.text(manager)},${plan.text(thread)},${plan.text(call.arguments[1])},${plan.text(host)}${onStartedArg})`,
+    })(${plan.text(manager)},${plan.text(thread)},${plan.text(call.arguments[1])},${
+        plan.text(host)
+      }${onStartedArg}${extraArgList})`,
     )
     plan.capabilities.push('interrupted-resume-rpc-dispatch')
     plan.claimCapability('interrupted-resume-rpc-dispatch', fn)

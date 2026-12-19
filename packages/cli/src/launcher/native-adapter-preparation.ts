@@ -144,6 +144,7 @@ export function startNativeAdapterPreparation(
         transforms,
         modules: result.analysis.modules,
         rejected: result.analysis.rejected,
+        ...(result.analysis.degraded === undefined ? {} : { degraded: result.analysis.degraded }),
       }, signal)
       checkPreparationSignal(signal)
       if (!result.cacheHit && result.cacheable) {

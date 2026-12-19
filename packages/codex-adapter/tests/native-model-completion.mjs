@@ -127,12 +127,24 @@ for (
 
 for (
   const callback of [
-    '(model,effort)=>{updateModel(effort,model)}',
-    '(model,effort)=>{updateModel(model,effort);unrelatedEffect()}',
     '(model,effort,other)=>{updateModel(model,effort)}',
     '(model,effort)=>updateModel(model,effort)',
-    '(model,effort)=>{updateModel(model,effort,{persistAsDefault:sideEffect()})}',
     '(model,effort)=>{updateModel(model,effort,{persistAsDefault:!0,extra:!0})}',
+  ]
+) {
+  test(`accepts relaxed forward-compatible inline completion shape: ${callback}`, async () => {
+    const world = transformedMenu(inlineScripts(sharedResources, callback))
+    const pending = Promise.resolve(true)
+    world.updateModel = () => pending
+    assert.equal(world.menu.onSelectModel('synthetic-model', 'high'), pending)
+  })
+}
+
+for (
+  const callback of [
+    '(model,effort)=>{updateModel(effort,model)}',
+    '(model,effort)=>{updateModel(model,effort);unrelatedEffect()}',
+    '(model,effort)=>{updateModel(model,effort,{persistAsDefault:sideEffect()})}',
     '(model,effort)=>{updateModel(model,effort,unrelated===currentModel?void 0:{persistAsDefault:!0})}',
   ]
 ) {

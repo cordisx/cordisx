@@ -122,7 +122,7 @@ export function locateNativeModelProviderMountSeat(
   document: Document,
   owner?: Element,
 ): NativeModelProviderSeat | undefined {
-  const candidates = [...document.querySelectorAll<HTMLElement>(
+  let candidates = [...document.querySelectorAll<HTMLElement>(
     'button[data-codex-intelligence-trigger="true"][aria-haspopup="menu"],'
       + 'button[data-composer-navigation-target="reasoning"][data-selected-reasoning-effort][aria-haspopup="menu"],'
       + 'button[data-composer-navigation-target="reasoning"][aria-busy="true"][disabled]',
@@ -139,6 +139,24 @@ export function locateNativeModelProviderMountSeat(
     ) return []
     return [{ trigger, footer }]
   })
+  // Loose semantic fallback: if Codex renames the button's data-* attributes, still locate the
+  // unique visible menu trigger inside the composer footer whose React fiber owns model selection.
+  if (candidates.length === 0) {
+    candidates = [...document.querySelectorAll<HTMLElement>(
+      '[data-codex-composer-root][data-composer-placement] [data-composer-footer-responsive] button[aria-haspopup="menu"]',
+    )].flatMap(trigger => {
+      if (
+        trigger.closest('[data-cordisx-surface-host]') !== null
+        || trigger.closest('[data-cordisx-model-provider-selector]') !== null
+      ) return []
+      const composer = trigger.closest<HTMLElement>('[data-codex-composer-root][data-composer-placement]')
+      const footer = trigger.closest<HTMLElement>('[data-composer-footer-responsive]')
+      if (!composer || !footer || !composer.contains(footer) || (owner !== undefined && composer !== owner)) return []
+      if (!visible(trigger) || !visible(composer) || !visible(footer)) return []
+      if (!locateNativeModelSelectionControl(trigger)) return []
+      return [{ trigger, footer }]
+    })
+  }
   if (candidates.length !== 1) return undefined
   const { trigger, footer } = candidates[0]!
   // Include single-child event wrappers, but leave layout/overlay slot containers
@@ -230,7 +248,7 @@ export function nativeComposerThreadId(composer: Element): string | undefined {
 /** Native menu owner contracts: separate effort selection and unified model/effort selection. */
 export function locateNativeModelSelectionControl(trigger: HTMLElement): NativeModelSelectionControl | undefined {
   let fiber: ReactFiber | null | undefined = reactFiber(trigger)
-  for (let depth = 0; fiber !== undefined && fiber !== null && depth < 64; depth += 1, fiber = fiber.return) {
+  for (let depth = 0; fiber !== undefined && fiber !== null && depth < 96; depth += 1, fiber = fiber.return) {
     const props = record(fiber.memoizedProps)
     const model = props?.model
     const reasoningEffort = props?.reasoningEffort

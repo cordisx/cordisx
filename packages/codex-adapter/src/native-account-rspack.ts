@@ -141,22 +141,35 @@ function serviceDefinition(resource: NativeScriptResource, moduleId: string): bo
   const getter = exported.get('appServices'), setter = exported.get('setAppServices')
   if (getter?.length !== 1 || setter?.length !== 1) return false
   const get = getter[0]!, set = setter[0]!
+  const getterTarget =
+    get.type === 'ArrowFunctionExpression' && get.params.length === 0 && get.body.type === 'Identifier'
+      ? get.body.name
+      : (get.type === 'ArrowFunctionExpression' || get.type === 'FunctionExpression')
+          && get.params.length === 0 && get.body.type === 'BlockStatement' && get.body.body.length === 1
+          && get.body.body[0].type === 'ReturnStatement' && get.body.body[0].argument?.type === 'Identifier'
+      ? get.body.body[0].argument.name
+      : undefined
+  const setterParam = (set.type === 'FunctionExpression' || set.type === 'ArrowFunctionExpression')
+      && set.params.length >= 1 && set.params[0].type === 'Identifier'
+    ? set.params[0].name
+    : undefined
+  const assignment = set.body?.type === 'BlockStatement' && set.body.body.length === 1
+      && set.body.body[0].type === 'ExpressionStatement'
+    ? set.body.body[0].expression
+    : set.body?.type === 'AssignmentExpression'
+    ? set.body
+    : undefined
   if (
-    get.type !== 'ArrowFunctionExpression' || get.params.length !== 0 || get.body.type !== 'Identifier'
-    || set.type !== 'FunctionExpression' || set.params.length !== 1 || set.params[0].type !== 'Identifier'
-    || set.body.body.length !== 1 || set.body.body[0].type !== 'ExpressionStatement'
-  ) return false
-  const assignment = set.body.body[0].expression
-  if (
-    assignment.type !== 'AssignmentExpression' || assignment.operator !== '='
-    || assignment.left?.type !== 'Identifier' || assignment.left.name !== get.body.name
-    || assignment.right?.type !== 'Identifier' || assignment.right.name !== set.params[0].name
+    !getterTarget || !setterParam || !assignment
+    || assignment.type !== 'AssignmentExpression' || assignment.operator !== '='
+    || assignment.left?.type !== 'Identifier' || assignment.left.name !== getterTarget
+    || assignment.right?.type !== 'Identifier' || assignment.right.name !== setterParam
   ) return false
   const declarations = factory.body.body.flatMap((statement: SyntaxNode) =>
     statement.type === 'VariableDeclaration' ? statement.declarations : []
   )
   return declarations.some((declaration: SyntaxNode) =>
-    declaration.id?.type === 'Identifier' && declaration.id.name === get.body.name && declaration.init === null
+    declaration.id?.type === 'Identifier' && declaration.id.name === getterTarget && declaration.init === null
   )
 }
 
