@@ -39,6 +39,7 @@ it('builds the Host and model-service styles in their existing cascade order', a
       '../../../assets/illustrations/empty-state/v4-flat/plugins.css',
       '../host-ui/empty-state.css',
       'manager-standalone.css',
+      'manager-nav-rail-position.css',
       '../model-providers.css',
       'pages/model-services.css',
       'pages/model-catalog/model-catalog.css',

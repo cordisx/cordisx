@@ -42,6 +42,7 @@ export { PERMISSION_AUTHORIZATION_STYLES } from './src/renderer/permission-autho
   ) throw new Error('Host Manager stylesheet is unavailable')
   const pageHeaderActions = await readFile(path.join(root, 'src/renderer/page-header-actions.css'), 'utf8')
   const standalone = await readFile(path.join(root, 'src/renderer/manager/manager-standalone.css'), 'utf8')
+  const navRailPosition = await readFile(path.join(root, 'src/renderer/manager/manager-nav-rail-position.css'), 'utf8')
   const settingsSearch = await readFile(path.join(root, 'src/renderer/manager/manager-settings-search.css'), 'utf8')
   const accountMenu = await readFile(path.join(root, 'src/renderer/manager/manager-account-menu.css'), 'utf8')
   const notifications = await readFile(path.join(root, 'src/renderer/notifications/styles.css'), 'utf8')
@@ -65,6 +66,7 @@ export { PERMISSION_AUTHORIZATION_STYLES } from './src/renderer/permission-autho
       EMPTY_STATE_ILLUSTRATION_STYLES,
       EMPTY_STATE_STYLES,
       standalone,
+      navRailPosition,
       settingsSearch,
       accountMenu,
       ...modelStyles,

@@ -76,6 +76,7 @@ describe('Manager UI preferences store and App Rail projection', () => {
 
     writeManagerUiPreferences({
       theme: 'dark',
+      appRailPosition: 'top',
       appRailOrder: ['beta:app', 'alpha:app'],
       appRailFolded: ['alpha:app'],
       defaultLanding: 'beta:app',
@@ -84,6 +85,7 @@ describe('Manager UI preferences store and App Rail projection', () => {
 
     expect(readManagerUiPreferences(storage)).toEqual({
       theme: 'dark',
+      appRailPosition: 'top',
       appRailOrder: ['beta:app', 'alpha:app'],
       appRailFolded: ['alpha:app'],
       defaultLanding: 'beta:app',

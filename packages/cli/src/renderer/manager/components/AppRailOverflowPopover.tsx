@@ -5,12 +5,14 @@ import { HostBrandIcon } from '../../host-ui/HostBrandIcon.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
 import type { ManagerSettingsNavigationItemSnapshot } from '../../manager.js'
 import { managerCopy } from '../../ui-copy.js'
+import type { ManagerNavRailPosition } from '../model/ui-preferences.js'
 
 /** Portal-rendered overflow menu for App Rail items folded into "更多" (More). */
 export function AppRailOverflowPopover({
   anchor,
   compact,
   surface,
+  navPosition = 'left',
   locale,
   zh,
   items,
@@ -22,6 +24,7 @@ export function AppRailOverflowPopover({
   readonly anchor: HTMLButtonElement
   readonly compact: boolean
   readonly surface: 'standalone' | 'pane' | 'modal'
+  readonly navPosition?: ManagerNavRailPosition
   readonly locale: string
   readonly zh: boolean
   readonly items: readonly ManagerSettingsNavigationItemSnapshot[]
@@ -31,6 +34,11 @@ export function AppRailOverflowPopover({
   readonly onClose: (restoreFocus: boolean) => void
 }) {
   const popoverRef = useRef<HTMLDivElement>(null)
+  const placement = compact && surface !== 'pane'
+    ? 'top'
+    : navPosition === 'top' && surface !== 'pane'
+    ? 'bottom'
+    : 'right'
   const [positionStyle, setPositionStyle] = useState<CSSProperties>({
     position: 'fixed',
     visibility: 'hidden',
@@ -71,6 +79,18 @@ export function AppRailOverflowPopover({
           bottom: `${Math.round(bottom)}px`,
           visibility: 'visible',
         })
+      } else if (navPosition === 'top' && surface !== 'pane') {
+        const left = Math.max(
+          margin,
+          Math.min(rect.left, viewportW - popWidth - margin),
+        )
+        const top = Math.max(margin, Math.min(rect.bottom + margin, viewportH - popHeight - margin))
+        setPositionStyle({
+          position: 'fixed',
+          left: `${Math.round(left)}px`,
+          top: `${Math.round(top)}px`,
+          visibility: 'visible',
+        })
       } else {
         const left = Math.min(rect.right + margin, viewportW - popWidth - margin)
         const top = Math.max(margin, Math.min(rect.top, viewportH - popHeight - margin))
@@ -86,7 +106,7 @@ export function AppRailOverflowPopover({
     const view = anchor.ownerDocument.defaultView
     view?.addEventListener('resize', updatePosition)
     return () => view?.removeEventListener('resize', updatePosition)
-  }, [anchor, compact, surface, items.length])
+  }, [anchor, compact, navPosition, surface, items.length])
 
   useEffect(() => {
     const doc = anchor.ownerDocument
@@ -116,6 +136,7 @@ export function AppRailOverflowPopover({
       role="menu"
       aria-label={zh ? '更多应用' : 'More applications'}
       data-application-overflow-popover="true"
+      data-popover-placement={placement}
       style={positionStyle}
     >
       <div className="cxr-application-overflow-list">

@@ -4,6 +4,7 @@ import type { AccountRole } from '../../../cli/manager-account-store.js'
 import { HostThemeProjection } from '../../host-theme.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
 import { AccountAvatarVisual, type AuthMeResponse, ProviderBadgeIcon } from './AccountMenu.js'
+import type { ManagerNavRailPosition } from '../model/ui-preferences.js'
 
 function roleLabel(role: AccountRole, zh: boolean): string {
   if (role === 'admin') return zh ? '管理员' : 'Admin'
@@ -16,6 +17,7 @@ export function AccountMenuPopover({
   anchor,
   compact,
   surface,
+  navPosition = 'left',
   zh,
   me,
   busy,
@@ -29,6 +31,7 @@ export function AccountMenuPopover({
   readonly anchor: HTMLButtonElement
   readonly compact: boolean
   readonly surface: 'standalone' | 'pane' | 'modal'
+  readonly navPosition?: ManagerNavRailPosition
   readonly zh: boolean
   readonly me: AuthMeResponse
   readonly busy: boolean
@@ -40,6 +43,11 @@ export function AccountMenuPopover({
   readonly onClose: (restoreFocus: boolean) => void
 }) {
   const popoverRef = useRef<HTMLDivElement>(null)
+  const placement = compact && surface !== 'pane'
+    ? 'top'
+    : navPosition === 'top' && surface !== 'pane'
+    ? 'bottom'
+    : 'right'
   const [positionStyle, setPositionStyle] = useState<CSSProperties>({
     position: 'fixed',
     visibility: 'hidden',
@@ -80,6 +88,18 @@ export function AccountMenuPopover({
           bottom: `${Math.round(bottom)}px`,
           visibility: 'visible',
         })
+      } else if (navPosition === 'top' && surface !== 'pane') {
+        const left = Math.max(
+          margin,
+          Math.min(rect.right - popWidth, viewportW - popWidth - margin),
+        )
+        const top = Math.max(margin, Math.min(rect.bottom + margin, viewportH - popHeight - margin))
+        setPositionStyle({
+          position: 'fixed',
+          left: `${Math.round(left)}px`,
+          top: `${Math.round(top)}px`,
+          visibility: 'visible',
+        })
       } else {
         const left = Math.min(rect.right + margin, viewportW - popWidth - margin)
         const bottom = Math.max(margin, Math.min(viewportH - rect.bottom, viewportH - popHeight - margin))
@@ -95,7 +115,7 @@ export function AccountMenuPopover({
     const view = anchor.ownerDocument.defaultView
     view?.addEventListener('resize', updatePosition)
     return () => view?.removeEventListener('resize', updatePosition)
-  }, [anchor, compact, surface, me.accounts.length, me.canLogout])
+  }, [anchor, compact, navPosition, surface, me.accounts.length, me.canLogout])
 
   useEffect(() => {
     const doc = anchor.ownerDocument
@@ -140,6 +160,7 @@ export function AccountMenuPopover({
       role="menu"
       aria-label={zh ? '账号菜单' : 'Account menu'}
       data-account-menu-popover="true"
+      data-popover-placement={placement}
       style={positionStyle}
     >
       <div className="cxr-account-menu-header" data-account-menu-header="true">

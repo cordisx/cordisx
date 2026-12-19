@@ -1,4 +1,11 @@
-import { type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { BrandMark } from '../../host-ui/BrandMark.js'
 import { HostBrandIcon } from '../../host-ui/HostBrandIcon.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
@@ -7,9 +14,10 @@ import { sortManagerSettingsNavigationItems } from '../../manager-settings-navig
 import { managerCopy } from '../../ui-copy.js'
 import { type ManagerRoute, type ManagerRouter, primaryFor } from '../model/routes.js'
 import { filterNavigationItemsByPolicy, useManagerPermissions } from '../model/rbac-client.js'
-import { projectAppRailItems, useManagerUiPreferences } from '../model/ui-preferences.js'
+import { type ManagerNavRailPosition, projectAppRailItems, useManagerUiPreferences } from '../model/ui-preferences.js'
 import { AccountMenu } from './AccountMenu.js'
 import { AppRailOverflowPopover } from './AppRailOverflowPopover.js'
+import { NavRailPositionContextMenu } from './NavRailPositionContextMenu.js'
 import { StandaloneSettingsNavigation } from './StandaloneSettingsNavigation.js'
 import type { StandaloneMarketplaceFilters } from './StandaloneUtilityNavigation.js'
 
@@ -166,6 +174,7 @@ export function StandaloneNavigation({
   const settingsItems = allItems.filter(item => item.placement === 'settings')
   const [mobileOpen, setMobileOpen] = useState(false)
   const [overflowOpen, setOverflowOpen] = useState(false)
+  const [positionMenuPoint, setPositionMenuPoint] = useState<{ readonly x: number; readonly y: number } | null>(null)
   const [compact, setCompact] = useState(() =>
     typeof window !== 'undefined' && (window.matchMedia?.('(max-width: 760px)').matches ?? false)
   )
@@ -177,7 +186,11 @@ export function StandaloneNavigation({
   const menu = useRef<HTMLDivElement>(null)
   const drawerTrigger = useRef<HTMLButtonElement | null>(null)
   const overflowTrigger = useRef<HTMLButtonElement | null>(null)
-  const { preferences } = useManagerUiPreferences(rail.current?.ownerDocument.defaultView)
+  const { preferences, layeredMeta, updatePreferences } = useManagerUiPreferences(
+    rail.current?.ownerDocument.defaultView,
+  )
+  const navPosition: ManagerNavRailPosition = surface === 'pane' ? 'left' : preferences.appRailPosition
+  const horizontalRail = surface !== 'pane' && (compact || navPosition === 'top')
   const { pinned, folded } = projectAppRailItems(allItems, preferences)
   const activeInFolded = application !== undefined && folded.some(item => item.id === application.id)
 
@@ -289,21 +302,31 @@ export function StandaloneNavigation({
   const moreLabel = zh ? '更多' : 'More'
   const aboutLabel = managerCopy(locale, 'manager.nav.about')
   const railExpanded = surface === 'pane' && (!inSettings || (!compact && navigationCollapsed))
+  const handleRailContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
+    if (surface === 'pane' || compact) return
+    const target = event.target as HTMLElement | null
+    if (!target || target.closest('button, a, [role="button"], [role="menuitem"], input, select, textarea')) return
+    event.preventDefault()
+    setOverflowOpen(false)
+    setPositionMenuPoint({ x: event.clientX, y: event.clientY })
+  }
   return (
     <div
       className="cxr-standalone-navigation"
       data-navigation-surface={surface}
+      data-nav-position={navPosition}
       data-rail-expanded={railExpanded ? 'true' : undefined}
     >
       <nav
         ref={rail}
         className={railExpanded ? 'cxr-application-rail cxr-nav' : 'cxr-application-rail'}
         aria-label={zh ? '应用' : 'Applications'}
-        data-rail-orientation={compact && surface !== 'pane' ? 'horizontal' : 'vertical'}
+        data-nav-position={navPosition}
+        data-rail-orientation={horizontalRail ? 'horizontal' : 'vertical'}
+        onContextMenu={handleRailContextMenu}
         onKeyDown={event => {
-          const horizontal = compact && surface !== 'pane'
-          const previousKeys = horizontal ? ['ArrowLeft', 'ArrowUp'] : ['ArrowUp']
-          const nextKeys = horizontal ? ['ArrowRight', 'ArrowDown'] : ['ArrowDown']
+          const previousKeys = horizontalRail ? ['ArrowLeft', 'ArrowUp'] : ['ArrowUp']
+          const nextKeys = horizontalRail ? ['ArrowRight', 'ArrowDown'] : ['ArrowDown']
           if (![...previousKeys, ...nextKeys, 'Home', 'End'].includes(event.key)) return
           const actions = [...(rail.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])]
           const current = actions.indexOf(event.target as HTMLButtonElement)
@@ -387,6 +410,7 @@ export function StandaloneNavigation({
           <AccountMenu
             compact={compact}
             surface={surface}
+            navPosition={navPosition}
             zh={zh}
             railExpanded={railExpanded}
             onNavigateAccounts={() => {
@@ -417,6 +441,7 @@ export function StandaloneNavigation({
             anchor={overflowTrigger.current}
             compact={compact}
             surface={surface}
+            navPosition={navPosition}
             locale={locale}
             zh={zh}
             items={folded}
@@ -431,6 +456,22 @@ export function StandaloneNavigation({
               setOverflowOpen(false)
               if (restoreFocus) overflowTrigger.current?.focus()
             }}
+          />
+        )
+        : null}
+      {positionMenuPoint !== null && rail.current !== null
+        ? (
+          <NavRailPositionContextMenu
+            ownerDocument={rail.current.ownerDocument}
+            point={positionMenuPoint}
+            position={navPosition}
+            locked={layeredMeta.locked.appRailPosition}
+            zh={zh}
+            onSelect={next => {
+              setOverflowOpen(false)
+              updatePreferences({ appRailPosition: next })
+            }}
+            onClose={() => setPositionMenuPoint(null)}
           />
         )
         : null}

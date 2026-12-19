@@ -14,6 +14,7 @@ import { sortManagerSettingsNavigationItems } from '../../manager-settings-navig
 import { AppearanceBrandingSection } from '../components/AppearanceBrandingSection.js'
 import {
   applyManagerThemePreference,
+  type ManagerNavRailPosition,
   type ManagerThemePreference,
   type ManagerUiPreferenceKey,
   moveAppRailId,
@@ -22,10 +23,14 @@ import {
   useManagerUiPreferences,
 } from '../model/ui-preferences.js'
 
-const APPEARANCE_KEYS = ['theme', 'defaultLanding', 'compactSidebarDefault'] as const
+const APPEARANCE_KEYS = ['theme', 'appRailPosition', 'defaultLanding', 'compactSidebarDefault'] as const
 
 function isThemePreference(value: unknown): value is ManagerThemePreference {
   return value === 'system' || value === 'light' || value === 'dark'
+}
+
+function isNavRailPosition(value: unknown): value is ManagerNavRailPosition {
+  return value === 'left' || value === 'top'
 }
 
 /** Host-owned settings page for Web Manager appearance preferences and App Rail ordering/folding. */
@@ -74,7 +79,7 @@ export function AppearancePage({
   const copy = zh
     ? {
       railTitle: '应用导航栏',
-      railDesc: '调整左侧应用栏入口的显示顺序，或将低频入口收起到「更多」菜单中。',
+      railDesc: '调整应用导航栏入口的显示顺序，或将低频入口收起到「更多」菜单中。',
       resetDefault: '恢复默认',
       resetPlatformDefault: '恢复平台默认',
       railEmpty: '当前没有可定制的应用入口。安装提供管理器页面的插件后将在此显示。',
@@ -91,6 +96,10 @@ export function AppearancePage({
       themeSystem: '跟随系统',
       themeLight: '浅色',
       themeDark: '深色',
+      navPositionLabel: '导航栏位置',
+      navPositionDesc: '选择应用导航栏放在界面左侧或最顶部；也可在导航栏空白处右键快速切换。',
+      navPositionLeft: '左侧',
+      navPositionTop: '顶部',
       landingLabel: '默认进入页面',
       landingDesc: '直接访问 Web Manager 根路径时优先打开的目标。',
       landingLast: '上次访问的页面',
@@ -107,7 +116,7 @@ export function AppearancePage({
     }
     : {
       railTitle: 'Application Rail',
-      railDesc: 'Reorder entries in the left application rail or fold less-used apps into the More menu.',
+      railDesc: 'Reorder entries in the application navigation bar or fold less-used apps into the More menu.',
       resetDefault: 'Reset to default',
       resetPlatformDefault: 'Reset to platform default',
       railEmpty:
@@ -125,6 +134,11 @@ export function AppearancePage({
       themeSystem: 'System',
       themeLight: 'Light',
       themeDark: 'Dark',
+      navPositionLabel: 'Navigation bar position',
+      navPositionDesc:
+        'Place the application navigation bar on the left or at the top; you can also right-click its blank area to switch.',
+      navPositionLeft: 'Left',
+      navPositionTop: 'Top',
       landingLabel: 'Default landing view',
       landingDesc: 'Where to land when opening Web Manager without a specific URL.',
       landingLast: 'Last visited page',
@@ -169,6 +183,20 @@ export function AppearancePage({
         ],
       },
       {
+        key: 'appRailPosition',
+        type: 'radio',
+        label: copy.navPositionLabel,
+        description: copy.navPositionDesc,
+        defaultValue: 'left',
+        disabled: isPlatformMode ? platformBusy : layeredMeta.locked.appRailPosition,
+        icon: 'host:layout',
+        group,
+        options: [
+          { value: 'left', label: copy.navPositionLeft, icon: 'host:panel-left' },
+          { value: 'top', label: copy.navPositionTop, icon: 'host:panel-top' },
+        ],
+      },
+      {
         key: 'defaultLanding',
         type: 'select',
         label: copy.landingLabel,
@@ -195,6 +223,10 @@ export function AppearancePage({
     copy.appearanceTitle,
     copy.landingDesc,
     copy.landingLabel,
+    copy.navPositionDesc,
+    copy.navPositionLabel,
+    copy.navPositionLeft,
+    copy.navPositionTop,
     copy.sidebarDesc,
     copy.sidebarLabel,
     copy.themeDark,
@@ -204,6 +236,7 @@ export function AppearancePage({
     copy.themeSystem,
     isPlatformMode,
     landingOptions,
+    layeredMeta.locked.appRailPosition,
     layeredMeta.locked.compactSidebarDefault,
     layeredMeta.locked.defaultLanding,
     layeredMeta.locked.theme,
@@ -213,9 +246,15 @@ export function AppearancePage({
   const activeSource = isPlatformMode ? layeredMeta.platformValues : preferences
   const formValue = useMemo<Readonly<Record<string, unknown>>>(() => ({
     theme: activeSource.theme,
+    appRailPosition: activeSource.appRailPosition,
     defaultLanding: activeSource.defaultLanding,
     compactSidebarDefault: activeSource.compactSidebarDefault,
-  }), [activeSource.compactSidebarDefault, activeSource.defaultLanding, activeSource.theme])
+  }), [
+    activeSource.appRailPosition,
+    activeSource.compactSidebarDefault,
+    activeSource.defaultLanding,
+    activeSource.theme,
+  ])
 
   const commitOrder = (nextOrder: readonly string[]) => {
     updatePreferences(current => ({
@@ -251,6 +290,7 @@ export function AppearancePage({
   const commitPlatformValues = async (
     patch: Partial<{
       readonly theme: ManagerThemePreference
+      readonly appRailPosition: ManagerNavRailPosition
       readonly defaultLanding: string
       readonly compactSidebarDefault: boolean
     }>,
@@ -365,6 +405,9 @@ export function AppearancePage({
         {...(fieldControlTrailers === undefined ? {} : { fieldControlTrailers })}
         onChange={({ value }) => {
           const nextTheme = isThemePreference(value.theme) ? value.theme : activeSource.theme
+          const nextPosition = isNavRailPosition(value.appRailPosition)
+            ? value.appRailPosition
+            : activeSource.appRailPosition
           const nextLanding = typeof value.defaultLanding === 'string' && value.defaultLanding !== ''
             ? value.defaultLanding
             : activeSource.defaultLanding
@@ -374,10 +417,12 @@ export function AppearancePage({
           if (isPlatformMode) {
             const patch: {
               theme?: ManagerThemePreference
+              appRailPosition?: ManagerNavRailPosition
               defaultLanding?: string
               compactSidebarDefault?: boolean
             } = {}
             if (nextTheme !== layeredMeta.platformValues.theme) patch.theme = nextTheme
+            if (nextPosition !== layeredMeta.platformValues.appRailPosition) patch.appRailPosition = nextPosition
             if (nextLanding !== layeredMeta.platformValues.defaultLanding) patch.defaultLanding = nextLanding
             if (nextCompact !== layeredMeta.platformValues.compactSidebarDefault) {
               patch.compactSidebarDefault = nextCompact
@@ -387,6 +432,7 @@ export function AppearancePage({
           }
           updatePreferences({
             theme: nextTheme,
+            appRailPosition: nextPosition,
             defaultLanding: nextLanding,
             compactSidebarDefault: nextCompact,
           })
