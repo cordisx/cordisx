@@ -184,15 +184,26 @@ export function createBrowserStreamMetricsStore(options: {
   }
 }
 
-export function formatTransportShortLabel(transport: BrowserActiveTransport): string {
+export function formatTransportShortLabel(transport: BrowserActiveTransport, zh = false): string {
   if (transport === 'webrtc') return 'WebRTC'
   if (transport === 'h264') return 'H.264'
-  if (transport === 'json') return 'JSON'
-  return 'Binary'
+  if (transport === 'json') return zh ? '兼容逐帧流' : 'Compat frames'
+  return zh ? '极速逐帧流' : 'Fast frames'
 }
 
-export function formatStreamMetricsPillText(snapshot: BrowserStreamMetricsSnapshot): string {
-  const label = formatTransportShortLabel(snapshot.activeTransport)
+export function getTransportDisplayLabel(transport: BrowserActiveTransport, zh: boolean): string {
+  if (transport === 'webrtc') return zh ? 'WebRTC 实时流' : 'WebRTC Live'
+  if (transport === 'h264') return zh ? 'H.264 视频流' : 'H.264 Video'
+  if (transport === 'json') return zh ? '兼容逐帧流' : 'Compat Frames'
+  return zh ? '极速逐帧流' : 'Fast Frames'
+}
+
+export function formatStreamFpsText(fps: number): string {
+  return fps > 0 ? `${fps} fps` : '-- fps'
+}
+
+export function formatStreamMetricsPillText(snapshot: BrowserStreamMetricsSnapshot, zh = false): string {
+  const label = formatTransportShortLabel(snapshot.activeTransport, zh)
   return snapshot.fps > 0 ? `${label} · ${snapshot.fps} fps` : label
 }
 
@@ -204,15 +215,21 @@ export function formatStreamAutoReason(
   if (reason === 'local-low-latency') return zh ? '自动 · 本机极速低延迟' : 'Auto · Local low-latency'
   if (reason === 'remote-bandwidth') return zh ? '自动 · 远程省带宽视频流' : 'Auto · Remote low-bandwidth'
   if (reason === 'fallback-h264') return zh ? '自动 · 已回退 H.264' : 'Auto · Fell back to H.264'
-  if (reason === 'fallback-binary') return zh ? '自动 · 已回退二进制流' : 'Auto · Fell back to Binary'
+  if (reason === 'fallback-binary') return zh ? '自动 · 已回退极速逐帧流' : 'Auto · Fell back to Fast frames'
   return undefined
 }
 
 export function getStreamModeOptionLabel(mode: BrowserStreamMode, zh: boolean): string {
   if (mode === 'auto') return zh ? '自动' : 'Auto'
-  if (mode === 'h264') return zh ? 'H.264 视频流 (WebCodecs)' : 'H.264 Video (WebCodecs)'
+  if (mode === 'h264') return zh ? 'H.264 视频流' : 'H.264 Video'
   if (mode === 'webrtc') return 'WebRTC (60fps)'
-  return zh ? '二进制逐帧流' : 'Binary Frames'
+  return zh ? '极速逐帧流' : 'Fast frames'
+}
+
+export function getStreamQualityShortLabel(quality: BrowserStreamQualityPreset, zh: boolean): string {
+  if (quality === 'smooth') return zh ? '极速' : 'Fast'
+  if (quality === 'sharp') return zh ? '高清' : 'Sharp'
+  return zh ? '均衡' : 'Balanced'
 }
 
 export function getStreamQualityOptionLabel(quality: BrowserStreamQualityPreset, zh: boolean): string {

@@ -280,16 +280,30 @@ describe('Stage highlight tag 4-edge boundary placement, comment popover clampin
     expect(Number.parseFloat(tagRight!.style.left)).toBeLessThan(740)
   })
 
-  it('hides 0 fps on BrowserStreamFpsPill, uses borderless toolbar styling, and opens Stream & Quality menu on click', async () => {
-    expect(formatStreamMetricsPillText({ activeTransport: 'binary', fps: 0 })).toBe('Binary')
+  it('renders transport icon + live FPS + quality preset on BrowserStreamFpsPill without "Binary" jargon, uses unified 30px height, and opens its own anchored stream popover directly', async () => {
+    expect(formatStreamMetricsPillText({ activeTransport: 'binary', fps: 0 }, true)).toBe('极速逐帧流')
+    expect(formatStreamMetricsPillText({ activeTransport: 'binary', fps: 0 }, false)).toBe('Fast frames')
     expect(formatStreamMetricsPillText({ activeTransport: 'h264', fps: 0 })).toBe('H.264')
     expect(formatStreamMetricsPillText({ activeTransport: 'webrtc', fps: 60 })).toBe('WebRTC · 60 fps')
 
     const browserCss = readFileSync(path.join(PLUGIN_ROOT, 'src/ui/browser-cdp.css'), 'utf8')
+    expect(browserCss).toMatch(/\.cxb-toolbar\s*\{[^}]*--cxb-toolbar-control-h:\s*30px;/su)
+    expect(browserCss).toMatch(
+      /\.cxb-toolbar\s*\{[^}]*--cxb-toolbar-control-radius:\s*var\(--cx-control-radius,\s*8px\);/su,
+    )
+    expect(browserCss).toMatch(
+      /\.cxb-toolbar\s+\.cxr-ui-icon-button\[data-size\]\s*\{[^}]*width:\s*var\(--cxb-toolbar-control-h\);[^}]*height:\s*var\(--cxb-toolbar-control-h\);[^}]*border-radius:\s*var\(--cxb-toolbar-control-radius\);/su,
+    )
+    expect(browserCss).toMatch(
+      /\.cxb-toolbar\s+\.cxr-ui-input\.cxb-url-input\s*\{[^}]*height:\s*var\(--cxb-toolbar-control-h\);[^}]*min-height:\s*var\(--cxb-toolbar-control-h\);[^}]*border-radius:\s*var\(--cxb-toolbar-control-radius\);/su,
+    )
     expect(browserCss).toMatch(/\.cxb-stream-pill\s*\{[^}]*border:\s*none;/su)
     expect(browserCss).toMatch(/\.cxb-stream-pill\s*\{[^}]*background:\s*transparent;/su)
-    expect(browserCss).toMatch(/\.cxb-stream-pill\s*\{[^}]*border-radius:\s*7px;/su)
-    expect(browserCss).toMatch(/\.cxb-stream-pill\s*\{[^}]*height:\s*26px;/su)
+    expect(browserCss).toMatch(
+      /\.cxb-stream-pill\s*\{[^}]*border-radius:\s*var\(--cxb-toolbar-control-radius,\s*8px\);/su,
+    )
+    expect(browserCss).toMatch(/\.cxb-stream-pill\s*\{[^}]*height:\s*var\(--cxb-toolbar-control-h,\s*30px\);/su)
+    expect(browserCss).toMatch(/\.cxb-stream-pill\s*\{[^}]*min-height:\s*var\(--cxb-toolbar-control-h,\s*30px\);/su)
     ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     const runtimeHandle = installSharedReactRuntime(document, { externalStyles: true })
     const host = document.createElement('div')
@@ -355,14 +369,51 @@ describe('Stage highlight tag 4-edge boundary placement, comment popover clampin
     const pill = host.querySelector<HTMLButtonElement>('[data-browser-stream-pill="true"]')
     expect(pill).not.toBeNull()
     expect(pill!.tagName).toBe('BUTTON')
-    expect(pill!.textContent).toBe('Binary')
-    expect(pill!.textContent).not.toContain('0 fps')
+    expect(pill!.textContent).not.toContain('Binary')
+    expect(pill!.querySelector('[data-stream-transport-icon="binary"]')).not.toBeNull()
+    expect(pill!.querySelector('[data-stream-pill-fps="true"]')?.textContent).toBe('-- fps')
+    expect(pill!.querySelector('[data-stream-pill-quality="balanced"]')?.textContent).toBe('均衡')
 
-    // Clicking the borderless pill directly opens the Stream & Quality submenu!
+    // Updating transport + live FPS re-renders ONLY the pill with WebRTC icon and live FPS
+    await act(async () => {
+      metricsStore.setTransport('webrtc', { autoReason: 'managed-webrtc' })
+      metricsStore.recordFrame(60)
+      metricsStore.start()
+    })
+    expect(pill!.querySelector('[data-stream-transport-icon="webrtc"]')).not.toBeNull()
+    metricsStore.stop()
+
+    // Clicking the pill directly opens its OWN anchored stream/quality popover (does NOT open [⋮] settings menu!)
     await act(async () => {
       pill!.click()
     })
-    expect(document.querySelector('[data-browser-stream-submenu="true"]')).not.toBeNull()
+    const streamPopover = document.querySelector<HTMLElement>('[data-browser-stream-popover="true"]')
+    expect(streamPopover).not.toBeNull()
+    expect(document.querySelector('[data-browser-settings-popover="true"]')).toBeNull()
+    expect(streamPopover!.textContent).toContain('极速逐帧流')
+    expect(streamPopover!.textContent).not.toContain('二进制')
+    expect(streamPopover!.textContent).not.toContain('Binary')
+    expect(streamPopover!.textContent).toContain('极速流畅')
+    expect(streamPopover!.textContent).toContain('均衡')
+    expect(streamPopover!.textContent).toContain('高清')
+
+    // Opening [⋮] closes the stream popover, and [⋮] does NOT duplicate the stream submenu
+    const moreBtn = host.querySelector<HTMLButtonElement>('[data-action="browser-settings-menu"]')
+    expect(moreBtn).not.toBeNull()
+    await act(async () => {
+      moreBtn!.click()
+    })
+    expect(document.querySelector('[data-browser-stream-popover="true"]')).toBeNull()
+    const settingsPopover = document.querySelector<HTMLElement>('[data-browser-settings-popover="true"]')
+    expect(settingsPopover).not.toBeNull()
+    expect(settingsPopover!.querySelector('[data-action="menu-stream-mode-trigger"]')).toBeNull()
+
+    // Clicking the stream pill closes [⋮] and opens the stream popover again
+    await act(async () => {
+      pill!.click()
+    })
+    expect(document.querySelector('[data-browser-settings-popover="true"]')).toBeNull()
+    expect(document.querySelector('[data-browser-stream-popover="true"]')).not.toBeNull()
   })
 
   it('portals [⋮] dropdown and submenus inside document.fullscreenElement (Top Layer) and above CSS fullscreen overlays', async () => {
@@ -445,12 +496,24 @@ describe('Stage highlight tag 4-edge boundary placement, comment popover clampin
       )
     })
 
-    // 1. Native Fullscreen active: clicking `button[aria-label="更多选项"]` MUST portal inside `fullscreenDock` (not cxrRoot/body)!
+    // 1. Native Fullscreen active: clicking Stream pill MUST portal its anchored popover inside `fullscreenDock` (Top Layer)!
+    const streamPill = fullscreenDock.querySelector<HTMLButtonElement>('[data-browser-stream-pill="true"]')
+    expect(streamPill).not.toBeNull()
+    await act(async () => {
+      streamPill!.click()
+    })
+    const streamFsPopover = fullscreenDock.querySelector<HTMLElement>('[data-browser-stream-popover="true"]')
+    expect(streamFsPopover).not.toBeNull()
+    expect(fullscreenDock.contains(streamFsPopover!)).toBe(true)
+    expect(streamFsPopover!.closest<HTMLElement>('.cxr-ui-popover__content')!.parentElement).toBe(fullscreenDock)
+
+    // 2. Native Fullscreen active: clicking `button[aria-label="更多选项"]` closes stream popover and portals inside `fullscreenDock` (not cxrRoot/body)!
     const moreBtn = fullscreenDock.querySelector<HTMLButtonElement>('button[aria-label="更多选项"]')
     expect(moreBtn).not.toBeNull()
     await act(async () => {
       moreBtn!.click()
     })
+    expect(fullscreenDock.querySelector('[data-browser-stream-popover="true"]')).toBeNull()
     const settingsPopover = fullscreenDock.querySelector<HTMLElement>('[data-browser-settings-popover="true"]')
     expect(settingsPopover).not.toBeNull()
     expect(fullscreenDock.contains(settingsPopover!)).toBe(true)
@@ -459,7 +522,7 @@ describe('Stage highlight tag 4-edge boundary placement, comment popover clampin
     expect(portalShell!.parentElement).toBe(fullscreenDock)
     expect(portalShell!.style.visibility).toBe('visible')
 
-    // 2. Exiting native fullscreen while open seamlessly re-portals back into `.cxr-root`
+    // 3. Exiting native fullscreen while open seamlessly re-portals back into `.cxr-root`
     await act(async () => {
       activeFullscreenElement = null
       document.dispatchEvent(new Event('fullscreenchange'))

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useState } from 'react'
 import { Button, IconButton, Input, Popover, Switch } from 'cordisx/ui'
 import type {
   BrowserHistoryEntry,
@@ -40,7 +40,7 @@ import {
 import { ANONYMOUS_ACCOUNT_RE, detectKnownBrowserBrand } from './browser-cdp-pane-utils.js'
 import { BROWSER_ZOOM_STEPS, formatHistoryRelativeTime, stepBrowserZoom } from './browser-history-store.js'
 import type { BrowserPagesSidebarMode } from './BrowserPagesSidebar.js'
-import { BrowserStreamFpsPill, BrowserStreamModeSubmenu, BrowserStreamModeTriggerRow } from './BrowserStreamModeMenu.js'
+import { BrowserStreamFpsPill, BrowserStreamModeMenuPanel } from './BrowserStreamModeMenu.js'
 import type { BrowserStreamMetricsStore, BrowserStreamMode, BrowserStreamQualityPreset } from './stream-transport.js'
 
 export interface BrowserCdpToolbarProps {
@@ -157,27 +157,9 @@ export function BrowserCdpToolbar({
 }: BrowserCdpToolbarProps) {
   const [connectionOpen, setConnectionOpen] = useState(false)
   const [activeSubmenu, setActiveSubmenu] = useState<'account' | 'device' | null>(null)
+  const [streamMenuOpen, setStreamMenuOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [settingsSubmenu, setSettingsSubmenu] = useState<'history' | 'stream' | null>(null)
-  const streamMenuOpenRef = useRef(false)
-  const streamMenuDismissedAtRef = useRef(0)
-  streamMenuOpenRef.current = settingsOpen && settingsSubmenu === 'stream'
-
-  const handleToggleStreamMenuFromPill = useCallback(() => {
-    if (Date.now() - streamMenuDismissedAtRef.current < 250) {
-      streamMenuDismissedAtRef.current = 0
-      return
-    }
-    if (streamMenuOpenRef.current) {
-      setSettingsOpen(false)
-      setSettingsSubmenu(null)
-      return
-    }
-    setConnectionOpen(false)
-    setActiveSubmenu(null)
-    setSettingsOpen(true)
-    setSettingsSubmenu('stream')
-  }, [])
+  const [settingsSubmenu, setSettingsSubmenu] = useState<'history' | null>(null)
 
   const selectedNode = nodes.find(node => node.nodeId === selectedNodeId) ?? nodes[0]
   const isLocalNodeSelected = !selectedNode || selectedNode.isSelf
@@ -307,7 +289,11 @@ export function BrowserCdpToolbar({
           onOpenChange={open => {
             setConnectionOpen(open)
             if (!open) setActiveSubmenu(null)
-            if (open) setSettingsOpen(false)
+            if (open) {
+              setStreamMenuOpen(false)
+              setSettingsOpen(false)
+              setSettingsSubmenu(null)
+            }
           }}
           placement="bottom"
           align="start"
@@ -316,7 +302,7 @@ export function BrowserCdpToolbar({
           style={{ padding: 0, overflow: 'visible' }}
           trigger={
             <IconButton
-              size="medium"
+              size="small"
               icon={identityTriggerIcon}
               label={zh ? '账号与设备' : 'Account & device'}
               description={`${activeAccountLabel} · ${activeDeviceLabel}`}
@@ -328,7 +314,11 @@ export function BrowserCdpToolbar({
                 setConnectionOpen(open => {
                   const next = !open
                   if (!next) setActiveSubmenu(null)
-                  if (next) setSettingsOpen(false)
+                  if (next) {
+                    setStreamMenuOpen(false)
+                    setSettingsOpen(false)
+                    setSettingsSubmenu(null)
+                  }
                   return next
                 })
               }}
@@ -490,7 +480,7 @@ export function BrowserCdpToolbar({
         />
 
         <IconButton
-          size="medium"
+          size="small"
           icon={<ArrowLeftIcon size={16} />}
           label={zh ? '后退' : 'Back'}
           disabled={!session}
@@ -498,7 +488,7 @@ export function BrowserCdpToolbar({
           onClick={() => onNavigate('back')}
         />
         <IconButton
-          size="medium"
+          size="small"
           icon={<ArrowRightIcon size={16} />}
           label={zh ? '前进' : 'Forward'}
           disabled={!session}
@@ -506,7 +496,7 @@ export function BrowserCdpToolbar({
           onClick={() => onNavigate('forward')}
         />
         <IconButton
-          size="medium"
+          size="small"
           icon={<ReloadIcon size={16} />}
           label={zh ? '重新加载页面' : 'Reload page'}
           disabled={!session}
@@ -543,16 +533,73 @@ export function BrowserCdpToolbar({
       <div className="cxb-toolbar-cluster">
         {session && streamMetricsStore
           ? (
-            <BrowserStreamFpsPill
-              metricsStore={streamMetricsStore}
-              zh={zh}
-              expanded={settingsOpen && settingsSubmenu === 'stream'}
-              onClick={onStreamModeChange ? handleToggleStreamMenuFromPill : undefined}
-            />
+            onStreamModeChange
+              ? (
+                <Popover
+                  open={streamMenuOpen}
+                  onOpenChange={open => {
+                    setStreamMenuOpen(open)
+                    if (open) {
+                      closeConnectionMenu()
+                      setSettingsOpen(false)
+                      setSettingsSubmenu(null)
+                    }
+                  }}
+                  placement="bottom"
+                  align="end"
+                  aria-label={zh ? '串流与画质' : 'Stream & quality'}
+                  className="cxb-popover-panel"
+                  style={{ padding: 0, overflow: 'visible' }}
+                  trigger={
+                    <BrowserStreamFpsPill
+                      metricsStore={streamMetricsStore}
+                      qualityPreset={streamQuality}
+                      zh={zh}
+                      expanded={streamMenuOpen}
+                      onClick={() => {
+                        setStreamMenuOpen(open => {
+                          const next = !open
+                          if (next) {
+                            closeConnectionMenu()
+                            setSettingsOpen(false)
+                            setSettingsSubmenu(null)
+                          }
+                          return next
+                        })
+                      }}
+                    />
+                  }
+                  content={
+                    <BrowserStreamModeMenuPanel
+                      zh={zh}
+                      streamMode={streamMode}
+                      streamQuality={streamQuality}
+                      metricsStore={streamMetricsStore}
+                      onSelectStreamMode={next => {
+                        onStreamModeChange(next)
+                        setStreamMenuOpen(false)
+                      }}
+                      onSelectStreamQuality={onStreamQualityChange
+                        ? next => {
+                          onStreamQualityChange(next)
+                          setStreamMenuOpen(false)
+                        }
+                        : undefined}
+                    />
+                  }
+                />
+              )
+              : (
+                <BrowserStreamFpsPill
+                  metricsStore={streamMetricsStore}
+                  qualityPreset={streamQuality}
+                  zh={zh}
+                />
+              )
           )
           : null}
         <IconButton
-          size="medium"
+          size="small"
           icon={<CommentIcon size={16} />}
           label={zh ? '批注模式' : 'Annotate mode'}
           title={isAnnotating
@@ -570,12 +617,12 @@ export function BrowserCdpToolbar({
         <Popover
           open={settingsOpen}
           onOpenChange={open => {
-            if (!open && settingsOpen && settingsSubmenu === 'stream') {
-              streamMenuDismissedAtRef.current = Date.now()
-            }
             setSettingsOpen(open)
             if (!open) setSettingsSubmenu(null)
-            if (open) closeConnectionMenu()
+            if (open) {
+              closeConnectionMenu()
+              setStreamMenuOpen(false)
+            }
           }}
           placement="bottom"
           align="end"
@@ -584,7 +631,7 @@ export function BrowserCdpToolbar({
           style={{ padding: 0, overflow: 'visible' }}
           trigger={
             <IconButton
-              size="medium"
+              size="small"
               icon={<MoreVerticalIcon size={16} />}
               label={zh ? '更多选项' : 'More options'}
               aria-haspopup="menu"
@@ -594,6 +641,10 @@ export function BrowserCdpToolbar({
                 setSettingsOpen(open => {
                   const next = !open
                   if (!next) setSettingsSubmenu(null)
+                  if (next) {
+                    closeConnectionMenu()
+                    setStreamMenuOpen(false)
+                  }
                   return next
                 })
               }}
@@ -657,19 +708,6 @@ export function BrowserCdpToolbar({
                   <span className="cxb-browser-menu-label">{zh ? '历史记录' : 'History'}</span>
                   <ChevronRightIcon size={14} className="cxb-menu-trailing-icon" />
                 </button>
-
-                {onStreamModeChange
-                  ? (
-                    <BrowserStreamModeTriggerRow
-                      zh={zh}
-                      streamMode={streamMode}
-                      active={settingsSubmenu === 'stream'}
-                      metricsStore={streamMetricsStore}
-                      onMouseEnter={() => setSettingsSubmenu('stream')}
-                      onClick={() => setSettingsSubmenu(cur => (cur === 'stream' ? null : 'stream'))}
-                    />
-                  )
-                  : null}
 
                 <div className="cxb-browser-menu-divider" />
 
@@ -854,30 +892,6 @@ export function BrowserCdpToolbar({
                   <span>{zh ? '设置' : 'Settings'}</span>
                 </Button>
               </div>
-
-              {/* Cascading Left Submenu: Stream Mode & Quality Switcher */}
-              {settingsSubmenu === 'stream' && onStreamModeChange
-                ? (
-                  <BrowserStreamModeSubmenu
-                    zh={zh}
-                    streamMode={streamMode}
-                    streamQuality={streamQuality}
-                    metricsStore={streamMetricsStore}
-                    onSelectStreamMode={next => {
-                      onStreamModeChange(next)
-                      setSettingsOpen(false)
-                      setSettingsSubmenu(null)
-                    }}
-                    onSelectStreamQuality={onStreamQualityChange
-                      ? next => {
-                        onStreamQualityChange(next)
-                        setSettingsOpen(false)
-                        setSettingsSubmenu(null)
-                      }
-                      : undefined}
-                  />
-                )
-                : null}
 
               {/* Cascading Left Submenu: CordisX-internal Browsing History */}
               {settingsSubmenu === 'history'

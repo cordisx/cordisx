@@ -154,6 +154,8 @@
 }
 
 .cxm-toolbar {
+  --cxm-toolbar-control-h: 30px;
+  --cxm-toolbar-control-radius: var(--cx-control-radius, 8px);
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -166,6 +168,24 @@
   background: var(--cxm-bg);
   border-bottom: 1px solid var(--cxm-border);
   overflow: hidden;
+}
+
+.cxm-toolbar .cxr-ui-icon-button[data-size] {
+  width: var(--cxm-toolbar-control-h);
+  min-width: var(--cxm-toolbar-control-h);
+  height: var(--cxm-toolbar-control-h);
+  min-height: var(--cxm-toolbar-control-h);
+  margin: 0;
+  box-sizing: border-box;
+  border-radius: var(--cxm-toolbar-control-radius);
+}
+
+.cxm-toolbar .cxr-ui-select.cxm-device-select .cxr-ui-select-trigger {
+  height: var(--cxm-toolbar-control-h);
+  min-height: var(--cxm-toolbar-control-h);
+  margin: 0;
+  box-sizing: border-box;
+  border-radius: var(--cxm-toolbar-control-radius);
 }
 
 .cxm-toolbar-cluster {

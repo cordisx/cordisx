@@ -51,7 +51,7 @@ function formatNodeRowLabel(node: CuaMeshNodeSummary, zh: boolean): string {
  * Minimalist single-row monochrome toolbar for `DesktopCuaPane` aligned 1:1 with `BrowserCdpToolbar`:
  * - Far left: 2-row cascading connection menu (`[🖥️●]` -> Window ▸, Computer/Node ▸; zero `<select>` / status badge)
  * - Center: Compact Window `Select` when observable windows exist; clean flex spacer when unconnected
- * - Far right: Annotate toggle (`32×32`, defaults OFF) + More options menu (`32×32`, `gap: 4px`, `12px` inset)
+ * - Far right: Annotate toggle (`30×30`, defaults OFF) + More options menu (`30×30`, `gap: 4px`, `12px` inset)
  */
 export function DesktopCuaToolbar({
   zh,
@@ -164,7 +164,7 @@ export function DesktopCuaToolbar({
           style={{ padding: 0, overflow: 'visible' }}
           trigger={
             <IconButton
-              size="medium"
+              size="small"
               icon={<MonitorIcon size={16} />}
               label={zh ? '连接管理（电脑 / 节点）' : 'Connection manager (computer / node)'}
               description={nodeDescription}
@@ -356,7 +356,7 @@ export function DesktopCuaToolbar({
 
       <div className="cxc-toolbar-cluster">
         <IconButton
-          size="medium"
+          size="small"
           icon={<CommentIcon size={16} />}
           label={zh ? '批注模式' : 'Annotate mode'}
           title={!canObserve
@@ -399,7 +399,7 @@ export function DesktopCuaToolbar({
           style={{ padding: 0, overflow: 'visible' }}
           trigger={
             <IconButton
-              size="medium"
+              size="small"
               icon={<MoreVerticalIcon size={16} />}
               label={zh ? '更多选项' : 'More options'}
               aria-haspopup="menu"
