@@ -8,10 +8,13 @@ const MAX_ID_LENGTH = 160
 const SAFE_PREF_ID = /^[\w@][\w@.:/-]{0,159}$/u
 
 export type ManagerThemePreference = 'system' | 'dark' | 'light'
+export type ManagerNavRailPosition = 'left' | 'top'
 export type UiPreferenceLayer = 'default' | 'platform' | 'team' | 'user'
 
 export interface ManagerUiPreferences {
   readonly theme: ManagerThemePreference
+  /** Outer application navigation bar placement ('left' vertical rail or 'top' horizontal bar). */
+  readonly appRailPosition: ManagerNavRailPosition
   /** Ordered list of App Rail contribution IDs. Unlisted items append in default Host order. */
   readonly appRailOrder: readonly string[]
   /** App Rail contribution IDs folded into the "更多" (More) overflow popover. */
@@ -35,6 +38,7 @@ export interface ManagerUiLayeredMeta {
 
 export const DEFAULT_MANAGER_UI_PREFERENCES: ManagerUiPreferences = Object.freeze({
   theme: 'system',
+  appRailPosition: 'left',
   appRailOrder: Object.freeze([]),
   appRailFolded: Object.freeze([]),
   defaultLanding: 'last-visited',
@@ -46,6 +50,7 @@ const DEFAULT_LAYERED_META: ManagerUiLayeredMeta = Object.freeze({
   canManagePlatform: false,
   provenance: Object.freeze({
     theme: 'default',
+    appRailPosition: 'default',
     appRailOrder: 'default',
     appRailFolded: 'default',
     defaultLanding: 'default',
@@ -53,6 +58,7 @@ const DEFAULT_LAYERED_META: ManagerUiLayeredMeta = Object.freeze({
   }),
   locked: Object.freeze({
     theme: false,
+    appRailPosition: false,
     appRailOrder: false,
     appRailFolded: false,
     defaultLanding: false,
@@ -64,6 +70,7 @@ const DEFAULT_LAYERED_META: ManagerUiLayeredMeta = Object.freeze({
 
 const PREFERENCE_KEYS: readonly ManagerUiPreferenceKey[] = [
   'theme',
+  'appRailPosition',
   'appRailOrder',
   'appRailFolded',
   'defaultLanding',
@@ -143,6 +150,7 @@ export function parseManagerUiPreferences(raw: unknown): ManagerUiPreferences {
   const theme: ManagerThemePreference = record.theme === 'dark' || record.theme === 'light' || record.theme === 'system'
     ? record.theme
     : 'system'
+  const appRailPosition: ManagerNavRailPosition = record.appRailPosition === 'top' ? 'top' : 'left'
   const appRailOrder = sanitizeIdList(record.appRailOrder)
   const appRailFolded = sanitizeIdList(record.appRailFolded)
   const defaultLanding = typeof record.defaultLanding === 'string'
@@ -154,6 +162,7 @@ export function parseManagerUiPreferences(raw: unknown): ManagerUiPreferences {
   const compactSidebarDefault = record.compactSidebarDefault === true
   return Object.freeze({
     theme,
+    appRailPosition,
     appRailOrder,
     appRailFolded,
     defaultLanding,
@@ -168,6 +177,7 @@ function normalizeLayerName(value: unknown): UiPreferenceLayer {
 function parseLayeredMeta(payload: LayeredApiPayload): ManagerUiLayeredMeta {
   const provenance: Record<ManagerUiPreferenceKey, UiPreferenceLayer> = {
     theme: normalizeLayerName(payload.provenance?.theme),
+    appRailPosition: normalizeLayerName(payload.provenance?.appRailPosition),
     appRailOrder: normalizeLayerName(payload.provenance?.appRailOrder),
     appRailFolded: normalizeLayerName(payload.provenance?.appRailFolded),
     defaultLanding: normalizeLayerName(payload.provenance?.defaultLanding),
@@ -175,6 +185,7 @@ function parseLayeredMeta(payload: LayeredApiPayload): ManagerUiLayeredMeta {
   }
   const locked: Record<ManagerUiPreferenceKey, boolean> = {
     theme: payload.locked?.theme === true,
+    appRailPosition: payload.locked?.appRailPosition === true,
     appRailOrder: payload.locked?.appRailOrder === true,
     appRailFolded: payload.locked?.appRailFolded === true,
     defaultLanding: payload.locked?.defaultLanding === true,

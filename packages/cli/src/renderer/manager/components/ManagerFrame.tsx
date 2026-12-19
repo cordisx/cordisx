@@ -1,11 +1,13 @@
 import type { ReactNode, Ref } from 'react'
 import { managerCopy } from '../../ui-copy.js'
+import type { ManagerNavRailPosition } from '../model/ui-preferences.js'
 
 /** The Host-owned Manager chrome, shared by the live and starting surfaces. */
 export function ManagerFrame({
   standaloneMode,
   standaloneApplication = false,
   standaloneNavigationCollapsed = false,
+  navPosition = 'left',
   workspaceMode,
   open,
   surface,
@@ -20,6 +22,7 @@ export function ManagerFrame({
   readonly standaloneMode: boolean
   readonly standaloneApplication?: boolean
   readonly standaloneNavigationCollapsed?: boolean
+  readonly navPosition?: ManagerNavRailPosition
   readonly workspaceMode: boolean
   readonly open: boolean
   readonly surface: 'pane' | 'modal'
@@ -54,6 +57,7 @@ export function ManagerFrame({
         data-standalone-nav-collapsed={surface === 'modal' && !standaloneApplication && standaloneNavigationCollapsed
           ? 'true'
           : undefined}
+        data-nav-position={surface === 'modal' ? navPosition : undefined}
         role={surface === 'modal' && !standaloneMode ? 'dialog' : undefined}
         aria-modal={surface === 'modal' && !standaloneMode ? 'true' : undefined}
         aria-label={managerCopy(locale, 'manager.dialog')}

@@ -907,6 +907,7 @@ export function ManagerApp(
             standaloneMode={standaloneMode}
             standaloneApplication={guestReadOnly || standaloneRailOnly(snapshot, router.route)}
             standaloneNavigationCollapsed={guestReadOnly || unifiedNav.navCollapsed}
+            navPosition={uiPreferences.appRailPosition}
             workspaceMode={workspaceMode}
             open={open}
             surface={surface}

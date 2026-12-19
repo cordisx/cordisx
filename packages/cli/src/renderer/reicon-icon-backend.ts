@@ -46,6 +46,7 @@ import InfoCircle from 'reicon/icons/InfoCircle'
 import Import from 'reicon/icons/Import'
 import Key from 'reicon/icons/Key'
 import Layers from 'reicon/icons/Layers'
+import Layout from 'reicon/icons/Layout'
 import Link from 'reicon/icons/Link'
 import Logout4 from 'reicon/icons/Logout4'
 import Loader from 'reicon/icons/Loader'
@@ -183,6 +184,7 @@ export const BUILTIN_HOST_SURFACE_ICON_KEYS = [
   'host:folder-open',
   'host:globe',
   'host:hierarchy',
+  'host:layout',
   'host:link',
   'host:log-out',
   'host:loader',
@@ -192,6 +194,8 @@ export const BUILTIN_HOST_SURFACE_ICON_KEYS = [
   'host:monitor',
   'host:moon',
   'host:nodes',
+  'host:panel-left',
+  'host:panel-top',
   'host:people',
   'host:pin',
   'host:pinned',
@@ -218,6 +222,16 @@ const VideoRecord = createIcon('VideoRecord', {
   F: `<path d="M5 7H14C15.1046 7 16 7.89543 16 9V15C16 16.1046 15.1046 17 14 17H5C3.89543 17 3 16.1046 3 15V9C3 7.89543 3.89543 7 5 7Z" fill="currentColor"/><path d="M16 10.5L21 8V16L16 13.5V10.5Z" fill="currentColor"/>`,
 })
 
+const PanelLeft = createIcon('PanelLeft', {
+  O: `<path d="M6 3H18C19.6569 3 21 4.34315 21 6V18C21 19.6569 19.6569 21 18 21H6C4.34315 21 3 19.6569 3 18V6C3 4.34315 4.34315 3 6 3Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 3V21" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`,
+  F: `<path d="M6 3H18C19.6569 3 21 4.34315 21 6V18C21 19.6569 19.6569 21 18 21H6C4.34315 21 3 19.6569 3 18V6C3 4.34315 4.34315 3 6 3Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 3H9V21H6C4.34315 21 3 19.6569 3 18V6C3 4.34315 4.34315 3 6 3Z" fill="currentColor"/>`,
+})
+
+const PanelTop = createIcon('PanelTop', {
+  O: `<path d="M6 3H18C19.6569 3 21 4.34315 21 6V18C21 19.6569 19.6569 21 18 21H6C4.34315 21 3 19.6569 3 18V6C3 4.34315 4.34315 3 6 3Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 9H21" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`,
+  F: `<path d="M6 3H18C19.6569 3 21 4.34315 21 6V18C21 19.6569 19.6569 21 18 21H6C4.34315 21 3 19.6569 3 18V6C3 4.34315 4.34315 3 6 3Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 3H18C19.6569 3 21 4.34315 21 6V9H3V6C3 4.34315 4.34315 3 6 3Z" fill="currentColor"/>`,
+})
+
 const HOST_SURFACE_GLYPHS = Object.freeze(
   {
     'host:archive': ArchiveBox,
@@ -235,6 +249,7 @@ const HOST_SURFACE_GLYPHS = Object.freeze(
     'host:folder-open': FolderOpen,
     'host:globe': Globe,
     'host:hierarchy': DiagramTree,
+    'host:layout': Layout,
     'host:link': Link,
     'host:log-out': Logout4,
     'host:loader': Loader,
@@ -244,6 +259,8 @@ const HOST_SURFACE_GLYPHS = Object.freeze(
     'host:monitor': Monitor,
     'host:moon': Moon,
     'host:nodes': Nodes,
+    'host:panel-left': PanelLeft,
+    'host:panel-top': PanelTop,
     'host:people': People,
     'host:pin': PinTack,
     'host:pinned': PinTack,

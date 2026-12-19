@@ -5,6 +5,7 @@ import type { AuthProviderKind } from '../../../cli/manager-auth-providers.js'
 import type { EffectivePermissionsSnapshot } from '../../../rbac-evaluator.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
 import { setManagerPermissionsSnapshot } from '../model/rbac-client.js'
+import type { ManagerNavRailPosition } from '../model/ui-preferences.js'
 
 const LazyAccountMenuPopover = lazy(async () => ({
   default: (await import('./AccountMenuPopover.js')).AccountMenuPopover,
@@ -136,16 +137,18 @@ export function AccountAvatarVisual({
   )
 }
 
-/** Account avatar trigger + portal popover menu placed directly above Settings in the App Rail. */
+/** Account avatar trigger + portal popover menu placed in the App Rail utilities group. */
 export function AccountMenu({
   compact,
   surface,
+  navPosition = 'left',
   zh,
   railExpanded,
   onNavigateAccounts,
 }: {
   readonly compact: boolean
   readonly surface: 'standalone' | 'pane' | 'modal'
+  readonly navPosition?: ManagerNavRailPosition
   readonly zh: boolean
   readonly railExpanded: boolean
   readonly onNavigateAccounts: () => void
@@ -346,6 +349,7 @@ export function AccountMenu({
               anchor={triggerRef.current}
               compact={compact}
               surface={surface}
+              navPosition={navPosition}
               zh={zh}
               me={authMe}
               busy={busy}

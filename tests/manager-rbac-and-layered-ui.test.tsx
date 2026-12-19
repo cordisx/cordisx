@@ -570,10 +570,10 @@ describe('RBAC Secondary Detail Pages, Role Groups, Navigation Filtering & Layer
       expect(container.querySelector('[data-layered-config-panel="host.ui"]')).toBeNull()
       expect(container.textContent).not.toContain('配置层级与来源')
 
-      // Exactly 3 appearance rows inside the single unified SchemaForm card.
+      // Exactly 4 appearance rows inside the single unified SchemaForm card.
       const appearanceGroup = container.querySelector('[data-schema-form-group="appearance"]')!
       expect(appearanceGroup).not.toBeNull()
-      expect(appearanceGroup.querySelectorAll('.cxf-item')).toHaveLength(3)
+      expect(appearanceGroup.querySelectorAll('.cxf-item')).toHaveLength(4)
 
       // Locked field ("theme") shows SchemaForm warning fieldBadge in personal mode.
       const themeItem = appearanceGroup.querySelector('[data-config-path="theme"]')!
@@ -598,7 +598,7 @@ describe('RBAC Secondary Detail Pages, Role Groups, Navigation Filtering & Layer
       expect(deletedKeys).toEqual(['defaultLanding'])
       expect(landingItem.querySelector('[data-layered-reset-key="defaultLanding"]')).toBeNull()
 
-      // Shared LayeredScopeSwitch toggles the exact same 3 rows into "平台默认" mode with fieldControlTrailers lock switches.
+      // Shared LayeredScopeSwitch toggles the exact same 4 rows into "平台默认" mode with fieldControlTrailers lock switches.
       const platformTab = appearanceGroup.querySelector<HTMLElement>(
         '[data-appearance-scope-switch="true"] [data-appearance-scope="platform"]',
       )
@@ -606,7 +606,7 @@ describe('RBAC Secondary Detail Pages, Role Groups, Navigation Filtering & Layer
       await act(async () => {
         platformTab!.click()
       })
-      expect(appearanceGroup.querySelectorAll('.cxf-item')).toHaveLength(3)
+      expect(appearanceGroup.querySelectorAll('.cxf-item')).toHaveLength(4)
       const lockWrap = appearanceGroup.querySelector<HTMLElement>(
         '[data-layered-lock-toggle="defaultLanding"]',
       )
