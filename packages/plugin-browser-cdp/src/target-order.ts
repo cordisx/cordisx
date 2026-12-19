@@ -56,3 +56,38 @@ export function reconcileStableTargetOrder(
 
   return { ordered, nextOrder }
 }
+
+/**
+ * Pick the best remaining page target after closing or destroying `closedTargetId`:
+ * 1. Nearest previous surviving tab in `previousOrder` (or next surviving tab when closing index 0)
+ * 2. Opener tab if known and still open
+ * 3. Last remaining tab (or `undefined` when 0 pages remain)
+ */
+export function pickFallbackTargetAfterClose(
+  previousOrder: readonly string[],
+  remainingTargets: readonly CdpTargetInfo[],
+  closedTargetId: string,
+  openerId?: string | undefined,
+): CdpTargetInfo | undefined {
+  const candidates = remainingTargets.filter(t => t.targetId !== closedTargetId)
+  if (candidates.length === 0) return undefined
+  const byId = new Map(candidates.map(t => [t.targetId, t]))
+  const closedIndex = previousOrder.indexOf(closedTargetId)
+  if (closedIndex > 0) {
+    for (let i = closedIndex - 1; i >= 0; i -= 1) {
+      const prev = byId.get(previousOrder[i]!)
+      if (prev) return prev
+    }
+  }
+  if (closedIndex >= 0) {
+    for (let i = closedIndex + 1; i < previousOrder.length; i += 1) {
+      const next = byId.get(previousOrder[i]!)
+      if (next) return next
+    }
+  }
+  if (openerId) {
+    const opener = byId.get(openerId)
+    if (opener) return opener
+  }
+  return candidates[candidates.length - 1]
+}

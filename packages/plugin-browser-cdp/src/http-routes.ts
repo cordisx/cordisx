@@ -322,6 +322,7 @@ export async function handleBrowserCdpHttpRequest(context: BrowserCdpHttpRouteCo
         action,
         url: typeof body.url === 'string' ? body.url : undefined,
         targetId: typeof body.targetId === 'string' ? body.targetId : undefined,
+        ignoreCache: typeof body.ignoreCache === 'boolean' ? body.ignoreCache : undefined,
         context: extractActionContext(request, body, principal.accountId),
       })
       sendJson(response, 200, result)

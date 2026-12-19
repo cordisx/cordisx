@@ -364,6 +364,11 @@
   background: var(--cxb-bg);
 }
 
+/* Lock 16px leading search icon onto the shared 16px pane vertical icon axis */
+.cxb-newtab-search-bar .cxh-sidebar-search-bar__row {
+  padding-inline-start: 16px;
+}
+
 .cxb-newtab-scroll {
   flex: 1 1 auto;
   min-height: 0;

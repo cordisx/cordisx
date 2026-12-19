@@ -570,7 +570,7 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
   ])
 
   const handleNavigate = useCallback(
-    async (action: 'goto' | 'back' | 'forward' | 'reload', url?: string) => {
+    async (action: 'goto' | 'back' | 'forward' | 'reload', url?: string, ignoreCache?: boolean) => {
       if (!session) {
         if (action !== 'goto') return
         const parsed = parseNavigableUrl(url ?? urlInput)
@@ -594,17 +594,26 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
         setUrlInput(parsed.url)
       }
 
+      const resolvedTargetId = (
+          session.activeTargetId
+          && (targets.length === 0 || targets.some(t => t.targetId === session.activeTargetId))
+        )
+        ? session.activeTargetId
+        : (targets.find(t => t.active)?.targetId ?? targets[0]?.targetId ?? session.activeTargetId)
+
       setAddressBanner(undefined)
       try {
         const res = await api.navigate(session.sessionId, {
           action,
           url: normalizedUrl,
-          targetId: session.activeTargetId,
+          targetId: resolvedTargetId,
+          ...(ignoreCache !== undefined ? { ignoreCache } : {}),
         })
         const refreshed = await api.listTargets(session.sessionId).catch(() => targets)
         setTargets(refreshed)
-        const activeTarget = refreshed.find(t => t.targetId === session.activeTargetId)
+        const activeTarget = refreshed.find(t => t.targetId === resolvedTargetId)
           ?? refreshed.find(t => t.active)
+          ?? refreshed[0]
         const nextUrl = res.activeUrl ?? activeTarget?.url ?? normalizedUrl ?? session.activeUrl
         const nextTitle = activeTarget?.title ?? session.activeTitle
         if (nextUrl) setUrlInput(nextUrl)

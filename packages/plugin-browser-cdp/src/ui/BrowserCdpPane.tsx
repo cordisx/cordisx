@@ -39,6 +39,7 @@ import { BrowserPagesSidebar } from './BrowserPagesSidebar.js'
 import { useBrowserAddressOpen } from './use-browser-address-open.js'
 import { useBrowserManageAndPages } from './use-browser-manage-actions.js'
 import {
+  applyTargetDestroyedToPaneState,
   applyTargetSwitchedToPaneState,
   dispatchBrowserClickInput,
   dispatchBrowserInsertTextInput,
@@ -212,6 +213,7 @@ export function BrowserCdpPane({
     wsRef,
     onFocusRect: setFocusRect,
     onTargetSwitched: payload => applyTargetSwitchedToPaneState(payload, { setTargets, setSession, setUrlInput }),
+    onTargetDestroyed: payload => applyTargetDestroyedToPaneState(payload, { setTargets, setSession, setUrlInput }),
   })
 
   useEffect(() => {
@@ -951,6 +953,7 @@ export function BrowserCdpPane({
             imeProxyRef={imeProxyRef}
             onInsertText={handleInlineInsertText}
             onKeyAction={handleInlineKeyAction}
+            onReload={opts => void handleNavigate('reload', undefined, opts?.ignoreCache)}
             persistentVisualEffects={persistentVisualEffects}
             highlightStyle={highlightStyle}
             highlightRect={highlightRect}

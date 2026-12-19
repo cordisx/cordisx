@@ -751,6 +751,21 @@ export function attachBrowserCdpWebSocket(
               emitToClient: true,
             })
           },
+          onDestroyed: event => {
+            if (closed) return
+            if (currentTargetId && currentTargetId !== event.targetId) return
+            focusProbeCoordinator.reset()
+            wheelCoalescer.reset()
+            hoverCoordinator.reset()
+            stopWebRtcSession()
+            void stopActiveScreencast().catch(() => {})
+            currentTargetId = undefined
+            sendJson({
+              type: 'targetDestroyed',
+              targetId: event.targetId,
+              targets: event.targets,
+            })
+          },
         }) ?? (() => {})
 
         // Register rebinder AFTER initial setViewport so connecting runs ONE clean startStream (no double stop/start).

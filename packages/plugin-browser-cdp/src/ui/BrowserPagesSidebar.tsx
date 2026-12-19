@@ -260,7 +260,11 @@ export function BrowserPagesSidebar({
               title={zh ? '关闭页面' : 'Close page'}
               data-action="close-page-option"
               data-page-id={page.id}
+              onMouseDown={event => {
+                event.stopPropagation()
+              }}
               onClick={event => {
+                event.preventDefault()
                 event.stopPropagation()
                 onClosePage?.(page)
               }}

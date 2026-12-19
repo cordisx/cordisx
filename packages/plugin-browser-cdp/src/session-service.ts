@@ -46,10 +46,13 @@ import {
   type ActiveBrowserSession,
   applyOrderedSessionTargets,
   applySessionViewport,
+  type BrowserTargetDestroyedEvent,
   type BrowserTargetSwitchedEvent,
   type BrowserTargetSwitchRegistration,
+  closeSessionTarget,
   defaultEmitVisualEffect,
   disposeSessionTargetLifecycle,
+  executeSessionNavigation,
   makeSessionError as makeError,
   notifySessionTargetSwitched,
   prepareSessionWebRtcCompanion,
@@ -57,7 +60,7 @@ import {
   wireSessionTargetLifecycle,
 } from './session-service-helpers.js'
 
-export type { BrowserTargetSwitchedEvent, BrowserTargetSwitchRegistration }
+export type { BrowserTargetDestroyedEvent, BrowserTargetSwitchedEvent, BrowserTargetSwitchRegistration }
 import { parseNavigableUrl, urlsEffectivelyMatch } from './url-utils.js'
 import type {
   WebRtcCompanionBridge,
@@ -404,6 +407,8 @@ export class BrowserCdpSessionService {
           activeUrl: primary?.url,
           activeTitle: primary?.title,
           targetOrder: targets.map(t => t.targetId),
+          targetOpeners: new Map(),
+          closingTargetIds: new Set(),
           accountLabel,
           accountAvatarUrl,
           targetNodeId: targetNodeId ?? this.meshBridge.localNodeId,
@@ -521,6 +526,11 @@ export class BrowserCdpSessionService {
       session.activeUrl = active.url
       session.activeTitle = active.title
       this.syncMeshProjection(session)
+    } else if (targets.length === 0) {
+      session.activeTargetId = undefined
+      session.activeUrl = undefined
+      session.activeTitle = undefined
+      this.syncMeshProjection(session)
     }
     return targets
   }
@@ -564,11 +574,10 @@ export class BrowserCdpSessionService {
 
   async closeTarget(sessionId: string, targetId: string): Promise<readonly CdpTargetInfo[]> {
     const session = this.requireSession(sessionId)
-    await session.client.closeTarget(targetId)
-    if (session.activeTargetId === targetId) {
-      session.activeTargetId = undefined
-    }
-    return await this.listTargets(sessionId)
+    return await closeSessionTarget(session, targetId, {
+      applyOrderedTargets: raw => this.applyOrderedTargets(session, raw),
+      syncMeshProjection: () => this.syncMeshProjection(session),
+    })
   }
 
   async navigate(
@@ -577,50 +586,30 @@ export class BrowserCdpSessionService {
       readonly action: 'goto' | 'back' | 'forward' | 'reload'
       readonly url?: string | undefined
       readonly targetId?: string | undefined
+      readonly ignoreCache?: boolean | undefined
       readonly context?: BrowserCdpActionContext | undefined
     },
   ): Promise<{ readonly ok: true; readonly activeUrl?: string | undefined }> {
     const session = this.requireSession(sessionId)
-    const targetId = input.targetId ?? session.activeTargetId
-    if (!targetId) throw makeError('NO_ACTIVE_TARGET', 'No active page target in browser session.', 409)
-
-    if (input.action === 'goto') {
-      if (!input.url) throw makeError('URL_REQUIRED', 'url is required for goto navigation.', 400)
-      const parsed = parseNavigableUrl(input.url)
-      if (!parsed.ok) {
-        if (parsed.reason === 'empty') {
-          throw makeError('URL_REQUIRED', 'url is required for goto navigation.', 400)
-        }
-        if (parsed.reason === 'unsupported-scheme') {
-          throw makeError('UNSUPPORTED_URL_SCHEME', 'Only http:, https:, and about: URLs are permitted.', 400)
-        }
-        throw makeError('INVALID_URL', 'Please provide a valid http(s) URL or hostname.', 400)
-      }
-      await session.client.navigate(targetId, parsed.url)
-      session.activeUrl = parsed.url
-      this.syncMeshProjection(session)
-    } else if (input.action === 'back') {
-      await session.client.goBack(targetId)
-    } else if (input.action === 'forward') {
-      await session.client.goForward(targetId)
-    } else {
-      await session.client.reload(targetId)
-    }
+    const { targetId, activeUrl } = await executeSessionNavigation(session, input, {
+      listTargets: () => this.listTargets(sessionId),
+      syncMeshProjection: () => this.syncMeshProjection(session),
+    })
 
     this.emitActivity(
       session,
       {
         action: input.action === 'goto' ? 'navigate' : input.action,
         summary: input.action === 'goto'
-          ? `Navigated browser to ${session.activeUrl ?? input.url ?? 'page'}`
+          ? `Navigated browser to ${activeUrl ?? input.url ?? 'page'}`
           : `Browser navigation: ${input.action}`,
-        url: session.activeUrl,
+        url: activeUrl,
         metadata: { targetId, navigationAction: input.action },
       },
       input.context,
     )
 
-    return { ok: true, activeUrl: session.activeUrl }
+    return { ok: true, activeUrl }
   }
 
   registerTargetSwitchListener(sessionId: string, registration: BrowserTargetSwitchRegistration): () => void {

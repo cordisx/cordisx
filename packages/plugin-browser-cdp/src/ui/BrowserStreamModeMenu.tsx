@@ -1,5 +1,15 @@
 import { memo, useSyncExternalStore } from 'react'
-import { CheckIcon, FilmIcon, RadioSignalIcon, ZapIcon } from './browser-cdp-icons.js'
+import {
+  ActivityIcon,
+  CheckIcon,
+  FilmIcon,
+  GaugeIcon,
+  RadioSignalIcon,
+  SharpDisplayIcon,
+  SlidersHorizontalIcon,
+  SparklesIcon,
+  ZapIcon,
+} from './browser-cdp-icons.js'
 import {
   type BrowserActiveTransport,
   type BrowserStreamMetricsStore,
@@ -40,10 +50,31 @@ function StreamTransportIcon({
 }
 
 function StreamModeOptionIcon({ mode }: { readonly mode: BrowserStreamMode }) {
-  if (mode === 'webrtc') return <RadioSignalIcon size={14} className="cxb-stream-menu-option-icon" />
-  if (mode === 'h264') return <FilmIcon size={14} className="cxb-stream-menu-option-icon" />
-  if (mode === 'binary') return <ZapIcon size={14} className="cxb-stream-menu-option-icon" />
-  return null
+  if (mode === 'webrtc') {
+    return <RadioSignalIcon size={14} className="cxb-stream-menu-option-icon" data-stream-mode-icon="webrtc" />
+  }
+  if (mode === 'h264') {
+    return <FilmIcon size={14} className="cxb-stream-menu-option-icon" data-stream-mode-icon="h264" />
+  }
+  if (mode === 'binary') {
+    return <ZapIcon size={14} className="cxb-stream-menu-option-icon" data-stream-mode-icon="binary" />
+  }
+  return <SparklesIcon size={14} className="cxb-stream-menu-option-icon" data-stream-mode-icon="auto" />
+}
+
+function StreamQualityOptionIcon({ quality }: { readonly quality: StreamQualityMode }) {
+  if (quality === 'smooth') {
+    return <GaugeIcon size={14} className="cxb-stream-menu-option-icon" data-stream-quality-icon="smooth" />
+  }
+  if (quality === 'balanced') {
+    return (
+      <SlidersHorizontalIcon size={14} className="cxb-stream-menu-option-icon" data-stream-quality-icon="balanced" />
+    )
+  }
+  if (quality === 'sharp') {
+    return <SharpDisplayIcon size={14} className="cxb-stream-menu-option-icon" data-stream-quality-icon="sharp" />
+  }
+  return <ActivityIcon size={14} className="cxb-stream-menu-option-icon" data-stream-quality-icon="auto" />
 }
 
 /**
@@ -243,6 +274,7 @@ export function BrowserStreamModeMenuPanel({
                   data-selected={selected ? 'true' : 'false'}
                   onClick={() => onSelectStreamQuality(option)}
                 >
+                  <StreamQualityOptionIcon quality={option} />
                   <span className="cxb-browser-menu-label">{getStreamQualityOptionLabel(option, zh)}</span>
                   {option === 'auto'
                     ? (selected

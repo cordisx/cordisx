@@ -6,7 +6,7 @@ import type {
   PublicBrowserSessionSummary,
   PublicOpenBrowserWindow,
 } from '../types.js'
-import { reconcileStableTargetOrder } from '../target-order.js'
+import { pickFallbackTargetAfterClose, reconcileStableTargetOrder } from '../target-order.js'
 import type { BrowserCdpApiClient } from './browser-cdp-api.js'
 import {
   deriveBrowserTabTitle,
@@ -38,7 +38,7 @@ export function useBrowserManageAndPages(options: {
     readonly directFavicon?: string | undefined
   }) => string | undefined
   readonly setTargets: (next: readonly CdpTargetInfo[]) => void
-  readonly setSession: (next: PublicBrowserSessionSummary) => void
+  readonly setSession: React.Dispatch<React.SetStateAction<PublicBrowserSessionSummary | undefined>>
   readonly setUrlInput: (next: string) => void
   readonly setOpenWindows: React.Dispatch<React.SetStateAction<readonly PublicOpenBrowserWindow[]>>
   readonly syncBoundPane: (
@@ -294,14 +294,86 @@ export function useBrowserManageAndPages(options: {
   const handleCloseManagedPage = useCallback(
     (page: BrowserScopedPageItem) => {
       if (!page.sessionId || !page.targetId) return
-      void api.closeTarget(page.sessionId, page.targetId).then(nextTargets => {
-        if (session && session.sessionId === page.sessionId) {
-          setTargets(applyStableTargets(session.sessionId, nextTargets))
+      const closedSessionId = page.sessionId
+      const closedTargetId = page.targetId
+      const isCurrentSession = Boolean(session && session.sessionId === closedSessionId)
+      const closingActiveTab = Boolean(isCurrentSession && session?.activeTargetId === closedTargetId)
+      const previousOrder = targetOrderBySessionRef.current.get(closedSessionId)
+        ?? targets.map(t => t.targetId)
+
+      const returnToNewTab = () => {
+        setTargets([])
+        setSession(undefined)
+        setUrlInput('')
+        const cleaned = { ...context.pane.params }
+        delete cleaned.sessionId
+        delete cleaned.targetId
+        delete cleaned.url
+        delete cleaned.explicitConnect
+        context.updatePane({ title: zh ? '浏览器' : 'Browser', params: cleaned })
+      }
+
+      const applyActiveFallback = (
+        currentSession: PublicBrowserSessionSummary,
+        remainingTargets: readonly CdpTargetInfo[],
+      ) => {
+        const nextActive = remainingTargets.find(t => t.active && t.targetId !== closedTargetId)
+          ?? pickFallbackTargetAfterClose(previousOrder, remainingTargets, closedTargetId)
+        if (!nextActive) {
+          returnToNewTab()
+          return
         }
-        setOpenWindows(prev => prev.filter(w => !(w.sessionId === page.sessionId && w.targetId === page.targetId)))
+        const nextSession: PublicBrowserSessionSummary = {
+          ...currentSession,
+          activeTargetId: nextActive.targetId,
+          activeUrl: nextActive.url,
+          activeTitle: nextActive.title,
+        }
+        setTargets(remainingTargets.map(t => ({ ...t, active: t.targetId === nextActive.targetId })))
+        setSession(nextSession)
+        setUrlInput(nextSession.activeUrl ?? '')
+        syncBoundPane(nextSession, nextActive)
+      }
+
+      setOpenWindows(prev => prev.filter(w => !(w.sessionId === closedSessionId && w.targetId === closedTargetId)))
+      if (isCurrentSession && session) {
+        const optimisticRemaining = applyStableTargets(
+          session.sessionId,
+          targets.filter(t => t.targetId !== closedTargetId),
+        )
+        if (closingActiveTab) {
+          applyActiveFallback(session, optimisticRemaining)
+        } else {
+          setTargets(optimisticRemaining)
+        }
+      }
+
+      void api.closeTarget(closedSessionId, closedTargetId).then(rawNextTargets => {
+        const filteredNext = rawNextTargets.filter(t => t.targetId !== closedTargetId)
+        if (isCurrentSession && session) {
+          const orderedTargets = applyStableTargets(session.sessionId, filteredNext)
+          if (closingActiveTab) {
+            applyActiveFallback(session, orderedTargets)
+          } else {
+            setTargets(orderedTargets)
+          }
+        }
+        setOpenWindows(prev => prev.filter(w => !(w.sessionId === closedSessionId && w.targetId === closedTargetId)))
       }).catch(() => {})
     },
-    [api, applyStableTargets, session, setOpenWindows, setTargets],
+    [
+      api,
+      applyStableTargets,
+      context,
+      session,
+      setOpenWindows,
+      setSession,
+      setTargets,
+      setUrlInput,
+      syncBoundPane,
+      targets,
+      zh,
+    ],
   )
 
   const [pagesSidebarMode, setPagesSidebarMode] = useState<BrowserPagesSidebarMode>(() => loadPagesSidebarMode())

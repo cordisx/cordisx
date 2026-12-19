@@ -143,7 +143,10 @@
   min-height: var(--cx-pane-bar-height, 44px);
   flex: 0 0 var(--cx-pane-bar-height, 44px);
   box-sizing: border-box;
-  padding: 0 var(--cx-column-inset, 12px);
+  /* 9px + (30px - 16px) / 2 = 16px leading icon left edge (matches dock tab & search bar axis) */
+  padding-block: 0;
+  padding-inline-start: 9px;
+  padding-inline-end: var(--cx-column-inset, 12px);
   background: var(--cxc-bg);
   border-bottom: 1px solid var(--cxc-border);
   overflow: hidden;
@@ -548,6 +551,10 @@
 .cxc-picker-search-bar {
   flex: none;
   background: var(--cxc-bg);
+}
+
+.cxc-picker-search-bar .cxh-sidebar-search-bar__row {
+  padding-inline-start: 16px;
 }
 
 .cxc-picker-scroll {
