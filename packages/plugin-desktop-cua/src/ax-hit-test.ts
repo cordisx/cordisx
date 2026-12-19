@@ -572,15 +572,23 @@ export function mapScreenshotBoxToStage(
   }
 }
 
-/** Compact highlight badge text: `role · title · #element_index · W×H`. */
-export function formatAxBadge(node: CuaAxNode): string {
+/** Structured highlight badge parts so selector text truncates without clipping dimensions. */
+export function formatAxBadgeParts(node: CuaAxNode): { readonly label: string; readonly size: string } {
   const parts: string[] = [node.role]
   if (node.title) {
     parts.push(node.title.length > 28 ? `${node.title.slice(0, 27)}…` : node.title)
   }
   parts.push(`#${node.elementIndex}`)
-  parts.push(`${node.normalizedBounds.width}×${node.normalizedBounds.height}`)
-  return parts.join(' · ')
+  return {
+    label: parts.join(' · '),
+    size: `${node.normalizedBounds.width}×${node.normalizedBounds.height}`,
+  }
+}
+
+/** Compact highlight badge text: `role · title · #element_index · W×H`. */
+export function formatAxBadge(node: CuaAxNode): string {
+  const { label, size } = formatAxBadgeParts(node)
+  return `${label} · ${size}`
 }
 
 /** Concise `targetLabel` submitted with structured review comments. */

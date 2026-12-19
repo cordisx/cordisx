@@ -161,9 +161,9 @@ export function BrowserCdpStage({
   const [measuredTagSize, setMeasuredTagSize] = useState<{ readonly width: number; readonly height: number } | null>(
     null,
   )
-  const highlightLabel = hoverInspect
-    ? `${hoverInspect.selector} · ${hoverInspect.box.width}×${hoverInspect.box.height}`
-    : ''
+  const highlightSelector = hoverInspect?.selector ?? ''
+  const highlightSize = hoverInspect ? `${hoverInspect.box.width}×${hoverInspect.box.height}` : ''
+  const highlightLabel = hoverInspect ? `${highlightSelector} · ${highlightSize}` : ''
   const resolvedHighlightRect: DomHighlightRect | undefined = highlightRect
     ?? (highlightStyle
       ? {
@@ -197,7 +197,7 @@ export function BrowserCdpStage({
       boxHeight: resolvedHighlightRect.height,
       stageWidth: resolvedHighlightRect.stageWidth,
       stageHeight: resolvedHighlightRect.stageHeight,
-      tagWidth: measuredTagSize?.width ?? estimateHighlightTagWidth(highlightLabel, 280),
+      tagWidth: measuredTagSize?.width ?? estimateHighlightTagWidth(highlightLabel, 320),
       tagHeight: measuredTagSize?.height ?? 22,
     })
     : undefined
@@ -298,10 +298,11 @@ export function BrowserCdpStage({
                         style={{
                           left: `${tagPlacement.left}px`,
                           top: `${tagPlacement.top}px`,
-                          maxWidth: `${tagPlacement.maxWidth}px`,
+                          maxWidth: `min(${tagPlacement.maxWidth}px, 85%)`,
                         }}
                       >
-                        {highlightLabel}
+                        <span className="cxb-highlight-tag-label">{highlightSelector}</span>
+                        <span className="cxb-highlight-tag-size">{highlightSize}</span>
                       </span>
                     )
                     : null}

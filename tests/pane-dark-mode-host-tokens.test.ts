@@ -17,6 +17,7 @@ const PANE_CSS_FILES = [
   'packages/plugin-browser-cdp/src/ui/browser-cdp-review-popover.css',
   'packages/plugin-desktop-cua/src/ui/desktop-cua-review-popover.css',
   'packages/plugin-mobile-adb/src/ui/mobile-adb-review-popover.css',
+  'packages/plugin-browser-cdp/src/ui/browser-cdp-address-banner.css',
 ] as const
 
 /** Exact real CordisX Host dark theme tokens projected by the Web Manager (NO `--cx-bg`, NO `[data-theme="dark"]`). */
@@ -194,12 +195,18 @@ describe('Pane plugins dark-mode inheritance & per-pane canDetachHide (#1674 + #
         selector: '.cxb-newtab-card',
         vars: browserDarkVars,
       },
+      { label: 'Browser .cxb-highlight-tag', css: browserCss, selector: '.cxb-highlight-tag', vars: browserDarkVars },
+      { label: 'Browser .cxb-popover', css: browserCss, selector: '.cxb-popover', vars: browserDarkVars },
       { label: 'Desktop .cxc-pane', css: desktopCss, selector: '.cxc-pane', vars: desktopDarkVars },
       { label: 'Desktop .cxc-toolbar', css: desktopCss, selector: '.cxc-toolbar', vars: desktopDarkVars },
       { label: 'Desktop .cxc-browser-menu', css: desktopCss, selector: '.cxc-browser-menu', vars: desktopDarkVars },
+      { label: 'Desktop .cxc-highlight-tag', css: desktopCss, selector: '.cxc-highlight-tag', vars: desktopDarkVars },
+      { label: 'Desktop .cxc-popover', css: desktopCss, selector: '.cxc-popover', vars: desktopDarkVars },
       { label: 'Mobile .cxm-pane', css: mobileCss, selector: '.cxm-pane', vars: mobileDarkVars },
       { label: 'Mobile .cxm-toolbar', css: mobileCss, selector: '.cxm-toolbar', vars: mobileDarkVars },
       { label: 'Mobile .cxm-browser-menu', css: mobileCss, selector: '.cxm-browser-menu', vars: mobileDarkVars },
+      { label: 'Mobile .cxm-highlight-tag', css: mobileCss, selector: '.cxm-highlight-tag', vars: mobileDarkVars },
+      { label: 'Mobile .cxm-popover', css: mobileCss, selector: '.cxm-popover', vars: mobileDarkVars },
       {
         label: 'Browser .cxb-review-popover',
         css: browserReviewCss,

@@ -110,6 +110,15 @@ export function RecentsNavIcon(props: IconProps) {
   )
 }
 
+export function PlusIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M5 12h14" />
+      <path d="M12 5v14" />
+    </BaseIcon>
+  )
+}
+
 export function CloseIcon(props: IconProps) {
   return (
     <BaseIcon {...props}>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, IconButton, Textarea } from 'cordisx/ui'
 import type { CuaAxNode, CuaBounds } from '../types.js'
-import { CloseIcon, SendIcon } from './desktop-cua-icons.js'
+import { CloseIcon, PlusIcon, SendIcon } from './desktop-cua-icons.js'
 
 export interface DesktopCommentPopoverProps {
   readonly locale?: string | undefined
@@ -38,9 +38,14 @@ export function DesktopCommentPopover({
 
   const selectorLabel = axNode
     ? `ax:${axNode.elementIndex} · ${axNode.role}${axNode.title ? ` "${axNode.title}"` : ''}`
-    : (zh
-      ? `框选区域 (${regionBox.width}×${regionBox.height})`
-      : `Region (${regionBox.width}×${regionBox.height})`)
+    : (zh ? '框选区域' : 'Region')
+  const dimensionsLabel = `${regionBox.width}×${regionBox.height}`
+  const coordinatesTitle = axNode?.value
+    ? `“${axNode.value}” · ${dimensionsLabel} @ (${regionBox.x}, ${regionBox.y})`
+    : `${dimensionsLabel} @ (${regionBox.x}, ${regionBox.y})`
+  const isApplePlatform = typeof navigator !== 'undefined'
+    && /Mac|iPhone|iPad|iPod/iu.test(navigator.platform || navigator.userAgent)
+  const shortcutHint = isApplePlatform ? '⌘↵' : 'Ctrl↵'
 
   const triggerSubmit = (mode: 'draft' | 'send') => {
     const trimmed = comment.trim()
@@ -59,25 +64,20 @@ export function DesktopCommentPopover({
       onPointerDown={event => event.stopPropagation()}
     >
       <div className="cxc-popover-head">
-        <span className="cxc-popover-selector" title={selectorLabel}>
-          {selectorLabel}
-        </span>
+        <div className="cxc-popover-target">
+          <span className="cxc-popover-selector" title={selectorLabel}>
+            {selectorLabel}
+          </span>
+          <span className="cxc-popover-dims" title={coordinatesTitle}>
+            {dimensionsLabel}
+          </span>
+        </div>
         <IconButton
+          className="cxc-popover-close"
           icon={<CloseIcon size={13} />}
           label={zh ? '关闭批注框' : 'Close comment popover'}
           onClick={onCancel}
         />
-      </div>
-
-      <div className="cxc-popover-meta">
-        {axNode
-          ? (
-            <>
-              {axNode.value ? `“${axNode.value}” · ` : ''}
-              {regionBox.width}×{regionBox.height} @ ({regionBox.x}, {regionBox.y})
-            </>
-          )
-          : `${regionBox.width}×${regionBox.height} @ (${regionBox.x}, ${regionBox.y})`}
       </div>
 
       <Textarea
@@ -86,9 +86,7 @@ export function DesktopCommentPopover({
         className="cxc-popover-textarea"
         value={comment}
         disabled={submitting}
-        placeholder={zh
-          ? '输入修改建议或审查意见（支持原生中文输入法，⌘/Ctrl+Enter 添加批注）…'
-          : 'Write review comment (⌘/Ctrl+Enter to add comment)…'}
+        placeholder={zh ? '输入批注…' : 'Add a comment…'}
         aria-label={zh ? '批注内容' : 'Comment text'}
         onCompositionStart={() => {
           composingRef.current = true
@@ -110,25 +108,30 @@ export function DesktopCommentPopover({
       />
 
       <div className="cxc-popover-actions">
-        <Button
-          size="small"
-          variant="secondary"
-          disabled={!comment.trim() || submitting}
-          data-submit-mode="draft"
-          onClick={() => triggerSubmit('draft')}
-        >
-          {zh ? '添加批注' : 'Add comment'}
-        </Button>
-        <Button
-          size="small"
-          variant="primary"
-          disabled={!comment.trim() || submitting}
-          data-submit-mode="send"
-          onClick={() => triggerSubmit('send')}
-        >
-          <SendIcon size={13} />
-          <span>{zh ? '立即发送' : 'Send now'}</span>
-        </Button>
+        <span className="cxc-popover-shortcut" aria-hidden="true">
+          {shortcutHint}
+        </span>
+        <div className="cxc-popover-actions-group">
+          <IconButton
+            className="cxc-popover-send-btn"
+            icon={<SendIcon size={13} />}
+            label={zh ? '立即发送' : 'Send now'}
+            disabled={!comment.trim() || submitting}
+            data-submit-mode="send"
+            onClick={() => triggerSubmit('send')}
+          />
+          <Button
+            size="small"
+            variant="primary"
+            className="cxc-popover-primary-btn"
+            disabled={!comment.trim() || submitting}
+            data-submit-mode="draft"
+            onClick={() => triggerSubmit('draft')}
+          >
+            <PlusIcon size={13} />
+            <span>{zh ? '添加批注' : 'Add comment'}</span>
+          </Button>
+        </div>
       </div>
     </div>
   )

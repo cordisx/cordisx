@@ -48,7 +48,7 @@ describe('Stage highlight tag 4-edge boundary placement, comment popover clampin
       tagWidth: 140,
       tagHeight: 22,
     })
-    expect(center).toEqual({ left: 200, top: 152, maxWidth: 280, placement: 'above' })
+    expect(center).toEqual({ left: 200, top: 152, maxWidth: 320, placement: 'above' })
 
     // 2. Top-edge box (top: 4px, right below address bar) -> flips below, never < 6px!
     const topEdge = computeHighlightTagPlacement({
@@ -170,6 +170,26 @@ describe('Stage highlight tag 4-edge boundary placement, comment popover clampin
     expect(browserCss).toMatch(/\.cxb-popover\s*\{[^}]*box-sizing:\s*border-box;/su)
     expect(desktopCss).toMatch(/\.cxc-popover\s*\{[^}]*box-sizing:\s*border-box;/su)
     expect(mobileCss).toMatch(/\.cxm-popover\s*\{[^}]*box-sizing:\s*border-box;/su)
+
+    // Refined textarea (`resize: none`) & non-clipping highlight tag flex contracts across all 3 panes
+    for (
+      const [css, prefix] of [
+        [browserCss, 'cxb'],
+        [desktopCss, 'cxc'],
+        [mobileCss, 'cxm'],
+      ] as const
+    ) {
+      expect(css).toMatch(new RegExp(`\\.${prefix}-popover-textarea\\s*\\{[^}]*resize:\\s*none;`, 'su'))
+      expect(css).toMatch(
+        new RegExp(`\\.${prefix}-highlight-tag-label\\s*\\{[^}]*text-overflow:\\s*ellipsis;`, 'su'),
+      )
+      expect(css).toMatch(
+        new RegExp(
+          `\\.${prefix}-highlight-tag-size\\s*\\{[^}]*flex-shrink:\\s*0;[^}]*font-variant-numeric:\\s*tabular-nums;`,
+          'su',
+        ),
+      )
+    }
   })
 
   it('renders .cxb-highlight-tag as a stage sibling with data-placement and strict stage clamping', async () => {
@@ -266,6 +286,10 @@ describe('Stage highlight tag 4-edge boundary placement, comment popover clampin
     expect(highlightBox!.contains(tagTop!)).toBe(false)
     expect(tagTop!.getAttribute('data-placement')).toBe('below')
     expect(Number.parseFloat(tagTop!.style.top)).toBeGreaterThanOrEqual(38)
+    expect(tagTop!.querySelector('.cxb-highlight-tag-label')?.textContent).toBe(
+      'header.top-nav > button.primary-action',
+    )
+    expect(tagTop!.querySelector('.cxb-highlight-tag-size')?.textContent).toBe('220×34')
 
     // Full-height box -> inside
     await renderStageWithBox({ x: 0, y: 0, width: 800, height: 600 })
