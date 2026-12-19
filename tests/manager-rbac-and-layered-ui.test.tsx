@@ -570,10 +570,14 @@ describe('RBAC Secondary Detail Pages, Role Groups, Navigation Filtering & Layer
       expect(container.querySelector('[data-layered-config-panel="host.ui"]')).toBeNull()
       expect(container.textContent).not.toContain('配置层级与来源')
 
-      // Exactly 4 appearance rows inside the single unified SchemaForm card.
+      // Exactly 4 appearance rows inside the single unified SchemaForm card (including 3-way appRailPosition).
       const appearanceGroup = container.querySelector('[data-schema-form-group="appearance"]')!
       expect(appearanceGroup).not.toBeNull()
       expect(appearanceGroup.querySelectorAll('.cxf-item')).toHaveLength(4)
+      const navPosItem = appearanceGroup.querySelector('[data-config-path="appRailPosition"]')!
+      expect(navPosItem.querySelector('[data-choice-value="left"]')).not.toBeNull()
+      expect(navPosItem.querySelector('[data-choice-value="top"]')).not.toBeNull()
+      expect(navPosItem.querySelector('[data-choice-value="bottom"]')).not.toBeNull()
 
       // Locked field ("theme") shows SchemaForm warning fieldBadge in personal mode.
       const themeItem = appearanceGroup.querySelector('[data-config-path="theme"]')!
@@ -622,6 +626,20 @@ describe('RBAC Secondary Detail Pages, Role Groups, Navigation Filtering & Layer
       expect(
         appearanceGroup.querySelector('[data-layered-lock-toggle="defaultLanding"]')?.getAttribute('data-locked'),
       ).toBe('true')
+
+      // Platform mode can also set appRailPosition to 'bottom'
+      const platformBottomChoice = appearanceGroup.querySelector<HTMLElement>(
+        '[data-config-path="appRailPosition"] [data-choice-value="bottom"]',
+      )
+      expect(platformBottomChoice).not.toBeNull()
+      await act(async () => {
+        platformBottomChoice!.click()
+        await new Promise(resolve => setTimeout(resolve, 20))
+      })
+      expect(platformMutations).toEqual([
+        { lockedKeys: ['theme', 'defaultLanding'] },
+        { values: { appRailPosition: 'bottom' } },
+      ])
 
       await act(async () => {
         root.unmount()

@@ -1,37 +1,61 @@
-/* Desktop top-bar placement for the outer application rail and its right-click menu. */
+/* Desktop top-bar and bottom-bar placement for the outer application rail and its right-click menu. */
 
 @media (min-width: 761px) {
   :is(.cxr-standalone-layer, .cxr-backdrop)
-    > .cxr-dialog[data-nav-position="top"] {
+    > .cxr-dialog:is([data-nav-position="top"], [data-nav-position="bottom"]) {
     grid-template-columns:
       clamp(180px, var(--cx-settings-sidebar-width, 220px), 360px)
       minmax(0, 1fr);
+  }
+
+  :is(.cxr-standalone-layer, .cxr-backdrop)
+    > .cxr-dialog[data-nav-position="top"] {
     grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  :is(.cxr-standalone-layer, .cxr-backdrop)
+    > .cxr-dialog[data-nav-position="bottom"] {
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  :is(.cxr-standalone-layer, .cxr-backdrop)
+    > .cxr-dialog:is([data-nav-position="top"], [data-nav-position="bottom"])[data-standalone-application="true"],
+  :is(.cxr-standalone-layer, .cxr-backdrop)
+    > .cxr-dialog:is([data-nav-position="top"], [data-nav-position="bottom"])[data-standalone-nav-collapsed="true"] {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   :is(.cxr-standalone-layer, .cxr-backdrop)
     > .cxr-dialog[data-nav-position="top"][data-standalone-application="true"],
   :is(.cxr-standalone-layer, .cxr-backdrop)
     > .cxr-dialog[data-nav-position="top"][data-standalone-nav-collapsed="true"] {
-    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
 
   :is(.cxr-standalone-layer, .cxr-backdrop)
-    > .cxr-dialog[data-nav-position="top"][data-standalone-no-sidebar="true"] {
+    > .cxr-dialog[data-nav-position="bottom"][data-standalone-application="true"],
+  :is(.cxr-standalone-layer, .cxr-backdrop)
+    > .cxr-dialog[data-nav-position="bottom"][data-standalone-nav-collapsed="true"] {
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  :is(.cxr-standalone-layer, .cxr-backdrop)
+    > .cxr-dialog:is([data-nav-position="top"], [data-nav-position="bottom"])[data-standalone-no-sidebar="true"] {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
   }
 
-  .cxr-dialog[data-nav-position="top"] > .cxr-sidebar,
-  .cxr-dialog[data-nav-position="top"] .cxr-standalone-navigation {
+  .cxr-dialog:is([data-nav-position="top"], [data-nav-position="bottom"])
+    > .cxr-sidebar,
+  .cxr-dialog:is([data-nav-position="top"], [data-nav-position="bottom"])
+    .cxr-standalone-navigation {
     display: contents;
   }
 
-  .cxr-dialog[data-nav-position="top"] .cxr-application-rail {
+  .cxr-dialog:is([data-nav-position="top"], [data-nav-position="bottom"])
+    .cxr-application-rail {
     --cx-rail-action-size: 36px;
     grid-column: 1 / -1;
-    grid-row: 1;
     width: 100%;
     min-width: 0;
     height: 48px;
@@ -41,16 +65,28 @@
     gap: 8px;
     padding: 0 12px;
     border-inline-end: 0;
-    border-bottom: 1px solid var(--cx-border);
     background: var(--cx-surface);
   }
 
-  .cxr-dialog[data-nav-position="top"] .cxr-application-brand .cxr-brand-mark {
+  .cxr-dialog[data-nav-position="top"] .cxr-application-rail {
+    grid-row: 1;
+    border-bottom: 1px solid var(--cx-border);
+  }
+
+  .cxr-dialog[data-nav-position="bottom"] .cxr-application-rail {
+    grid-row: 2;
+    border-top: 1px solid var(--cx-border);
+  }
+
+  .cxr-dialog:is([data-nav-position="top"], [data-nav-position="bottom"])
+    .cxr-application-brand
+    .cxr-brand-mark {
     width: 22px;
     height: 22px;
   }
 
-  .cxr-dialog[data-nav-position="top"] .cxr-application-list {
+  .cxr-dialog:is([data-nav-position="top"], [data-nav-position="bottom"])
+    .cxr-application-list {
     width: auto;
     min-width: 0;
     height: 100%;
@@ -63,12 +99,13 @@
     scrollbar-width: none;
   }
 
-  .cxr-dialog[data-nav-position="top"]
+  .cxr-dialog:is([data-nav-position="top"], [data-nav-position="bottom"])
     .cxr-application-list::-webkit-scrollbar {
     display: none;
   }
 
-  .cxr-dialog[data-nav-position="top"] .cxr-application-utilities {
+  .cxr-dialog:is([data-nav-position="top"], [data-nav-position="bottom"])
+    .cxr-application-utilities {
     width: auto;
     flex: none;
     flex-direction: row;
@@ -88,9 +125,20 @@
     border-radius: 3px 3px 0 0;
   }
 
-  .cxr-dialog[data-nav-position="top"] .cxr-standalone-settings {
+  .cxr-dialog[data-nav-position="bottom"]
+    .cxr-application-action[aria-current="page"]::before {
+    inset-inline: 0;
+    top: -5px;
+    bottom: auto;
+    width: 18px;
+    height: 3px;
+    margin-inline: auto;
+    border-radius: 0 0 3px 3px;
+  }
+
+  .cxr-dialog:is([data-nav-position="top"], [data-nav-position="bottom"])
+    .cxr-standalone-settings {
     grid-column: 1;
-    grid-row: 2;
     width: 100%;
     min-width: 0;
     min-height: 0;
@@ -98,12 +146,28 @@
     background: var(--cx-surface-raised);
   }
 
-  .cxr-dialog[data-nav-position="top"] > .cxr-main {
-    grid-column: 2;
+  .cxr-dialog[data-nav-position="top"] .cxr-standalone-settings {
     grid-row: 2;
+  }
+
+  .cxr-dialog[data-nav-position="bottom"] .cxr-standalone-settings {
+    grid-row: 1;
+  }
+
+  .cxr-dialog:is([data-nav-position="top"], [data-nav-position="bottom"])
+    > .cxr-main {
+    grid-column: 2;
     width: 100%;
     min-width: 0;
     min-height: 0;
+  }
+
+  .cxr-dialog[data-nav-position="top"] > .cxr-main {
+    grid-row: 2;
+  }
+
+  .cxr-dialog[data-nav-position="bottom"] > .cxr-main {
+    grid-row: 1;
   }
 
   .cxr-dialog[data-nav-position="top"][data-standalone-application="true"]
@@ -114,7 +178,15 @@
     grid-row: 2;
   }
 
-  .cxr-dialog[data-nav-position="top"][data-standalone-no-sidebar="true"]
+  .cxr-dialog[data-nav-position="bottom"][data-standalone-application="true"]
+    > .cxr-main,
+  .cxr-dialog[data-nav-position="bottom"][data-standalone-nav-collapsed="true"]
+    > .cxr-main {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .cxr-dialog:is([data-nav-position="top"], [data-nav-position="bottom"])[data-standalone-no-sidebar="true"]
     > .cxr-main {
     grid-column: 1;
     grid-row: 1;

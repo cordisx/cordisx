@@ -8,12 +8,12 @@ const MAX_ID_LENGTH = 160
 const SAFE_PREF_ID = /^[\w@][\w@.:/-]{0,159}$/u
 
 export type ManagerThemePreference = 'system' | 'dark' | 'light'
-export type ManagerNavRailPosition = 'left' | 'top'
+export type ManagerNavRailPosition = 'left' | 'top' | 'bottom'
 export type UiPreferenceLayer = 'default' | 'platform' | 'team' | 'user'
 
 export interface ManagerUiPreferences {
   readonly theme: ManagerThemePreference
-  /** Outer application navigation bar placement ('left' vertical rail or 'top' horizontal bar). */
+  /** Outer application navigation bar placement ('left' vertical rail, 'top' horizontal bar, or 'bottom' horizontal bar). */
   readonly appRailPosition: ManagerNavRailPosition
   /** Ordered list of App Rail contribution IDs. Unlisted items append in default Host order. */
   readonly appRailOrder: readonly string[]
@@ -150,7 +150,10 @@ export function parseManagerUiPreferences(raw: unknown): ManagerUiPreferences {
   const theme: ManagerThemePreference = record.theme === 'dark' || record.theme === 'light' || record.theme === 'system'
     ? record.theme
     : 'system'
-  const appRailPosition: ManagerNavRailPosition = record.appRailPosition === 'top' ? 'top' : 'left'
+  const appRailPosition: ManagerNavRailPosition =
+    record.appRailPosition === 'top' || record.appRailPosition === 'bottom'
+      ? record.appRailPosition
+      : 'left'
   const appRailOrder = sanitizeIdList(record.appRailOrder)
   const appRailFolded = sanitizeIdList(record.appRailFolded)
   const defaultLanding = typeof record.defaultLanding === 'string'

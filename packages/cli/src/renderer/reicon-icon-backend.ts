@@ -194,6 +194,7 @@ export const BUILTIN_HOST_SURFACE_ICON_KEYS = [
   'host:monitor',
   'host:moon',
   'host:nodes',
+  'host:panel-bottom',
   'host:panel-left',
   'host:panel-top',
   'host:people',
@@ -232,6 +233,11 @@ const PanelTop = createIcon('PanelTop', {
   F: `<path d="M6 3H18C19.6569 3 21 4.34315 21 6V18C21 19.6569 19.6569 21 18 21H6C4.34315 21 3 19.6569 3 18V6C3 4.34315 4.34315 3 6 3Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 3H18C19.6569 3 21 4.34315 21 6V9H3V6C3 4.34315 4.34315 3 6 3Z" fill="currentColor"/>`,
 })
 
+const PanelBottom = createIcon('PanelBottom', {
+  O: `<path d="M6 3H18C19.6569 3 21 4.34315 21 6V18C21 19.6569 19.6569 21 18 21H6C4.34315 21 3 19.6569 3 18V6C3 4.34315 4.34315 3 6 3Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 15H21" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`,
+  F: `<path d="M6 3H18C19.6569 3 21 4.34315 21 6V18C21 19.6569 19.6569 21 18 21H6C4.34315 21 3 19.6569 3 18V6C3 4.34315 4.34315 3 6 3Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 15H21V18C21 19.6569 19.6569 21 18 21H6C4.34315 21 3 19.6569 3 18V15Z" fill="currentColor"/>`,
+})
+
 const HOST_SURFACE_GLYPHS = Object.freeze(
   {
     'host:archive': ArchiveBox,
@@ -259,6 +265,7 @@ const HOST_SURFACE_GLYPHS = Object.freeze(
     'host:monitor': Monitor,
     'host:moon': Moon,
     'host:nodes': Nodes,
+    'host:panel-bottom': PanelBottom,
     'host:panel-left': PanelLeft,
     'host:panel-top': PanelTop,
     'host:people': People,

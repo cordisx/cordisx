@@ -6,7 +6,7 @@ import type { ManagerNavRailPosition } from '../model/ui-preferences.js'
 
 const VIEWPORT_MARGIN = 8
 
-/** Viewport-clamped context menu for switching the application rail between left and top placement. */
+/** Viewport-clamped context menu for switching the application rail between left, top, and bottom placement. */
 export function NavRailPositionContextMenu({
   ownerDocument,
   point,
@@ -25,6 +25,7 @@ export function NavRailPositionContextMenu({
   readonly onClose: () => void
 }) {
   const menuRef = useRef<HTMLDivElement>(null)
+  const [placement, setPlacement] = useState<'top' | 'bottom'>(position === 'bottom' ? 'top' : 'bottom')
   const [positionStyle, setPositionStyle] = useState<CSSProperties>({
     position: 'fixed',
     left: `${Math.round(point.x)}px`,
@@ -50,22 +51,25 @@ export function NavRailPositionContextMenu({
     const viewportW = view.innerWidth || 1024
     const viewportH = view.innerHeight || 768
     const menuWidth = Math.max(node.offsetWidth || 196, 172)
-    const menuHeight = node.offsetHeight || 112
+    const menuHeight = node.offsetHeight || 148
     const left = Math.max(
       VIEWPORT_MARGIN,
       Math.min(point.x, viewportW - menuWidth - VIEWPORT_MARGIN),
     )
+    const opensUpward = position === 'bottom' || point.y + menuHeight + VIEWPORT_MARGIN > viewportH
+    const preferredTop = opensUpward ? point.y - menuHeight : point.y
     const top = Math.max(
       VIEWPORT_MARGIN,
-      Math.min(point.y, viewportH - menuHeight - VIEWPORT_MARGIN),
+      Math.min(preferredTop, viewportH - menuHeight - VIEWPORT_MARGIN),
     )
+    setPlacement(opensUpward ? 'top' : 'bottom')
     setPositionStyle({
       position: 'fixed',
       left: `${Math.round(left)}px`,
       top: `${Math.round(top)}px`,
       visibility: 'visible',
     })
-  }, [ownerDocument, point.x, point.y])
+  }, [ownerDocument, point.x, point.y, position])
 
   useEffect(() => {
     const activeItem = menuRef.current?.querySelector<HTMLButtonElement>(
@@ -110,10 +114,11 @@ export function NavRailPositionContextMenu({
   const options: readonly {
     readonly value: ManagerNavRailPosition
     readonly label: string
-    readonly icon: 'host:panel-left' | 'host:panel-top'
+    readonly icon: 'host:panel-left' | 'host:panel-top' | 'host:panel-bottom'
   }[] = [
     { value: 'left', label: zh ? '放在左侧' : 'Left sidebar', icon: 'host:panel-left' },
     { value: 'top', label: zh ? '放在顶部' : 'Top bar', icon: 'host:panel-top' },
+    { value: 'bottom', label: zh ? '放在底部' : 'Bottom bar', icon: 'host:panel-bottom' },
   ]
 
   const heading = zh ? '导航栏位置' : 'Navigation position'
@@ -126,6 +131,7 @@ export function NavRailPositionContextMenu({
       role="menu"
       aria-label={heading}
       data-nav-position-context-menu="true"
+      data-popover-placement={placement}
       style={positionStyle}
       onContextMenu={event => event.preventDefault()}
       onKeyDown={event => {
