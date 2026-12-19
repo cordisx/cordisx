@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button, IconButton, Textarea } from 'cordisx/ui'
 import type { BrowserInspectResult, ViewportBox } from '../types.js'
-import { CloseIcon, SendIcon } from './browser-cdp-icons.js'
+import { CloseIcon, PlusIcon, SendIcon } from './browser-cdp-icons.js'
 
 export interface BrowserCommentPopoverProps {
   readonly locale?: string | undefined
@@ -59,10 +59,13 @@ export function BrowserCommentPopover({
     textareaRef.current?.focus()
   }, [])
 
-  const selectorLabel = inspected?.selector
-    ?? (zh
-      ? `框选区域 (${regionBox.width}×${regionBox.height})`
-      : `Region (${regionBox.width}×${regionBox.height})`)
+  const selectorLabel = inspected?.selector ?? (zh ? '框选区域' : 'Region')
+  const dimensionsLabel = `${regionBox.width}×${regionBox.height}`
+  const coordinatesTitle = `${dimensionsLabel} @ (${regionBox.x}, ${regionBox.y})`
+  const snippet = inspected?.textSnippet?.trim()
+  const isApplePlatform = typeof navigator !== 'undefined'
+    && /Mac|iPhone|iPad|iPod/iu.test(navigator.platform || navigator.userAgent)
+  const shortcutHint = isApplePlatform ? '⌘↵' : 'Ctrl↵'
 
   const triggerSubmit = (mode: 'draft' | 'send') => {
     const trimmed = comment.trim()
@@ -82,27 +85,28 @@ export function BrowserCommentPopover({
       onPointerDown={event => event.stopPropagation()}
     >
       <div className="cxb-popover-head">
-        <span className="cxb-popover-selector" title={selectorLabel}>
-          {selectorLabel}
-        </span>
+        <div className="cxb-popover-target">
+          <span className="cxb-popover-selector" title={selectorLabel}>
+            {selectorLabel}
+          </span>
+          {snippet
+            ? (
+              <span className="cxb-popover-snippet" title={snippet}>
+                “{snippet}”
+              </span>
+            )
+            : null}
+          <span className="cxb-popover-dims" title={coordinatesTitle}>
+            {dimensionsLabel}
+          </span>
+        </div>
         <IconButton
+          className="cxb-popover-close"
           icon={<CloseIcon size={13} />}
           label={zh ? '关闭批注框' : 'Close comment popover'}
           onClick={onCancel}
         />
       </div>
-
-      {inspected?.textSnippet
-        ? (
-          <div className="cxb-popover-meta" title={inspected.textSnippet}>
-            “{inspected.textSnippet}”
-          </div>
-        )
-        : (
-          <div className="cxb-popover-meta">
-            {regionBox.width}×{regionBox.height} @ ({regionBox.x}, {regionBox.y})
-          </div>
-        )}
 
       <Textarea
         ref={textareaRef}
@@ -110,9 +114,7 @@ export function BrowserCommentPopover({
         className="cxb-popover-textarea"
         value={comment}
         disabled={submitting}
-        placeholder={zh
-          ? '输入修改建议或审查意见（支持原生中文输入法，⌘/Ctrl+Enter 添加批注）…'
-          : 'Write review comment (⌘/Ctrl+Enter to add comment)…'}
+        placeholder={zh ? '输入批注…' : 'Add a comment…'}
         aria-label={zh ? '批注内容' : 'Comment text'}
         onCompositionStart={() => {
           composingRef.current = true
@@ -134,25 +136,30 @@ export function BrowserCommentPopover({
       />
 
       <div className="cxb-popover-actions">
-        <Button
-          size="small"
-          variant="secondary"
-          disabled={!comment.trim() || submitting}
-          data-submit-mode="draft"
-          onClick={() => triggerSubmit('draft')}
-        >
-          {zh ? '添加批注' : 'Add comment'}
-        </Button>
-        <Button
-          size="small"
-          variant="primary"
-          disabled={!comment.trim() || submitting}
-          data-submit-mode="send"
-          onClick={() => triggerSubmit('send')}
-        >
-          <SendIcon size={13} />
-          <span>{zh ? '立即发送' : 'Send now'}</span>
-        </Button>
+        <span className="cxb-popover-shortcut" aria-hidden="true">
+          {shortcutHint}
+        </span>
+        <div className="cxb-popover-actions-group">
+          <IconButton
+            className="cxb-popover-send-btn"
+            icon={<SendIcon size={13} />}
+            label={zh ? '立即发送' : 'Send now'}
+            disabled={!comment.trim() || submitting}
+            data-submit-mode="send"
+            onClick={() => triggerSubmit('send')}
+          />
+          <Button
+            size="small"
+            variant="primary"
+            className="cxb-popover-primary-btn"
+            disabled={!comment.trim() || submitting}
+            data-submit-mode="draft"
+            onClick={() => triggerSubmit('draft')}
+          >
+            <PlusIcon size={13} />
+            <span>{zh ? '添加批注' : 'Add comment'}</span>
+          </Button>
+        </div>
       </div>
     </div>
   )

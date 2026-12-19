@@ -72,7 +72,7 @@ export function computeHighlightTagPlacement(input: HighlightTagPlacementInput):
   const margin = input.margin ?? 6
   const gap = input.gap ?? 6
   const tagHeight = Math.max(1, input.tagHeight ?? 22)
-  const capWidth = input.maxTagWidth ?? 280
+  const capWidth = input.maxTagWidth ?? 320
   const stageWidth = Math.max(0, input.stageWidth)
   const stageHeight = Math.max(0, input.stageHeight)
   const availableWidth = Math.max(0, stageWidth - margin * 2)

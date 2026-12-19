@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PaneActionOverlay, type PaneVisualEffectEvent, usePaneVisualEffects } from 'cordisx/pane-effects/ui'
 import {
   computeCanvasViewportRect,
-  formatAxBadge,
+  formatAxBadgeParts,
   formatAxDomSnippet,
   formatAxTargetLabel,
   hitTestAxNodes,
@@ -755,7 +755,8 @@ export function DesktopCuaPane({
   const highlightGeometry = useMemo(() => {
     if (!hoverAxNode || mode !== 'review') return undefined
     const mapped = mapScreenshotBoxToStage(hoverAxNode.normalizedBounds, viewportRect)
-    const label = formatAxBadge(hoverAxNode)
+    const badge = formatAxBadgeParts(hoverAxNode)
+    const label = `${badge.label} · ${badge.size}`
     const stageWidth = stageRef.current?.clientWidth || Math.round(viewportRect.offsetX * 2 + viewportRect.renderWidth)
     const stageHeight = stageRef.current?.clientHeight
       || Math.round(viewportRect.offsetY * 2 + viewportRect.renderHeight)
@@ -768,8 +769,10 @@ export function DesktopCuaPane({
       stageHeight,
       label,
     })
+    const clampedMaxWidth = stageWidth > 0 ? Math.min(tag.maxWidth, Math.floor(stageWidth * 0.85)) : tag.maxWidth
     return {
-      label,
+      label: badge.label,
+      size: badge.size,
       boxStyle: {
         left: `${mapped.x}px`,
         top: `${mapped.y}px`,
@@ -780,7 +783,7 @@ export function DesktopCuaPane({
       tagStyle: {
         left: `${Math.round((tag.left - mapped.x - 1.5) * 2) / 2}px`,
         top: `${Math.round((tag.top - mapped.y - 1.5) * 2) / 2}px`,
-        maxWidth: `${tag.maxWidth}px`,
+        maxWidth: `${clampedMaxWidth}px`,
       },
     }
   }, [hoverAxNode, mode, viewportRect])
@@ -888,7 +891,8 @@ export function DesktopCuaPane({
                       data-placement={highlightGeometry.tagPlacement}
                       style={highlightGeometry.tagStyle}
                     >
-                      {highlightGeometry.label}
+                      <span className="cxc-highlight-tag-label">{highlightGeometry.label}</span>
+                      <span className="cxc-highlight-tag-size">{highlightGeometry.size}</span>
                     </span>
                   </div>
                 )

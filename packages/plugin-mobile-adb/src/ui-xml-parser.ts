@@ -253,16 +253,24 @@ export function formatAndroidWidgetSelector(node: AdbUiNode): string {
   return `${node.className || 'android.view.View'}[${node.index}]`
 }
 
-/** Compact floating hover badge label (`Button · id/submit · 320×96`). */
-export function formatAndroidWidgetBadge(node: AdbUiNode): string {
+/** Structured hover badge parts so selector text truncates without clipping dimensions. */
+export function formatAndroidWidgetBadgeParts(node: AdbUiNode): { readonly label: string; readonly size: string } {
   const cls = shortAndroidClassName(node.className)
   const idPart = shortAndroidResourceId(node.resourceId)
   const textPart = (node.text || node.contentDesc).trim()
   const parts = [cls]
   if (idPart) parts.push(idPart)
   else if (textPart) parts.push(`"${textPart.slice(0, 24)}"`)
-  parts.push(`${node.bounds.width}×${node.bounds.height}`)
-  return parts.join(' · ')
+  return {
+    label: parts.join(' · '),
+    size: `${node.bounds.width}×${node.bounds.height}`,
+  }
+}
+
+/** Compact floating hover badge label (`Button · id/submit · 320×96`). */
+export function formatAndroidWidgetBadge(node: AdbUiNode): string {
+  const { label, size } = formatAndroidWidgetBadgeParts(node)
+  return `${label} · ${size}`
 }
 
 /** Human-readable target label for submitted review comments. */

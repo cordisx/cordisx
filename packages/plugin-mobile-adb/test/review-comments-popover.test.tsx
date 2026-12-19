@@ -278,7 +278,7 @@ describe('MobileAdbToolbar pending review comments badge & detail popover', () =
     expect(document.body.querySelector('[data-review-comments-popover="true"]')).toBeNull()
   })
 
-  it('uses "添加批注" / "Add comment" draft copy and keeps "立即发送" / "Send now" in MobileCommentPopover', async () => {
+  it('renders single-line header, concise placeholder, primary "添加批注" / "Add comment" with icon, and icon-only "立即发送" / "Send now" in MobileCommentPopover', async () => {
     await act(async () => {
       root!.render(
         <MobileCommentPopover
@@ -290,8 +290,22 @@ describe('MobileAdbToolbar pending review comments badge & detail popover', () =
         />,
       )
     })
-    expect(container.querySelector('[data-submit-mode="draft"]')?.textContent).toBe('添加批注')
-    expect(container.querySelector('[data-submit-mode="send"]')?.textContent).toContain('立即发送')
+    const draftZh = container.querySelector<HTMLButtonElement>('[data-submit-mode="draft"]')
+    const sendZh = container.querySelector<HTMLButtonElement>('[data-submit-mode="send"]')
+    const textareaZh = container.querySelector<HTMLTextAreaElement>('textarea')
+    const dimsZh = container.querySelector<HTMLElement>('.cxm-popover-dims')
+    expect(draftZh?.textContent).toBe('添加批注')
+    expect(draftZh?.getAttribute('data-variant')).toBe('primary')
+    expect(draftZh?.querySelector('svg')).not.toBeNull()
+    expect(sendZh?.textContent).toBe('')
+    expect(sendZh?.querySelector('svg')).not.toBeNull()
+    expect(sendZh?.getAttribute('aria-label')).toBe('立即发送')
+    expect(sendZh?.getAttribute('title')).toBe('立即发送')
+    expect(textareaZh?.placeholder).toBe('输入批注…')
+    expect(dimsZh?.textContent).toBe('100×40')
+    expect(dimsZh?.getAttribute('title')).toBe('100×40 @ (10, 10)')
+    expect(container.querySelector('.cxm-popover-meta')).toBeNull()
+    expect(container.querySelector('.cxm-popover-shortcut')?.textContent).toMatch(/^(⌘↵|Ctrl↵)$/u)
 
     await act(async () => {
       root!.render(
@@ -304,7 +318,16 @@ describe('MobileAdbToolbar pending review comments badge & detail popover', () =
         />,
       )
     })
-    expect(container.querySelector('[data-submit-mode="draft"]')?.textContent).toBe('Add comment')
-    expect(container.querySelector('[data-submit-mode="send"]')?.textContent).toContain('Send now')
+    const draftEn = container.querySelector<HTMLButtonElement>('[data-submit-mode="draft"]')
+    const sendEn = container.querySelector<HTMLButtonElement>('[data-submit-mode="send"]')
+    const textareaEn = container.querySelector<HTMLTextAreaElement>('textarea')
+    expect(draftEn?.textContent).toBe('Add comment')
+    expect(draftEn?.getAttribute('data-variant')).toBe('primary')
+    expect(draftEn?.querySelector('svg')).not.toBeNull()
+    expect(sendEn?.textContent).toBe('')
+    expect(sendEn?.querySelector('svg')).not.toBeNull()
+    expect(sendEn?.getAttribute('aria-label')).toBe('Send now')
+    expect(sendEn?.getAttribute('title')).toBe('Send now')
+    expect(textareaEn?.placeholder).toBe('Add a comment…')
   })
 })

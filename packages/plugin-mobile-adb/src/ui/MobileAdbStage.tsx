@@ -8,7 +8,7 @@ import type {
   MobileAdbPaneMode,
   MobileVisualActionEffect,
 } from '../types.js'
-import { formatAndroidWidgetBadge, mapDeviceBoxToStage, type PhoneViewportRect } from '../ui-xml-parser.js'
+import { formatAndroidWidgetBadgeParts, mapDeviceBoxToStage, type PhoneViewportRect } from '../ui-xml-parser.js'
 import { computeHighlightTagPlacement } from './mobile-adb-pane-utils.js'
 import { MobileActionOverlay } from './MobileActionOverlay.js'
 import { MobileAdbEmptyState } from './MobileAdbEmptyState.js'
@@ -100,7 +100,8 @@ export function MobileAdbStage({
   const highlightGeometry = hoverUiNode && mode === 'review'
     ? (() => {
       const mapped = mapDeviceBoxToStage(hoverUiNode.bounds, viewportRect)
-      const label = formatAndroidWidgetBadge(hoverUiNode)
+      const badge = formatAndroidWidgetBadgeParts(hoverUiNode)
+      const label = `${badge.label} · ${badge.size}`
       const stageWidth = stageRef.current?.clientWidth
         || Math.round(viewportRect.offsetX * 2 + viewportRect.renderWidth)
       const stageHeight = stageRef.current?.clientHeight
@@ -114,8 +115,10 @@ export function MobileAdbStage({
         stageHeight,
         label,
       })
+      const clampedMaxWidth = stageWidth > 0 ? Math.min(tag.maxWidth, Math.floor(stageWidth * 0.85)) : tag.maxWidth
       return {
-        label,
+        label: badge.label,
+        size: badge.size,
         boxStyle: {
           left: `${mapped.x}px`,
           top: `${mapped.y}px`,
@@ -126,7 +129,7 @@ export function MobileAdbStage({
         tagStyle: {
           left: `${Math.round((tag.left - mapped.x - 1.5) * 2) / 2}px`,
           top: `${Math.round((tag.top - mapped.y - 1.5) * 2) / 2}px`,
-          maxWidth: `${tag.maxWidth}px`,
+          maxWidth: `${clampedMaxWidth}px`,
         },
       }
     })()
@@ -173,7 +176,8 @@ export function MobileAdbStage({
                     data-placement={highlightGeometry.tagPlacement}
                     style={highlightGeometry.tagStyle}
                   >
-                    {highlightGeometry.label}
+                    <span className="cxm-highlight-tag-label">{highlightGeometry.label}</span>
+                    <span className="cxm-highlight-tag-size">{highlightGeometry.size}</span>
                   </span>
                 </div>
               )
