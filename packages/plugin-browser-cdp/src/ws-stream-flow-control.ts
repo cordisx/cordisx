@@ -7,6 +7,7 @@ export const MAX_IN_FLIGHT_CLIENT_FRAMES = 2
 export const WS_CLIENT_ACK_TIMEOUT_MS = 120
 export const SCROLL_HOVER_SUPPRESS_MS = 180
 export const SCROLL_CURSOR_SUPPRESS_MS = 250
+export const CURSOR_PROBE_THROTTLE_MS = 85
 export const FOCUS_PROBE_SETTLE_MS = 40
 
 export interface PendingWsWheel {
@@ -109,9 +110,10 @@ export interface WsHoverCoordinator {
 }
 
 /**
- * Serializes WS hover updates and suppresses `dispatchMouseMove` during active scroll cooldown
- * (`< 180ms` after the most recent wheel tick) so `mouseMoved` events never interrupt Chrome's
- * wheel scroll gesture latching. Once scrolling settles, the latest deferred hover flushes cleanly.
+ * Decouples smooth 60Hz `mouseMoved` dispatch from heavier `Runtime.evaluate` cursor probing
+ * (throttled to `85ms` with a trailing rest probe so resting cursors always converge).
+ * Suppresses BOTH during active scroll cooldown (`< 180ms` after wheel) and pointer dragging,
+ * coalescing in-flight `mouseMoved` so bursts never pile up on CDP.
  */
 export function createWsHoverCoordinator(options: {
   readonly dispatch: (input: {
@@ -119,27 +121,41 @@ export function createWsHoverCoordinator(options: {
     readonly y: number
     readonly targetId?: string | undefined
     readonly skipCursorProbe: boolean
+    readonly skipMouseMove?: boolean | undefined
   }) => Promise<SafeBrowserCursor | undefined>
   readonly onCursor: (cursor: SafeBrowserCursor) => void
   readonly scrollHoverSuppressMs?: number | undefined
   readonly scrollCursorSuppressMs?: number | undefined
+  readonly cursorProbeThrottleMs?: number | undefined
   readonly now?: (() => number) | undefined
 }): WsHoverCoordinator {
   const scrollHoverSuppressMs = options.scrollHoverSuppressMs ?? SCROLL_HOVER_SUPPRESS_MS
   const scrollCursorSuppressMs = options.scrollCursorSuppressMs ?? SCROLL_CURSOR_SUPPRESS_MS
+  const cursorProbeThrottleMs = options.cursorProbeThrottleMs ?? CURSOR_PROBE_THROTTLE_MS
   const now = options.now ?? (() => Date.now())
 
   let closed = false
-  let hoverInFlight = false
+  let moveInFlight = false
+  let cursorProbeInFlight = false
   let pointerDragging = false
   let lastScrollAt = 0
+  let lastCursorProbeAt = 0
   let pendingHover: PendingWsHover | undefined
+  let trailingCursorHover: PendingWsHover | undefined
   let deferTimer: NodeJS.Timeout | undefined
+  let cursorProbeTimer: NodeJS.Timeout | undefined
 
   const clearDeferTimer = () => {
     if (deferTimer !== undefined) {
       clearTimeout(deferTimer)
       deferTimer = undefined
+    }
+  }
+
+  const clearCursorProbeTimer = () => {
+    if (cursorProbeTimer !== undefined) {
+      clearTimeout(cursorProbeTimer)
+      cursorProbeTimer = undefined
     }
   }
 
@@ -152,10 +168,55 @@ export function createWsHoverCoordinator(options: {
     }, Math.max(1, delayMs))
   }
 
+  const scheduleTrailingCursorProbe = (delayMs: number) => {
+    if (closed || cursorProbeTimer !== undefined || !trailingCursorHover) return
+    cursorProbeTimer = setTimeout(() => {
+      cursorProbeTimer = undefined
+      runTrailingCursorProbe()
+    }, Math.max(1, delayMs))
+  }
+
+  const runTrailingCursorProbe = () => {
+    if (closed || pointerDragging || cursorProbeInFlight || !trailingCursorHover) return
+    const currentNow = now()
+    if (lastScrollAt > 0 && currentNow - lastScrollAt < scrollCursorSuppressMs) {
+      trailingCursorHover = undefined
+      return
+    }
+    if (lastCursorProbeAt > 0 && currentNow - lastCursorProbeAt < cursorProbeThrottleMs) {
+      scheduleTrailingCursorProbe(cursorProbeThrottleMs - (currentNow - lastCursorProbeAt))
+      return
+    }
+    const target = trailingCursorHover
+    trailingCursorHover = undefined
+    lastCursorProbeAt = currentNow
+    cursorProbeInFlight = true
+    void options
+      .dispatch({
+        x: target.x,
+        y: target.y,
+        targetId: target.targetId,
+        skipCursorProbe: false,
+        skipMouseMove: true,
+      })
+      .then(cursor => {
+        if (!closed && cursor) options.onCursor(cursor)
+      })
+      .catch(() => {})
+      .finally(() => {
+        cursorProbeInFlight = false
+        if (!closed && !pointerDragging && trailingCursorHover) {
+          const remaining = Math.max(1, cursorProbeThrottleMs - (now() - lastCursorProbeAt))
+          scheduleTrailingCursorProbe(remaining)
+        }
+      })
+  }
+
   const drain = () => {
-    if (closed || hoverInFlight || !pendingHover) return
+    if (closed || pointerDragging || moveInFlight || !pendingHover) return
+    const currentNow = now()
     if (lastScrollAt > 0) {
-      const elapsed = now() - lastScrollAt
+      const elapsed = currentNow - lastScrollAt
       if (elapsed < scrollHoverSuppressMs) {
         scheduleDeferredDrain(scrollHoverSuppressMs - elapsed)
         return
@@ -164,24 +225,56 @@ export function createWsHoverCoordinator(options: {
     clearDeferTimer()
     const next = pendingHover
     pendingHover = undefined
-    hoverInFlight = true
-    const suppressCursorProbe = pointerDragging
-      || (lastScrollAt > 0 && now() - lastScrollAt < scrollCursorSuppressMs)
-      || next.probeCursor === false
+    const inScrollCursorCooldown = lastScrollAt > 0 && currentNow - lastScrollAt < scrollCursorSuppressMs
+    const probeElapsed = lastCursorProbeAt > 0 ? currentNow - lastCursorProbeAt : Number.POSITIVE_INFINITY
+    const cursorProbeThrottled = cursorProbeInFlight || probeElapsed < cursorProbeThrottleMs
+    const shouldSkipCursorProbe = inScrollCursorCooldown || next.probeCursor === false || cursorProbeThrottled
+
+    if (!shouldSkipCursorProbe) {
+      clearCursorProbeTimer()
+      trailingCursorHover = undefined
+      lastCursorProbeAt = currentNow
+      cursorProbeInFlight = true
+      void options
+        .dispatch({
+          x: next.x,
+          y: next.y,
+          targetId: next.targetId,
+          skipCursorProbe: false,
+        })
+        .then(cursor => {
+          if (!closed && cursor) options.onCursor(cursor)
+        })
+        .catch(() => {})
+        .finally(() => {
+          cursorProbeInFlight = false
+          if (!closed && !pointerDragging && trailingCursorHover) {
+            const remaining = Math.max(1, cursorProbeThrottleMs - (now() - lastCursorProbeAt))
+            scheduleTrailingCursorProbe(remaining)
+          }
+        })
+      return
+    }
+
+    if (!inScrollCursorCooldown && next.probeCursor !== false && cursorProbeThrottled) {
+      trailingCursorHover = next
+      if (!cursorProbeInFlight) {
+        scheduleTrailingCursorProbe(Math.max(1, cursorProbeThrottleMs - probeElapsed))
+      }
+    }
+
+    moveInFlight = true
     void options
       .dispatch({
         x: next.x,
         y: next.y,
         targetId: next.targetId,
-        skipCursorProbe: suppressCursorProbe,
-      })
-      .then(cursor => {
-        if (!closed && cursor) options.onCursor(cursor)
+        skipCursorProbe: true,
       })
       .catch(() => {})
       .finally(() => {
-        hoverInFlight = false
-        if (!closed && pendingHover) {
+        moveInFlight = false
+        if (!closed && !pointerDragging && pendingHover) {
           drain()
         }
       })
@@ -189,28 +282,41 @@ export function createWsHoverCoordinator(options: {
 
   return {
     enqueue(hover) {
-      if (closed) return
+      if (closed || pointerDragging) return
       pendingHover = hover
       drain()
     },
     noteScrollActivity() {
       if (closed) return
       lastScrollAt = now()
+      clearCursorProbeTimer()
+      trailingCursorHover = undefined
       if (pendingHover) {
         scheduleDeferredDrain(scrollHoverSuppressMs)
       }
     },
     setPointerDragging(dragging) {
       pointerDragging = dragging
+      if (dragging) {
+        clearDeferTimer()
+        clearCursorProbeTimer()
+        pendingHover = undefined
+        trailingCursorHover = undefined
+      }
     },
     reset() {
       clearDeferTimer()
+      clearCursorProbeTimer()
       pendingHover = undefined
+      trailingCursorHover = undefined
+      lastCursorProbeAt = 0
     },
     dispose() {
       closed = true
       clearDeferTimer()
+      clearCursorProbeTimer()
       pendingHover = undefined
+      trailingCursorHover = undefined
     },
   }
 }

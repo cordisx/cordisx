@@ -240,12 +240,16 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
       preferNewTarget = false,
     ): Promise<boolean> => {
       let nextTargets: readonly CdpTargetInfo[]
+      let createdNewTarget = false
       if (!targetUrl) {
         nextTargets = await api.listTargets(baseSession.sessionId).catch(() => [])
       } else if (!preferNewTarget && urlsEffectivelyMatch(baseSession.activeUrl, targetUrl)) {
         nextTargets = await api.listTargets(baseSession.sessionId).catch(() => [])
       } else {
-        nextTargets = await api.createTarget(baseSession.sessionId, targetUrl).catch(async () => {
+        nextTargets = await api.createTarget(baseSession.sessionId, targetUrl).then(list => {
+          createdNewTarget = true
+          return list
+        }).catch(async () => {
           await api.navigate(baseSession.sessionId, {
             action: 'goto',
             url: targetUrl,
@@ -256,10 +260,15 @@ export function useBrowserAddressOpen(options: UseBrowserAddressOpenOptions) {
       }
       if (attemptIdRef.current !== attemptId) return false
       const matchedByUrl = targetUrl ? nextTargets.find(t => urlsEffectivelyMatch(t.url, targetUrl)) : undefined
-      const activeTarget = matchedByUrl
-        ?? nextTargets.find(t => t.targetId === baseSession.activeTargetId)
-        ?? nextTargets.find(t => t.active)
-        ?? nextTargets[nextTargets.length - 1]
+      const activeTarget = createdNewTarget
+        ? (nextTargets.find(t => t.active)
+          ?? matchedByUrl
+          ?? nextTargets[nextTargets.length - 1]
+          ?? nextTargets.find(t => t.targetId === baseSession.activeTargetId))
+        : (matchedByUrl
+          ?? nextTargets.find(t => t.targetId === baseSession.activeTargetId)
+          ?? nextTargets.find(t => t.active)
+          ?? nextTargets[nextTargets.length - 1])
       const resolvedUrl = activeTarget?.url && activeTarget.url !== 'about:blank'
         ? activeTarget.url
         : (targetUrl ?? activeTarget?.url ?? baseSession.activeUrl)

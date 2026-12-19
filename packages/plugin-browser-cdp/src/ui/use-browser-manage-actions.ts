@@ -147,7 +147,7 @@ export function useBrowserManageAndPages(options: {
             browserWindowId: t.browserWindowId,
             profileId: session.profileId,
             faviconDataUrl: cachedFavicon,
-            active: t.targetId === session.activeTargetId || Boolean(t.active),
+            active: session.activeTargetId ? t.targetId === session.activeTargetId : Boolean(t.active),
           }
         })
     }

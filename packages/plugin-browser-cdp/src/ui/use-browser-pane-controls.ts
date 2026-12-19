@@ -1,4 +1,13 @@
-import { type MutableRefObject, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  type Dispatch,
+  type MutableRefObject,
+  type RefObject,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import type {
   BrowserFocusedInputRect,
   BrowserHistoryEntry,
@@ -159,7 +168,42 @@ export {
 
 export type BrowserStreamConnectionState = 'idle' | 'connecting' | 'streaming' | 'reconnecting' | 'error'
 
+export interface BrowserTargetSwitchedPayload {
+  readonly targetId: string
+  readonly url?: string | undefined
+  readonly title?: string | undefined
+  readonly targets?: readonly CdpTargetInfo[] | undefined
+}
+
 const RECONNECT_DELAYS_MS = [600, 1200, 2400, 4000] as const
+
+export function applyTargetSwitchedToPaneState(
+  payload: BrowserTargetSwitchedPayload,
+  setters: {
+    readonly setTargets: (next: readonly CdpTargetInfo[]) => void
+    readonly setSession: Dispatch<SetStateAction<PublicBrowserSessionSummary | undefined>>
+    readonly setUrlInput: (next: string) => void
+  },
+): void {
+  const nextTargets = payload.targets && payload.targets.length > 0 ? payload.targets : undefined
+  if (nextTargets) setters.setTargets(nextTargets)
+  const matched = nextTargets?.find(t => t.targetId === payload.targetId)
+  const nextUrl = payload.url ?? matched?.url
+  const nextTitle = payload.title ?? matched?.title
+  setters.setSession(prev =>
+    prev
+      ? {
+        ...prev,
+        activeTargetId: payload.targetId,
+        activeUrl: nextUrl ?? prev.activeUrl,
+        activeTitle: nextTitle ?? prev.activeTitle,
+      }
+      : prev
+  )
+  if (nextUrl !== undefined) {
+    setters.setUrlInput(nextUrl === 'about:blank' ? '' : nextUrl)
+  }
+}
 
 export function useBrowserScreencastCanvas(options: {
   readonly api: BrowserCdpApiClient
@@ -175,6 +219,7 @@ export function useBrowserScreencastCanvas(options: {
   readonly hasPaintedFrameRef: MutableRefObject<boolean>
   readonly wsRef: MutableRefObject<WebSocket | null>
   readonly onFocusRect?: ((rect: BrowserFocusedInputRect) => void) | undefined
+  readonly onTargetSwitched?: ((payload: BrowserTargetSwitchedPayload) => void) | undefined
 }) {
   const {
     api,
@@ -190,6 +235,7 @@ export function useBrowserScreencastCanvas(options: {
     hasPaintedFrameRef,
     wsRef,
     onFocusRect,
+    onTargetSwitched,
   } = options
   const [frameDimensions, setFrameDimensions] = useState<{ width: number; height: number }>({
     width: 1280,
@@ -224,6 +270,11 @@ export function useBrowserScreencastCanvas(options: {
   streamErrorRef.current = streamError
   const onFocusRectRef = useRef(onFocusRect)
   onFocusRectRef.current = onFocusRect
+  const onTargetSwitchedRef = useRef(onTargetSwitched)
+  onTargetSwitchedRef.current = onTargetSwitched
+  const activeTargetIdRef = useRef<string | undefined>(session?.activeTargetId)
+  activeTargetIdRef.current = session?.activeTargetId
+  const boundWsTargetIdRef = useRef<string | undefined>(session?.activeTargetId)
   const remoteCursorRef = useRef<SafeBrowserCursor>('default')
   const rendererRef = useRef<ScreencastCanvasRenderer | null>(null)
   const h264RendererRef = useRef<WebCodecsH264Renderer | null>(null)
@@ -392,6 +443,14 @@ export function useBrowserScreencastCanvas(options: {
   }, [applyCanvasCursorDom, hasPaintedFrameRef, initialFrameDataUrl, session?.sessionId, session?.activeTargetId])
 
   useEffect(() => {
+    const nextTargetId = session?.activeTargetId
+    if (!session?.sessionId || !nextTargetId) return
+    if (boundWsTargetIdRef.current === nextTargetId) return
+    boundWsTargetIdRef.current = nextTargetId
+    sendWsJson({ type: 'switchTarget', targetId: nextTargetId })
+  }, [sendWsJson, session?.activeTargetId, session?.sessionId])
+
+  useEffect(() => {
     applyCanvasCursorDom()
   }, [applyCanvasCursorDom, mode, session?.sessionId, webrtcActive])
 
@@ -523,8 +582,10 @@ export function useBrowserScreencastCanvas(options: {
       const dpr = streamQualityRef.current === 'auto'
         ? clampRawClientDpr(rawDpr)
         : clampStreamDpr(rawDpr, streamQualityRef.current)
+      const initialTargetId = activeTargetIdRef.current
+      boundWsTargetIdRef.current = initialTargetId
       const wsUrl = api.buildStreamWsUrl(session.sessionId, {
-        targetId: session.activeTargetId,
+        targetId: initialTargetId,
         mode: viewportModeRef.current,
         width: rect && rect.width > 120 ? Math.round(rect.width) : 1280,
         height: rect && rect.height > 120 ? Math.round(rect.height) : 800,
@@ -577,6 +638,10 @@ export function useBrowserScreencastCanvas(options: {
             fallbackReason?: string
             sdp?: string
             candidate?: Record<string, unknown>
+            targetId?: string
+            url?: string
+            title?: string
+            targets?: readonly CdpTargetInfo[]
           }
           if (parsed.type === 'netPing' && typeof parsed.ts === 'number' && Number.isFinite(parsed.ts)) {
             if (socket.readyState === WebSocket.OPEN) {
@@ -641,6 +706,18 @@ export function useBrowserScreencastCanvas(options: {
             applyCanvasCursorDom()
           } else if (parsed.type === 'focusRect') {
             onFocusRectRef.current?.(parseFocusedInputRect(parsed))
+          } else if (parsed.type === 'targetSwitched' && typeof parsed.targetId === 'string' && parsed.targetId) {
+            boundWsTargetIdRef.current = parsed.targetId
+            webrtcClientRef.current?.stop()
+            h264RendererRef.current?.reset()
+            remoteCursorRef.current = 'default'
+            applyCanvasCursorDom()
+            onTargetSwitchedRef.current?.({
+              targetId: parsed.targetId,
+              url: typeof parsed.url === 'string' ? parsed.url : undefined,
+              title: typeof parsed.title === 'string' ? parsed.title : undefined,
+              targets: Array.isArray(parsed.targets) ? parsed.targets : undefined,
+            })
           } else if (parsed.type === 'error') {
             receivedFatalError = true
             setStreamErrorIfChanged(parsed.message || 'Screencast error')
@@ -703,7 +780,6 @@ export function useBrowserScreencastCanvas(options: {
     initialFrameDataUrl,
     reconnectToken,
     session?.sessionId,
-    session?.activeTargetId,
     setStreamErrorIfChanged,
     setStreamStateIfChanged,
     stageRef,
