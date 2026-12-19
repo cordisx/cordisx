@@ -1,4 +1,6 @@
 import type { SafeBrowserCursor } from './cursor-utils.js'
+import { resolveKeyboardDispatch } from './review-inspector.js'
+import type { BrowserCdpSessionService } from './session-service.js'
 import type { BrowserFocusedInputRect } from './types.js'
 
 export const MAX_IN_FLIGHT_CLIENT_FRAMES = 2
@@ -219,7 +221,7 @@ export interface ClientAckWindow {
   markInFlight(seq: number): void
   waitForSlot(): Promise<void>
   trackFrame(seq: number, forceWait?: boolean): Promise<void>
-  acknowledge(ackedSeq: number): void
+  acknowledge(ackedSeq: number): number | undefined
   reset(): void
   dispose(): void
 }
@@ -230,17 +232,20 @@ export interface ClientAckWindow {
  *   `Page.screencastFrameAck` sustains steady 60fps pacing without stop-and-wait sawtooth stalls.
  * - Awaits a client `{ type: 'ack', seq }` (or `timeoutMs = 120ms` safety expiry per seq) once
  *   the in-flight window is full (or socket write buffer is congested), preventing frame leaks.
+ * - Tracks per-frame send timestamps so `acknowledge(seq)` returns measured ACK latency in ms.
  */
 export function createClientAckWindow(options?: {
   readonly maxInFlight?: number | undefined
   readonly timeoutMs?: number | undefined
+  readonly now?: (() => number) | undefined
 }): ClientAckWindow {
   const maxInFlight = Math.max(1, options?.maxInFlight ?? MAX_IN_FLIGHT_CLIENT_FRAMES)
   const timeoutMs = Math.max(1, options?.timeoutMs ?? WS_CLIENT_ACK_TIMEOUT_MS)
+  const now = options?.now ?? (() => Date.now())
 
   let closed = false
   let lastAckedSeq = 0
-  const inFlightFrames = new Map<number, NodeJS.Timeout>()
+  const inFlightFrames = new Map<number, { readonly timer: NodeJS.Timeout; readonly sentAt: number }>()
   const waiters: Array<() => void> = []
 
   const releaseWaitersIfReady = () => {
@@ -261,7 +266,7 @@ export function createClientAckWindow(options?: {
     if (closed) return
     const existing = inFlightFrames.get(seq)
     if (existing !== undefined) {
-      clearTimeout(existing)
+      clearTimeout(existing.timer)
       inFlightFrames.delete(seq)
     }
     const timer = setTimeout(() => {
@@ -269,7 +274,7 @@ export function createClientAckWindow(options?: {
         releaseWaitersIfReady()
       }
     }, timeoutMs)
-    inFlightFrames.set(seq, timer)
+    inFlightFrames.set(seq, { timer, sentAt: now() })
   }
 
   const waitForSlot = (): Promise<void> => {
@@ -282,8 +287,8 @@ export function createClientAckWindow(options?: {
   }
 
   const reset = () => {
-    for (const timer of inFlightFrames.values()) {
-      clearTimeout(timer)
+    for (const entry of inFlightFrames.values()) {
+      clearTimeout(entry.timer)
     }
     inFlightFrames.clear()
     releaseAllWaiters()
@@ -312,13 +317,20 @@ export function createClientAckWindow(options?: {
       if (ackedSeq > lastAckedSeq) {
         lastAckedSeq = ackedSeq
       }
-      for (const [seq, timer] of inFlightFrames) {
+      let measuredSentAt: number | undefined
+      let matchedSeq = -1
+      for (const [seq, entry] of inFlightFrames) {
         if (seq <= ackedSeq) {
-          clearTimeout(timer)
+          if (seq >= matchedSeq) {
+            matchedSeq = seq
+            measuredSentAt = entry.sentAt
+          }
+          clearTimeout(entry.timer)
           inFlightFrames.delete(seq)
         }
       }
       releaseWaitersIfReady()
+      return measuredSentAt !== undefined ? Math.max(0, now() - measuredSentAt) : undefined
     },
     reset,
     dispose() {
@@ -386,4 +398,221 @@ export function createWsFocusProbeCoordinator(options: {
       seq += 1
     },
   }
+}
+
+export interface WsIncomingClientMessage {
+  readonly type?: string
+  readonly seq?: number
+  readonly ts?: number
+  readonly transport?: string
+  readonly quality?: string
+  readonly sdp?: string
+  readonly candidate?: Record<string, unknown>
+  readonly reason?: string
+  readonly mode?: 'fit-pane' | 'native'
+  readonly width?: number
+  readonly height?: number
+  readonly deviceScaleFactor?: number
+  readonly targetId?: string
+  readonly x?: number
+  readonly y?: number
+  readonly deltaX?: number
+  readonly deltaY?: number
+  readonly button?: string
+  readonly clickCount?: number
+  readonly key?: string
+  readonly code?: string
+  readonly keyCode?: number
+  readonly modifiers?: number
+  readonly text?: string
+  readonly probeCursor?: boolean
+}
+
+type MouseButtonKind = 'left' | 'right' | 'middle'
+
+function sanitizeMouseButton(raw: unknown): MouseButtonKind {
+  return raw === 'right' || raw === 'middle' ? raw : 'left'
+}
+
+/**
+ * Dispatches multiplexed client pointer/keyboard/viewport input messages received over the
+ * CDP stream WebSocket (`hover`, `wheel`, `click`, `probeFocus`, `mousedown`, `mouseup`,
+ * `key`, `insertText`, `resize`). Returns `true` when the message type was handled.
+ */
+export function dispatchWsClientInputMessage(input: {
+  readonly msg: WsIncomingClientMessage
+  readonly msgTargetId: string | undefined
+  readonly currentTargetId: string | undefined
+  readonly sessionId: string
+  readonly accountId: string | undefined
+  readonly canInteract: boolean
+  readonly service: BrowserCdpSessionService
+  readonly hoverCoordinator: WsHoverCoordinator
+  readonly wheelCoalescer: WsWheelCoalescer
+  readonly focusProbeCoordinator: WsFocusProbeCoordinator
+}): boolean {
+  const {
+    msg,
+    msgTargetId,
+    currentTargetId,
+    sessionId,
+    accountId,
+    canInteract,
+    service,
+    hoverCoordinator,
+    wheelCoalescer,
+    focusProbeCoordinator,
+  } = input
+
+  if (msg.type === 'hover' && typeof msg.x === 'number' && typeof msg.y === 'number') {
+    if (Number.isFinite(msg.x) && Number.isFinite(msg.y)) {
+      hoverCoordinator.enqueue({
+        x: msg.x,
+        y: msg.y,
+        targetId: msgTargetId,
+        probeCursor: msg.probeCursor,
+      })
+    }
+    return true
+  }
+
+  if (
+    msg.type === 'wheel'
+    && canInteract
+    && typeof msg.x === 'number'
+    && typeof msg.y === 'number'
+    && typeof msg.deltaX === 'number'
+    && typeof msg.deltaY === 'number'
+    && Number.isFinite(msg.x)
+    && Number.isFinite(msg.y)
+    && Number.isFinite(msg.deltaX)
+    && Number.isFinite(msg.deltaY)
+  ) {
+    hoverCoordinator.noteScrollActivity()
+    wheelCoalescer.enqueue({
+      x: msg.x,
+      y: msg.y,
+      deltaX: msg.deltaX,
+      deltaY: msg.deltaY,
+      targetId: msgTargetId,
+    })
+    return true
+  }
+
+  if (
+    msg.type === 'click'
+    && canInteract
+    && typeof msg.x === 'number'
+    && typeof msg.y === 'number'
+    && Number.isFinite(msg.x)
+    && Number.isFinite(msg.y)
+  ) {
+    void service
+      .interact(
+        sessionId,
+        {
+          kind: 'click',
+          x: msg.x,
+          y: msg.y,
+          button: sanitizeMouseButton(msg.button),
+          clickCount: typeof msg.clickCount === 'number' && Number.isFinite(msg.clickCount) ? msg.clickCount : 1,
+        },
+        msgTargetId,
+        { accountId, actor: 'user' },
+      )
+      .then(() => {
+        focusProbeCoordinator.schedule(msgTargetId)
+      })
+      .catch(() => {})
+    return true
+  }
+
+  if (msg.type === 'probeFocus' && canInteract) {
+    focusProbeCoordinator.schedule(msgTargetId, 0)
+    return true
+  }
+
+  if (
+    (msg.type === 'mousedown' || msg.type === 'mouseup')
+    && canInteract
+    && typeof msg.x === 'number'
+    && typeof msg.y === 'number'
+    && Number.isFinite(msg.x)
+    && Number.isFinite(msg.y)
+  ) {
+    hoverCoordinator.setPointerDragging(msg.type === 'mousedown')
+    void service
+      .interact(
+        sessionId,
+        {
+          kind: msg.type === 'mousedown' ? 'mouseDown' : 'mouseUp',
+          x: msg.x,
+          y: msg.y,
+          button: sanitizeMouseButton(msg.button),
+          clickCount: typeof msg.clickCount === 'number' && Number.isFinite(msg.clickCount) ? msg.clickCount : 1,
+        },
+        msgTargetId,
+        { accountId, actor: 'user' },
+      )
+      .then(() => {
+        if (msg.type === 'mouseup') focusProbeCoordinator.schedule(msgTargetId)
+      })
+      .catch(() => {})
+    return true
+  }
+
+  if (msg.type === 'key' && canInteract && typeof msg.key === 'string') {
+    const resolvedKey = resolveKeyboardDispatch({
+      key: msg.key,
+      code: msg.code,
+      keyCode: msg.keyCode,
+      modifiers: msg.modifiers,
+      text: msg.text,
+    })
+    if (resolvedKey) {
+      void service
+        .interact(
+          sessionId,
+          {
+            kind: 'pressKey',
+            key: resolvedKey.key,
+            code: resolvedKey.code,
+            keyCode: resolvedKey.keyCode,
+            modifiers: resolvedKey.modifiers,
+            ...(resolvedKey.text ? { text: resolvedKey.text } : {}),
+          },
+          msgTargetId,
+          { accountId, actor: 'user', skipActivityLog: true },
+        )
+        .catch(() => {})
+    }
+    return true
+  }
+
+  if (msg.type === 'insertText' && canInteract && typeof msg.text === 'string' && msg.text.length > 0) {
+    void service
+      .interact(
+        sessionId,
+        { kind: 'insertText', text: msg.text },
+        msgTargetId,
+        { accountId, actor: 'user', skipActivityLog: true },
+      )
+      .catch(() => {})
+    return true
+  }
+
+  if (msg.type === 'resize') {
+    void service
+      .setViewport(sessionId, {
+        mode: msg.mode,
+        width: typeof msg.width === 'number' ? msg.width : undefined,
+        height: typeof msg.height === 'number' ? msg.height : undefined,
+        deviceScaleFactor: typeof msg.deviceScaleFactor === 'number' ? msg.deviceScaleFactor : undefined,
+        targetId: msg.targetId ?? currentTargetId,
+      })
+      .catch(() => {})
+    return true
+  }
+
+  return false
 }

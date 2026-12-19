@@ -1,6 +1,12 @@
-import { type BrowserStreamQualityPreset, parseStreamQualityPreset } from '../screencast-frame-codec.js'
+import {
+  type BrowserStreamQualityPreset,
+  DEFAULT_STREAM_QUALITY_MODE,
+  parseStreamQualityMode,
+  type ResolvedStreamQuality,
+  type StreamQualityMode,
+} from '../screencast-frame-codec.js'
 
-export type { BrowserStreamQualityPreset }
+export type { BrowserStreamQualityPreset, ResolvedStreamQuality, StreamQualityMode }
 
 export type BrowserStreamMode = 'auto' | 'h264' | 'webrtc' | 'binary'
 export type BrowserActiveTransport = 'binary' | 'h264' | 'webrtc' | 'json'
@@ -39,18 +45,18 @@ export function saveBrowserStreamMode(
 
 export function loadBrowserStreamQuality(
   storage?: Pick<Storage, 'getItem'> | null,
-): BrowserStreamQualityPreset {
+): StreamQualityMode {
   try {
     const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined)
     const raw = store?.getItem(BROWSER_STREAM_QUALITY_STORAGE_KEY)
-    const parsed = parseStreamQualityPreset(raw)
+    const parsed = parseStreamQualityMode(raw)
     if (parsed) return parsed
   } catch { /* ignore storage access errors */ }
-  return 'balanced'
+  return DEFAULT_STREAM_QUALITY_MODE
 }
 
 export function saveBrowserStreamQuality(
-  quality: BrowserStreamQualityPreset,
+  quality: StreamQualityMode,
   storage?: Pick<Storage, 'setItem'> | null,
 ): void {
   try {
@@ -62,7 +68,10 @@ export function saveBrowserStreamQuality(
 export interface BrowserStreamMetricsSnapshot {
   readonly activeTransport: BrowserActiveTransport
   readonly fps: number
-  readonly qualityPreset?: BrowserStreamQualityPreset | undefined
+  readonly qualityMode?: StreamQualityMode | undefined
+  readonly resolvedQuality?: ResolvedStreamQuality | undefined
+  readonly qualityPreset?: ResolvedStreamQuality | undefined
+  readonly rttMs?: number | undefined
   readonly autoReason?: BrowserStreamAutoReason | undefined
   readonly encoder?: string | undefined
   readonly fallbackReason?: string | undefined
@@ -71,10 +80,20 @@ export interface BrowserStreamMetricsSnapshot {
 export interface BrowserStreamMetricsStore {
   recordFrame(count?: number): void
   setTransport(transport: BrowserActiveTransport, meta?: {
-    readonly qualityPreset?: BrowserStreamQualityPreset | undefined
+    readonly qualityMode?: StreamQualityMode | undefined
+    readonly resolvedQuality?: ResolvedStreamQuality | undefined
+    readonly qualityPreset?: ResolvedStreamQuality | undefined
+    readonly rttMs?: number | undefined
     readonly autoReason?: BrowserStreamAutoReason | undefined
     readonly encoder?: string | undefined
     readonly fallbackReason?: string | undefined
+  }): void
+  setStreamState(meta: {
+    readonly activeTransport?: BrowserActiveTransport | undefined
+    readonly qualityMode?: StreamQualityMode | undefined
+    readonly resolvedQuality?: ResolvedStreamQuality | undefined
+    readonly qualityPreset?: ResolvedStreamQuality | undefined
+    readonly rttMs?: number | undefined
   }): void
   start(): void
   stop(): void
@@ -115,7 +134,10 @@ export function createBrowserStreamMetricsStore(options: {
     if (
       snapshot.activeTransport === next.activeTransport
       && snapshot.fps === next.fps
+      && snapshot.qualityMode === next.qualityMode
+      && snapshot.resolvedQuality === next.resolvedQuality
       && snapshot.qualityPreset === next.qualityPreset
+      && snapshot.rttMs === next.rttMs
       && snapshot.autoReason === next.autoReason
       && snapshot.encoder === next.encoder
       && snapshot.fallbackReason === next.fallbackReason
@@ -141,13 +163,30 @@ export function createBrowserStreamMetricsStore(options: {
       if (count > 0) frameCounter += count
     },
     setTransport(activeTransport, meta) {
+      const nextResolved = meta?.resolvedQuality ?? meta?.qualityPreset ?? snapshot.resolvedQuality
+        ?? snapshot.qualityPreset
       updateSnapshot({
         activeTransport,
         fps: snapshot.fps,
-        qualityPreset: meta?.qualityPreset ?? snapshot.qualityPreset,
+        qualityMode: meta?.qualityMode ?? snapshot.qualityMode,
+        resolvedQuality: nextResolved,
+        qualityPreset: nextResolved,
+        rttMs: meta?.rttMs !== undefined ? Math.round(meta.rttMs) : snapshot.rttMs,
         autoReason: meta?.autoReason,
         encoder: meta?.encoder,
         fallbackReason: meta?.fallbackReason,
+      })
+    },
+    setStreamState(meta) {
+      const nextResolved = meta.resolvedQuality ?? meta.qualityPreset ?? snapshot.resolvedQuality
+        ?? snapshot.qualityPreset
+      updateSnapshot({
+        ...snapshot,
+        activeTransport: meta.activeTransport ?? snapshot.activeTransport,
+        qualityMode: meta.qualityMode ?? snapshot.qualityMode,
+        resolvedQuality: nextResolved,
+        qualityPreset: nextResolved,
+        rttMs: meta.rttMs !== undefined ? Math.round(meta.rttMs) : snapshot.rttMs,
       })
     },
     start() {
@@ -169,6 +208,8 @@ export function createBrowserStreamMetricsStore(options: {
       updateSnapshot({
         activeTransport: snapshot.activeTransport,
         fps: 0,
+        qualityMode: snapshot.qualityMode,
+        resolvedQuality: snapshot.resolvedQuality,
         qualityPreset: snapshot.qualityPreset,
       })
     },
@@ -226,20 +267,52 @@ export function getStreamModeOptionLabel(mode: BrowserStreamMode, zh: boolean): 
   return zh ? '极速逐帧流' : 'Fast frames'
 }
 
-export function getStreamQualityShortLabel(quality: BrowserStreamQualityPreset, zh: boolean): string {
+export function getStreamQualityShortLabel(quality: ResolvedStreamQuality, zh: boolean): string {
   if (quality === 'smooth') return zh ? '极速' : 'Fast'
   if (quality === 'sharp') return zh ? '高清' : 'Sharp'
   return zh ? '均衡' : 'Balanced'
 }
 
-export function getStreamQualityOptionLabel(quality: BrowserStreamQualityPreset, zh: boolean): string {
+export function getStreamQualityOptionLabel(quality: StreamQualityMode, zh: boolean): string {
+  if (quality === 'auto') return zh ? '自动' : 'Auto'
   if (quality === 'smooth') return zh ? '极速流畅' : 'Smooth'
   if (quality === 'sharp') return zh ? '高清' : 'Sharp'
   return zh ? '均衡' : 'Balanced'
 }
 
-export function getStreamQualityDetailLabel(quality: BrowserStreamQualityPreset): string {
+export function getStreamQualityDetailLabel(quality: ResolvedStreamQuality): string {
   if (quality === 'smooth') return '1x · 2M'
   if (quality === 'sharp') return '2x · 8M'
   return '1.5x · 4M'
+}
+
+export function formatStreamAutoQualityBadge(
+  resolvedQuality: ResolvedStreamQuality | undefined,
+  rttMs: number | undefined,
+  zh: boolean,
+): string {
+  if (rttMs !== undefined && Number.isFinite(rttMs)) {
+    const tier = getStreamQualityShortLabel(resolvedQuality ?? 'balanced', zh)
+    return `${tier} · ${Math.round(rttMs)}ms`
+  }
+  return zh ? '探测中…' : 'Probing…'
+}
+
+export function formatStreamQualityStatusSummary(
+  qualityMode: StreamQualityMode,
+  resolvedQuality: ResolvedStreamQuality,
+  rttMs: number | undefined,
+  zh: boolean,
+): string {
+  const tier = getStreamQualityShortLabel(resolvedQuality, zh)
+  const hasRtt = rttMs !== undefined && Number.isFinite(rttMs)
+  if (qualityMode === 'auto') {
+    if (hasRtt) {
+      return zh
+        ? `自动画质 · 当前${tier} · ${Math.round(rttMs)}ms`
+        : `Auto quality · ${tier} · ${Math.round(rttMs)}ms`
+    }
+    return zh ? `自动画质 · 探测中…` : `Auto quality · Probing…`
+  }
+  return hasRtt ? `${tier} · ${Math.round(rttMs)}ms` : tier
 }

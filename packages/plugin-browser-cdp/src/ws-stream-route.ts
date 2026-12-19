@@ -2,6 +2,13 @@ import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, Server } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { type RawData, WebSocket, WebSocketServer } from 'ws'
+import {
+  ADAPTIVE_NET_PING_INTERVAL_MS,
+  type AdaptiveQualityConfig,
+  type AdaptiveQualityEvaluation,
+  createAdaptiveQualityController,
+  createWsNetPingScheduler,
+} from './adaptive-quality-controller.js'
 import type { ScreencastHandle } from './cdp-client.js'
 import type { SafeBrowserCursor } from './cursor-utils.js'
 import {
@@ -12,14 +19,15 @@ import {
   type H264StreamEncoderOptions,
 } from './h264-stream-encoder.js'
 import { authorizeBrowserCapability, type BrowserPolicyLike, type BrowserPrincipalLike } from './rbac.js'
-import { resolveKeyboardDispatch } from './review-inspector.js'
 import {
-  type BrowserStreamQualityPreset,
   clampStreamDpr,
+  DEFAULT_STREAM_QUALITY_MODE,
   encodeBinaryH264Frame,
   encodeBinaryScreencastFrame,
   getStreamQualityConfig,
-  parseStreamQualityPreset,
+  parseStreamQualityMode,
+  type ResolvedStreamQuality,
+  type StreamQualityMode,
 } from './screencast-frame-codec.js'
 import type { BrowserCdpSessionService } from './session-service.js'
 import type { ScreencastFramePayload } from './types.js'
@@ -29,7 +37,9 @@ import {
   createWsFocusProbeCoordinator,
   createWsHoverCoordinator,
   createWsWheelCoalescer,
+  dispatchWsClientInputMessage,
   MAX_IN_FLIGHT_CLIENT_FRAMES,
+  type WsIncomingClientMessage,
 } from './ws-stream-flow-control.js'
 
 export const BROWSER_CDP_WS_PATH = '/api/browser-cdp/stream'
@@ -44,12 +54,6 @@ export type StreamAutoSelectionReason =
   | 'fallback-binary'
 
 const WS_BACKPRESSURE_HIGH_WATER_BYTES = 256 * 1024
-
-type MouseButtonKind = 'left' | 'right' | 'middle'
-
-function sanitizeMouseButton(raw: unknown): MouseButtonKind {
-  return raw === 'right' || raw === 'middle' ? raw : 'left'
-}
 
 function parseRequestedTransport(raw: unknown): RequestedStreamTransport | undefined {
   if (raw === 'auto' || raw === 'binary' || raw === 'h264' || raw === 'webrtc') return raw
@@ -71,6 +75,8 @@ export interface AttachBrowserCdpWebSocketOptions {
   readonly detectH264CapabilitiesFn?: (() => Promise<H264EncoderCapabilities>) | undefined
   readonly createH264EncoderFn?: ((options: H264StreamEncoderOptions) => H264StreamEncoder) | undefined
   readonly webrtcNegotiationTimeoutMs?: number | undefined
+  readonly netPingIntervalMs?: number | undefined
+  readonly adaptiveQualityConfig?: Omit<AdaptiveQualityConfig, 'initialMode'> | undefined
 }
 
 export interface BrowserCdpWebSocketController {
@@ -136,8 +142,8 @@ export function attachBrowserCdpWebSocket(
     const initialHeight = Number(parsed.searchParams.get('height') ?? 800) || 800
     const initialDpr = Math.max(1, Math.min(3, Number(parsed.searchParams.get('dpr') ?? 1) || 1))
     const queryTransport = parseRequestedTransport(parsed.searchParams.get('transport'))
-    const initialQuality: BrowserStreamQualityPreset = parseStreamQualityPreset(parsed.searchParams.get('quality'))
-      ?? 'balanced'
+    const initialQualityMode: StreamQualityMode = parseStreamQualityMode(parsed.searchParams.get('quality'))
+      ?? DEFAULT_STREAM_QUALITY_MODE
     const useBinaryQuery = parsed.searchParams.get('binary') === '1' || parsed.searchParams.get('binary') === 'true'
     const isRemoteMeshHint = parsed.searchParams.get('remote') === '1' || parsed.searchParams.get('remote') === 'true'
     const clientSupportsWebCodecs = parsed.searchParams.get('webcodecs') !== '0'
@@ -157,7 +163,12 @@ export function attachBrowserCdpWebSocket(
       let lastSentCursor: SafeBrowserCursor = 'default'
       let requestedTransport: RequestedStreamTransport = queryTransport ?? 'binary'
       let activeTransport: ActiveStreamTransport = legacyJsonMode ? 'json' : 'binary'
-      let qualityPreset: BrowserStreamQualityPreset = initialQuality
+      let streamStarted = false
+      const adaptiveQuality = createAdaptiveQualityController({
+        ...options.adaptiveQualityConfig,
+        initialMode: initialQualityMode,
+      })
+      const getResolvedQuality = (): ResolvedStreamQuality => adaptiveQuality.getSnapshot().resolvedQuality
       let lastClientDpr = initialDpr
       let lastAutoReason: StreamAutoSelectionReason | undefined
       let webrtcStreamKey: string | undefined
@@ -189,16 +200,42 @@ export function attachBrowserCdpWebSocket(
         readonly autoReason?: StreamAutoSelectionReason | undefined
       }) => {
         if (legacyJsonMode) return
+        const snap = adaptiveQuality.getSnapshot()
         const resolvedAutoReason = extra?.autoReason ?? lastAutoReason
         sendJson({
           type: 'transport',
           activeTransport,
           requestedTransport,
-          qualityPreset,
+          qualityPreset: snap.resolvedQuality,
+          qualityMode: snap.qualityMode,
+          resolvedQuality: snap.resolvedQuality,
+          ...(snap.rttMs !== undefined ? { rttMs: snap.rttMs } : {}),
           ...(resolvedAutoReason ? { autoReason: resolvedAutoReason } : {}),
           ...(extra?.encoder ? { encoder: extra.encoder } : {}),
           ...(extra?.fallbackReason ? { fallbackReason: extra.fallbackReason } : {}),
         })
+      }
+
+      const emitStreamState = () => {
+        if (legacyJsonMode) return
+        const snap = adaptiveQuality.getSnapshot()
+        sendJson({
+          type: 'streamState',
+          activeTransport,
+          requestedTransport,
+          qualityPreset: snap.resolvedQuality,
+          qualityMode: snap.qualityMode,
+          resolvedQuality: snap.resolvedQuality,
+          ...(snap.rttMs !== undefined ? { rttMs: snap.rttMs } : {}),
+        })
+      }
+
+      const netPingScheduler = createWsNetPingScheduler({
+        intervalMs: options.netPingIntervalMs ?? ADAPTIVE_NET_PING_INTERVAL_MS,
+        sendPing: ts => sendJson({ type: 'netPing', ts }),
+      })
+      if (!legacyJsonMode) {
+        netPingScheduler.start()
       }
 
       const disposeH264Encoder = () => {
@@ -281,7 +318,10 @@ export function attachBrowserCdpWebSocket(
 
       const handleH264Chunk = (chunk: EncodedH264StreamChunk) => {
         if (closed || paused || activeTransport !== 'h264' || ws.readyState !== WebSocket.OPEN) return
-        if (!chunk.isKeyframe && ws.bufferedAmount > WS_BACKPRESSURE_HIGH_WATER_BYTES) return
+        if (!chunk.isKeyframe && ws.bufferedAmount > WS_BACKPRESSURE_HIGH_WATER_BYTES) {
+          handleAdaptiveEval(adaptiveQuality.recordFrameDropped())
+          return
+        }
         const packet = encodeBinaryH264Frame({
           seq: chunk.seq,
           deviceWidth: chunk.deviceWidth,
@@ -292,6 +332,7 @@ export function attachBrowserCdpWebSocket(
         })
         ws.send(packet, err => {
           if (!err && !closed && !paused) {
+            adaptiveQuality.recordFrameSent()
             ackWindow.markInFlight(chunk.seq)
           }
         })
@@ -305,7 +346,7 @@ export function attachBrowserCdpWebSocket(
       }
 
       const ensureH264Encoder = async (): Promise<boolean> => {
-        const qualityCfg = getStreamQualityConfig(qualityPreset)
+        const qualityCfg = getStreamQualityConfig(getResolvedQuality())
         if (h264Encoder && !h264Encoder.isDisposed) {
           h264Encoder.setBitrateKbps(qualityCfg.h264BitrateKbps)
           return true
@@ -347,7 +388,10 @@ export function attachBrowserCdpWebSocket(
         }
 
         // Drop intermediate frames when the socket write buffer is congested so latency never queues up.
-        if (ws.bufferedAmount > WS_BACKPRESSURE_HIGH_WATER_BYTES) return
+        if (ws.bufferedAmount > WS_BACKPRESSURE_HIGH_WATER_BYTES) {
+          handleAdaptiveEval(adaptiveQuality.recordFrameDropped())
+          return
+        }
         const payload = activeTransport === 'json'
           ? JSON.stringify({ type: 'frame', frame })
           : encodeBinaryScreencastFrame(frame)
@@ -359,6 +403,7 @@ export function attachBrowserCdpWebSocket(
           ws.send(payload, err => resolve(!err))
         })
         if (!sentOk || closed || paused || ws.readyState !== WebSocket.OPEN) return
+        adaptiveQuality.recordFrameSent()
         await ackWindow.trackFrame(frame.seq, ws.bufferedAmount > WS_BACKPRESSURE_HIGH_WATER_BYTES)
       }
 
@@ -435,8 +480,9 @@ export function attachBrowserCdpWebSocket(
           activeTransport = resolvedTransport
           emitTransportStatus({ encoder: encoderName, fallbackReason: resolvedFallbackReason })
 
-          const qualityCfg = getStreamQualityConfig(qualityPreset)
-          const streamDpr = clampStreamDpr(lastClientDpr, qualityPreset)
+          const resolvedQuality = getResolvedQuality()
+          const qualityCfg = getStreamQualityConfig(resolvedQuality)
+          const streamDpr = clampStreamDpr(lastClientDpr, resolvedQuality)
           const resolvedMaxWidth = opts.viewportWidth
             ? Math.round(opts.viewportWidth * streamDpr)
             : opts.maxWidth
@@ -573,6 +619,7 @@ export function attachBrowserCdpWebSocket(
         readonly resetMetrics?: boolean | undefined
       }): Promise<void> => {
         currentTargetId = opts.targetId ?? currentTargetId
+        streamStarted = true
         lastStreamOpts = {
           targetId: currentTargetId,
           maxWidth: opts.maxWidth,
@@ -629,6 +676,23 @@ export function attachBrowserCdpWebSocket(
         await startCdpScreencast(opts, 'binary')
       }
 
+      const applyResolvedQualityChange = () => {
+        const cfg = getStreamQualityConfig(getResolvedQuality())
+        h264Encoder?.setBitrateKbps(cfg.h264BitrateKbps)
+        emitStreamState()
+        if (webrtcConnected) {
+          emitTransportStatus()
+        } else if (!paused && streamStarted) {
+          void startStream({ ...lastStreamOpts, immediateCapture: true }).catch(() => {})
+        }
+      }
+
+      const handleAdaptiveEval = (evalResult: AdaptiveQualityEvaluation) => {
+        if (evalResult.changed) {
+          applyResolvedQualityChange()
+        }
+      }
+
       void (async () => {
         if (initialMode === 'fit-pane' && initialWidth >= 320 && initialHeight >= 240) {
           await options.service
@@ -654,7 +718,7 @@ export function attachBrowserCdpWebSocket(
           }
           const rawDpr = update.deviceScaleFactor ?? lastClientDpr
           lastClientDpr = Math.max(1, Math.min(3, rawDpr || 1))
-          const streamDpr = clampStreamDpr(lastClientDpr, qualityPreset)
+          const streamDpr = clampStreamDpr(lastClientDpr, getResolvedQuality())
           const nextMaxW = update.width ? Math.round(update.width * streamDpr) : undefined
           const nextMaxH = update.height ? Math.round(update.height * streamDpr) : undefined
           await startStream({
@@ -668,7 +732,7 @@ export function attachBrowserCdpWebSocket(
         })
 
         if (initialMode === 'fit-pane' && initialWidth >= 320 && initialHeight >= 240) {
-          const streamDpr = clampStreamDpr(initialDpr, qualityPreset)
+          const streamDpr = clampStreamDpr(initialDpr, getResolvedQuality())
           await startStream({
             targetId,
             maxWidth: Math.round(initialWidth * streamDpr),
@@ -690,36 +754,26 @@ export function attachBrowserCdpWebSocket(
         if (closed) return
         try {
           const text = typeof raw === 'string' ? raw : Buffer.from(raw as Buffer).toString('utf8')
-          const msg = JSON.parse(text) as {
-            type?: string
-            seq?: number
-            transport?: string
-            quality?: string
-            sdp?: string
-            candidate?: Record<string, unknown>
-            reason?: string
-            mode?: 'fit-pane' | 'native'
-            width?: number
-            height?: number
-            deviceScaleFactor?: number
-            targetId?: string
-            x?: number
-            y?: number
-            deltaX?: number
-            deltaY?: number
-            button?: string
-            clickCount?: number
-            key?: string
-            code?: string
-            keyCode?: number
-            modifiers?: number
-            text?: string
-            probeCursor?: boolean
-          }
+          const msg = JSON.parse(text) as WsIncomingClientMessage
           const msgTargetId = typeof msg.targetId === 'string' ? msg.targetId : currentTargetId
           if (msg.type === 'ack') {
             if (typeof msg.seq === 'number' && Number.isFinite(msg.seq)) {
-              ackWindow.acknowledge(msg.seq)
+              const ackLatencyMs = ackWindow.acknowledge(msg.seq)
+              if (ackLatencyMs !== undefined) {
+                handleAdaptiveEval(adaptiveQuality.recordAckLatency(ackLatencyMs))
+              }
+            }
+          } else if (msg.type === 'netPong') {
+            if (typeof msg.ts === 'number' && Number.isFinite(msg.ts)) {
+              const rttMs = netPingScheduler.handlePong(msg.ts)
+              if (rttMs !== undefined) {
+                const evalResult = adaptiveQuality.recordNetPong(rttMs)
+                if (evalResult.changed) {
+                  applyResolvedQualityChange()
+                } else {
+                  emitStreamState()
+                }
+              }
             }
           } else if (msg.type === 'setTransport') {
             const nextTransport = parseRequestedTransport(msg.transport)
@@ -728,15 +782,18 @@ export function attachBrowserCdpWebSocket(
               void startStream({ ...lastStreamOpts, immediateCapture: true }).catch(() => {})
             }
           } else if (msg.type === 'setQuality') {
-            const nextQuality = parseStreamQualityPreset(msg.quality)
-            if (nextQuality && nextQuality !== qualityPreset) {
-              qualityPreset = nextQuality
-              const cfg = getStreamQualityConfig(qualityPreset)
-              h264Encoder?.setBitrateKbps(cfg.h264BitrateKbps)
-              if (webrtcConnected) {
+            const nextQualityMode = parseStreamQualityMode(msg.quality)
+            if (nextQualityMode) {
+              const prevMode = adaptiveQuality.getSnapshot().qualityMode
+              const evalResult = adaptiveQuality.setQualityMode(nextQualityMode)
+              if (evalResult.changed) {
+                applyResolvedQualityChange()
+              } else if (nextQualityMode !== prevMode) {
+                emitStreamState()
                 emitTransportStatus()
-              } else {
-                void startStream({ ...lastStreamOpts, immediateCapture: true }).catch(() => {})
+              }
+              if (nextQualityMode === 'auto' && !evalResult.hasProbed && !paused && !legacyJsonMode) {
+                netPingScheduler.sendProbeNow()
               }
             }
           } else if (msg.type === 'webrtc-start') {
@@ -783,152 +840,38 @@ export function attachBrowserCdpWebSocket(
           } else if (msg.type === 'pause') {
             if (!paused) {
               paused = true
+              netPingScheduler.pause()
               stopWebRtcSession()
               void stopActiveScreencast().catch(() => {})
             }
           } else if (msg.type === 'resume') {
             if (paused) {
               paused = false
+              if (!legacyJsonMode) netPingScheduler.resume()
               void startStream({ ...lastStreamOpts, immediateCapture: true }).catch(() => {})
             }
-          } else if (msg.type === 'hover' && typeof msg.x === 'number' && typeof msg.y === 'number') {
-            if (Number.isFinite(msg.x) && Number.isFinite(msg.y)) {
-              hoverCoordinator.enqueue({
-                x: msg.x,
-                y: msg.y,
-                targetId: msgTargetId,
-                probeCursor: msg.probeCursor,
-              })
-            }
-          } else if (
-            msg.type === 'wheel'
-            && canInteract
-            && typeof msg.x === 'number'
-            && typeof msg.y === 'number'
-            && typeof msg.deltaX === 'number'
-            && typeof msg.deltaY === 'number'
-            && Number.isFinite(msg.x)
-            && Number.isFinite(msg.y)
-            && Number.isFinite(msg.deltaX)
-            && Number.isFinite(msg.deltaY)
-          ) {
-            hoverCoordinator.noteScrollActivity()
-            wheelCoalescer.enqueue({
-              x: msg.x,
-              y: msg.y,
-              deltaX: msg.deltaX,
-              deltaY: msg.deltaY,
-              targetId: msgTargetId,
-            })
-          } else if (
-            msg.type === 'click'
-            && canInteract
-            && typeof msg.x === 'number'
-            && typeof msg.y === 'number'
-            && Number.isFinite(msg.x)
-            && Number.isFinite(msg.y)
-          ) {
-            void options.service
-              .interact(
-                sessionId,
-                {
-                  kind: 'click',
-                  x: msg.x,
-                  y: msg.y,
-                  button: sanitizeMouseButton(msg.button),
-                  clickCount: typeof msg.clickCount === 'number' && Number.isFinite(msg.clickCount)
-                    ? msg.clickCount
-                    : 1,
-                },
-                msgTargetId,
-                { accountId: auth.principal.accountId, actor: 'user' },
-              )
-              .then(() => {
-                focusProbeCoordinator.schedule(msgTargetId)
-              })
-              .catch(() => {})
-          } else if (msg.type === 'probeFocus' && canInteract) {
-            focusProbeCoordinator.schedule(msgTargetId, 0)
-          } else if (
-            (msg.type === 'mousedown' || msg.type === 'mouseup')
-            && canInteract
-            && typeof msg.x === 'number'
-            && typeof msg.y === 'number'
-            && Number.isFinite(msg.x)
-            && Number.isFinite(msg.y)
-          ) {
-            hoverCoordinator.setPointerDragging(msg.type === 'mousedown')
-            void options.service
-              .interact(
-                sessionId,
-                {
-                  kind: msg.type === 'mousedown' ? 'mouseDown' : 'mouseUp',
-                  x: msg.x,
-                  y: msg.y,
-                  button: sanitizeMouseButton(msg.button),
-                  clickCount: typeof msg.clickCount === 'number' && Number.isFinite(msg.clickCount)
-                    ? msg.clickCount
-                    : 1,
-                },
-                msgTargetId,
-                { accountId: auth.principal.accountId, actor: 'user' },
-              )
-              .then(() => {
-                if (msg.type === 'mouseup') focusProbeCoordinator.schedule(msgTargetId)
-              })
-              .catch(() => {})
-          } else if (msg.type === 'key' && canInteract && typeof msg.key === 'string') {
-            const resolvedKey = resolveKeyboardDispatch({
-              key: msg.key,
-              code: msg.code,
-              keyCode: msg.keyCode,
-              modifiers: msg.modifiers,
-              text: msg.text,
-            })
-            if (resolvedKey) {
-              void options.service
-                .interact(
-                  sessionId,
-                  {
-                    kind: 'pressKey',
-                    key: resolvedKey.key,
-                    code: resolvedKey.code,
-                    keyCode: resolvedKey.keyCode,
-                    modifiers: resolvedKey.modifiers,
-                    ...(resolvedKey.text ? { text: resolvedKey.text } : {}),
-                  },
-                  msgTargetId,
-                  { accountId: auth.principal.accountId, actor: 'user', skipActivityLog: true },
-                )
-                .catch(() => {})
-            }
-          } else if (msg.type === 'insertText' && canInteract && typeof msg.text === 'string' && msg.text.length > 0) {
-            void options.service
-              .interact(
-                sessionId,
-                { kind: 'insertText', text: msg.text },
-                msgTargetId,
-                { accountId: auth.principal.accountId, actor: 'user', skipActivityLog: true },
-              )
-              .catch(() => {})
-          } else if (msg.type === 'resize') {
-            void options.service
-              .setViewport(sessionId, {
-                mode: msg.mode,
-                width: typeof msg.width === 'number' ? msg.width : undefined,
-                height: typeof msg.height === 'number' ? msg.height : undefined,
-                deviceScaleFactor: typeof msg.deviceScaleFactor === 'number' ? msg.deviceScaleFactor : undefined,
-                targetId: msg.targetId ?? currentTargetId,
-              })
-              .catch(() => {})
           } else if (msg.type === 'switchTarget' && typeof msg.targetId === 'string') {
             focusProbeCoordinator.reset()
             wheelCoalescer.reset()
             hoverCoordinator.reset()
+            adaptiveQuality.resetRuntimeMetrics()
             sendCursorIfChanged('default')
             sendJson({ type: 'focusRect', editable: false, x: 0, y: 0, width: 0, height: 0 })
             stopWebRtcSession()
             void startStream({ targetId: msg.targetId, immediateCapture: true }).catch(() => {})
+          } else {
+            dispatchWsClientInputMessage({
+              msg,
+              msgTargetId,
+              currentTargetId,
+              sessionId,
+              accountId: auth.principal.accountId,
+              canInteract,
+              service: options.service,
+              hoverCoordinator,
+              wheelCoalescer,
+              focusProbeCoordinator,
+            })
           }
         } catch { /* ignore malformed client messages */ }
       })
@@ -936,6 +879,7 @@ export function attachBrowserCdpWebSocket(
       ws.once('close', () => {
         closed = true
         streamGeneration += 1
+        netPingScheduler.dispose()
         focusProbeCoordinator.dispose()
         wheelCoalescer.dispose()
         hoverCoordinator.dispose()

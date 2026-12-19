@@ -11,7 +11,12 @@ import type {
 } from '../types.js'
 import { type SafeBrowserCursor, sanitizeRemoteCursor } from '../cursor-utils.js'
 import { parseFocusedInputRect } from '../focus-rect-probe.js'
-import { clampStreamDpr, decodeBinaryStreamPacket, isArrayBufferLike } from '../screencast-frame-codec.js'
+import {
+  clampRawClientDpr,
+  clampStreamDpr,
+  decodeBinaryStreamPacket,
+  isArrayBufferLike,
+} from '../screencast-frame-codec.js'
 import type { BrowserCdpApiClient } from './browser-cdp-api.js'
 import {
   clearBrowserHistory,
@@ -27,12 +32,13 @@ import {
   type BrowserStreamAutoReason,
   type BrowserStreamMetricsStore,
   type BrowserStreamMode,
-  type BrowserStreamQualityPreset,
   createBrowserStreamMetricsStore,
   loadBrowserStreamMode,
   loadBrowserStreamQuality,
+  type ResolvedStreamQuality,
   saveBrowserStreamMode,
   saveBrowserStreamQuality,
+  type StreamQualityMode,
 } from './stream-transport.js'
 import { type BrowserWebRtcClient, createBrowserWebRtcClient } from './use-browser-webrtc-client.js'
 import {
@@ -192,7 +198,7 @@ export function useBrowserScreencastCanvas(options: {
   const [hasPaintedFrame, setHasPaintedFrame] = useState(Boolean(initialFrameDataUrl))
   const [webrtcActive, setWebrtcActive] = useState(false)
   const [streamMode, setStreamModeState] = useState<BrowserStreamMode>(() => loadBrowserStreamMode())
-  const [streamQuality, setStreamQualityState] = useState<BrowserStreamQualityPreset>(() => loadBrowserStreamQuality())
+  const [streamQuality, setStreamQualityState] = useState<StreamQualityMode>(() => loadBrowserStreamQuality())
   const [streamState, setStreamState] = useState<BrowserStreamConnectionState>(
     initialFrameDataUrl ? 'streaming' : 'idle',
   )
@@ -406,10 +412,14 @@ export function useBrowserScreencastCanvas(options: {
   )
 
   const handleStreamQualityChange = useCallback(
-    (nextQuality: BrowserStreamQualityPreset) => {
+    (nextQuality: StreamQualityMode) => {
       streamQualityRef.current = nextQuality
       setStreamQualityState(nextQuality)
       saveBrowserStreamQuality(nextQuality)
+      metricsStoreRef.current?.setStreamState({
+        qualityMode: nextQuality,
+        ...(nextQuality !== 'auto' ? { resolvedQuality: nextQuality } : {}),
+      })
       sendWsJson({ type: 'setQuality', quality: nextQuality })
     },
     [sendWsJson],
@@ -509,9 +519,10 @@ export function useBrowserScreencastCanvas(options: {
       if (disposed) return
       setStreamStateIfChanged(retryIndex === 0 ? 'connecting' : 'reconnecting')
       const rect = stageRef.current?.getBoundingClientRect()
-      const dpr = typeof window !== 'undefined'
-        ? clampStreamDpr(window.devicePixelRatio || 1, streamQualityRef.current)
-        : 1
+      const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
+      const dpr = streamQualityRef.current === 'auto'
+        ? clampRawClientDpr(rawDpr)
+        : clampStreamDpr(rawDpr, streamQualityRef.current)
       const wsUrl = api.buildStreamWsUrl(session.sessionId, {
         targetId: session.activeTargetId,
         mode: viewportModeRef.current,
@@ -552,16 +563,28 @@ export function useBrowserScreencastCanvas(options: {
         try {
           const parsed = JSON.parse(String(data)) as {
             type?: string
+            ts?: number
             frame?: ScreencastFramePayload
             cursor?: unknown
             message?: string
             activeTransport?: BrowserActiveTransport
-            qualityPreset?: BrowserStreamQualityPreset
+            qualityMode?: StreamQualityMode
+            resolvedQuality?: ResolvedStreamQuality
+            qualityPreset?: ResolvedStreamQuality
+            rttMs?: number
             autoReason?: BrowserStreamAutoReason
             encoder?: string
             fallbackReason?: string
             sdp?: string
             candidate?: Record<string, unknown>
+          }
+          if (parsed.type === 'netPing' && typeof parsed.ts === 'number' && Number.isFinite(parsed.ts)) {
+            if (socket.readyState === WebSocket.OPEN) {
+              try {
+                socket.send(JSON.stringify({ type: 'netPong', ts: parsed.ts }))
+              } catch { /* ignore */ }
+            }
+            return
           }
           if (parsed.type === 'frame' && parsed.frame) {
             retryIndex = 0
@@ -582,8 +605,12 @@ export function useBrowserScreencastCanvas(options: {
               deviceHeight: parsed.frame.deviceHeight,
             })
           } else if (parsed.type === 'transport' && parsed.activeTransport) {
+            const resolvedQuality = parsed.resolvedQuality ?? parsed.qualityPreset
             metricsStoreRef.current?.setTransport(parsed.activeTransport, {
-              qualityPreset: parsed.qualityPreset,
+              qualityMode: parsed.qualityMode,
+              resolvedQuality,
+              qualityPreset: resolvedQuality,
+              rttMs: typeof parsed.rttMs === 'number' && Number.isFinite(parsed.rttMs) ? parsed.rttMs : undefined,
               autoReason: parsed.autoReason,
               encoder: parsed.encoder,
               fallbackReason: parsed.fallbackReason,
@@ -594,6 +621,15 @@ export function useBrowserScreencastCanvas(options: {
             if (parsed.activeTransport !== 'h264') {
               h264RendererRef.current?.reset()
             }
+          } else if (parsed.type === 'streamState') {
+            const resolvedQuality = parsed.resolvedQuality ?? parsed.qualityPreset
+            metricsStoreRef.current?.setStreamState({
+              ...(parsed.activeTransport ? { activeTransport: parsed.activeTransport } : {}),
+              qualityMode: parsed.qualityMode,
+              resolvedQuality,
+              qualityPreset: resolvedQuality,
+              rttMs: typeof parsed.rttMs === 'number' && Number.isFinite(parsed.rttMs) ? parsed.rttMs : undefined,
+            })
           } else if (parsed.type === 'webrtc-offer' && typeof parsed.sdp === 'string') {
             void webrtcClientRef.current?.handleOffer(parsed.sdp)
           } else if (parsed.type === 'webrtc-ice' && parsed.candidate && typeof parsed.candidate === 'object') {

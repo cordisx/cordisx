@@ -4,19 +4,22 @@ import {
   type BrowserActiveTransport,
   type BrowserStreamMetricsStore,
   type BrowserStreamMode,
-  type BrowserStreamQualityPreset,
+  formatStreamAutoQualityBadge,
   formatStreamAutoReason,
   formatStreamFpsText,
   formatStreamMetricsPillText,
+  formatStreamQualityStatusSummary,
   getStreamModeOptionLabel,
   getStreamQualityDetailLabel,
   getStreamQualityOptionLabel,
   getStreamQualityShortLabel,
   getTransportDisplayLabel,
+  type ResolvedStreamQuality,
+  type StreamQualityMode,
 } from './stream-transport.js'
 
 const STREAM_MODE_OPTIONS: readonly BrowserStreamMode[] = ['auto', 'webrtc', 'h264', 'binary']
-const STREAM_QUALITY_OPTIONS: readonly BrowserStreamQualityPreset[] = ['smooth', 'balanced', 'sharp']
+const STREAM_QUALITY_OPTIONS: readonly StreamQualityMode[] = ['auto', 'smooth', 'balanced', 'sharp']
 
 function StreamTransportIcon({
   transport,
@@ -51,13 +54,13 @@ function StreamModeOptionIcon({ mode }: { readonly mode: BrowserStreamMode }) {
  */
 export const BrowserStreamFpsPill = memo(function BrowserStreamFpsPill({
   metricsStore,
-  qualityPreset = 'balanced',
+  qualityPreset = 'auto',
   zh,
   expanded = false,
   onClick,
 }: {
   readonly metricsStore: BrowserStreamMetricsStore
-  readonly qualityPreset?: BrowserStreamQualityPreset | undefined
+  readonly qualityPreset?: StreamQualityMode | undefined
   readonly zh: boolean
   readonly expanded?: boolean | undefined
   readonly onClick?: (() => void) | undefined
@@ -67,15 +70,19 @@ export const BrowserStreamFpsPill = memo(function BrowserStreamFpsPill({
     metricsStore.getSnapshot,
     metricsStore.getSnapshot,
   )
-  const effectiveQuality = qualityPreset ?? snapshot.qualityPreset ?? 'balanced'
+  const effectiveMode: StreamQualityMode = qualityPreset ?? snapshot.qualityMode ?? 'auto'
+  const effectiveQuality: ResolvedStreamQuality = effectiveMode === 'auto'
+    ? (snapshot.resolvedQuality ?? snapshot.qualityPreset ?? 'balanced')
+    : effectiveMode
   const fpsText = formatStreamFpsText(snapshot.fps)
   const qualityShort = getStreamQualityShortLabel(effectiveQuality, zh)
+  const qualitySummary = formatStreamQualityStatusSummary(effectiveMode, effectiveQuality, snapshot.rttMs, zh)
   const transportLabel = getTransportDisplayLabel(snapshot.activeTransport, zh)
   const autoReasonLabel = formatStreamAutoReason(snapshot.autoReason, zh)
   const detailParts = [
     transportLabel,
     snapshot.fps > 0 ? `${snapshot.fps} fps` : undefined,
-    qualityShort,
+    qualitySummary,
     autoReasonLabel,
     snapshot.encoder ? `(${snapshot.encoder})` : undefined,
     !autoReasonLabel && snapshot.fallbackReason ? (zh ? '已自动回退' : 'Auto fallback') : undefined,
@@ -103,6 +110,8 @@ export const BrowserStreamFpsPill = memo(function BrowserStreamFpsPill({
         data-active-transport={snapshot.activeTransport}
         data-auto-reason={snapshot.autoReason ?? ''}
         data-stream-quality={effectiveQuality}
+        data-stream-quality-mode={effectiveMode}
+        data-stream-rtt-ms={snapshot.rttMs !== undefined ? String(Math.round(snapshot.rttMs)) : ''}
         aria-haspopup="menu"
         aria-expanded={expanded}
         title={title}
@@ -121,6 +130,8 @@ export const BrowserStreamFpsPill = memo(function BrowserStreamFpsPill({
       data-active-transport={snapshot.activeTransport}
       data-auto-reason={snapshot.autoReason ?? ''}
       data-stream-quality={effectiveQuality}
+      data-stream-quality-mode={effectiveMode}
+      data-stream-rtt-ms={snapshot.rttMs !== undefined ? String(Math.round(snapshot.rttMs)) : ''}
       title={title}
       aria-label={ariaLabel}
     >
@@ -136,17 +147,17 @@ export const BrowserStreamFpsPill = memo(function BrowserStreamFpsPill({
 export function BrowserStreamModeMenuPanel({
   zh,
   streamMode,
-  streamQuality = 'balanced',
+  streamQuality = 'auto',
   metricsStore,
   onSelectStreamMode,
   onSelectStreamQuality,
 }: {
   readonly zh: boolean
   readonly streamMode: BrowserStreamMode
-  readonly streamQuality?: BrowserStreamQualityPreset | undefined
+  readonly streamQuality?: StreamQualityMode | undefined
   readonly metricsStore?: BrowserStreamMetricsStore | undefined
   readonly onSelectStreamMode: (next: BrowserStreamMode) => void
-  readonly onSelectStreamQuality?: ((next: BrowserStreamQualityPreset) => void) | undefined
+  readonly onSelectStreamQuality?: ((next: StreamQualityMode) => void) | undefined
 }) {
   const snapshot = useSyncExternalStore(
     metricsStore ? metricsStore.subscribe : () => () => {},
@@ -154,6 +165,11 @@ export function BrowserStreamModeMenuPanel({
     metricsStore ? metricsStore.getSnapshot : () => ({ activeTransport: 'binary' as const, fps: 0 }),
   )
   const autoReasonText = formatStreamAutoReason(snapshot.autoReason, zh)
+  const resolvedQuality: ResolvedStreamQuality = streamQuality === 'auto'
+    ? (snapshot.resolvedQuality ?? snapshot.qualityPreset ?? 'balanced')
+    : streamQuality
+  const qualityStatusText = formatStreamQualityStatusSummary(streamQuality, resolvedQuality, snapshot.rttMs, zh)
+  const showQualityStatusHeader = streamQuality === 'auto' || snapshot.rttMs !== undefined
 
   return (
     <div
@@ -170,6 +186,13 @@ export function BrowserStreamModeMenuPanel({
               <span>{formatStreamMetricsPillText(snapshot, zh)}</span>
             </div>
             {autoReasonText ? <div className="cxb-stream-submenu-reason">{autoReasonText}</div> : null}
+            {showQualityStatusHeader
+              ? (
+                <div className="cxb-stream-submenu-reason" data-stream-quality-status="true">
+                  {qualityStatusText}
+                </div>
+              )
+              : null}
           </div>
         )
         : null}
@@ -207,21 +230,29 @@ export function BrowserStreamModeMenuPanel({
           <>
             <div className="cxb-browser-menu-divider" />
             <div className="cxb-browser-menu-section-label">{zh ? '画质档位' : 'Quality'}</div>
-            {STREAM_QUALITY_OPTIONS.map(preset => {
-              const selected = streamQuality === preset
+            {STREAM_QUALITY_OPTIONS.map(option => {
+              const selected = streamQuality === option
               return (
                 <button
-                  key={preset}
+                  key={option}
                   type="button"
                   role="menuitemradio"
                   aria-checked={selected}
                   className="cxb-identity-menu-row"
-                  data-stream-quality-option={preset}
+                  data-stream-quality-option={option}
                   data-selected={selected ? 'true' : 'false'}
-                  onClick={() => onSelectStreamQuality(preset)}
+                  onClick={() => onSelectStreamQuality(option)}
                 >
-                  <span className="cxb-browser-menu-label">{getStreamQualityOptionLabel(preset, zh)}</span>
-                  <span className="cxb-stream-menu-badge">{getStreamQualityDetailLabel(preset)}</span>
+                  <span className="cxb-browser-menu-label">{getStreamQualityOptionLabel(option, zh)}</span>
+                  {option === 'auto'
+                    ? (selected
+                      ? (
+                        <span className="cxb-stream-menu-badge" data-stream-auto-quality-detail="true">
+                          {formatStreamAutoQualityBadge(resolvedQuality, snapshot.rttMs, zh)}
+                        </span>
+                      )
+                      : null)
+                    : <span className="cxb-stream-menu-badge">{getStreamQualityDetailLabel(option)}</span>}
                   {selected ? <CheckIcon size={14} className="cxb-menu-trailing-icon" /> : null}
                 </button>
               )

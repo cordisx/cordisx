@@ -6,6 +6,12 @@ export type BrowserProfileMode = 'auto-discover' | 'manual-cdp' | 'managed-launc
 /** Viewport sizing behavior for a browser pane tab. */
 export type BrowserViewportMode = 'fit-pane' | 'native'
 
+/** Concrete resolved stream quality tier applied to CDP screencast & H.264 video encoding. */
+export type ResolvedStreamQuality = 'smooth' | 'balanced' | 'sharp'
+
+/** User-selectable stream quality mode (`auto` probes WS RTT/ACK/drops to pick a tier). */
+export type StreamQualityMode = 'auto' | ResolvedStreamQuality
+
 /** Config layer origin matching CordisX's 3-layer config model. */
 export type BrowserConfigLayer = 'default' | 'platform' | 'user'
 
