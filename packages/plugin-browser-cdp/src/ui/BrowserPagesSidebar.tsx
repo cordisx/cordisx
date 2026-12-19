@@ -64,9 +64,10 @@ interface WindowPageGroup {
 /**
  * 3-mode Chrome-style vertical tab sidebar on the left edge of `BrowserCdpPane`:
  * - `expanded` (212px docked beside canvas)
- * - `compact` (56px fixed outer rail = 12px inset + 32px icon column + 12px inset, aligning
- *   every icon on the exact `x = 28px` centerline of `[🌐•]` above; hovering/focusing overlays
- *   smoothly to 212px WITHOUT squeezing canvas or shifting icons!)
+ * - `compact` (48px fixed outer rail = 8px inset + 32px icon column + 8px inset, aligning
+ *   every 16px leading icon on the exact canonical 16.0px left axis / 24.0px centerline of the
+ *   toolbar icon above; hovering/focusing overlays smoothly to 212px WITHOUT squeezing canvas
+ *   or shifting icons!)
  * - `hidden` (0px — re-openable via top-right `更多选项` menu)
  */
 export function BrowserPagesSidebar({
@@ -85,6 +86,7 @@ export function BrowserPagesSidebar({
   const [searchFocused, setSearchFocused] = useState(false)
   const [keyboardFocused, setKeyboardFocused] = useState(false)
   const searchWrapRef = useRef<HTMLDivElement>(null)
+  const pointerActiveRef = useRef(false)
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
@@ -103,6 +105,7 @@ export function BrowserPagesSidebar({
     if (mode !== 'compact') {
       clearHoverTimers()
       setHovered(false)
+      setSearchFocused(false)
       setKeyboardFocused(false)
     }
     return () => {
@@ -192,6 +195,7 @@ export function BrowserPagesSidebar({
 
   const handlePanelFocus = (event: ReactFocusEvent<HTMLElement>) => {
     if (!isCompact) return
+    if (pointerActiveRef.current) return
     let focusVisible = false
     try {
       focusVisible = event.target instanceof HTMLElement && event.target.matches(':focus-visible')
@@ -206,6 +210,7 @@ export function BrowserPagesSidebar({
 
   const handlePanelBlur = (event: ReactFocusEvent<HTMLElement>) => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      pointerActiveRef.current = false
       setKeyboardFocused(false)
     }
   }
@@ -289,12 +294,20 @@ export function BrowserPagesSidebar({
         data-pages-rail-panel="true"
         data-sidebar-mode={mode}
         data-hover-expanded={isHoverExpanded ? 'true' : 'false'}
+        onMouseDownCapture={() => {
+          pointerActiveRef.current = true
+          setKeyboardFocused(false)
+        }}
+        onKeyDownCapture={() => {
+          pointerActiveRef.current = false
+        }}
         onMouseEnter={handlePanelMouseEnter}
         onMouseLeave={handlePanelMouseLeave}
         onFocus={handlePanelFocus}
         onBlur={handlePanelBlur}
         onKeyUp={event => {
           if (isCompact && event.key === 'Tab') {
+            pointerActiveRef.current = false
             clearHoverTimers()
             setKeyboardFocused(true)
           }
@@ -315,6 +328,7 @@ export function BrowserPagesSidebar({
               onClick={() => {
                 clearHoverTimers()
                 setHovered(false)
+                setSearchFocused(false)
                 setKeyboardFocused(false)
                 onModeChange(isCompact ? 'expanded' : 'compact')
               }}

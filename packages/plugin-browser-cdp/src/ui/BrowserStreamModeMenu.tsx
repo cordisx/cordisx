@@ -15,7 +15,7 @@ import {
   type BrowserStreamMode,
   formatStreamAutoReason,
   formatStreamFallbackReason,
-  formatStreamFpsText,
+  formatStreamFpsValue,
   formatStreamMetricsPillText,
   formatStreamModeSectionHint,
   formatStreamQualitySectionHint,
@@ -111,7 +111,7 @@ export const BrowserStreamFpsPill = memo(function BrowserStreamFpsPill({
   const effectiveQuality: ResolvedStreamQuality = effectiveMode === 'auto'
     ? (snapshot.resolvedQuality ?? snapshot.qualityPreset ?? 'balanced')
     : effectiveMode
-  const fpsText = formatStreamFpsText(snapshot.fps)
+  const fpsValue = formatStreamFpsValue(snapshot.fps)
   const qualityShort = getStreamQualityShortLabel(effectiveQuality, zh)
   const qualitySummary = formatStreamQualityStatusSummary(effectiveMode, effectiveQuality, snapshot.rttMs, zh)
   const transportLabel = getTransportDisplayLabel(snapshot.activeTransport, zh)
@@ -131,7 +131,10 @@ export const BrowserStreamFpsPill = memo(function BrowserStreamFpsPill({
   const content = (
     <>
       <StreamTransportIcon transport={snapshot.activeTransport} size={14} />
-      <span className="cxb-stream-pill-fps" data-stream-pill-fps="true">{fpsText}</span>
+      <span className="cxb-stream-pill-fps" data-stream-pill-fps="true">
+        <span className="cxb-stream-pill-fps-num" data-stream-pill-fps-num="true">{fpsValue}</span>
+        {' fps'}
+      </span>
       <span className="cxb-stream-pill-sep" aria-hidden="true">·</span>
       <span className="cxb-stream-pill-quality" data-stream-pill-quality={effectiveQuality}>
         {qualityShort}

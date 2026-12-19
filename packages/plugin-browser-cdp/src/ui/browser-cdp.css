@@ -220,6 +220,14 @@
 
 .cxb-stream-pill-fps {
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cxb-stream-pill-fps-num {
+  display: inline-block;
+  width: 3ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .cxb-stream-pill-sep {
