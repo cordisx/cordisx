@@ -1,8 +1,11 @@
 import { EventEmitter } from 'node:events'
 import WebSocket, { type RawData } from 'ws'
 import { buildResolveCursorExpression, type SafeBrowserCursor, sanitizeRemoteCursor } from './cursor-utils.js'
+import { probeFocusedInputRect as probeFocusedInputRectWithClient } from './focus-rect-probe.js'
 import { STREAM_JPEG_QUALITY } from './screencast-frame-codec.js'
-import type { CdpTargetInfo, ScreencastFramePayload } from './types.js'
+import type { BrowserFocusedInputRect, CdpTargetInfo, ScreencastFramePayload } from './types.js'
+
+export { probeFocusedInputRect } from './focus-rect-probe.js'
 
 interface CdpPendingRequest {
   readonly method: string
@@ -430,6 +433,13 @@ export class CdpClient extends EventEmitter {
     } catch {
       return 'default'
     }
+  }
+
+  /**
+   * Probe the focused editable input / caret rect in CSS viewport coordinates on `targetId`.
+   */
+  async probeFocusedInputRect(targetId: string): Promise<BrowserFocusedInputRect> {
+    return await probeFocusedInputRectWithClient(this, targetId)
   }
 
   /**

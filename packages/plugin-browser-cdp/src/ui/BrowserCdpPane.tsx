@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type PaneVisualEffectEvent, usePaneVisualEffects } from 'cordisx/pane-effects/ui'
 import type {
+  BrowserFocusedInputRect,
   BrowserHistoryEntry,
   BrowserInspectResult,
   BrowserMeshNodeSummary,
@@ -14,7 +15,6 @@ import type {
   ViewportBox,
 } from '../types.js'
 import { type BrowserCdpApiClient, createBrowserCdpApiClient } from './browser-cdp-api.js'
-import { BrowserCdpInteractBar } from './BrowserCdpInteractBar.js'
 import {
   attachOpenBrowserWindow,
   buildBoundPaneUpdate,
@@ -32,6 +32,7 @@ import {
 } from './browser-cdp-pane-utils.js'
 import { BrowserCdpStage, type BrowserPendingCommentTarget } from './BrowserCdpStage.js'
 import { BrowserCdpToolbar } from './BrowserCdpToolbar.js'
+import type { BrowserInlineImeProxyHandle, BrowserKeyboardInputPayload } from './BrowserInlineImeProxy.js'
 import { clampBrowserZoom } from './browser-history-store.js'
 import { BrowserSpecialPaneView } from './BrowserManageSubViews.js'
 import { BrowserPagesSidebar } from './BrowserPagesSidebar.js'
@@ -39,6 +40,7 @@ import { useBrowserAddressOpen } from './use-browser-address-open.js'
 import { useBrowserManageAndPages } from './use-browser-manage-actions.js'
 import {
   dispatchBrowserClickInput,
+  dispatchBrowserInsertTextInput,
   dispatchBrowserKeyInput,
   useBrowserInitialAttach,
   useBrowserPaneHistoryAndFullscreen,
@@ -162,12 +164,13 @@ export function BrowserCdpPane({
       : undefined
   )
   const [submittingComment, setSubmittingComment] = useState(false)
-  const [quickText, setQuickText] = useState('')
+  const [focusRect, setFocusRect] = useState<BrowserFocusedInputRect | undefined>(undefined)
   const [toast, setToast] = useState<string | undefined>(undefined)
 
   const stageRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
+  const imeProxyRef = useRef<BrowserInlineImeProxyHandle>(null)
   const hasPaintedFrameRef = useRef(false)
   const lastSyncedPaneKeyRef = useRef<string | undefined>(undefined)
   const wsRef = useRef<WebSocket | null>(null)
@@ -206,7 +209,12 @@ export function BrowserCdpPane({
     videoRef,
     hasPaintedFrameRef,
     wsRef,
+    onFocusRect: setFocusRect,
   })
+
+  useEffect(() => {
+    setFocusRect(undefined)
+  }, [session?.sessionId, session?.activeTargetId])
 
   const { sendHover: sendWsHover, cancelHover: cancelWsHover } = useBrowserWsHoverSender({
     wsRef,
@@ -562,6 +570,12 @@ export function BrowserCdpPane({
   const handleStagePointerDown = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
       if (!session || event.button !== 0) return
+      const targetEl = event.target as HTMLElement | null
+      if (
+        targetEl?.closest?.('button, input, textarea, a, [data-browser-address-banner], [data-browser-comment-popover]')
+      ) {
+        return
+      }
       pointerDownRef.current = true
       const coords = mapPointerToViewport(event.clientX, event.clientY)
       if (mode === 'review') {
@@ -573,6 +587,9 @@ export function BrowserCdpPane({
           currentY: coords.localY,
         })
       } else {
+        event.preventDefault()
+        setFocusRect(undefined)
+        imeProxyRef.current?.focusAtLocalPoint(coords.localX, coords.localY)
         dispatchBrowserClickInput({
           ws: wsRef.current,
           api,
@@ -689,15 +706,32 @@ export function BrowserCdpPane({
     [api, context, frameDimensions, pendingComment, session, showToast, urlInput, webrtcActive],
   )
 
-  const handleSendQuickText = useCallback(async () => {
-    if (!session || !quickText) return
-    try {
-      await api.interact(session.sessionId, { kind: 'insertText', text: quickText }, session.activeTargetId)
-      setQuickText('')
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Text input failed')
-    }
-  }, [api, quickText, session, showToast])
+  const handleInlineInsertText = useCallback(
+    (text: string) => {
+      if (!session || !text) return
+      dispatchBrowserInsertTextInput({
+        ws: wsRef.current,
+        api,
+        session,
+        text,
+        onError: err => showToast(err instanceof Error ? err.message : 'Text input failed'),
+      })
+    },
+    [api, session, showToast],
+  )
+
+  const handleInlineKeyAction = useCallback(
+    (input: BrowserKeyboardInputPayload) => {
+      if (!session) return
+      dispatchBrowserKeyInput({
+        ws: wsRef.current,
+        api,
+        session,
+        ...input,
+      })
+    },
+    [api, session],
+  )
 
   const highlightRect = useMemo(
     () =>
@@ -848,6 +882,8 @@ export function BrowserCdpPane({
         onModeChange={next => {
           if (next === 'review') {
             cancelWsHover()
+            setFocusRect(undefined)
+            imeProxyRef.current?.blur()
             setMode('review')
           } else {
             setMode('interact')
@@ -907,7 +943,12 @@ export function BrowserCdpPane({
             showEffects={showEffects}
             visualEffects={visualEffects}
             viewportRect={viewportRect}
+            stageSize={stageSize}
             frameDimensions={frameDimensions}
+            focusRect={focusRect}
+            imeProxyRef={imeProxyRef}
+            onInsertText={handleInlineInsertText}
+            onKeyAction={handleInlineKeyAction}
             persistentVisualEffects={persistentVisualEffects}
             highlightStyle={highlightStyle}
             highlightRect={highlightRect}
@@ -938,19 +979,6 @@ export function BrowserCdpPane({
             onLoadThumbnail={newTabMediaLoaders.onLoadThumbnail}
             onLoadFavicon={newTabMediaLoaders.onLoadFavicon}
           />
-
-          {/* Light Interaction Simple Text Bar */}
-          {session && mode === 'interact'
-            ? (
-              <BrowserCdpInteractBar
-                zh={zh}
-                quickText={quickText}
-                onQuickTextChange={setQuickText}
-                onSendQuickText={() => void handleSendQuickText()}
-                onPressKey={key => dispatchBrowserKeyInput({ ws: wsRef.current, api, session, key })}
-              />
-            )
-            : null}
         </div>
       </div>
 

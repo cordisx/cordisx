@@ -192,6 +192,17 @@ export interface ViewportBox {
   readonly height: number
 }
 
+/** Remote focused input / caret bounding rect in CSS viewport coordinates. */
+export interface BrowserFocusedInputRect {
+  readonly editable: boolean
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+  readonly fontSize?: number | undefined
+  readonly lineHeight?: number | undefined
+}
+
 /** Result of inspecting a DOM element at viewport coordinates `(x, y)` via CDP. */
 export interface BrowserInspectResult {
   readonly tagName: string
@@ -264,7 +275,11 @@ export type BrowserLightInteractAction =
   }
   | {
     readonly kind: 'pressKey'
-    readonly key: 'Enter' | 'Escape' | 'Tab' | 'Backspace' | 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight'
+    readonly key: string
+    readonly code?: string | undefined
+    readonly keyCode?: number | undefined
+    readonly modifiers?: number | undefined
+    readonly text?: string | undefined
   }
   | {
     readonly kind: 'insertText'

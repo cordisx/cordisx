@@ -278,11 +278,12 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
       }),
     )
 
-    // Default mode is operate ('interact') with Annotate toggle OFF -> shows quick text bar
+    // Default mode is operate ('interact') with Annotate toggle OFF -> ZERO bottom text bar, renders hidden in-place IME proxy
     const annotateToggle = domEnv.container.querySelector('[data-action="toggle-annotate-mode"]') as HTMLButtonElement
     expect(annotateToggle).not.toBeNull()
     expect(annotateToggle.getAttribute('aria-pressed')).toBe('false')
-    expect(domEnv.container.querySelector('[data-light-interact-bar="true"]')).not.toBeNull()
+    expect(domEnv.container.querySelector('[data-light-interact-bar="true"]')).toBeNull()
+    expect(domEnv.container.querySelector('.cxb-ime-proxy[data-browser-ime-proxy="true"]')).not.toBeNull()
 
     // Open far-left [🌐●] menu on an opened webpage -> sleek 2-row read-only menu (Account, Device), NO Page row / header / select
     const connectionBtn = domEnv.container.querySelector('[data-action="browser-instance-menu"]') as HTMLButtonElement
@@ -348,6 +349,7 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
     })
     expect(annotateToggle.getAttribute('aria-pressed')).toBe('true')
     expect(domEnv.container.querySelector('[data-light-interact-bar="true"]')).toBeNull()
+    expect(domEnv.container.querySelector('.cxb-ime-proxy')).toBeNull()
 
     // Click viewport in Review mode -> opens local native comment popover with inspected selector
     const stage = domEnv.container.querySelector('[data-browser-viewport="true"]') as HTMLElement
@@ -390,13 +392,13 @@ describe('BrowserCdpPane review workflow, conversation-pane/v1 registration & Br
       mode: 'draft',
     })
 
-    // Toggle Annotate mode OFF -> returns to Operate mode and shows quick text bar
+    // Toggle Annotate mode OFF -> returns to Operate mode with hidden in-place IME proxy and zero bottom bar
     await act(async () => {
       annotateToggle.click()
     })
     expect(annotateToggle.getAttribute('aria-pressed')).toBe('false')
-    const quickBar = domEnv.container.querySelector('[data-light-interact-bar="true"]')
-    expect(quickBar).not.toBeNull()
+    expect(domEnv.container.querySelector('[data-light-interact-bar="true"]')).toBeNull()
+    expect(domEnv.container.querySelector('.cxb-ime-proxy[data-browser-ime-proxy="true"]')).not.toBeNull()
   })
 
   it('opens a new top-level Right Dock tab via command bus, creates a fresh target on createNewTarget mount, and switches active page from Connection popover', async () => {
