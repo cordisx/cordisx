@@ -190,7 +190,7 @@ export function StandaloneNavigation({
     rail.current?.ownerDocument.defaultView,
   )
   const navPosition: ManagerNavRailPosition = surface === 'pane' ? 'left' : preferences.appRailPosition
-  const horizontalRail = surface !== 'pane' && (compact || navPosition === 'top')
+  const horizontalRail = surface !== 'pane' && (compact || navPosition === 'top' || navPosition === 'bottom')
   const { pinned, folded } = projectAppRailItems(allItems, preferences)
   const activeInFolded = application !== undefined && folded.some(item => item.id === application.id)
 

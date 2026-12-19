@@ -194,7 +194,7 @@ export const HOST_UI_CONFIG_NAMESPACE: LayeredConfigNamespaceSpec = Object.freez
     appRailPosition: Object.freeze({
       defaultValue: 'left',
       scope: 'user-overridable' as const,
-      validate: (value: unknown) => value === 'left' || value === 'top',
+      validate: (value: unknown) => value === 'left' || value === 'top' || value === 'bottom',
     }),
     defaultLanding: Object.freeze({
       defaultValue: 'last-visited',

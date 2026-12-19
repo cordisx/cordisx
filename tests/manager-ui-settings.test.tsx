@@ -92,6 +92,20 @@ describe('Manager UI preferences store and App Rail projection', () => {
       compactSidebarDefault: true,
     })
 
+    writeManagerUiPreferences({
+      theme: 'light',
+      appRailPosition: 'bottom',
+      appRailOrder: [],
+      appRailFolded: [],
+      defaultLanding: 'settings',
+      compactSidebarDefault: false,
+    }, storage)
+
+    expect(readManagerUiPreferences(storage).appRailPosition).toBe('bottom')
+
+    store.set(MANAGER_UI_PREFERENCES_KEY, JSON.stringify({ appRailPosition: 'right' }))
+    expect(readManagerUiPreferences(storage).appRailPosition).toBe('left')
+
     store.set(MANAGER_UI_PREFERENCES_KEY, '{corrupt json')
     expect(readManagerUiPreferences(storage)).toEqual(DEFAULT_MANAGER_UI_PREFERENCES)
   })

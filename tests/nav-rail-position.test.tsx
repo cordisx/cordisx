@@ -47,8 +47,8 @@ function dispatchContextMenu(target: Element, x = 240, y = 24): MouseEvent {
   return event
 }
 
-describe('Configurable outer app navigation rail placement (left | top)', () => {
-  it('defaults to left, switches to top, and persists across remount in ManagerApp', async () => {
+describe('Configurable outer app navigation rail placement (left | top | bottom)', () => {
+  it('defaults to left, switches left -> top -> bottom -> left, and persists across remount in ManagerApp', async () => {
     resetManagerUiLayeredSyncCache()
     const fixture = reactManagerFixture()
     const { ManagerApp } = await import('../packages/cli/src/renderer/manager/ManagerApp.js')
@@ -96,6 +96,10 @@ describe('Configurable outer app navigation rail placement (left | top)', () => 
       expect(menu?.textContent).toContain('导航栏位置')
       expect(menu?.querySelector('[data-nav-position-option="left"]')?.getAttribute('aria-checked')).toBe('true')
       expect(menu?.querySelector('[data-nav-position-option="top"]')?.getAttribute('aria-checked')).toBe('false')
+      expect(menu?.querySelector('[data-nav-position-option="bottom"]')?.getAttribute('aria-checked')).toBe('false')
+      expect(menu?.querySelector('[data-host-icon="host:panel-left"]')).not.toBeNull()
+      expect(menu?.querySelector('[data-host-icon="host:panel-top"]')).not.toBeNull()
+      expect(menu?.querySelector('[data-host-icon="host:panel-bottom"]')).not.toBeNull()
 
       await act(async () => {
         menu?.querySelector<HTMLButtonElement>('[data-nav-position-option="top"]')?.click()
@@ -107,9 +111,25 @@ describe('Configurable outer app navigation rail placement (left | top)', () => 
       expect(rail.dataset.railOrientation).toBe('horizontal')
       expect(readManagerUiPreferences(fixture.dom.window.localStorage).appRailPosition).toBe('top')
 
-      // Remount fresh ManagerApp instance with same localStorage -> stays in 'top' mode
+      // Switch from top -> bottom via right-click context menu
+      await act(async () => {
+        ctxEvent = dispatchContextMenu(rail, 320, 24)
+      })
+      expect(ctxEvent.defaultPrevented).toBe(true)
+      const topMenu = fixture.document.body.querySelector<HTMLElement>('[data-nav-position-context-menu="true"]')
+      expect(topMenu?.querySelector('[data-nav-position-option="top"]')?.getAttribute('aria-checked')).toBe('true')
+      await act(async () => {
+        topMenu?.querySelector<HTMLButtonElement>('[data-nav-position-option="bottom"]')?.click()
+      })
+
+      expect(dialog.dataset.navPosition).toBe('bottom')
+      expect(rail.dataset.navPosition).toBe('bottom')
+      expect(rail.dataset.railOrientation).toBe('horizontal')
+      expect(readManagerUiPreferences(fixture.dom.window.localStorage).appRailPosition).toBe('bottom')
+
+      // Remount fresh ManagerApp instance with same localStorage -> stays in 'bottom' mode
       const savedRaw = fixture.dom.window.localStorage.getItem(MANAGER_UI_PREFERENCES_KEY)
-      expect(savedRaw).toContain('"appRailPosition":"top"')
+      expect(savedRaw).toContain('"appRailPosition":"bottom"')
       await fixture.render(<div />)
       await fixture.render(
         <ManagerApp
@@ -122,9 +142,30 @@ describe('Configurable outer app navigation rail placement (left | top)', () => 
 
       const remountedDialog = fixture.element('.cxr-dialog')
       const remountedRail = fixture.element('nav[aria-label="应用"]')
-      expect(remountedDialog.dataset.navPosition).toBe('top')
-      expect(remountedRail.dataset.navPosition).toBe('top')
+      expect(remountedDialog.dataset.navPosition).toBe('bottom')
+      expect(remountedRail.dataset.navPosition).toBe('bottom')
       expect(remountedRail.dataset.railOrientation).toBe('horizontal')
+
+      // Right-click blank area of bottom bar -> menu clamps upward and switches back to left
+      await act(async () => {
+        ctxEvent = dispatchContextMenu(remountedRail, 320, 744)
+      })
+      expect(ctxEvent.defaultPrevented).toBe(true)
+      const bottomMenu = fixture.document.body.querySelector<HTMLElement>('[data-nav-position-context-menu="true"]')
+      expect(bottomMenu).not.toBeNull()
+      expect(bottomMenu?.dataset.popoverPlacement).toBe('top')
+      expect(bottomMenu?.querySelector('[data-nav-position-option="bottom"]')?.getAttribute('aria-checked')).toBe(
+        'true',
+      )
+      expect(Number.parseInt(bottomMenu?.style.top ?? '9999', 10)).toBeLessThanOrEqual(768 - 148 - 8)
+
+      await act(async () => {
+        bottomMenu?.querySelector<HTMLButtonElement>('[data-nav-position-option="left"]')?.click()
+      })
+      expect(remountedDialog.dataset.navPosition).toBe('left')
+      expect(remountedRail.dataset.navPosition).toBe('left')
+      expect(remountedRail.dataset.railOrientation).toBe('vertical')
+      expect(readManagerUiPreferences(fixture.dom.window.localStorage).appRailPosition).toBe('left')
     } finally {
       await fixture.dispose()
     }
@@ -186,14 +227,23 @@ describe('Configurable outer app navigation rail placement (left | top)', () => 
       const menu = fixture.document.body.querySelector<HTMLElement>('[data-nav-position-context-menu="true"]')
       expect(menu).not.toBeNull()
 
-      // ArrowDown moves focus cleanly across radio items
-      const topOption = menu!.querySelector<HTMLButtonElement>('[data-nav-position-option="top"]')!
+      // ArrowDown moves focus cleanly across all 3 radio items (left -> top -> bottom -> left)
       const leftOption = menu!.querySelector<HTMLButtonElement>('[data-nav-position-option="left"]')!
+      const topOption = menu!.querySelector<HTMLButtonElement>('[data-nav-position-option="top"]')!
+      const bottomOption = menu!.querySelector<HTMLButtonElement>('[data-nav-position-option="bottom"]')!
       expect(fixture.document.activeElement).toBe(leftOption)
       await act(async () => {
         leftOption.dispatchEvent(new fixture.dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
       })
       expect(fixture.document.activeElement).toBe(topOption)
+      await act(async () => {
+        topOption.dispatchEvent(new fixture.dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+      })
+      expect(fixture.document.activeElement).toBe(bottomOption)
+      await act(async () => {
+        bottomOption.dispatchEvent(new fixture.dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+      })
+      expect(fixture.document.activeElement).toBe(leftOption)
 
       // Escape dismisses the context menu
       await act(async () => {
@@ -243,17 +293,32 @@ describe('Configurable outer app navigation rail placement (left | top)', () => 
       const field = fixture.element('[data-config-path="appRailPosition"]')
       expect(field.querySelector('[data-host-icon="host:panel-left"]')).not.toBeNull()
       expect(field.querySelector('[data-host-icon="host:panel-top"]')).not.toBeNull()
+      expect(field.querySelector('[data-host-icon="host:panel-bottom"]')).not.toBeNull()
       expect(rail.dataset.navPosition).toBe('left')
 
-      // Toggle via Settings UI -> rail immediately switches to top
+      // Toggle via Settings UI -> rail immediately switches to top, then bottom
       await fixture.click('[data-config-path="appRailPosition"] [data-choice-value="top"]')
       expect(rail.dataset.navPosition).toBe('top')
       expect(rail.dataset.railOrientation).toBe('horizontal')
       expect(readManagerUiPreferences(fixture.dom.window.localStorage).appRailPosition).toBe('top')
 
+      await fixture.click('[data-config-path="appRailPosition"] [data-choice-value="bottom"]')
+      expect(rail.dataset.navPosition).toBe('bottom')
+      expect(rail.dataset.railOrientation).toBe('horizontal')
+      expect(readManagerUiPreferences(fixture.dom.window.localStorage).appRailPosition).toBe('bottom')
+
+      // Horizontal arrow-key navigation works in bottom bar mode
+      const brandBtn = rail.querySelector<HTMLButtonElement>('[data-tab="about"]')!
+      const appBtn = rail.querySelector<HTMLButtonElement>('[data-application-id="conversations:web-chat"]')!
+      brandBtn.focus()
+      await act(async () => {
+        brandBtn.dispatchEvent(new fixture.dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      })
+      expect(fixture.document.activeElement).toBe(appBtn)
+
       // Toggle back via right-click context menu -> Settings UI reflects 'left' immediately
       await act(async () => {
-        dispatchContextMenu(rail, 360, 22)
+        dispatchContextMenu(rail, 360, 744)
       })
       const leftItem = fixture.document.body.querySelector<HTMLButtonElement>(
         '[data-nav-position-context-menu="true"] [data-nav-position-option="left"]',
@@ -348,12 +413,103 @@ describe('Configurable outer app navigation rail placement (left | top)', () => 
     }
   })
 
+  it('opens AppRailOverflowPopover, AccountMenuPopover, and context menu upward in bottom mode so nothing clips the bottom edge', async () => {
+    resetManagerUiLayeredSyncCache()
+    const fixture = reactManagerFixture()
+    const { StandaloneNavigation } = await import(
+      '../packages/cli/src/renderer/manager/components/StandaloneNavigation.js'
+    )
+    const state = managerSnapshot({
+      localization: { locale: 'zh-CN' } as ReturnType<typeof managerSnapshot>['localization'],
+      settingsNavigationItems: [
+        appItem('alpha:app', 'Alpha', 1),
+        appItem('beta:app', 'Beta', 2),
+      ],
+    })
+    const router = managerRouter({ kind: 'appearance' })
+
+    writeManagerUiPreferences({
+      theme: 'system',
+      appRailPosition: 'bottom',
+      appRailOrder: [],
+      appRailFolded: ['beta:app'],
+      defaultLanding: 'last-visited',
+      compactSidebarDefault: false,
+    }, fixture.dom.window.localStorage)
+
+    try {
+      await fixture.render(<StandaloneNavigation snapshot={state} router={router} />)
+
+      const rail = fixture.element('nav[aria-label="应用"]')
+      expect(rail.dataset.navPosition).toBe('bottom')
+      expect(rail.dataset.railOrientation).toBe('horizontal')
+
+      const overflowTrigger = fixture.element<HTMLButtonElement>('[data-application-overflow-trigger="true"]')
+      vi.spyOn(overflowTrigger, 'getBoundingClientRect').mockReturnValue({
+        x: 120,
+        y: 726,
+        top: 726,
+        left: 120,
+        right: 156,
+        bottom: 762,
+        width: 36,
+        height: 36,
+        toJSON: () => ({}),
+      })
+      await fixture.click('[data-application-overflow-trigger="true"]')
+
+      const overflowPopover = fixture.document.body.querySelector<HTMLElement>(
+        '[data-application-overflow-popover="true"]',
+      )!
+      expect(overflowPopover).not.toBeNull()
+      expect(overflowPopover.dataset.popoverPlacement).toBe('top')
+      expect(Number.parseInt(overflowPopover.style.bottom, 10)).toBeGreaterThanOrEqual(48)
+      expect(overflowPopover.style.top).toBe('')
+
+      const accountTrigger = fixture.element<HTMLButtonElement>('[data-standalone-account-trigger="true"]')
+      vi.spyOn(accountTrigger, 'getBoundingClientRect').mockReturnValue({
+        x: 920,
+        y: 726,
+        top: 726,
+        left: 920,
+        right: 956,
+        bottom: 762,
+        width: 36,
+        height: 36,
+        toJSON: () => ({}),
+      })
+      await fixture.click('[data-standalone-account-trigger="true"]')
+
+      await vi.waitFor(() => {
+        const accountPopover = fixture.document.body.querySelector<HTMLElement>('[data-account-menu-popover="true"]')
+        expect(accountPopover).not.toBeNull()
+        expect(accountPopover?.dataset.popoverPlacement).toBe('top')
+        expect(Number.parseInt(accountPopover?.style.bottom ?? '0', 10)).toBeGreaterThanOrEqual(48)
+        expect(accountPopover?.style.top).toBe('')
+      })
+
+      // Right-clicking near bottom edge clamps context menu cleanly upward
+      await act(async () => {
+        dispatchContextMenu(rail, 480, 744)
+      })
+      const ctxMenu = fixture.document.body.querySelector<HTMLElement>('[data-nav-position-context-menu="true"]')
+      expect(ctxMenu).not.toBeNull()
+      expect(ctxMenu?.dataset.popoverPlacement).toBe('top')
+      const ctxTop = Number.parseInt(ctxMenu?.style.top ?? '9999', 10)
+      expect(ctxTop).toBeGreaterThanOrEqual(8)
+      expect(ctxTop).toBeLessThanOrEqual(768 - 148 - 8)
+    } finally {
+      await fixture.dispose()
+    }
+  })
+
   it('enforces layered schema validation, Host --cx-* CSS tokens, and dark/light icons', async () => {
     const spec = HOST_UI_CONFIG_NAMESPACE.keys.appRailPosition!
     expect(spec.defaultValue).toBe('left')
     expect(spec.validate('left')).toBe(true)
     expect(spec.validate('top')).toBe(true)
-    expect(spec.validate('bottom')).toBe(false)
+    expect(spec.validate('bottom')).toBe(true)
+    expect(spec.validate('right')).toBe(false)
     expect(spec.validate(123)).toBe(false)
 
     const css = await readFile(
@@ -362,6 +518,9 @@ describe('Configurable outer app navigation rail placement (left | top)', () => 
     )
     expect(css).toContain('@media (min-width: 761px)')
     expect(css).toContain('[data-nav-position="top"]')
+    expect(css).toContain('[data-nav-position="bottom"]')
+    expect(css).toContain('grid-template-rows: minmax(0, 1fr) auto;')
+    expect(css).toContain('border-top: 1px solid var(--cx-border);')
     expect(css).toContain('var(--cx-border)')
     expect(css).toContain('var(--cx-surface)')
     expect(css).toContain('var(--cx-surface-raised)')
@@ -372,7 +531,7 @@ describe('Configurable outer app navigation rail placement (left | top)', () => 
 
     const fixture = reactManagerFixture()
     try {
-      for (const token of ['host:layout', 'host:panel-left', 'host:panel-top'] as const) {
+      for (const token of ['host:layout', 'host:panel-left', 'host:panel-top', 'host:panel-bottom'] as const) {
         for (const theme of ['dark', 'light'] as const) {
           const rendered = renderHostSurfaceIconSvg(fixture.document, token, { theme })
           expect(rendered.resolution.fallback, `${token}:${theme}`).toBe('none')

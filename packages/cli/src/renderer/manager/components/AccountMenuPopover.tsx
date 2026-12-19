@@ -43,7 +43,8 @@ export function AccountMenuPopover({
   readonly onClose: (restoreFocus: boolean) => void
 }) {
   const popoverRef = useRef<HTMLDivElement>(null)
-  const placement = compact && surface !== 'pane'
+  const opensUpward = surface !== 'pane' && (compact || navPosition === 'bottom')
+  const placement = opensUpward
     ? 'top'
     : navPosition === 'top' && surface !== 'pane'
     ? 'bottom'
@@ -76,12 +77,15 @@ export function AccountMenuPopover({
       const viewportW = view.innerWidth || 1024
       const viewportH = view.innerHeight || 768
 
-      if (compact && surface !== 'pane') {
+      if (opensUpward) {
         const left = Math.max(
           margin,
           Math.min(rect.right - popWidth, viewportW - popWidth - margin),
         )
-        const bottom = Math.max(margin, viewportH - rect.top + margin)
+        const bottom = Math.max(
+          margin,
+          Math.min(viewportH - rect.top + margin, viewportH - popHeight - margin),
+        )
         setPositionStyle({
           position: 'fixed',
           left: `${Math.round(left)}px`,
@@ -115,7 +119,7 @@ export function AccountMenuPopover({
     const view = anchor.ownerDocument.defaultView
     view?.addEventListener('resize', updatePosition)
     return () => view?.removeEventListener('resize', updatePosition)
-  }, [anchor, compact, navPosition, surface, me.accounts.length, me.canLogout])
+  }, [anchor, opensUpward, navPosition, surface, me.accounts.length, me.canLogout])
 
   useEffect(() => {
     const doc = anchor.ownerDocument

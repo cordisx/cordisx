@@ -30,7 +30,7 @@ function isThemePreference(value: unknown): value is ManagerThemePreference {
 }
 
 function isNavRailPosition(value: unknown): value is ManagerNavRailPosition {
-  return value === 'left' || value === 'top'
+  return value === 'left' || value === 'top' || value === 'bottom'
 }
 
 /** Host-owned settings page for Web Manager appearance preferences and App Rail ordering/folding. */
@@ -97,9 +97,10 @@ export function AppearancePage({
       themeLight: '浅色',
       themeDark: '深色',
       navPositionLabel: '导航栏位置',
-      navPositionDesc: '选择应用导航栏放在界面左侧或最顶部；也可在导航栏空白处右键快速切换。',
+      navPositionDesc: '选择应用导航栏放在界面左侧、顶部或底部；也可在导航栏空白处右键快速切换。',
       navPositionLeft: '左侧',
       navPositionTop: '顶部',
+      navPositionBottom: '底部',
       landingLabel: '默认进入页面',
       landingDesc: '直接访问 Web Manager 根路径时优先打开的目标。',
       landingLast: '上次访问的页面',
@@ -136,9 +137,10 @@ export function AppearancePage({
       themeDark: 'Dark',
       navPositionLabel: 'Navigation bar position',
       navPositionDesc:
-        'Place the application navigation bar on the left or at the top; you can also right-click its blank area to switch.',
+        'Place the application navigation bar on the left, at the top, or at the bottom; you can also right-click its blank area to switch.',
       navPositionLeft: 'Left',
       navPositionTop: 'Top',
+      navPositionBottom: 'Bottom',
       landingLabel: 'Default landing view',
       landingDesc: 'Where to land when opening Web Manager without a specific URL.',
       landingLast: 'Last visited page',
@@ -194,6 +196,7 @@ export function AppearancePage({
         options: [
           { value: 'left', label: copy.navPositionLeft, icon: 'host:panel-left' },
           { value: 'top', label: copy.navPositionTop, icon: 'host:panel-top' },
+          { value: 'bottom', label: copy.navPositionBottom, icon: 'host:panel-bottom' },
         ],
       },
       {
@@ -227,6 +230,7 @@ export function AppearancePage({
     copy.navPositionLabel,
     copy.navPositionLeft,
     copy.navPositionTop,
+    copy.navPositionBottom,
     copy.sidebarDesc,
     copy.sidebarLabel,
     copy.themeDark,

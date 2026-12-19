@@ -34,7 +34,8 @@ export function AppRailOverflowPopover({
   readonly onClose: (restoreFocus: boolean) => void
 }) {
   const popoverRef = useRef<HTMLDivElement>(null)
-  const placement = compact && surface !== 'pane'
+  const opensUpward = surface !== 'pane' && (compact || navPosition === 'bottom')
+  const placement = opensUpward
     ? 'top'
     : navPosition === 'top' && surface !== 'pane'
     ? 'bottom'
@@ -67,12 +68,16 @@ export function AppRailOverflowPopover({
       const viewportW = view.innerWidth || 1024
       const viewportH = view.innerHeight || 768
 
-      if (compact && surface !== 'pane') {
+      if (opensUpward) {
+        const preferredLeft = compact ? rect.left + rect.width / 2 - popWidth / 2 : rect.left
         const left = Math.max(
           margin,
-          Math.min(rect.left + rect.width / 2 - popWidth / 2, viewportW - popWidth - margin),
+          Math.min(preferredLeft, viewportW - popWidth - margin),
         )
-        const bottom = Math.max(margin, viewportH - rect.top + margin)
+        const bottom = Math.max(
+          margin,
+          Math.min(viewportH - rect.top + margin, viewportH - popHeight - margin),
+        )
         setPositionStyle({
           position: 'fixed',
           left: `${Math.round(left)}px`,
@@ -106,7 +111,7 @@ export function AppRailOverflowPopover({
     const view = anchor.ownerDocument.defaultView
     view?.addEventListener('resize', updatePosition)
     return () => view?.removeEventListener('resize', updatePosition)
-  }, [anchor, compact, navPosition, surface, items.length])
+  }, [anchor, compact, opensUpward, navPosition, surface, items.length])
 
   useEffect(() => {
     const doc = anchor.ownerDocument
