@@ -446,6 +446,152 @@ describe('Stage highlight tag 4-edge boundary placement, comment popover clampin
     expect(document.querySelector('[data-browser-stream-popover="true"]')).not.toBeNull()
   })
 
+  it('locks BrowserStreamFpsPill trigger button to exact 30px height and 8px radius tokens and outranks taller Host button rules', async () => {
+    const browserCss = readFileSync(path.join(PLUGIN_ROOT, 'src/ui/browser-cdp.css'), 'utf8')
+
+    // Stream pill selector must carry toolbar-scoped specificity matching/exceeding Host button rules
+    const streamPillRuleMatch =
+      /\.cxb-toolbar\s+\.cxb-stream-pill\[data-browser-stream-pill\],\s*\.cxb-toolbar\s+button\.cxb-stream-pill\.cxb-stream-pill--interactive\[data-browser-stream-pill\],\s*\.cxb-stream-pill\s*\{([^}]*)\}/su
+        .exec(browserCss)
+    expect(streamPillRuleMatch, 'toolbar-scoped .cxb-stream-pill rule block must exist').not.toBeNull()
+    const streamPillDecl = streamPillRuleMatch![1]!
+    expect(streamPillDecl).toMatch(/appearance:\s*none;/u)
+    expect(streamPillDecl).toMatch(/height:\s*var\(--cxb-toolbar-control-h,\s*30px\);/u)
+    expect(streamPillDecl).toMatch(/min-height:\s*var\(--cxb-toolbar-control-h,\s*30px\);/u)
+    expect(streamPillDecl).toMatch(/max-height:\s*var\(--cxb-toolbar-control-h,\s*30px\);/u)
+    expect(streamPillDecl).toMatch(/margin:\s*0;/u)
+    expect(streamPillDecl).toMatch(/padding:\s*0 8px;/u)
+    expect(streamPillDecl).toMatch(/box-sizing:\s*border-box;/u)
+    expect(streamPillDecl).toMatch(/border:\s*none;/u)
+    expect(streamPillDecl).toMatch(/border-radius:\s*var\(--cxb-toolbar-control-radius,\s*8px\);/u)
+    expect(streamPillDecl).toMatch(/line-height:\s*1;/u)
+
+    // Hover & expanded states must also carry toolbar-scoped specificity so they outrank the base rule
+    expect(browserCss).toMatch(
+      /\.cxb-toolbar\s+button\.cxb-stream-pill\.cxb-stream-pill--interactive\[data-browser-stream-pill\]:hover,/su,
+    )
+    expect(browserCss).toMatch(
+      /\.cxb-toolbar\s+button\.cxb-stream-pill\.cxb-stream-pill--interactive\[data-browser-stream-pill\]\[aria-expanded="true"\],/su,
+    )
+
+    // Verify real CSS cascade in JSDOM (Host CSS loaded first, plugin stylesheet loaded after) AND
+    // confirm selector specificity (0,4,1) strictly outranks Host button rules such as
+    // `.manager-content button:not(.cxh-search-clear)` (0,2,1) regardless of stylesheet order.
+    const pillButtonSelector =
+      '.cxb-toolbar button.cxb-stream-pill.cxb-stream-pill--interactive[data-browser-stream-pill]'
+    expect(browserCss.replace(/\s+/gu, ' ')).toContain(pillButtonSelector)
+    const pillClassAttrCount = (pillButtonSelector.match(/\.[a-z0-9_-]+|\[[^\]]+\]/giu) ?? []).length
+    const pillTypeCount = (pillButtonSelector.match(/(?:^|\s)button\b/giu) ?? []).length
+    expect([0, pillClassAttrCount, pillTypeCount]).toEqual([0, 4, 1])
+    ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    const runtimeHandle = installSharedReactRuntime(document, { externalStyles: true })
+    const styleEl = document.createElement('style')
+    styleEl.textContent = [
+      `.manager-content button:not(.cxh-search-clear) {
+        min-height: 36px;
+        height: 36px;
+        padding: 6px 12px;
+        border: 1px solid rgb(255, 0, 0);
+        border-radius: 999px;
+      }`,
+      browserCss
+        .replaceAll('var(--cxb-toolbar-control-h, 30px)', '30px')
+        .replaceAll('var(--cxb-toolbar-control-h)', '30px')
+        .replaceAll('var(--cxb-toolbar-control-radius, 8px)', '8px')
+        .replaceAll('var(--cxb-toolbar-control-radius)', '8px'),
+    ].join('\n')
+    document.head.appendChild(styleEl)
+
+    const host = document.createElement('div')
+    host.className = 'manager-content cxb-root'
+    document.body.appendChild(host)
+    let root: Root | null = createRoot(host)
+    cleanups.push(async () => {
+      await act(async () => {
+        root?.unmount()
+        root = null
+      })
+      host.remove()
+      styleEl.remove()
+      runtimeHandle.dispose()
+      ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false
+    })
+
+    const metricsStore = createBrowserStreamMetricsStore()
+    metricsStore.setTransport('binary', { qualityMode: 'auto', resolvedQuality: 'sharp' })
+
+    await act(async () => {
+      root!.render(
+        <BrowserCdpToolbar
+          zh
+          nodes={[{ nodeId: 'self', displayName: '本机', isSelf: true, health: 'healthy' }]}
+          selectedNodeId="self"
+          profiles={[]}
+          discovered={[]}
+          selectedSource=""
+          session={{
+            sessionId: 'bs-tb-height-1',
+            profileName: 'Chrome',
+            mode: 'auto-discover',
+            status: 'connected',
+            createdAt: new Date().toISOString(),
+          }}
+          urlInput="https://example.com/"
+          mode="interact"
+          viewportMode="fit-pane"
+          streamMode="auto"
+          streamQuality="sharp"
+          streamMetricsStore={metricsStore}
+          zoomPercent={100}
+          isFullscreen={false}
+          historyEntries={[]}
+          onSelectNode={() => {}}
+          onSelectSource={() => {}}
+          onStreamModeChange={() => {}}
+          onStreamQualityChange={() => {}}
+          onNavigate={() => {}}
+          onCopyUrl={() => {}}
+          onOpenExternalUrl={() => {}}
+          onOpenHistoryUrl={() => {}}
+          onOpenAllHistory={() => {}}
+          onZoomChange={() => {}}
+          onToggleFullscreen={() => {}}
+          onUrlInputChange={() => {}}
+          onModeChange={() => {}}
+          onToggleViewportMode={() => {}}
+          onNavigateToSettings={() => {}}
+        />,
+      )
+    })
+
+    const urlBar = host.querySelector<HTMLElement>('.cxb-url-input')!
+    const iconBtn = host.querySelector<HTMLButtonElement>('[data-action="browser-settings-menu"]')!
+    const streamPill = host.querySelector<HTMLButtonElement>('[data-browser-stream-pill="true"]')!
+    expect(urlBar).not.toBeNull()
+    expect(iconBtn).not.toBeNull()
+    expect(streamPill).not.toBeNull()
+
+    const urlStyle = window.getComputedStyle(urlBar)
+    const iconStyle = window.getComputedStyle(iconBtn)
+    const pillStyle = window.getComputedStyle(streamPill)
+
+    expect(pillStyle.height).toBe('30px')
+    expect(pillStyle.minHeight).toBe('30px')
+    expect(pillStyle.maxHeight).toBe('30px')
+    expect(pillStyle.borderRadius).toBe('8px')
+    expect(pillStyle.boxSizing).toBe('border-box')
+    expect(pillStyle.paddingTop).toBe('0px')
+    expect(pillStyle.paddingBottom).toBe('0px')
+    expect(pillStyle.borderTopStyle).not.toBe('solid')
+    expect(pillStyle.borderTopWidth).not.toBe('1px')
+
+    // Exact parity with adjacent URL bar and icon button
+    expect(pillStyle.height).toBe(urlStyle.height)
+    expect(pillStyle.borderRadius).toBe(urlStyle.borderRadius)
+    expect(pillStyle.height).toBe(iconStyle.height)
+    expect(pillStyle.borderRadius).toBe(iconStyle.borderRadius)
+  })
+
   it('portals [⋮] dropdown and submenus inside document.fullscreenElement (Top Layer) and above CSS fullscreen overlays', async () => {
     ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     const runtimeHandle = installSharedReactRuntime(document, { externalStyles: true })
