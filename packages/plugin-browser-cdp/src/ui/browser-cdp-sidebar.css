@@ -67,8 +67,8 @@
 }
 
 .cxb-pages-rail[data-sidebar-mode="compact"] {
-  flex: 0 0 56px;
-  width: 56px;
+  flex: 0 0 48px;
+  width: 48px;
 }
 
 .cxb-pages-rail-panel {
@@ -87,13 +87,13 @@
   position: absolute;
   inset-block: 0;
   inset-inline-start: 0;
-  width: 56px;
+  width: 48px;
   z-index: 6;
   transition: width 180ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 180ms ease;
 }
 
-.cxb-pages-rail[data-sidebar-mode="compact"] .cxb-pages-rail-panel:hover,
-.cxb-pages-rail[data-sidebar-mode="compact"] .cxb-pages-rail-panel:focus-within,
+/* Single source of truth: ONLY React's data-hover-expanded="true" widens the compact drawer
+ * so width expansion and label visibility remain 100% synchronized with hover-intent delay. */
 .cxb-pages-rail[data-sidebar-mode="compact"]
   .cxb-pages-rail-panel[data-hover-expanded="true"] {
   width: 212px;
@@ -101,13 +101,15 @@
   box-shadow: var(--cxb-shadow);
 }
 
-/* 2-row top header in BOTH compact and expanded modes: every icon aligns on x = 28px (12px inset + 8px pad + 8px half-icon) */
+/* 2-row top header in BOTH compact and expanded modes: every 16px leading icon sits on the
+ * canonical 16.0px left axis (8px container inset + 8px row pad = 16px; 24px centerline;
+ * optically centered inside the 48px collapsed rail: 16px + 16px + 16px = 48px). */
 .cxb-pages-sidebar-head {
   flex: none;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 6px var(--cx-column-inset, 12px);
+  padding: 6px 8px;
   border-bottom: 1px solid var(--cxb-border);
 }
 
@@ -124,6 +126,7 @@
   width: 100%;
   height: 32px;
   padding: 0 8px;
+  box-sizing: border-box;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -132,8 +135,16 @@
   font-weight: 500;
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 8px;
+  overflow: hidden;
   cursor: pointer;
+}
+
+.cxb-vtab-head-toggle > svg,
+.cxb-pages-sidebar-new > svg,
+.cxb-vtab-icon-btn > svg {
+  flex: none;
 }
 
 .cxb-vtab-head-toggle:hover {
@@ -148,6 +159,8 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  opacity: 1;
+  transition: opacity 150ms ease;
 }
 
 .cxb-pages-sidebar-search {
@@ -158,7 +171,9 @@
   border-radius: 7px;
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 8px;
+  overflow: hidden;
   background: transparent;
   color: var(--cxb-text-muted);
   box-sizing: border-box;
@@ -216,14 +231,15 @@
   flex: none;
   width: 32px;
   height: 32px;
-  padding: 0;
+  padding: 0 8px;
+  box-sizing: border-box;
   border: 0;
   border-radius: 7px;
   background: transparent;
   color: var(--cxb-text-muted);
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   cursor: pointer;
 }
 
@@ -236,10 +252,11 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 6px var(--cx-column-inset, 12px);
+  padding: 6px 8px;
 }
 
 .cxb-vtab-empty {
@@ -263,10 +280,12 @@
 .cxb-vtab-group-head {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 5px;
   width: 100%;
   height: 26px;
   padding: 0 7px;
+  box-sizing: border-box;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -274,6 +293,7 @@
   font-size: 11px;
   font-weight: 600;
   text-align: left;
+  overflow: hidden;
   cursor: pointer;
 }
 
@@ -328,6 +348,7 @@
   padding-right: 4px;
   border-radius: 7px;
   color: var(--cxb-text);
+  overflow: hidden;
 }
 
 .cxb-vtab-row:hover {
@@ -344,14 +365,17 @@
   min-width: 0;
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 8px;
   height: 32px;
   padding: 0 6px 0 8px;
+  box-sizing: border-box;
   border: 0;
   background: transparent;
   color: inherit;
   font-size: 12px;
   text-align: left;
+  overflow: hidden;
   cursor: pointer;
 }
 
@@ -365,6 +389,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  opacity: 1;
+  transition: opacity 150ms ease;
 }
 
 .cxb-vtab-favicon {
@@ -411,7 +437,7 @@
 
 .cxb-pages-sidebar-foot {
   flex: none;
-  padding: 6px var(--cx-column-inset, 12px);
+  padding: 6px 8px;
   border-top: 1px solid var(--cxb-border);
 }
 
@@ -419,6 +445,7 @@
   width: 100%;
   height: 32px;
   padding: 0 8px;
+  box-sizing: border-box;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -427,7 +454,9 @@
   font-weight: 500;
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 8px;
+  overflow: hidden;
   cursor: pointer;
 }
 
@@ -437,22 +466,20 @@
 }
 
 .cxb-pages-sidebar-new-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  opacity: 1;
+  transition: opacity 150ms ease;
 }
 
 .cxb-pages-rail[data-sidebar-mode="compact"]
   .cxb-pages-rail-panel[data-hover-expanded="false"]
   .cxb-vtab-row {
   padding-right: 0;
-}
-
-.cxb-pages-rail[data-sidebar-mode="compact"]
-  .cxb-pages-rail-panel[data-hover-expanded="false"]
-  .cxb-vtab-row-main {
-  justify-content: center;
-  padding: 0;
   gap: 0;
 }
 
@@ -464,22 +491,26 @@
   .cxb-vtab-label,
 .cxb-pages-rail[data-sidebar-mode="compact"]
   .cxb-pages-rail-panel[data-hover-expanded="false"]
-  .cxb-vtab-close,
-.cxb-pages-rail[data-sidebar-mode="compact"]
-  .cxb-pages-rail-panel[data-hover-expanded="false"]
   .cxb-pages-sidebar-new-label {
-  display: none;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .cxb-pages-rail[data-sidebar-mode="compact"]
   .cxb-pages-rail-panel[data-hover-expanded="false"]
-  .cxb-vtab-head-toggle,
-.cxb-pages-rail[data-sidebar-mode="compact"]
-  .cxb-pages-rail-panel[data-hover-expanded="false"]
-  .cxb-pages-sidebar-new {
-  justify-content: center;
-  padding: 0;
-  gap: 0;
+  .cxb-vtab-close {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cxb-pages-rail[data-sidebar-mode="compact"] .cxb-pages-rail-panel,
+  .cxb-pages-sidebar-search,
+  .cxb-vtab-head-label,
+  .cxb-vtab-label,
+  .cxb-pages-sidebar-new-label,
+  .cxb-vtab-close {
+    transition: none;
+  }
 }
 
 /* Circular 20x20 avatar on far-left toolbar identity button */

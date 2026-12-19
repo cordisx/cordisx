@@ -280,13 +280,16 @@ describe('Multi-window CDP grouping (#1892) & 3-mode non-squeezing BrowserPagesS
     expect(outerRail.getAttribute('data-sidebar-mode')).toBe('compact')
     expect(panel.getAttribute('data-hover-expanded')).toBe('false')
 
-    // Verify CSS contract guarantees fixed 56px outer rail (12px inset + 32px icon column + 12px inset = x:28px axis),
-    // absolute overlay panel (zero canvas squeeze!), and compact icon-only segmented sidebar-mode pills in [⋮] popover
+    // Verify CSS contract guarantees fixed 48px outer rail (8px inset + 8px row pad = 16.0px canonical icon axis;
+    // 16px + 16px icon + 16px = 48px), absolute overlay panel (zero canvas squeeze!), single-source-of-truth
+    // [data-hover-expanded="true"] widening, and compact icon-only segmented sidebar-mode pills in [⋮] popover
     const sidebarCss = readFileSync(path.join(PLUGIN_ROOT, 'src/ui/browser-cdp-sidebar.css'), 'utf8')
-    expect(sidebarCss).toContain('.cxb-pages-rail[data-sidebar-mode="compact"] {\n  flex: 0 0 56px;\n  width: 56px;')
-    expect(sidebarCss).toContain('padding: 6px var(--cx-column-inset, 12px);')
+    expect(sidebarCss).toContain('.cxb-pages-rail[data-sidebar-mode="compact"] {\n  flex: 0 0 48px;\n  width: 48px;')
+    expect(sidebarCss).toContain('padding: 6px 8px;')
     expect(sidebarCss).toContain('position: absolute;')
     expect(sidebarCss).toContain('width: 212px;')
+    expect(sidebarCss).not.toContain('.cxb-pages-rail-panel:hover')
+    expect(sidebarCss).not.toContain('.cxb-pages-rail-panel:focus-within')
     expect(sidebarCss).toContain('[data-browser-settings-popover="true"] .cxb-browser-menu')
     expect(sidebarCss).toContain('min-width: 244px;')
     expect(sidebarCss).toContain('white-space: nowrap;')

@@ -276,8 +276,12 @@ export function getTransportDisplayLabel(transport: BrowserActiveTransport, zh: 
   return zh ? '极速逐帧流' : 'Fast Frames'
 }
 
+export function formatStreamFpsValue(fps: number): string {
+  return fps > 0 ? String(fps) : '--'
+}
+
 export function formatStreamFpsText(fps: number): string {
-  return fps > 0 ? `${fps} fps` : '-- fps'
+  return `${formatStreamFpsValue(fps)} fps`
 }
 
 export function formatStreamMetricsPillText(snapshot: BrowserStreamMetricsSnapshot, zh = false): string {
