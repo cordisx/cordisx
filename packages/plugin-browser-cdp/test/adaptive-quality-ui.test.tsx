@@ -238,7 +238,8 @@ describe('Adaptive auto quality UI popover, toolbar button & zero-rerender netPi
       'sharp',
     ])
     expect(qualityOptions[0]!.getAttribute('data-selected')).toBe('true')
-    expect(qualityOptions[0]!.querySelector('[data-stream-auto-quality-detail="true"]')?.textContent).toBe('探测中…')
+    expect(qualityOptions[0]!.getAttribute('data-active')).toBe('true')
+    expect(document.querySelector('[data-stream-auto-quality-detail="true"]')?.textContent).toBe('探测中…')
 
     // Close popover to measure BrowserCdpPane re-renders on netPing + streamState
     await act(async () => {
@@ -305,12 +306,13 @@ describe('Adaptive auto quality UI popover, toolbar button & zero-rerender netPi
     })
     expect(paneRenders).toBe(rendersAfterStateUpdate)
 
-    // 3. Re-open anchored popover -> 自动 row shows `高清 · 4ms` and status header shows `自动画质 · 当前高清 · 4ms`
+    // 3. Re-open anchored popover -> quality section header shows `高清 · 2x · 8M · 4ms` and status header shows `自动画质 · 当前高清 · 4ms`
     await act(async () => {
       pill!.click()
     })
     const autoRow = document.querySelector<HTMLButtonElement>('[data-stream-quality-option="auto"]')
-    expect(autoRow!.querySelector('[data-stream-auto-quality-detail="true"]')?.textContent).toBe('高清 · 4ms')
+    expect(autoRow!.getAttribute('aria-checked')).toBe('true')
+    expect(document.querySelector('[data-stream-auto-quality-detail="true"]')?.textContent).toBe('高清 · 2x · 8M · 4ms')
     const statusHeader = document.querySelector<HTMLElement>('[data-stream-quality-status="true"]')
     expect(statusHeader?.textContent).toBe('自动画质 · 当前高清 · 4ms')
 

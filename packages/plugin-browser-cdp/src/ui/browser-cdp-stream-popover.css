@@ -1,0 +1,152 @@
+/* Anchored Stream & Quality popover (portaled outside .cxb-root -> use --cx-* Host tokens).
+ * Reuses the exact monochrome segmented-pill visual language of Tabs sidebar (.cxb-sidebar-mode-pills).
+ */
+.cxb-stream-menu {
+  width: 316px;
+  gap: 0;
+}
+
+.cxb-stream-submenu-status {
+  padding: 6px 8px 7px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--cx-border, rgba(17, 17, 19, 0.1));
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cx-muted, #65656d);
+}
+
+.cxb-stream-status-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--cx-text, #141416);
+  font-weight: 500;
+}
+
+.cxb-stream-submenu-reason {
+  margin-top: 2px;
+  font-size: 10.5px;
+  opacity: 0.85;
+}
+
+.cxb-stream-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 5px 2px 6px;
+}
+
+.cxb-stream-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 6px;
+  min-width: 0;
+}
+
+.cxb-stream-section-title {
+  flex: none;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--cx-text, #141416);
+}
+
+.cxb-stream-section-hint {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  color: var(--cx-muted, #65656d);
+}
+
+.cxb-stream-segment-track {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 2px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--cx-text, currentColor) 6%, transparent);
+  border: 1px solid
+    var(
+      --cx-border,
+      color-mix(in srgb, var(--cx-text, currentColor) 14%, transparent)
+    );
+}
+
+.cxb-stream-segment-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3.5px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cx-muted, #8e8e93);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.cxb-stream-segment-btn:hover:not(:disabled) {
+  color: var(--cx-text, currentColor);
+  background: color-mix(in srgb, var(--cx-text, currentColor) 5%, transparent);
+}
+
+.cxb-stream-segment-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.cxb-stream-segment-btn[data-active="true"] {
+  background: color-mix(in srgb, var(--cx-text, currentColor) 14%, transparent);
+  color: var(--cx-text, currentColor);
+  box-shadow: 0 1px 2px
+    color-mix(in srgb, var(--cx-shadow, rgba(0, 0, 0, 0.14)) 45%, transparent);
+}
+
+.cxb-stream-segment-btn:focus-visible {
+  outline: 1.5px solid
+    color-mix(in srgb, var(--cx-text, currentColor) 32%, transparent);
+  outline-offset: -1.5px;
+}
+
+.cxb-stream-menu-option-icon {
+  flex: none;
+  color: currentColor;
+  opacity: 0.85;
+}
+
+.cxb-stream-segment-btn[data-active="true"] .cxb-stream-menu-option-icon {
+  opacity: 1;
+}
+
+.cxb-stream-segment-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cxb-stream-segment-btn {
+    transition: none;
+  }
+}

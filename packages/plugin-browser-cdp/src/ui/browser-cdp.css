@@ -230,44 +230,6 @@
   color: inherit;
 }
 
-.cxb-stream-menu-option-icon {
-  flex: none;
-  color: var(--cx-muted, #65656d);
-}
-
-.cxb-stream-menu-badge {
-  flex: none;
-  font-size: 10.5px;
-  color: var(--cx-muted, #65656d);
-}
-
-.cxb-stream-menu {
-  width: 228px;
-}
-
-.cxb-stream-status-head {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--cx-text, #141416);
-  font-weight: 500;
-}
-
-.cxb-stream-submenu-status {
-  padding: 5px 8px 6px;
-  margin-bottom: 2px;
-  border-bottom: 1px solid var(--cx-border, rgba(17, 17, 19, 0.1));
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: var(--cx-muted, #65656d);
-}
-
-.cxb-stream-submenu-reason {
-  margin-top: 2px;
-  font-size: 10.5px;
-  opacity: 0.85;
-}
-
 .cxb-url-form {
   flex: 1 1 80px;
   min-width: 80px;

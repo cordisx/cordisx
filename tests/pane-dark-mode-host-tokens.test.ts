@@ -12,6 +12,8 @@ const PANE_CSS_FILES = [
   'packages/plugin-browser-cdp/src/ui/browser-cdp-settings.css',
   'packages/plugin-desktop-cua/src/ui/desktop-cua.css',
   'packages/plugin-mobile-adb/src/ui/mobile-adb.css',
+  'packages/plugin-browser-cdp/src/ui/browser-cdp-sidebar.css',
+  'packages/plugin-browser-cdp/src/ui/browser-cdp-stream-popover.css',
 ] as const
 
 /** Exact real CordisX Host dark theme tokens projected by the Web Manager (NO `--cx-bg`, NO `[data-theme="dark"]`). */

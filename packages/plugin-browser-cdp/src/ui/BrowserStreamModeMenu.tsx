@@ -1,7 +1,6 @@
-import { memo, useSyncExternalStore } from 'react'
+import { type KeyboardEvent, memo, useSyncExternalStore } from 'react'
 import {
   ActivityIcon,
-  CheckIcon,
   FilmIcon,
   GaugeIcon,
   RadioSignalIcon,
@@ -14,15 +13,17 @@ import {
   type BrowserActiveTransport,
   type BrowserStreamMetricsStore,
   type BrowserStreamMode,
-  formatStreamAutoQualityBadge,
   formatStreamAutoReason,
   formatStreamFpsText,
   formatStreamMetricsPillText,
+  formatStreamModeSectionHint,
+  formatStreamQualitySectionHint,
   formatStreamQualityStatusSummary,
-  getStreamModeOptionLabel,
-  getStreamQualityDetailLabel,
-  getStreamQualityOptionLabel,
+  getStreamModeSegmentLabel,
+  getStreamModeTooltip,
+  getStreamQualitySegmentLabel,
   getStreamQualityShortLabel,
+  getStreamQualityTooltip,
   getTransportDisplayLabel,
   type ResolvedStreamQuality,
   type StreamQualityMode,
@@ -30,6 +31,9 @@ import {
 
 const STREAM_MODE_OPTIONS: readonly BrowserStreamMode[] = ['auto', 'webrtc', 'h264', 'binary']
 const STREAM_QUALITY_OPTIONS: readonly StreamQualityMode[] = ['auto', 'smooth', 'balanced', 'sharp']
+const EMPTY_STREAM_METRICS_SNAPSHOT = { activeTransport: 'binary' as const, fps: 0 }
+const NOOP_SUBSCRIBE = () => () => {}
+const GET_EMPTY_STREAM_METRICS_SNAPSHOT = () => EMPTY_STREAM_METRICS_SNAPSHOT
 
 function StreamTransportIcon({
   transport,
@@ -171,9 +175,32 @@ export const BrowserStreamFpsPill = memo(function BrowserStreamFpsPill({
   )
 })
 
+function handleSegmentKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
+  const buttons = Array.from(
+    event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="radio"]:not(:disabled)'),
+  )
+  if (buttons.length === 0) return
+  const currentIndex = buttons.findIndex(btn => btn === document.activeElement)
+  if (currentIndex < 0) return
+  let nextIndex = -1
+  if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+    nextIndex = (currentIndex + 1) % buttons.length
+  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+    nextIndex = (currentIndex - 1 + buttons.length) % buttons.length
+  } else if (event.key === 'Home') {
+    nextIndex = 0
+  } else if (event.key === 'End') {
+    nextIndex = buttons.length - 1
+  }
+  if (nextIndex >= 0) {
+    event.preventDefault()
+    buttons[nextIndex]?.focus()
+  }
+}
+
 /**
  * Direct anchored dropdown panel for switching transport mode and quality preset
- * right beneath the toolbar stream button.
+ * right beneath the toolbar stream button using 2-row horizontal segmented controls.
  */
 export function BrowserStreamModeMenuPanel({
   zh,
@@ -191,9 +218,9 @@ export function BrowserStreamModeMenuPanel({
   readonly onSelectStreamQuality?: ((next: StreamQualityMode) => void) | undefined
 }) {
   const snapshot = useSyncExternalStore(
-    metricsStore ? metricsStore.subscribe : () => () => {},
-    metricsStore ? metricsStore.getSnapshot : () => ({ activeTransport: 'binary' as const, fps: 0 }),
-    metricsStore ? metricsStore.getSnapshot : () => ({ activeTransport: 'binary' as const, fps: 0 }),
+    metricsStore ? metricsStore.subscribe : NOOP_SUBSCRIBE,
+    metricsStore ? metricsStore.getSnapshot : GET_EMPTY_STREAM_METRICS_SNAPSHOT,
+    metricsStore ? metricsStore.getSnapshot : GET_EMPTY_STREAM_METRICS_SNAPSHOT,
   )
   const autoReasonText = formatStreamAutoReason(snapshot.autoReason, zh)
   const resolvedQuality: ResolvedStreamQuality = streamQuality === 'auto'
@@ -201,11 +228,14 @@ export function BrowserStreamModeMenuPanel({
     : streamQuality
   const qualityStatusText = formatStreamQualityStatusSummary(streamQuality, resolvedQuality, snapshot.rttMs, zh)
   const showQualityStatusHeader = streamQuality === 'auto' || snapshot.rttMs !== undefined
+  const modeSectionHint = formatStreamModeSectionHint(streamMode, snapshot.activeTransport, zh)
+  const qualitySectionHint = formatStreamQualitySectionHint(streamQuality, resolvedQuality, snapshot.rttMs, zh)
 
   return (
     <div
       className="cxb-browser-menu cxb-stream-menu"
-      role="menu"
+      role="group"
+      aria-label={zh ? '串流与画质' : 'Stream & quality'}
       data-browser-stream-popover="true"
       data-browser-stream-menu="true"
     >
@@ -228,67 +258,102 @@ export function BrowserStreamModeMenuPanel({
         )
         : null}
 
-      <div className="cxb-browser-menu-section-label">{zh ? '串流方案' : 'Transport'}</div>
-      {STREAM_MODE_OPTIONS.map(option => {
-        const selected = streamMode === option
-        return (
-          <button
-            key={option}
-            type="button"
-            role="menuitemradio"
-            aria-checked={selected}
-            className="cxb-identity-menu-row"
-            data-stream-mode-option={option}
-            data-selected={selected ? 'true' : 'false'}
-            onClick={() => onSelectStreamMode(option)}
+      <div className="cxb-stream-section" data-stream-section="mode">
+        <div className="cxb-stream-section-head">
+          <span className="cxb-stream-section-title">{zh ? '串流方案' : 'Transport'}</span>
+          <span
+            className="cxb-stream-section-hint"
+            data-stream-mode-hint="true"
+            title={modeSectionHint}
           >
-            <StreamModeOptionIcon mode={option} />
-            <span className="cxb-browser-menu-label">{getStreamModeOptionLabel(option, zh)}</span>
-            {option === 'auto' && selected && autoReasonText
-              ? (
-                <span className="cxb-stream-menu-badge">
-                  {getTransportDisplayLabel(snapshot.activeTransport, zh)}
+            {modeSectionHint}
+          </span>
+        </div>
+        <div
+          className="cxb-stream-segment-track"
+          role="radiogroup"
+          aria-label={zh ? '串流方案' : 'Transport'}
+          data-stream-segment-group="mode"
+          onKeyDown={handleSegmentKeyDown}
+        >
+          {STREAM_MODE_OPTIONS.map(option => {
+            const selected = streamMode === option
+            const tooltip = getStreamModeTooltip(option, zh)
+            return (
+              <button
+                key={option}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                className="cxb-stream-segment-btn"
+                title={tooltip}
+                aria-label={tooltip}
+                data-active={selected ? 'true' : 'false'}
+                data-selected={selected ? 'true' : 'false'}
+                data-action={`stream-mode-${option}`}
+                data-stream-mode-option={option}
+                onClick={() => onSelectStreamMode(option)}
+              >
+                <StreamModeOptionIcon mode={option} />
+                <span className="cxb-browser-menu-label cxb-stream-segment-label">
+                  {getStreamModeSegmentLabel(option, zh)}
                 </span>
-              )
-              : null}
-            {selected ? <CheckIcon size={14} className="cxb-menu-trailing-icon" /> : null}
-          </button>
-        )
-      })}
+              </button>
+            )
+          })}
+        </div>
+      </div>
 
       {onSelectStreamQuality
         ? (
           <>
             <div className="cxb-browser-menu-divider" />
-            <div className="cxb-browser-menu-section-label">{zh ? '画质档位' : 'Quality'}</div>
-            {STREAM_QUALITY_OPTIONS.map(option => {
-              const selected = streamQuality === option
-              return (
-                <button
-                  key={option}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={selected}
-                  className="cxb-identity-menu-row"
-                  data-stream-quality-option={option}
-                  data-selected={selected ? 'true' : 'false'}
-                  onClick={() => onSelectStreamQuality(option)}
+            <div className="cxb-stream-section" data-stream-section="quality">
+              <div className="cxb-stream-section-head">
+                <span className="cxb-stream-section-title">{zh ? '画质档位' : 'Quality'}</span>
+                <span
+                  className="cxb-stream-section-hint"
+                  data-stream-quality-hint="true"
+                  data-stream-auto-quality-detail={streamQuality === 'auto' ? 'true' : undefined}
+                  title={qualitySectionHint}
                 >
-                  <StreamQualityOptionIcon quality={option} />
-                  <span className="cxb-browser-menu-label">{getStreamQualityOptionLabel(option, zh)}</span>
-                  {option === 'auto'
-                    ? (selected
-                      ? (
-                        <span className="cxb-stream-menu-badge" data-stream-auto-quality-detail="true">
-                          {formatStreamAutoQualityBadge(resolvedQuality, snapshot.rttMs, zh)}
-                        </span>
-                      )
-                      : null)
-                    : <span className="cxb-stream-menu-badge">{getStreamQualityDetailLabel(option)}</span>}
-                  {selected ? <CheckIcon size={14} className="cxb-menu-trailing-icon" /> : null}
-                </button>
-              )
-            })}
+                  {qualitySectionHint}
+                </span>
+              </div>
+              <div
+                className="cxb-stream-segment-track"
+                role="radiogroup"
+                aria-label={zh ? '画质档位' : 'Quality'}
+                data-stream-segment-group="quality"
+                onKeyDown={handleSegmentKeyDown}
+              >
+                {STREAM_QUALITY_OPTIONS.map(option => {
+                  const selected = streamQuality === option
+                  const tooltip = getStreamQualityTooltip(option, zh)
+                  return (
+                    <button
+                      key={option}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className="cxb-stream-segment-btn"
+                      title={tooltip}
+                      aria-label={tooltip}
+                      data-active={selected ? 'true' : 'false'}
+                      data-selected={selected ? 'true' : 'false'}
+                      data-action={`stream-quality-${option}`}
+                      data-stream-quality-option={option}
+                      onClick={() => onSelectStreamQuality(option)}
+                    >
+                      <StreamQualityOptionIcon quality={option} />
+                      <span className="cxb-browser-menu-label cxb-stream-segment-label">
+                        {getStreamQualitySegmentLabel(option, zh)}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
           </>
         )
         : null}
