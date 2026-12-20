@@ -5,10 +5,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ManagerSnapshot } from '../packages/cli/src/renderer/manager.js'
 import { ModelUsagePage } from '../packages/cli/src/renderer/manager/pages/ModelUsagePage.js'
 import {
+  addUtcDays,
   buildActivityCalendarModel,
   computeActivityMetrics,
   computeIntensityLevel,
   computeIntensityScaleRef,
+  formatLocalDateKey,
 } from '../packages/cli/src/renderer/manager/pages/model-usage/activity-calendar.js'
 import {
   groupModelsByCanonicalName,
@@ -83,6 +85,14 @@ function makeSnapshot(locale = 'zh-CN'): ManagerSnapshot {
   } as unknown as ManagerSnapshot
 }
 
+function currentLocalDateKey(nowMs = Date.now()): string {
+  return formatLocalDateKey(nowMs, new Date(nowMs).getTimezoneOffset())
+}
+
+function relativeDay(offsetDays: number, nowMs = Date.now()): string {
+  return addUtcDays(currentLocalDateKey(nowMs), offsetDays)
+}
+
 function dayBucket(date: string, totalTokens: number, turns = 10, sessions = 2): UsageOverviewDayBucket {
   const inputTokens = Math.round(totalTokens * 0.8)
   const cachedInputTokens = Math.round(inputTokens * 0.5)
@@ -146,11 +156,12 @@ function makeNodeResponse(input: {
   readonly status?: 'ok' | 'unsupported' | 'offline' | 'error'
 }): UsageOverviewResponse {
   const status = input.status ?? 'ok'
+  const nowMs = Date.now()
   const inputTokens = Math.round(input.totalTokens * 0.8)
   const outputTokens = input.totalTokens - inputTokens
   return {
     range: input.range,
-    generatedAt: '2026-12-18T12:00:00.000Z',
+    generatedAt: new Date(nowMs).toISOString(),
     coverage: {
       observedSources: status === 'ok' ? 4 : 0,
       scannedFiles: status === 'ok' ? 4 : 0,
@@ -224,7 +235,7 @@ function makeNodeResponse(input: {
           reasoningTokens: 0,
           turns: 20,
           toolCalls: 10,
-          updatedAt: '2026-12-18T11:30:00.000Z',
+          updatedAt: new Date(nowMs - 1_800_000).toISOString(),
           officialCost: {
             amount: 12,
             currency: 'USD',
@@ -410,6 +421,13 @@ describe('Reasoning-effort model grouping', () => {
 
 describe('Progressive per-node loading, heatmap modes, effort UI, and runtime filtering', () => {
   it('paints local node immediately, incrementally merges remote peers without double-counting, tolerates partial failure, and hydrates 365d calendar in background', async () => {
+    const anchorNowMs = Date.now()
+    const today = relativeDay(0, anchorNowMs)
+    const dayMinus1 = relativeDay(-1, anchorNowMs)
+    const dayMinus2 = relativeDay(-2, anchorNowMs)
+    const dayMinus3 = relativeDay(-3, anchorNowMs)
+    const peakDate = relativeDay(-120, anchorNowMs)
+
     const nodes = [
       { nodeId: 'node-mac', displayName: 'MacBook Pro', isSelf: true, online: true },
       { nodeId: 'node-gpu', displayName: 'GPU Server', isSelf: false, online: true },
@@ -464,7 +482,7 @@ describe('Progressive per-node loading, heatmap modes, effort UI, and runtime fi
         displayName: 'MacBook Pro',
         isSelf: true,
         totalTokens: 1_000_000,
-        byDay: [dayBucket('2026-12-18', 1_000_000)],
+        byDay: [dayBucket(today, 1_000_000)],
         nodes,
       })
     })
@@ -498,7 +516,7 @@ describe('Progressive per-node loading, heatmap modes, effort UI, and runtime fi
             displayName: 'MacBook Pro',
             isSelf: true,
             totalTokens: 2_000_000,
-            byDay: [dayBucket('2026-12-18', 2_000_000)],
+            byDay: [dayBucket(today, 2_000_000)],
             nodes,
           }),
         )
@@ -518,7 +536,7 @@ describe('Progressive per-node loading, heatmap modes, effort UI, and runtime fi
             displayName: 'GPU Server',
             isSelf: false,
             totalTokens: 3_000_000,
-            byDay: [dayBucket('2026-12-17', 1_000_000), dayBucket('2026-12-18', 2_000_000)],
+            byDay: [dayBucket(dayMinus1, 1_000_000), dayBucket(today, 2_000_000)],
             nodes,
           }),
         )
@@ -546,10 +564,10 @@ describe('Progressive per-node loading, heatmap modes, effort UI, and runtime fi
             isSelf: true,
             totalTokens: 12_000_000,
             byDay: [
-              dayBucket('2026-04-10', 6_000_000),
-              dayBucket('2026-12-16', 1_000_000),
-              dayBucket('2026-12-17', 2_000_000),
-              dayBucket('2026-12-18', 3_000_000),
+              dayBucket(peakDate, 6_000_000),
+              dayBucket(dayMinus2, 1_000_000),
+              dayBucket(dayMinus1, 2_000_000),
+              dayBucket(today, 3_000_000),
             ],
             nodes,
           }),
@@ -561,7 +579,7 @@ describe('Progressive per-node loading, heatmap modes, effort UI, and runtime fi
             displayName: 'GPU Server',
             isSelf: false,
             totalTokens: 4_000_000,
-            byDay: [dayBucket('2026-12-15', 2_000_000), dayBucket('2026-12-18', 2_000_000)],
+            byDay: [dayBucket(dayMinus3, 2_000_000), dayBucket(today, 2_000_000)],
             nodes,
           }),
         )
@@ -580,21 +598,21 @@ describe('Progressive per-node loading, heatmap modes, effort UI, and runtime fi
       })
 
       expect(container.querySelector('[data-usage-calendar-hydrating="true"]')).toBeNull()
-      // 4-day consecutive streak: Dec 15, 16, 17, 18
+      // 4-day consecutive streak: dayMinus3..today
       expect(container.querySelector('[data-usage-kpi-longest-streak="true"]')?.textContent).toContain('4')
       expect(container.querySelector('[data-usage-kpi-current-streak="true"]')?.textContent).toContain('4')
-      // Peak day from 365d calendar: 2026-04-10 with 6M (even though active range is 7d!)
+      // Peak day from 365d calendar: peakDate with 6M (even though active range is 7d!)
       expect(container.querySelector('[data-usage-kpi-peak="true"]')?.textContent).toContain('6M')
 
       // Switch heatmap view modes: daily -> weekly -> cumulative
       expect(container.querySelector('[data-usage-heatmap-view="daily"]')).not.toBeNull()
-      const dayCell = container.querySelector('[data-usage-heatmap-day="2026-04-10"]')
+      const dayCell = container.querySelector(`[data-usage-heatmap-day="${peakDate}"]`)
       expect(dayCell).not.toBeNull()
       await act(async () => {
         dayCell!.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }))
         dayCell!.dispatchEvent(new dom.window.FocusEvent('focus', { bubbles: true }))
       })
-      expect(container.querySelector('[data-usage-activity-tooltip="true"]')?.textContent).toContain('2026-04-10')
+      expect(container.querySelector('[data-usage-activity-tooltip="true"]')?.textContent).toContain(peakDate)
 
       await act(async () => {
         container.querySelector<HTMLButtonElement>('[data-usage-activity-mode="weekly"]')?.click()
@@ -628,7 +646,7 @@ describe('Progressive per-node loading, heatmap modes, effort UI, and runtime fi
       displayName: 'MacBook Pro',
       isSelf: true,
       totalTokens: 5_000_000,
-      byDay: [dayBucket('2026-12-18', 5_000_000)],
+      byDay: [dayBucket(relativeDay(0), 5_000_000)],
       nodes: [{ nodeId: 'node-mac', displayName: 'MacBook Pro', isSelf: true, online: true }],
       runtimes: [
         { id: 'codex', label: 'Codex' },
@@ -708,7 +726,7 @@ describe('Progressive per-node loading, heatmap modes, effort UI, and runtime fi
       displayName: 'MacBook Pro',
       isSelf: true,
       totalTokens: 1_000_000,
-      byDay: [dayBucket('2026-12-18', 1_000_000)],
+      byDay: [dayBucket(relativeDay(0), 1_000_000)],
       nodes: [],
     })
     const singleClean: UsageOverviewResponse = {
@@ -734,6 +752,7 @@ describe('Progressive per-node loading, heatmap modes, effort UI, and runtime fi
     const container = dom.window.document.getElementById('root')!
     const root = createRoot(container)
 
+    const today = relativeDay(0)
     let pollCount = 0
     const makeRes = (indexing: boolean): UsageOverviewResponse => {
       const base = makeNodeResponse({
@@ -742,7 +761,7 @@ describe('Progressive per-node loading, heatmap modes, effort UI, and runtime fi
         displayName: 'MacBook Pro',
         isSelf: true,
         totalTokens: indexing ? 1_000_000 : 5_000_000,
-        byDay: [dayBucket('2026-12-18', indexing ? 1_000_000 : 5_000_000)],
+        byDay: [dayBucket(today, indexing ? 1_000_000 : 5_000_000)],
         nodes: [],
       })
       return {
