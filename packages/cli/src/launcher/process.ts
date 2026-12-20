@@ -577,6 +577,38 @@ async function waitForExit(child: ChildProcess, milliseconds: number, whileWaiti
   })
 }
 
+async function waitForHostStop(
+  child: ChildProcess,
+  milliseconds: number,
+  ownership?: ProcessOwnershipTracker,
+): Promise<boolean> {
+  if (ownership === undefined || ownership.pid === child.pid) {
+    return await waitForExit(child, milliseconds, () => ownership?.captureNow())
+  }
+  const hasStopped = (): boolean => {
+    ownership.captureNow()
+    return exited(child) && !ownership.rootAlive()
+  }
+  if (hasStopped()) return true
+  return await new Promise<boolean>((resolve) => {
+    const finish = (stopped: boolean): void => {
+      clearTimeout(timer)
+      clearInterval(poll)
+      child.removeListener('exit', onExit)
+      resolve(stopped)
+    }
+    const timer = setTimeout(() => finish(false), milliseconds)
+    const poll = setInterval(() => {
+      if (hasStopped()) finish(true)
+    }, 50)
+    poll.unref()
+    const onExit = (): void => {
+      if (hasStopped()) finish(true)
+    }
+    child.once('exit', onExit)
+  })
+}
+
 /** Stop only the exact process returned by launchCodex. */
 export async function terminateIsolatedCodex(child: ChildProcess, profile?: IsolatedCodexProfile): Promise<void> {
   const ownership = launchedProcessOwnership.get(child) ?? pendingHiddenOwnership.get(child)
@@ -589,7 +621,7 @@ export async function terminateIsolatedCodex(child: ChildProcess, profile?: Isol
   if (ownership?.rootAlive() === true || !exited(child)) {
     ownership?.captureNow()
     signalLaunchedHost(child, 'SIGTERM', ownership)
-    if (!await waitForExit(child, 5_000, () => ownership?.captureNow())) {
+    if (!await waitForHostStop(child, 5_000, ownership)) {
       signalLaunchedHost(child, 'SIGKILL', ownership)
     }
   }
@@ -658,11 +690,13 @@ async function terminateOwnedProcesses(owned: readonly ProcessIdentity[], rootPi
       }
     }
   }
+  if (remaining().length === 0) return
+  stop('SIGTERM')
   for (let attempt = 0; attempt < 20; attempt += 1) {
     if (remaining().length === 0) return
-    stop('SIGTERM')
     await new Promise(resolve => setTimeout(resolve, 100))
   }
+  if (remaining().length === 0) return
   stop('SIGKILL')
   for (let attempt = 0; attempt < 20; attempt += 1) {
     if (remaining().length === 0) return

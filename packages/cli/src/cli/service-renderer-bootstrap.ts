@@ -6,6 +6,7 @@ import { SharedProfilePluginConfigFence } from '../config/profile-plugin-config-
 import { ServiceRendererLifecycle } from '../launcher/service-renderer-lifecycle.js'
 import { buildStandaloneRendererParts } from '../launcher/bundle.js'
 import { ServiceRendererRuntime } from './service-renderer-runtime.js'
+import { markEsbuildActive } from './service-owner-watchdog.js'
 import type { CordisXConfig } from '../launcher/config.js'
 import { loadServiceRendererConfig } from './service-renderer-config.js'
 import { ServiceRendererCompositionReads } from './service-renderer-composition-reads.js'
@@ -726,6 +727,7 @@ export class ServiceRendererBootstrap extends ServiceRendererRuntime {
             entry.managedOwners!.get(capability.pluginId) !== capability.pluginGeneration
           )
         ) throw new Error('renderer-bootstrap-plugin-unsupported')
+        markEsbuildActive()
         const bundle = await buildStandaloneRendererParts(config, {
           managerPresentationMode: 'standalone',
           ...(this.input.certifiedWebSigner && (hasPermissionBridge || options?.optionalPermissionKey) && !filtered

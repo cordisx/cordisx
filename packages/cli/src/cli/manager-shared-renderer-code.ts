@@ -7,6 +7,7 @@ import {
 } from '../launcher/standalone-host-archive.js'
 import { StandaloneRendererSource } from '../launcher/standalone-renderer-source.js'
 import { resourceRegistryInstallSource } from '../launcher/plugin-generation-artifact-server.js'
+import { markEsbuildActive } from './service-owner-watchdog.js'
 import {
   compressBrotliFlushedPrefix,
   encodeBrotliUncompressedTail,
@@ -77,6 +78,7 @@ async function inlineStandaloneHostBundle(host: StandaloneHostBundle, launch: st
   }
   let result: Awaited<ReturnType<typeof build>>
   try {
+    markEsbuildActive()
     result = await build({
       entryPoints: [inlineLaunchVirtual],
       bundle: true,
