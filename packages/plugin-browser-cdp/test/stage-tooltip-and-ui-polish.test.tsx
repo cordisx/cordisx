@@ -395,7 +395,8 @@ describe('Stage highlight tag 4-edge boundary placement, comment popover clampin
     expect(pill!.tagName).toBe('BUTTON')
     expect(pill!.textContent).not.toContain('Binary')
     expect(pill!.querySelector('[data-stream-transport-icon="binary"]')).not.toBeNull()
-    expect(pill!.querySelector('[data-stream-pill-fps="true"]')?.textContent).toBe('-- fps')
+    expect(pill!.querySelector('[data-stream-pill-fps="true"]')?.textContent).toBe('--')
+    expect(pill!.textContent).not.toContain('fps')
     expect(pill!.querySelector('[data-stream-pill-quality="balanced"]')?.textContent).toBe('均衡')
 
     // Updating transport + live FPS re-renders ONLY the pill with WebRTC icon and live FPS
@@ -460,7 +461,7 @@ describe('Stage highlight tag 4-edge boundary placement, comment popover clampin
     expect(streamPillDecl).toMatch(/min-height:\s*var\(--cxb-toolbar-control-h,\s*30px\);/u)
     expect(streamPillDecl).toMatch(/max-height:\s*var\(--cxb-toolbar-control-h,\s*30px\);/u)
     expect(streamPillDecl).toMatch(/margin:\s*0;/u)
-    expect(streamPillDecl).toMatch(/padding:\s*0 8px;/u)
+    expect(streamPillDecl).toMatch(/padding:\s*0 7px;/u)
     expect(streamPillDecl).toMatch(/box-sizing:\s*border-box;/u)
     expect(streamPillDecl).toMatch(/border:\s*none;/u)
     expect(streamPillDecl).toMatch(/border-radius:\s*var\(--cxb-toolbar-control-radius,\s*8px\);/u)

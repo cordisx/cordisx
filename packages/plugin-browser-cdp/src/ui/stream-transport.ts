@@ -10,6 +10,8 @@ export type { BrowserStreamQualityPreset, ResolvedStreamQuality, StreamQualityMo
 
 export type BrowserStreamMode = 'auto' | 'h264' | 'webrtc' | 'binary'
 export type BrowserActiveTransport = 'binary' | 'h264' | 'webrtc' | 'json'
+export type BrowserStreamFpsTier = 'idle' | 'low' | 'medium' | 'high'
+export type BrowserStreamPillDensity = 'full' | 'icon'
 export type BrowserStreamAutoReason =
   | 'managed-webrtc'
   | 'local-low-latency'
@@ -282,6 +284,20 @@ export function formatStreamFpsValue(fps: number): string {
 
 export function formatStreamFpsText(fps: number): string {
   return `${formatStreamFpsValue(fps)} fps`
+}
+
+export function classifyStreamFpsTier(fps: number): BrowserStreamFpsTier {
+  if (!Number.isFinite(fps) || fps <= 0) return 'idle'
+  if (fps >= 40) return 'high'
+  if (fps >= 15) return 'medium'
+  return 'low'
+}
+
+export function getStreamFpsTierBarCount(tier: BrowserStreamFpsTier): 0 | 1 | 2 | 3 {
+  if (tier === 'high') return 3
+  if (tier === 'medium') return 2
+  if (tier === 'low') return 1
+  return 0
 }
 
 export function formatStreamMetricsPillText(snapshot: BrowserStreamMetricsSnapshot, zh = false): string {

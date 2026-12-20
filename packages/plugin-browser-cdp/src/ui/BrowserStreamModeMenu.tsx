@@ -11,8 +11,11 @@ import {
 } from './browser-cdp-icons.js'
 import {
   type BrowserActiveTransport,
+  type BrowserStreamFpsTier,
   type BrowserStreamMetricsStore,
   type BrowserStreamMode,
+  type BrowserStreamPillDensity,
+  classifyStreamFpsTier,
   formatStreamAutoReason,
   formatStreamFallbackReason,
   formatStreamFpsValue,
@@ -20,6 +23,7 @@ import {
   formatStreamModeSectionHint,
   formatStreamQualitySectionHint,
   formatStreamQualityStatusSummary,
+  getStreamFpsTierBarCount,
   getStreamModeSegmentLabel,
   getStreamModeTooltip,
   getStreamModeUnavailableTooltip,
@@ -83,6 +87,92 @@ function StreamQualityOptionIcon({ quality }: { readonly quality: StreamQualityM
   return <ActivityIcon size={14} className="cxb-stream-menu-option-icon" data-stream-quality-icon="auto" />
 }
 
+function StreamCompactQualityIcon({ quality }: { readonly quality: ResolvedStreamQuality }) {
+  if (quality === 'smooth') {
+    return (
+      <GaugeIcon
+        size={15}
+        className="cxb-stream-compact-quality-icon"
+        data-stream-compact-quality-icon="smooth"
+      />
+    )
+  }
+  if (quality === 'sharp') {
+    return (
+      <SharpDisplayIcon
+        size={15}
+        className="cxb-stream-compact-quality-icon"
+        data-stream-compact-quality-icon="sharp"
+      />
+    )
+  }
+  return (
+    <SlidersHorizontalIcon
+      size={15}
+      className="cxb-stream-compact-quality-icon"
+      data-stream-compact-quality-icon="balanced"
+    />
+  )
+}
+
+function StreamCompactQualityFpsGlyph({
+  quality,
+  fpsTier,
+}: {
+  readonly quality: ResolvedStreamQuality
+  readonly fpsTier: BrowserStreamFpsTier
+}) {
+  const activeBars = getStreamFpsTierBarCount(fpsTier)
+  return (
+    <span className="cxb-stream-compact-glyph" data-stream-compact-glyph="true">
+      <StreamCompactQualityIcon quality={quality} />
+      <svg
+        width={9}
+        height={8}
+        viewBox="0 0 9 8"
+        className="cxb-stream-fps-bars"
+        data-stream-fps-bars={fpsTier}
+        data-active-bars={String(activeBars)}
+        aria-hidden="true"
+      >
+        <rect
+          x="1"
+          y="4.5"
+          width="1.8"
+          height="2.5"
+          rx="0.75"
+          className={activeBars >= 1
+            ? 'cxb-stream-fps-bar cxb-stream-fps-bar--on'
+            : 'cxb-stream-fps-bar cxb-stream-fps-bar--off'}
+          data-bar-active={activeBars >= 1 ? 'true' : 'false'}
+        />
+        <rect
+          x="3.6"
+          y="2.75"
+          width="1.8"
+          height="4.25"
+          rx="0.75"
+          className={activeBars >= 2
+            ? 'cxb-stream-fps-bar cxb-stream-fps-bar--on'
+            : 'cxb-stream-fps-bar cxb-stream-fps-bar--off'}
+          data-bar-active={activeBars >= 2 ? 'true' : 'false'}
+        />
+        <rect
+          x="6.2"
+          y="1"
+          width="1.8"
+          height="6"
+          rx="0.75"
+          className={activeBars >= 3
+            ? 'cxb-stream-fps-bar cxb-stream-fps-bar--on'
+            : 'cxb-stream-fps-bar cxb-stream-fps-bar--off'}
+          data-bar-active={activeBars >= 3 ? 'true' : 'false'}
+        />
+      </svg>
+    </span>
+  )
+}
+
 /**
  * Isolated 1Hz transport icon + FPS + quality preset toolbar button.
  * Subscribes exclusively via `useSyncExternalStore` to the lightweight ref-based
@@ -92,12 +182,14 @@ function StreamQualityOptionIcon({ quality }: { readonly quality: StreamQualityM
 export const BrowserStreamFpsPill = memo(function BrowserStreamFpsPill({
   metricsStore,
   qualityPreset = 'auto',
+  density = 'full',
   zh,
   expanded = false,
   onClick,
 }: {
   readonly metricsStore: BrowserStreamMetricsStore
   readonly qualityPreset?: StreamQualityMode | undefined
+  readonly density?: BrowserStreamPillDensity | undefined
   readonly zh: boolean
   readonly expanded?: boolean | undefined
   readonly onClick?: (() => void) | undefined
@@ -112,6 +204,7 @@ export const BrowserStreamFpsPill = memo(function BrowserStreamFpsPill({
     ? (snapshot.resolvedQuality ?? snapshot.qualityPreset ?? 'balanced')
     : effectiveMode
   const fpsValue = formatStreamFpsValue(snapshot.fps)
+  const fpsTier = classifyStreamFpsTier(snapshot.fps)
   const qualityShort = getStreamQualityShortLabel(effectiveQuality, zh)
   const qualitySummary = formatStreamQualityStatusSummary(effectiveMode, effectiveQuality, snapshot.rttMs, zh)
   const transportLabel = getTransportDisplayLabel(snapshot.activeTransport, zh)
@@ -128,19 +221,20 @@ export const BrowserStreamFpsPill = memo(function BrowserStreamFpsPill({
   const title = detailParts.join(' · ')
   const ariaLabel = zh ? `串流与画质：${title}` : `Stream & quality: ${title}`
 
-  const content = (
-    <>
-      <StreamTransportIcon transport={snapshot.activeTransport} size={14} />
-      <span className="cxb-stream-pill-fps" data-stream-pill-fps="true">
-        <span className="cxb-stream-pill-fps-num" data-stream-pill-fps-num="true">{fpsValue}</span>
-        {' fps'}
-      </span>
-      <span className="cxb-stream-pill-sep" aria-hidden="true">·</span>
-      <span className="cxb-stream-pill-quality" data-stream-pill-quality={effectiveQuality}>
-        {qualityShort}
-      </span>
-    </>
-  )
+  const content = density === 'icon'
+    ? <StreamCompactQualityFpsGlyph quality={effectiveQuality} fpsTier={fpsTier} />
+    : (
+      <>
+        <StreamTransportIcon transport={snapshot.activeTransport} size={14} />
+        <span className="cxb-stream-pill-fps" data-stream-pill-fps="true">
+          <span className="cxb-stream-pill-fps-num" data-stream-pill-fps-num="true">{fpsValue}</span>
+        </span>
+        <span className="cxb-stream-pill-sep" aria-hidden="true">·</span>
+        <span className="cxb-stream-pill-quality" data-stream-pill-quality={effectiveQuality}>
+          {qualityShort}
+        </span>
+      </>
+    )
 
   if (onClick) {
     return (
@@ -148,6 +242,9 @@ export const BrowserStreamFpsPill = memo(function BrowserStreamFpsPill({
         type="button"
         className="cxb-stream-pill cxb-stream-pill--interactive"
         data-browser-stream-pill="true"
+        data-stream-density={density}
+        data-quality-tier={effectiveQuality}
+        data-fps-tier={fpsTier}
         data-active-transport={snapshot.activeTransport}
         data-auto-reason={snapshot.autoReason ?? ''}
         data-stream-quality={effectiveQuality}
@@ -168,6 +265,9 @@ export const BrowserStreamFpsPill = memo(function BrowserStreamFpsPill({
     <span
       className="cxb-stream-pill"
       data-browser-stream-pill="true"
+      data-stream-density={density}
+      data-quality-tier={effectiveQuality}
+      data-fps-tier={fpsTier}
       data-active-transport={snapshot.activeTransport}
       data-auto-reason={snapshot.autoReason ?? ''}
       data-stream-quality={effectiveQuality}

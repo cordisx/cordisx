@@ -251,7 +251,7 @@ describe('BrowserPagesSidebar expand sync / zero-jump 16px icon axis & fixed-wid
 
     const numBlock = extractRuleBlock(browserCss, '.cxb-stream-pill-fps-num')
     expect(numBlock).toMatch(/display:\s*inline-block;/u)
-    expect(numBlock).toMatch(/width:\s*3ch;/u)
+    expect(numBlock).toMatch(/width:\s*2\.5ch;/u)
     expect(numBlock).toMatch(/text-align:\s*right;/u)
     expect(numBlock).toMatch(/font-variant-numeric:\s*tabular-nums;/u)
 
@@ -275,7 +275,8 @@ describe('BrowserPagesSidebar expand sync / zero-jump 16px icon axis & fixed-wid
     expect(fpsContainer).not.toBeNull()
     expect(fpsNum).not.toBeNull()
     expect(fpsNum.textContent).toBe('--')
-    expect(fpsContainer.textContent).toBe('-- fps')
+    expect(fpsContainer.textContent).toBe('--')
+    expect(pill.textContent).not.toContain('fps')
 
     for (const sampleFps of [8, 57, 60, 103, 120, 0]) {
       await act(async () => {
@@ -285,7 +286,12 @@ describe('BrowserPagesSidebar expand sync / zero-jump 16px icon axis & fixed-wid
       })
       const expectedNum = sampleFps > 0 ? String(sampleFps) : '--'
       expect(fpsNum.textContent).toBe(expectedNum)
-      expect(fpsContainer.textContent).toBe(`${expectedNum} fps`)
+      expect(fpsContainer.textContent).toBe(expectedNum)
+      expect(pill.textContent).not.toContain('fps')
+      if (sampleFps > 0) {
+        expect(pill.title).toContain(`${sampleFps} fps`)
+        expect(pill.getAttribute('aria-label')).toContain(`${sampleFps} fps`)
+      }
     }
   })
 })
