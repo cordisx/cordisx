@@ -1,3 +1,4 @@
+import type { Stats } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { MESSAGE_ENVELOPE_PREFIX, MESSAGE_ORIGIN_PREFIX, parseMessageEnvelope } from '../launcher/message-envelope.js'
@@ -8,24 +9,48 @@ import type {
 } from '../platform-contracts.js'
 import { scanJsonLinesForward } from './jsonl-tail-scanner.js'
 import {
+  canResumeTimelineIndexIncrementally,
+  clearTimelineIndexCacheForTests,
+  type CodexWorkingState,
+  getTimelineIndexCacheStatsForTests,
+  type PersistedTrailingTurn,
+  readTimelineIndexDiskCache,
+  readTimelineIndexMemoryCache,
+  recordTimelineIndexCacheStat,
+  resetTimelineIndexCacheStatsForTests,
+  type TimelineIndexCacheEntry,
+  type TimelineIndexCacheStats,
+  type WorkingIndexTurn,
+  writeTimelineIndexDiskCache,
+  writeTimelineIndexMemoryCache,
+} from './timeline-index-cache.js'
+import {
   asObj,
   asStr,
   DEFAULT_TURN_LIMIT,
   isCodexCompactedRawLine,
   MAX_TURN_LIMIT,
   parseBeforeCursorIndex,
+  parseBeforeCursorOffset,
   sanitizeTurn,
 } from './transcript-parser-common.js'
 import { extractRecordTiming, normalizeIsoTimestamp } from './transcript-telemetry.js'
 import type { LocalTranscriptFormat, TailReadOptions } from './types.js'
 
+export {
+  clearTimelineIndexCacheForTests,
+  getTimelineIndexCacheStatsForTests,
+  resetTimelineIndexCacheStatsForTests,
+  type TimelineIndexCacheStats,
+}
+
 const MAX_TIMELINE_PREVIEW_CHARS = 88
 const MAX_TIMELINE_INDEX_ENTRIES = 2000
-const MAX_TIMELINE_INDEX_CACHE_SIZE = 64
 
 const CODEX_INDEX_MARKERS = [
   Buffer.from('"task_started"'),
   Buffer.from('"task_complete"'),
+  Buffer.from('"token_count"'),
   Buffer.from('"user_message"'),
   Buffer.from('"UserMessage"'),
   Buffer.from('"ContextCompaction"'),
@@ -70,7 +95,13 @@ const CLAUDE_INDEX_SKIP_MARKERS = [
   Buffer.from('"file-history-snapshot"'),
 ]
 
-const timelineIndexCache = new Map<string, CordisXSessionTimelineIndex>()
+function nonNegInt(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : undefined
+}
+
+function posInt(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : undefined
+}
 
 function sliceWellFormed(value: string, maxUnits: number): string {
   let end = Math.min(value.length, maxUnits)
@@ -209,28 +240,6 @@ function boundTimelineEntries(
   return { totalTurns, turns }
 }
 
-function readCache(cacheKey: string): CordisXSessionTimelineIndex | undefined {
-  const hit = timelineIndexCache.get(cacheKey)
-  if (!hit) return undefined
-  timelineIndexCache.delete(cacheKey)
-  timelineIndexCache.set(cacheKey, hit)
-  return hit
-}
-
-function writeCache(cacheKey: string, value: CordisXSessionTimelineIndex): void {
-  timelineIndexCache.delete(cacheKey)
-  timelineIndexCache.set(cacheKey, value)
-  while (timelineIndexCache.size > MAX_TIMELINE_INDEX_CACHE_SIZE) {
-    const oldest = timelineIndexCache.keys().next().value
-    if (oldest === undefined) break
-    timelineIndexCache.delete(oldest)
-  }
-}
-
-export function clearTimelineIndexCacheForTests(): void {
-  timelineIndexCache.clear()
-}
-
 /**
  * Build a lightweight full-session timeline index directly from an in-memory array of projected turns
  * (used for live Codex App Server, ACP, AGY, Claude, and mock/remote adapters).
@@ -250,6 +259,10 @@ export function buildTimelineIndexFromTurns(
       turn.startedAt ?? userItem?.startedAt ?? assistantItem?.startedAt ?? turn.completedAt,
     )
     const messageId = userItem?.id
+    const activeContextTokens = nonNegInt(turn.usage?.inputTokens)
+    const contextWindow = posInt(turn.usage?.contextWindow)
+    const compactionCount = turn.items.filter(item => item.activity?.kind === 'compaction').length
+    const isCompaction = compactionCount > 0
     return {
       index: idx + 1,
       ...(turn.id ? { turnId: turn.id } : {}),
@@ -257,6 +270,9 @@ export function buildTimelineIndexFromTurns(
       preview,
       ...(timestamp ? { timestamp } : {}),
       ...(includeCursors && idx > 0 ? { cursor: `v1:turn:${idx}` } : {}),
+      ...(activeContextTokens !== undefined ? { activeContextTokens } : {}),
+      ...(contextWindow !== undefined ? { contextWindow } : {}),
+      ...(isCompaction ? { isCompaction: true, compactionCount } : {}),
     }
   })
   return boundTimelineEntries(entries)
@@ -289,42 +305,305 @@ export function paginateInMemoryTurns(
   }
 }
 
-async function scanCodexRolloutTimelineIndex(filePath: string): Promise<CordisXSessionTimelineIndex> {
-  interface WorkingIndexTurn {
-    id: string
-    startOffset: number
-    messageId?: string
-    preview: string
-    fallbackPreview: string
-    timestamp?: string
-    hasContent: boolean
+function createEmptyCodexWorkingState(): CodexWorkingState {
+  return {
+    turns: [],
+    turnsById: new Map(),
+    droppedPrefixCount: 0,
   }
+}
 
-  const turns: WorkingIndexTurn[] = []
+function cloneWorkingTurn(turn: WorkingIndexTurn): WorkingIndexTurn {
+  return {
+    ...turn,
+    ...(turn.seenCompactionIds ? { seenCompactionIds: new Set(turn.seenCompactionIds) } : {}),
+  }
+}
+
+function cloneCodexWorkingState(state: CodexWorkingState): CodexWorkingState {
+  const turns = state.turns.map(cloneWorkingTurn)
   const turnsById = new Map<string, WorkingIndexTurn>()
-  let currentTurn: WorkingIndexTurn | undefined
+  for (const t of turns) turnsById.set(t.id, t)
+  const currentTurn = state.currentTurn ? turnsById.get(state.currentTurn.id) : undefined
+  return {
+    turns,
+    turnsById,
+    ...(currentTurn ? { currentTurn } : {}),
+    droppedPrefixCount: state.droppedPrefixCount,
+  }
+}
 
-  const ensureTurn = (turnId: string | undefined, offset: number): WorkingIndexTurn => {
-    if (turnId && turnsById.has(turnId)) {
-      currentTurn = turnsById.get(turnId)!
-      return currentTurn
-    }
-    if (!turnId && currentTurn) return currentTurn
-    const id = turnId ?? `turn-${offset}`
-    const created: WorkingIndexTurn = {
+function reconstructCodexWorkingState(
+  index: CordisXSessionTimelineIndex,
+  trailingTurn?: PersistedTrailingTurn,
+): CodexWorkingState {
+  const state = createEmptyCodexWorkingState()
+  state.droppedPrefixCount = Math.max(0, index.totalTurns - index.turns.length)
+  for (const entry of index.turns) {
+    const id = entry.turnId ?? `turn-${entry.index}`
+    const turn: WorkingIndexTurn = {
       id,
-      startOffset: offset,
+      startOffset: parseBeforeCursorOffset(entry.cursor) ?? 0,
+      ...(entry.messageId ? { messageId: entry.messageId } : {}),
+      preview: entry.preview,
+      fallbackPreview: '',
+      ...(entry.timestamp ? { timestamp: entry.timestamp } : {}),
+      hasContent: true,
+      ...(entry.activeContextTokens !== undefined ? { activeContextTokens: entry.activeContextTokens } : {}),
+      ...(entry.contextWindow !== undefined ? { contextWindow: entry.contextWindow } : {}),
+      ...(entry.isCompaction ? { isCompaction: true } : {}),
+      compactionCount: entry.compactionCount ?? (entry.isCompaction ? 1 : 0),
+      pendingCompaction: false,
+    }
+    state.turns.push(turn)
+    state.turnsById.set(turn.id, turn)
+    state.currentTurn = turn
+  }
+  if (trailingTurn && !state.turnsById.has(trailingTurn.id)) {
+    const turn: WorkingIndexTurn = {
+      id: trailingTurn.id,
+      startOffset: trailingTurn.startOffset,
       preview: '',
       fallbackPreview: '',
+      ...(trailingTurn.timestamp ? { timestamp: trailingTurn.timestamp } : {}),
       hasContent: false,
+      ...(trailingTurn.activeContextTokens !== undefined
+        ? { activeContextTokens: trailingTurn.activeContextTokens }
+        : {}),
+      ...(trailingTurn.contextWindow !== undefined ? { contextWindow: trailingTurn.contextWindow } : {}),
+      compactionCount: 0,
+      pendingCompaction: false,
     }
-    turns.push(created)
-    turnsById.set(id, created)
-    currentTurn = created
-    return created
+    state.turns.push(turn)
+    state.turnsById.set(turn.id, turn)
+    state.currentTurn = turn
+  }
+  return state
+}
+
+function finalizeCodexWorkingState(state: CodexWorkingState): CordisXSessionTimelineIndex {
+  const nonEmpty = state.turns.filter(t => t.hasContent)
+  const totalTurns = state.droppedPrefixCount + nonEmpty.length
+  const sliceStart = nonEmpty.length > MAX_TIMELINE_INDEX_ENTRIES
+    ? nonEmpty.length - MAX_TIMELINE_INDEX_ENTRIES
+    : 0
+  const slice = sliceStart > 0 ? nonEmpty.slice(sliceStart) : nonEmpty
+  const turns: CordisXTimelineTurnIndexEntry[] = slice.map((t, idx) => ({
+    index: state.droppedPrefixCount + sliceStart + idx + 1,
+    turnId: t.id,
+    ...(t.messageId ? { messageId: t.messageId } : {}),
+    preview: t.preview || t.fallbackPreview,
+    ...(t.timestamp ? { timestamp: t.timestamp } : {}),
+    ...(t.startOffset > 0 ? { cursor: `v1:${t.startOffset}` } : {}),
+    ...(t.activeContextTokens !== undefined ? { activeContextTokens: t.activeContextTokens } : {}),
+    ...(t.contextWindow !== undefined ? { contextWindow: t.contextWindow } : {}),
+    ...(t.isCompaction ? { isCompaction: true, compactionCount: t.compactionCount } : {}),
+  }))
+  return { totalTurns, turns }
+}
+
+function ensureCodexTurn(state: CodexWorkingState, turnId: string | undefined, offset: number): WorkingIndexTurn {
+  if (turnId && state.turnsById.has(turnId)) {
+    state.currentTurn = state.turnsById.get(turnId)!
+    return state.currentTurn
+  }
+  if (!turnId && state.currentTurn) return state.currentTurn
+  const id = turnId ?? `turn-${offset}`
+  const created: WorkingIndexTurn = {
+    id,
+    startOffset: offset,
+    preview: '',
+    fallbackPreview: '',
+    hasContent: false,
+    compactionCount: 0,
+    pendingCompaction: false,
+  }
+  state.turns.push(created)
+  state.turnsById.set(id, created)
+  state.currentTurn = created
+  return created
+}
+
+function markCodexCompaction(
+  turn: WorkingIndexTurn,
+  options: { readonly id?: string | undefined; readonly pairCandidate: boolean },
+): void {
+  turn.isCompaction = true
+  if (options.id) {
+    if (turn.seenCompactionIds?.has(options.id)) return
+    turn.seenCompactionIds ??= new Set()
+    turn.seenCompactionIds.add(options.id)
+  }
+  if (!options.pairCandidate && turn.pendingCompaction) {
+    turn.pendingCompaction = false
+    return
+  }
+  turn.compactionCount += 1
+  turn.pendingCompaction = options.pairCandidate
+}
+
+function applyCodexCompactionMetrics(turn: WorkingIndexTurn, payload: Record<string, unknown>): void {
+  const latestUsage = asObj(payload.latest_token_usage_record)
+  const usage = asObj(latestUsage?.usage) ?? latestUsage
+  const inputTokens = nonNegInt(usage?.input_tokens ?? usage?.inputTokens)
+  const ctxWindow = posInt(
+    usage?.model_context_window ?? usage?.context_window
+      ?? latestUsage?.model_context_window ?? latestUsage?.context_window
+      ?? payload.model_context_window ?? payload.context_window,
+  )
+  if (inputTokens !== undefined) turn.activeContextTokens = inputTokens
+  if (ctxWindow !== undefined) turn.contextWindow = ctxWindow
+}
+
+function applyCodexRecord(state: CodexWorkingState, record: Record<string, unknown>, startOffset: number): void {
+  const type = record.type
+  const payload = asObj(record.payload)
+  if (!payload) return
+  const recordTs = normalizeIsoTimestamp(record.timestamp)
+
+  if (type === 'compacted') {
+    const latestUsage = asObj(payload.latest_token_usage_record)
+    const resumeMeta = asObj(payload.resume_metadata)
+    const turnAttribution = asObj(resumeMeta?.turn_attribution)
+    const turnId = asStr(payload.turn_id)
+      ?? asStr(payload.root_turn_id)
+      ?? asStr(latestUsage?.turn_id)
+      ?? asStr(latestUsage?.root_turn_id)
+      ?? asStr(resumeMeta?.last_started_turn_id)
+      ?? asStr(turnAttribution?.turn_id)
+    const t = ensureCodexTurn(state, turnId, startOffset)
+    t.hasContent = true
+    if (!t.timestamp && recordTs) t.timestamp = recordTs
+    const summary = typeof payload.message === 'string' ? sanitizeTimelinePreview(payload.message) : ''
+    if (!t.fallbackPreview) t.fallbackPreview = summary || 'Context compacted'
+    applyCodexCompactionMetrics(t, payload)
+    markCodexCompaction(t, {
+      id: asStr(payload.window_id) ?? asStr(payload.compaction_response_id),
+      pairCandidate: true,
+    })
+    return
   }
 
-  await scanJsonLinesForward(filePath, {
+  if (type === 'event_msg') {
+    const pt = payload.type
+    const turnId = asStr(payload.turn_id) ?? asStr(payload.root_turn_id)
+    if (pt === 'task_started') {
+      const t = ensureCodexTurn(state, turnId ?? `turn-${startOffset}`, startOffset)
+      if (!t.timestamp && recordTs) t.timestamp = recordTs
+    } else if (pt === 'token_count') {
+      const info = asObj(payload.info)
+      if (!info) return
+      const lastUsage = asObj(info.last_token_usage)
+      const rawInput = nonNegInt(lastUsage?.input_tokens)
+      const rawOutput = nonNegInt(lastUsage?.output_tokens)
+      const rawTotal = nonNegInt(lastUsage?.total_tokens)
+      const isBaselineReset = rawInput === 0 && rawOutput === 0 && (rawTotal ?? 0) > 0
+      const ctxWindow = posInt(info.model_context_window ?? info.context_window)
+      const target = turnId ? ensureCodexTurn(state, turnId, startOffset) : state.currentTurn
+      if (!target) return
+      if (rawInput !== undefined && !isBaselineReset) target.activeContextTokens = rawInput
+      if (ctxWindow !== undefined) target.contextWindow = ctxWindow
+    } else if (pt === 'user_message' && typeof payload.message === 'string' && payload.message.trim()) {
+      const t = state.currentTurn && !state.currentTurn.hasContent
+        ? state.currentTurn
+        : ensureCodexTurn(state, turnId ?? `turn-${startOffset}`, startOffset)
+      t.hasContent = true
+      t.pendingCompaction = false
+      if (!t.timestamp && recordTs) t.timestamp = recordTs
+      if (!t.messageId) t.messageId = `user-${startOffset}`
+      if (!t.preview) t.preview = sanitizeTimelinePreview(payload.message)
+    } else if (pt === 'context_compacted' || pt === 'compacted') {
+      const t = ensureCodexTurn(state, turnId, startOffset)
+      t.hasContent = true
+      if (!t.timestamp && recordTs) t.timestamp = recordTs
+      const summary = sanitizeTimelinePreview(asStr(payload.summary) ?? asStr(payload.message))
+      if (!t.fallbackPreview) t.fallbackPreview = summary || 'Context compacted'
+      applyCodexCompactionMetrics(t, payload)
+      markCodexCompaction(t, {
+        id: asStr(payload.id) ?? asStr(payload.item_id),
+        pairCandidate: false,
+      })
+    } else if (pt === 'item_completed') {
+      const item = asObj(payload.item)
+      if (item?.type === 'UserMessage') {
+        const text = extractCodexContentText(item.content)
+        if (text) {
+          const t = ensureCodexTurn(state, turnId, startOffset)
+          t.hasContent = true
+          t.pendingCompaction = false
+          if (!t.timestamp && recordTs) t.timestamp = recordTs
+          if (!t.messageId) t.messageId = asStr(item.id) ?? `item-${startOffset}`
+          if (!t.preview) t.preview = sanitizeTimelinePreview(text)
+        }
+      } else if (item?.type === 'ContextCompaction' || item?.type === 'contextCompaction') {
+        const t = ensureCodexTurn(state, turnId, startOffset)
+        t.hasContent = true
+        if (!t.timestamp && recordTs) t.timestamp = recordTs
+        const summary = sanitizeTimelinePreview(
+          extractCodexContentText(item.content) ?? asStr(item.summary) ?? asStr(item.text) ?? asStr(item.message),
+        )
+        if (!t.fallbackPreview) t.fallbackPreview = summary || 'Context compacted'
+        markCodexCompaction(t, {
+          id: asStr(item.id),
+          pairCandidate: false,
+        })
+      }
+    } else if (pt === 'task_complete') {
+      const t = ensureCodexTurn(state, turnId, startOffset)
+      t.pendingCompaction = false
+      const lastMsg = asStr(payload.last_agent_message)
+      if (lastMsg) {
+        t.hasContent = true
+        if (!t.timestamp && recordTs) t.timestamp = recordTs
+        if (!t.fallbackPreview) t.fallbackPreview = sanitizeTimelinePreview(lastMsg)
+      }
+    }
+    return
+  }
+
+  if (type === 'response_item' && payload.type === 'message' && payload.role === 'user') {
+    if (!isCodexRealUserRecord(record)) return
+    const text = extractCodexContentText(payload.content)
+    if (!text) return
+    const meta = asObj(payload.internal_chat_message_metadata_passthrough)
+    const metaTurnId = asStr(meta?.turn_id)
+    const t = metaTurnId
+      ? ensureCodexTurn(state, metaTurnId, startOffset)
+      : state.currentTurn && !state.currentTurn.hasContent
+      ? state.currentTurn
+      : ensureCodexTurn(state, `turn-${startOffset}`, startOffset)
+    t.hasContent = true
+    t.pendingCompaction = false
+    if (!t.timestamp && recordTs) t.timestamp = recordTs
+    if (!t.messageId) t.messageId = asStr(payload.id) ?? `msg-${startOffset}`
+    if (!t.preview) t.preview = sanitizeTimelinePreview(text)
+  }
+}
+
+async function scanCodexRolloutTimelineIndex(
+  filePath: string,
+  options?: { readonly startOffset?: number; readonly initialState?: CodexWorkingState },
+): Promise<{
+  readonly index: CordisXSessionTimelineIndex
+  readonly state: CodexWorkingState
+  readonly fileSize: number
+  readonly mtimeMs: number
+  readonly ino?: number
+  readonly scannedBytes: number
+  readonly deltaBytes: number
+}> {
+  const startOffset = options?.startOffset ?? 0
+  const state = options?.initialState ? cloneCodexWorkingState(options.initialState) : createEmptyCodexWorkingState()
+  // Buffer the single most recent record so an unterminated trailing EOF line (still being
+  // flushed without `\n`) is reflected in the returned index without corrupting `state`.
+  let pendingRecord: {
+    readonly record: Record<string, unknown>
+    readonly startOffset: number
+    readonly endOffset: number
+  } | undefined
+
+  const summary = await scanJsonLinesForward(filePath, {
+    ...(startOffset > 0 ? { startOffset } : {}),
     maxLineBytes: 32 * 1024 * 1024,
     shouldSkipLinePrefix: prefix => {
       const head = prefix.length > 512 ? prefix.subarray(0, 512) : prefix
@@ -336,111 +615,38 @@ async function scanCodexRolloutTimelineIndex(filePath: string): Promise<CordisXS
       if (buf.length >= 8192 && CODEX_INDEX_SKIP_MARKERS.some(m => buf.includes(m))) return false
       return CODEX_INDEX_MARKERS.some(marker => buf.includes(marker))
     },
-    onRecord({ record, startOffset }) {
-      const type = record.type
-      const payload = asObj(record.payload)
-      if (!payload) return
-      const recordTs = normalizeIsoTimestamp(record.timestamp)
-
-      if (type === 'compacted') {
-        const latestUsage = asObj(payload.latest_token_usage_record)
-        const resumeMeta = asObj(payload.resume_metadata)
-        const turnAttribution = asObj(resumeMeta?.turn_attribution)
-        const turnId = asStr(payload.turn_id)
-          ?? asStr(payload.root_turn_id)
-          ?? asStr(latestUsage?.turn_id)
-          ?? asStr(latestUsage?.root_turn_id)
-          ?? asStr(resumeMeta?.last_started_turn_id)
-          ?? asStr(turnAttribution?.turn_id)
-        const t = ensureTurn(turnId, startOffset)
-        t.hasContent = true
-        if (!t.timestamp && recordTs) t.timestamp = recordTs
-        const summary = typeof payload.message === 'string' ? sanitizeTimelinePreview(payload.message) : ''
-        if (!t.fallbackPreview) t.fallbackPreview = summary || 'Context compacted'
-        return
+    onRecord(item) {
+      if (pendingRecord) {
+        applyCodexRecord(state, pendingRecord.record, pendingRecord.startOffset)
       }
-
-      if (type === 'event_msg') {
-        const pt = payload.type
-        const turnId = asStr(payload.turn_id) ?? asStr(payload.root_turn_id)
-        if (pt === 'task_started') {
-          const t = ensureTurn(turnId ?? `turn-${startOffset}`, startOffset)
-          if (!t.timestamp && recordTs) t.timestamp = recordTs
-        } else if (pt === 'user_message' && typeof payload.message === 'string' && payload.message.trim()) {
-          const t = currentTurn && !currentTurn.hasContent
-            ? currentTurn
-            : ensureTurn(turnId ?? `turn-${startOffset}`, startOffset)
-          t.hasContent = true
-          if (!t.timestamp && recordTs) t.timestamp = recordTs
-          if (!t.messageId) t.messageId = `user-${startOffset}`
-          if (!t.preview) t.preview = sanitizeTimelinePreview(payload.message)
-        } else if (pt === 'context_compacted' || pt === 'compacted') {
-          const t = ensureTurn(turnId, startOffset)
-          t.hasContent = true
-          if (!t.timestamp && recordTs) t.timestamp = recordTs
-          const summary = sanitizeTimelinePreview(asStr(payload.summary) ?? asStr(payload.message))
-          if (!t.fallbackPreview) t.fallbackPreview = summary || 'Context compacted'
-        } else if (pt === 'item_completed') {
-          const item = asObj(payload.item)
-          if (item?.type === 'UserMessage') {
-            const text = extractCodexContentText(item.content)
-            if (text) {
-              const t = ensureTurn(turnId, startOffset)
-              t.hasContent = true
-              if (!t.timestamp && recordTs) t.timestamp = recordTs
-              if (!t.messageId) t.messageId = asStr(item.id) ?? `item-${startOffset}`
-              if (!t.preview) t.preview = sanitizeTimelinePreview(text)
-            }
-          } else if (item?.type === 'ContextCompaction' || item?.type === 'contextCompaction') {
-            const t = ensureTurn(turnId, startOffset)
-            t.hasContent = true
-            if (!t.timestamp && recordTs) t.timestamp = recordTs
-            const summary = sanitizeTimelinePreview(
-              extractCodexContentText(item.content) ?? asStr(item.summary) ?? asStr(item.text) ?? asStr(item.message),
-            )
-            if (!t.fallbackPreview) t.fallbackPreview = summary || 'Context compacted'
-          }
-        } else if (pt === 'task_complete') {
-          const t = ensureTurn(turnId, startOffset)
-          const lastMsg = asStr(payload.last_agent_message)
-          if (lastMsg) {
-            t.hasContent = true
-            if (!t.timestamp && recordTs) t.timestamp = recordTs
-            if (!t.fallbackPreview) t.fallbackPreview = sanitizeTimelinePreview(lastMsg)
-          }
-        }
-        return
-      }
-
-      if (type === 'response_item' && payload.type === 'message' && payload.role === 'user') {
-        if (!isCodexRealUserRecord(record)) return
-        const text = extractCodexContentText(payload.content)
-        if (!text) return
-        const meta = asObj(payload.internal_chat_message_metadata_passthrough)
-        const metaTurnId = asStr(meta?.turn_id)
-        const t = metaTurnId
-          ? ensureTurn(metaTurnId, startOffset)
-          : currentTurn && !currentTurn.hasContent
-          ? currentTurn
-          : ensureTurn(`turn-${startOffset}`, startOffset)
-        t.hasContent = true
-        if (!t.timestamp && recordTs) t.timestamp = recordTs
-        if (!t.messageId) t.messageId = asStr(payload.id) ?? `msg-${startOffset}`
-        if (!t.preview) t.preview = sanitizeTimelinePreview(text)
-      }
+      pendingRecord = item
     },
   })
 
-  const nonEmpty = turns.filter(t => t.hasContent)
-  const entries: CordisXTimelineTurnIndexEntry[] = nonEmpty.map((t, idx) => ({
-    index: idx + 1,
-    turnId: t.id,
-    ...(t.messageId ? { messageId: t.messageId } : {}),
-    preview: t.preview || t.fallbackPreview,
-    ...(t.timestamp ? { timestamp: t.timestamp } : {}),
-    ...(t.startOffset > 0 ? { cursor: `v1:${t.startOffset}` } : {}),
-  }))
-  return boundTimelineEntries(entries)
+  const committedOffset = summary.lastNewlineOffset ?? (startOffset + summary.scannedBytes)
+  let index: CordisXSessionTimelineIndex
+  if (pendingRecord) {
+    if (pendingRecord.endOffset <= committedOffset) {
+      applyCodexRecord(state, pendingRecord.record, pendingRecord.startOffset)
+      index = finalizeCodexWorkingState(state)
+    } else {
+      const ephemeral = cloneCodexWorkingState(state)
+      applyCodexRecord(ephemeral, pendingRecord.record, pendingRecord.startOffset)
+      index = finalizeCodexWorkingState(ephemeral)
+    }
+  } else {
+    index = finalizeCodexWorkingState(state)
+  }
+
+  return {
+    index,
+    state,
+    fileSize: summary.fileSize,
+    mtimeMs: summary.mtimeMs,
+    ...(summary.ino !== undefined ? { ino: summary.ino } : {}),
+    scannedBytes: committedOffset,
+    deltaBytes: summary.scannedBytes,
+  }
 }
 
 async function scanAntigravityTimelineIndex(filePath: string): Promise<CordisXSessionTimelineIndex> {
@@ -585,17 +791,15 @@ async function scanAidenTimelineIndex(dirOrFilePath: string): Promise<CordisXSes
   }
 }
 
-async function resolveCacheKey(format: LocalTranscriptFormat, transcriptPath: string): Promise<string | undefined> {
+async function resolveTargetStat(format: LocalTranscriptFormat, transcriptPath: string): Promise<Stats | undefined> {
   try {
     if (format === 'aiden-dir') {
       const promptsPath = transcriptPath.endsWith('.json')
         ? transcriptPath
         : path.join(transcriptPath, 'prompts.json')
-      const targetStat = await stat(promptsPath).catch(() => stat(transcriptPath))
-      return `${format}\0${transcriptPath}\0${targetStat.mtimeMs}\0${targetStat.size}`
+      return await stat(promptsPath).catch(() => stat(transcriptPath))
     }
-    const targetStat = await stat(transcriptPath)
-    return `${format}\0${transcriptPath}\0${targetStat.mtimeMs}\0${targetStat.size}`
+    return await stat(transcriptPath)
   } catch {
     return undefined
   }
@@ -603,23 +807,146 @@ async function resolveCacheKey(format: LocalTranscriptFormat, transcriptPath: st
 
 /**
  * Extract a fast, lightweight full-session turn outline across all local transcript formats
- * with an in-memory `(path, mtimeMs, size)` LRU cache.
+ * with an incremental append-only in-memory LRU cache and best-effort disk persistence under
+ * `<CORDISX_HOME>/cache/timeline-index/`.
  */
 export async function readTranscriptTimelineIndex(
   format: LocalTranscriptFormat,
   transcriptPath: string,
 ): Promise<CordisXSessionTimelineIndex> {
-  const cacheKey = await resolveCacheKey(format, transcriptPath)
-  if (cacheKey) {
-    const cached = readCache(cacheKey)
-    if (cached) return cached
+  const cacheKey = `${format}\0${transcriptPath}`
+  const targetStat = await resolveTargetStat(format, transcriptPath)
+
+  if (targetStat) {
+    const mem = readTimelineIndexMemoryCache(cacheKey)
+    if (mem) {
+      if (
+        mem.dev === targetStat.dev
+        && mem.ino === targetStat.ino
+        && mem.fileSize === targetStat.size
+        && mem.mtimeMs === targetStat.mtimeMs
+      ) {
+        recordTimelineIndexCacheStat('memory-hit')
+        return mem.index
+      }
+      if (mem.codexState && canResumeTimelineIndexIncrementally(format, transcriptPath, targetStat, mem)) {
+        if (targetStat.size === mem.scannedBytes) {
+          mem.mtimeMs = targetStat.mtimeMs
+          recordTimelineIndexCacheStat('memory-hit')
+          return mem.index
+        }
+        const resumed = await scanCodexRolloutTimelineIndex(transcriptPath, {
+          startOffset: mem.scannedBytes,
+          initialState: mem.codexState,
+        })
+        recordTimelineIndexCacheStat('incremental-scan', {
+          startOffset: mem.scannedBytes,
+          bytesScanned: resumed.deltaBytes,
+        })
+        const updated: TimelineIndexCacheEntry = {
+          format,
+          filePath: transcriptPath,
+          dev: targetStat.dev,
+          ino: resumed.ino ?? targetStat.ino,
+          mtimeMs: resumed.mtimeMs,
+          fileSize: resumed.fileSize,
+          scannedBytes: resumed.scannedBytes,
+          codexState: resumed.state,
+          index: resumed.index,
+        }
+        writeTimelineIndexMemoryCache(cacheKey, updated)
+        await writeTimelineIndexDiskCache(format, transcriptPath, updated)
+        return resumed.index
+      }
+    }
+
+    const disk = await readTimelineIndexDiskCache(format, transcriptPath)
+    if (disk && disk.dev === targetStat.dev && disk.ino === targetStat.ino) {
+      if (disk.fileSize === targetStat.size && disk.mtimeMs === targetStat.mtimeMs) {
+        recordTimelineIndexCacheStat('disk-hit')
+        const restored: TimelineIndexCacheEntry = {
+          format,
+          filePath: transcriptPath,
+          dev: disk.dev,
+          ino: disk.ino,
+          mtimeMs: disk.mtimeMs,
+          fileSize: disk.fileSize,
+          scannedBytes: disk.scannedBytes,
+          ...(format === 'codex-rollout' && !transcriptPath.toLowerCase().endsWith('.zst')
+            ? { codexState: reconstructCodexWorkingState(disk.index, disk.trailingTurn) }
+            : {}),
+          index: disk.index,
+        }
+        writeTimelineIndexMemoryCache(cacheKey, restored)
+        return disk.index
+      }
+      if (canResumeTimelineIndexIncrementally(format, transcriptPath, targetStat, disk)) {
+        recordTimelineIndexCacheStat('disk-hit')
+        const initialState = reconstructCodexWorkingState(disk.index, disk.trailingTurn)
+        if (targetStat.size === disk.scannedBytes) {
+          const restored: TimelineIndexCacheEntry = {
+            format,
+            filePath: transcriptPath,
+            dev: disk.dev,
+            ino: disk.ino,
+            mtimeMs: targetStat.mtimeMs,
+            fileSize: targetStat.size,
+            scannedBytes: disk.scannedBytes,
+            codexState: initialState,
+            index: disk.index,
+          }
+          writeTimelineIndexMemoryCache(cacheKey, restored)
+          return disk.index
+        }
+        const resumed = await scanCodexRolloutTimelineIndex(transcriptPath, {
+          startOffset: disk.scannedBytes,
+          initialState,
+        })
+        recordTimelineIndexCacheStat('incremental-scan', {
+          startOffset: disk.scannedBytes,
+          bytesScanned: resumed.deltaBytes,
+        })
+        const updated: TimelineIndexCacheEntry = {
+          format,
+          filePath: transcriptPath,
+          dev: targetStat.dev,
+          ino: resumed.ino ?? targetStat.ino,
+          mtimeMs: resumed.mtimeMs,
+          fileSize: resumed.fileSize,
+          scannedBytes: resumed.scannedBytes,
+          codexState: resumed.state,
+          index: resumed.index,
+        }
+        writeTimelineIndexMemoryCache(cacheKey, updated)
+        await writeTimelineIndexDiskCache(format, transcriptPath, updated)
+        return resumed.index
+      }
+    }
+  }
+
+  if (format === 'codex-rollout') {
+    const scanned = await scanCodexRolloutTimelineIndex(transcriptPath)
+    recordTimelineIndexCacheStat('full-scan', { startOffset: 0, bytesScanned: scanned.deltaBytes })
+    if (targetStat) {
+      const entry: TimelineIndexCacheEntry = {
+        format,
+        filePath: transcriptPath,
+        dev: targetStat.dev,
+        ino: scanned.ino ?? targetStat.ino,
+        mtimeMs: scanned.mtimeMs,
+        fileSize: scanned.fileSize,
+        scannedBytes: scanned.scannedBytes,
+        ...(!transcriptPath.toLowerCase().endsWith('.zst') ? { codexState: scanned.state } : {}),
+        index: scanned.index,
+      }
+      writeTimelineIndexMemoryCache(cacheKey, entry)
+      await writeTimelineIndexDiskCache(format, transcriptPath, entry)
+    }
+    return scanned.index
   }
 
   let index: CordisXSessionTimelineIndex
   switch (format) {
-    case 'codex-rollout':
-      index = await scanCodexRolloutTimelineIndex(transcriptPath)
-      break
     case 'agy-transcript':
       index = await scanAntigravityTimelineIndex(transcriptPath)
       break
@@ -631,6 +958,20 @@ export async function readTranscriptTimelineIndex(
       break
   }
 
-  if (cacheKey) writeCache(cacheKey, index)
+  recordTimelineIndexCacheStat('full-scan', { startOffset: 0, bytesScanned: targetStat?.size ?? 0 })
+  if (targetStat) {
+    const entry: TimelineIndexCacheEntry = {
+      format,
+      filePath: transcriptPath,
+      dev: targetStat.dev,
+      ino: targetStat.ino,
+      mtimeMs: targetStat.mtimeMs,
+      fileSize: targetStat.size,
+      scannedBytes: targetStat.size,
+      index,
+    }
+    writeTimelineIndexMemoryCache(cacheKey, entry)
+    await writeTimelineIndexDiskCache(format, transcriptPath, entry)
+  }
   return index
 }

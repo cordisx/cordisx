@@ -11,9 +11,12 @@ export { extractSearchQueryTarget, LocalMultiRuntimeHistoryCatalog } from './mul
 export {
   buildTimelineIndexFromTurns,
   clearTimelineIndexCacheForTests,
+  getTimelineIndexCacheStatsForTests,
   paginateInMemoryTurns,
   readTranscriptTimelineIndex,
+  resetTimelineIndexCacheStatsForTests,
   sanitizeTimelinePreview,
+  type TimelineIndexCacheStats,
 } from './timeline-index.js'
 export {
   buildCodexContextSources,
