@@ -7,6 +7,7 @@ import type {
   PlatformProviderSessionV1,
 } from '@cordisx/protocol/platform-provider/v1'
 import type {
+  CordisXContextSourceItem,
   CordisXModelDescriptor,
   CordisXPlatformModelRef,
   CordisXSessionProjection,
@@ -71,8 +72,11 @@ export class PlatformProviderProjection {
   }
 
   detail(value: PlatformProviderSessionDetailV1): CordisXSessionProjection {
+    const rawContextSources =
+      (value as { readonly contextSources?: readonly CordisXContextSourceItem[] }).contextSources
     return {
       ...this.summary(value),
+      ...(rawContextSources?.length ? { contextSources: rawContextSources } : {}),
       turns: value.turns.map(turn => ({
         id: turn.turnId,
         state: turn.state,

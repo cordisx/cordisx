@@ -659,6 +659,7 @@ export function createServiceCodexPlatform(input: {
               nextBeforeCursor: _n,
               totalTurnCount: _c,
               timelineIndex: _ti,
+              contextSources: _cs,
               ...sum
             } = out.value
             rememberLiveSummary(sum)

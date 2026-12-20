@@ -3,6 +3,7 @@ import { existsSync, statSync } from 'node:fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type {
+  CordisXContextSourceItem,
   CordisXNativeGroupSummary,
   CordisXNativeProjectSummary,
   CordisXPlatformResult,
@@ -21,6 +22,7 @@ import {
   CLAUDE_LOCAL_PROVIDER_ID,
   ExternalRuntimesDiscovery,
 } from './external-runtimes-discovery.js'
+import { readCodexRolloutContextSources } from './transcript-codex-context-sources.js'
 import { readTranscriptTail } from './transcript-parsers.js'
 import { readTranscriptTimelineIndex } from './timeline-index.js'
 import { type LocalHistoryDiscoveryOptions, type LocalIndexedSession, toSessionSummary } from './types.js'
@@ -831,9 +833,22 @@ export class LocalMultiRuntimeHistoryCatalog {
           : tail.totalTurnCount !== undefined
           ? { totalTurnCount: tail.totalTurnCount }
           : {}),
+        ...(tail.contextSources?.length ? { contextSources: tail.contextSources } : {}),
         historySource: 'raw-transcript',
       },
     }
+  }
+
+  async readContextSources(ref: CordisXPlatformSessionRef): Promise<readonly CordisXContextSourceItem[] | undefined> {
+    const entry = this.byCompositeKey.get(`${ref.providerId}\0${ref.remoteSessionId}`)
+      ?? this.bySessionId.get(ref.remoteSessionId)?.[0]
+    let transcriptPath = entry?.transcriptFormat === 'codex-rollout' ? entry.transcriptPath : undefined
+    if ((!transcriptPath || !existsSync(transcriptPath)) && this.codex) {
+      transcriptPath = await this.codex.findRolloutFileById(ref.remoteSessionId)
+    }
+    if (!transcriptPath || !existsSync(transcriptPath)) return undefined
+    const sources = await readCodexRolloutContextSources(transcriptPath)
+    return sources.length > 0 ? sources : undefined
   }
 
   findSummary(ref: CordisXPlatformSessionRef): CordisXSessionSummary | undefined {

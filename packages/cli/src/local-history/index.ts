@@ -16,6 +16,14 @@ export {
   sanitizeTimelinePreview,
 } from './timeline-index.js'
 export {
+  buildCodexContextSources,
+  CodexContextSourceCollector,
+  estimateContextTextTokens,
+  extractCodexContextObservation,
+  readCodexRolloutContextSources,
+  readCodexRolloutHeadContextObservations,
+} from './transcript-codex-context-sources.js'
+export {
   cleanAntigravityUserContent,
   parseBeforeCursorIndex,
   parseBeforeCursorOffset,
