@@ -1,6 +1,6 @@
 {
   "name": "@cordisx/plugin-mobile-adb",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Standalone CordisX Android ADB Right-Side Review & Light-Interaction Pane plugin (USB & wireless ADB device control, uiautomator widget hit-testing, native Chinese-IME review comments, and live tap/swipe visual overlays across Mesh nodes)",
   "type": "module",
   "main": "./dist/index.js",

@@ -1,6 +1,6 @@
 {
   "name": "cordisx-monorepo",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-or-later",
@@ -168,7 +168,7 @@
     "fsevents": "~2.3.3"
   },
   "cordisxSources": {
-    "@cordisx/channel": "github:cordisx/plugin-channel#f00e66d6a45b598a44ece362d1d7171f57b22949",
+    "@cordisx/channel": "github:cordisx/plugin-channel#7fb10ca9e9b76eea8595468b2279cf54ab5c68fb",
     "@cordisx/plugin-cli-proxy-api": "github:cordisx/plugin-cli-proxy-api#25ff53db12e51e66b304f9f2139c706af0b0c761"
   },
   "devDependencies": {

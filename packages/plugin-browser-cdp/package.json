@@ -1,6 +1,6 @@
 {
   "name": "@cordisx/plugin-browser-cdp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Standalone CordisX CDP Browser Control & Review Annotation plugin (no iframe, unified local/remote CDP, review comments, and abstract Mesh browser nodes)",
   "type": "module",
   "main": "./dist/index.js",

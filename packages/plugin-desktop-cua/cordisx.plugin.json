@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "desktop-cua",
   "name": "@cordisx/plugin-desktop-cua",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "kind": "plugin",
   "displayName": "桌面应用 (CUA)",
   "displayNameEn": "Desktop Apps (CUA)",
