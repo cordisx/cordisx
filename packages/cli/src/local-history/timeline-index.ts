@@ -11,6 +11,7 @@ import {
   asObj,
   asStr,
   DEFAULT_TURN_LIMIT,
+  isCodexCompactedRawLine,
   MAX_TURN_LIMIT,
   parseBeforeCursorIndex,
   sanitizeTurn,
@@ -27,6 +28,11 @@ const CODEX_INDEX_MARKERS = [
   Buffer.from('"task_complete"'),
   Buffer.from('"user_message"'),
   Buffer.from('"UserMessage"'),
+  Buffer.from('"ContextCompaction"'),
+  Buffer.from('"contextCompaction"'),
+  Buffer.from('"context_compacted"'),
+  Buffer.from('"type":"compacted"'),
+  Buffer.from('"type": "compacted"'),
   Buffer.from('"role":"user"'),
   Buffer.from('"role": "user"'),
 ]
@@ -319,11 +325,14 @@ async function scanCodexRolloutTimelineIndex(filePath: string): Promise<CordisXS
   }
 
   await scanJsonLinesForward(filePath, {
+    maxLineBytes: 32 * 1024 * 1024,
     shouldSkipLinePrefix: prefix => {
       const head = prefix.length > 512 ? prefix.subarray(0, 512) : prefix
+      if (isCodexCompactedRawLine(head)) return false
       return CODEX_INDEX_SKIP_MARKERS.some(m => head.includes(m))
     },
     shouldIncludeRawLine: buf => {
+      if (isCodexCompactedRawLine(buf)) return true
       if (buf.length >= 8192 && CODEX_INDEX_SKIP_MARKERS.some(m => buf.includes(m))) return false
       return CODEX_INDEX_MARKERS.some(marker => buf.includes(marker))
     },
@@ -332,6 +341,24 @@ async function scanCodexRolloutTimelineIndex(filePath: string): Promise<CordisXS
       const payload = asObj(record.payload)
       if (!payload) return
       const recordTs = normalizeIsoTimestamp(record.timestamp)
+
+      if (type === 'compacted') {
+        const latestUsage = asObj(payload.latest_token_usage_record)
+        const resumeMeta = asObj(payload.resume_metadata)
+        const turnAttribution = asObj(resumeMeta?.turn_attribution)
+        const turnId = asStr(payload.turn_id)
+          ?? asStr(payload.root_turn_id)
+          ?? asStr(latestUsage?.turn_id)
+          ?? asStr(latestUsage?.root_turn_id)
+          ?? asStr(resumeMeta?.last_started_turn_id)
+          ?? asStr(turnAttribution?.turn_id)
+        const t = ensureTurn(turnId, startOffset)
+        t.hasContent = true
+        if (!t.timestamp && recordTs) t.timestamp = recordTs
+        const summary = typeof payload.message === 'string' ? sanitizeTimelinePreview(payload.message) : ''
+        if (!t.fallbackPreview) t.fallbackPreview = summary || 'Context compacted'
+        return
+      }
 
       if (type === 'event_msg') {
         const pt = payload.type
@@ -347,6 +374,12 @@ async function scanCodexRolloutTimelineIndex(filePath: string): Promise<CordisXS
           if (!t.timestamp && recordTs) t.timestamp = recordTs
           if (!t.messageId) t.messageId = `user-${startOffset}`
           if (!t.preview) t.preview = sanitizeTimelinePreview(payload.message)
+        } else if (pt === 'context_compacted' || pt === 'compacted') {
+          const t = ensureTurn(turnId, startOffset)
+          t.hasContent = true
+          if (!t.timestamp && recordTs) t.timestamp = recordTs
+          const summary = sanitizeTimelinePreview(asStr(payload.summary) ?? asStr(payload.message))
+          if (!t.fallbackPreview) t.fallbackPreview = summary || 'Context compacted'
         } else if (pt === 'item_completed') {
           const item = asObj(payload.item)
           if (item?.type === 'UserMessage') {
@@ -358,6 +391,14 @@ async function scanCodexRolloutTimelineIndex(filePath: string): Promise<CordisXS
               if (!t.messageId) t.messageId = asStr(item.id) ?? `item-${startOffset}`
               if (!t.preview) t.preview = sanitizeTimelinePreview(text)
             }
+          } else if (item?.type === 'ContextCompaction' || item?.type === 'contextCompaction') {
+            const t = ensureTurn(turnId, startOffset)
+            t.hasContent = true
+            if (!t.timestamp && recordTs) t.timestamp = recordTs
+            const summary = sanitizeTimelinePreview(
+              extractCodexContentText(item.content) ?? asStr(item.summary) ?? asStr(item.text) ?? asStr(item.message),
+            )
+            if (!t.fallbackPreview) t.fallbackPreview = summary || 'Context compacted'
           }
         } else if (pt === 'task_complete') {
           const t = ensureTurn(turnId, startOffset)

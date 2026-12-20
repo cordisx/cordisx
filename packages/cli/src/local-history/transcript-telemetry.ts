@@ -78,11 +78,12 @@ export function extractRecordTiming(
 ): TimingFields {
   if (!record) return fallbackStartedAt ? { startedAt: fallbackStartedAt } : {}
   const startedAt = normalizeIsoTimestamp(
-    record.startedAt ?? record.started_at ?? record.createdAt ?? record.created_at ?? record.timestamp,
+    record.startedAt ?? record.started_at ?? record.started_at_ms ?? record.createdAt ?? record.created_at
+      ?? record.timestamp,
   ) ?? fallbackStartedAt
   const completedAt = normalizeIsoTimestamp(
-    record.completedAt ?? record.completed_at ?? record.finishedAt ?? record.finished_at ?? record.endedAt
-      ?? record.ended_at,
+    record.completedAt ?? record.completed_at ?? record.completed_at_ms ?? record.finishedAt ?? record.finished_at
+      ?? record.endedAt ?? record.ended_at,
   )
   const explicitDuration = normalizeDurationMs(record.durationMs ?? record.duration_ms)
   return buildTimingFields(startedAt, completedAt, explicitDuration)
@@ -326,6 +327,10 @@ export class CodexTokenDeltaTracker {
     const contextWindow = posInt(info.model_context_window ?? info.context_window)
 
     if (tot) {
+      const isBaselineResetSnapshot = last !== undefined
+        && (last.inputTokens ?? 0) === 0
+        && (last.outputTokens ?? 0) === 0
+        && (last.totalTokens ?? 0) > 0
       if (this.prevTotal) {
         if (sameSnapshot(tot, this.prevTotal)) return undefined
         if (isMonotonicSnapshot(tot, this.prevTotal)) {
@@ -334,10 +339,10 @@ export class CodexTokenDeltaTracker {
           return withContextWindow(delta, contextWindow)
         }
         this.prevTotal = tot
-        return withContextWindow(last ?? tot, contextWindow)
+        return isBaselineResetSnapshot ? undefined : withContextWindow(last ?? tot, contextWindow)
       }
       this.prevTotal = tot
-      return withContextWindow(last ?? tot, contextWindow)
+      return isBaselineResetSnapshot ? undefined : withContextWindow(last ?? tot, contextWindow)
     }
 
     if (last) return withContextWindow(last, contextWindow)

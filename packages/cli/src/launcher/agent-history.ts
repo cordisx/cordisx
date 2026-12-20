@@ -502,10 +502,14 @@ export class CodexAgentHistoryHost {
     }
     if (type === 'compacted') {
       state.compacted = true
+      const turnId = text(payload.turn_id)
+        ?? text(record(payload.latest_token_usage_record)?.turn_id)
+        ?? text(record(payload.resume_metadata)?.last_started_turn_id)
+        ?? state.currentTurnId
       await this.addEvent(state, sessionId, eventTime, `compaction:${ordinal}`, 'session.lifecycle', 'observed', {
         phase: 'compacted',
         history: 'partial',
-      })
+      }, turnId === undefined ? {} : { turnId })
       return
     }
     if (type === 'response_item') {
@@ -514,12 +518,24 @@ export class CodexAgentHistoryHost {
     }
     if (type !== 'event_msg') return
     const eventType = text(payload.type)
-    if (eventType === 'item_completed') {
+    const turnId = text(payload.turn_id) ?? state.currentTurnId
+    if (eventType === 'item_completed' || eventType === 'item_started') {
       const item = record(payload.item)
-      if (item !== undefined) await this.projectItem(state, sessionId, eventTime, item, ordinal, policy, 'completed')
+      if (item !== undefined) {
+        await this.projectItem(
+          state,
+          sessionId,
+          eventTime,
+          item,
+          ordinal,
+          policy,
+          eventType === 'item_started' ? 'in_progress' : 'completed',
+          undefined,
+          turnId,
+        )
+      }
       return
     }
-    const turnId = text(payload.turn_id) ?? state.currentTurnId
     if (eventType === 'task_started' && turnId !== undefined) {
       state.currentTurnId = turnId
       await this.addEvent(state, sessionId, eventTime, `turn:${turnId}:started`, 'turn.lifecycle', 'observed', {
@@ -535,12 +551,12 @@ export class CodexAgentHistoryHost {
       }, { turnId })
       return
     }
-    if (eventType === 'context_compacted') {
+    if (eventType === 'context_compacted' || eventType === 'compacted') {
       state.compacted = true
       await this.addEvent(state, sessionId, eventTime, `compaction:${ordinal}`, 'session.lifecycle', 'observed', {
         phase: 'compacted',
         history: 'partial',
-      })
+      }, turnId === undefined ? {} : { turnId })
       return
     }
     const legacyKinds: Readonly<Record<string, CordisXAgentEventDataMap['item.lifecycle']['kind']>> = {
@@ -573,6 +589,7 @@ export class CodexAgentHistoryHost {
     policy: CordisXAgentHistoryPayloadPolicy,
     forcedStatus?: string,
     forcedKind?: CordisXAgentEventDataMap['item.lifecycle']['kind'],
+    fallbackTurnId?: string,
   ): Promise<void> {
     const itemType = text(item.type) ?? text(item.kind) ?? 'unknown'
     const role = text(item.role)
@@ -581,7 +598,8 @@ export class CodexAgentHistoryHost {
       : itemType === 'message' && (role === 'assistant' || role === 'agent')
       ? 'assistant-message'
       : itemKind(itemType))
-    const turnId = text(item.turn_id) ?? state.currentTurnId
+    if (kind === 'compaction') state.compacted = true
+    const turnId = text(item.turn_id) ?? fallbackTurnId ?? state.currentTurnId
     if (turnId === undefined) return
     const nativeId = text(item.id) ?? text(item.item_id)
     const callId = text(item.call_id) ?? text(item.tool_call_id)
