@@ -1,4 +1,5 @@
 import type { ProviderFleet } from '../providers/fleet.js'
+import type { CordisXExactProviderAdapter } from '../renderer/platform/platform-service.js'
 import type { AnyLocalRuntimeConfig, LocalCodexProviderConfig } from '../providers/contracts.js'
 import type { CordisXRuntimeModelTarget } from '../platform-contracts.js'
 import { loadHomeConfig } from '../config/home-config.js'
@@ -56,6 +57,38 @@ export async function readFleetTaskWithMeshAlias(
     ? session
     : { ...session, providerId: resolvedProviderId }
   return await fleet.readTask({ session: targetSession })
+}
+
+export function wrapMeshAliasExactAdapter(
+  adapter: CordisXExactProviderAdapter,
+  aliasProviderId: string,
+  resolvedProviderId: string,
+): CordisXExactProviderAdapter {
+  if (resolvedProviderId === aliasProviderId) return adapter
+  const rewriteSession = (session: { readonly providerId: string; readonly remoteSessionId: string }) =>
+    session.providerId === aliasProviderId ? { ...session, providerId: resolvedProviderId } : session
+  return {
+    ...adapter,
+    readTask: async req => await adapter.readTask({ ...req, session: rewriteSession(req.session) }),
+    controlTask: async (req, fence) =>
+      await adapter.controlTask({ ...req, session: rewriteSession(req.session) }, fence),
+    submitTurn: async (req, fence) => await adapter.submitTurn({ ...req, session: rewriteSession(req.session) }, fence),
+    controlTurn: async (req, fence) =>
+      await adapter.controlTurn({ ...req, session: rewriteSession(req.session) }, fence),
+  }
+}
+
+export async function withMeshExactProviderGeneration<Value>(
+  fleet: ProviderFleet,
+  providerId: string,
+  operation: (adapter: CordisXExactProviderAdapter) => Promise<Value>,
+  wrap: (adapter: CordisXExactProviderAdapter) => CordisXExactProviderAdapter = adapter => adapter,
+): Promise<Value> {
+  const resolvedProviderId = resolveMeshReadProviderId(providerId, fleet.providerStatuses())
+  return await fleet.withExactProviderGeneration(
+    resolvedProviderId,
+    adapter => operation(wrap(wrapMeshAliasExactAdapter(adapter, providerId, resolvedProviderId))),
+  )
 }
 
 type Service = { readonly providerId: string; readonly title?: string }

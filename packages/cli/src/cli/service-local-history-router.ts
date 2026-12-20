@@ -134,13 +134,33 @@ export async function listTasksViaLocalHistory(input: {
   )
   let meshSummaries: readonly CordisXSessionSummary[] = []
   if (meshProviderIds.length > 0 && input.query.cursor === undefined) {
-    const meshPage = await input.fallbackList({
-      ...input.query,
-      providerIds: meshProviderIds,
-    }).catch(() => undefined)
-    if (meshPage?.ok) {
-      meshSummaries = meshPage.value.sessions
+    const byPeer = new Map<string, string[]>()
+    for (const providerId of meshProviderIds) {
+      const peerNodeId = parseMeshProviderId(providerId)?.nodeId ?? providerId
+      const group = byPeer.get(peerNodeId)
+      if (group) group.push(providerId)
+      else byPeer.set(peerNodeId, [providerId])
     }
+    const settled = await Promise.allSettled(
+      [...byPeer.values()].map(providerIds =>
+        input.fallbackList({
+          ...input.query,
+          providerIds,
+        })
+      ),
+    )
+    const seen = new Set<string>()
+    const deduped: CordisXSessionSummary[] = []
+    for (const result of settled) {
+      if (result.status !== 'fulfilled' || !result.value.ok) continue
+      for (const session of result.value.value.sessions) {
+        const key = `${session.ref.providerId}\0${session.ref.remoteSessionId}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        deduped.push(session)
+      }
+    }
+    meshSummaries = deduped
   }
   const page = await input.localHistory.list(input.query, [...input.externalSummaries(), ...meshSummaries])
   if (
