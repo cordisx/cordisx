@@ -637,8 +637,42 @@ describe('Manager Web /api/renderer/stream WebSocket integration', () => {
       delta: 'before-drop',
       ts: 1,
     })
-    await vi.waitFor(() => expect(sessionReceived).toHaveLength(1))
+    hub.ingestCodexNotification('item/started', {
+      threadId: 'thr_rc',
+      turnId: 'turn_rc',
+      item: {
+        id: 'u_rc',
+        type: 'userMessage',
+        content: [{ type: 'input_text', text: 'User prompt over WS' }],
+      },
+    })
+    hub.ingestCodexNotification('item/completed', {
+      threadId: 'thr_rc',
+      turnId: 'turn_rc',
+      item: {
+        id: 'a_rc',
+        type: 'agentMessage',
+        text: 'Assistant reply over WS',
+      },
+    })
+    await vi.waitFor(() => expect(sessionReceived).toHaveLength(3))
     expect(sessionReceived[0]).toMatchObject({ kind: 'delta', delta: 'before-drop' })
+    expect(sessionReceived[1]).toMatchObject({
+      kind: 'item',
+      itemId: 'u_rc',
+      itemType: 'message',
+      role: 'user',
+      status: 'in-progress',
+      text: 'User prompt over WS',
+    })
+    expect(sessionReceived[2]).toMatchObject({
+      kind: 'item',
+      itemId: 'a_rc',
+      itemType: 'message',
+      role: 'assistant',
+      status: 'completed',
+      text: 'Assistant reply over WS',
+    })
 
     // Simulate abrupt connection drop; client must auto-reconnect, re-subscribe, and emit resync('reconnected')
     latestWs!.drop()

@@ -66,7 +66,7 @@ function truncateUtf8(value, maxBytes = MAX_PROJECTED_TEXT_BYTES) {
 
 function projectItem(rawItem) {
   const item = object(rawItem)
-  const projected = pick(item, ['id', 'type', 'status', 'toolName', 'tool', 'name'])
+  const projected = pick(item, ['id', 'type', 'role', 'status', 'toolName', 'tool', 'name'])
   for (const field of ['text', 'summary', 'output']) {
     if (typeof item[field] === 'string') {
       projected[field] = truncateUtf8(item[field], MAX_PROJECTED_TEXT_BYTES)

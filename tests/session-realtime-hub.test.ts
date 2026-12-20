@@ -81,6 +81,7 @@ describe('SessionRealtimeHub', () => {
       kind: 'item',
       itemId: 'item_msg',
       itemType: 'message',
+      role: 'assistant',
       status: 'in-progress',
     })
     expect(sessionEvents[2]!.event).toMatchObject({
@@ -169,9 +170,17 @@ describe('SessionRealtimeHub', () => {
     for (const env of envelopes) hub.ingestControlPlaneEvent(env)
 
     expect(aidenEvents.map(e => e.event.kind)).toEqual(['turn', 'item', 'turn', 'turn', 'item', 'turn'])
+    expect(aidenEvents[1]!.event).toMatchObject({
+      kind: 'item',
+      itemType: 'message',
+      role: 'assistant',
+      status: 'in-progress',
+      text: 'Drafting response...',
+    })
     expect(aidenEvents[4]!.event).toMatchObject({
       kind: 'item',
       itemType: 'message',
+      role: 'assistant',
       status: 'completed',
       text: 'Final answer',
     })
@@ -443,5 +452,227 @@ describe('SessionRealtimeHub', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('preserves user vs assistant role on Codex message items across casing, separator, and message.role variants', () => {
+    let now = 1_700_000_000_000
+    const hub = new SessionRealtimeHub({ now: () => ++now })
+    const events: BufferedTaskStreamEvent[] = []
+    const sub = hub.subscribeSession({ providerId: 'openai', sessionId: 'thr_roles' }, e => events.push(e))
+
+    hub.ingestCodexNotification('item/started', {
+      threadId: 'thr_roles',
+      turnId: 'turn_1',
+      item: {
+        id: 'msg_user_camel',
+        type: 'userMessage',
+        content: [{ type: 'input_text', text: 'Hello from desktop' }],
+      },
+    })
+    hub.ingestCodexNotification('item/completed', {
+      threadId: 'thr_roles',
+      turnId: 'turn_1',
+      item: {
+        id: 'msg_user_pascal',
+        type: 'UserMessage',
+        content: [{ type: 'text', text: 'PascalCase prompt' }],
+      },
+    })
+    hub.ingestCodexNotification('item/completed', {
+      threadId: 'thr_roles',
+      turnId: 'turn_1',
+      item: {
+        id: 'msg_user_snake',
+        type: 'user_message',
+        content: [{ type: 'input_text', text: 'Snake prompt' }],
+      },
+    })
+    hub.ingestCodexNotification('item/completed', {
+      threadId: 'thr_roles',
+      turnId: 'turn_1',
+      item: {
+        id: 'msg_user_kebab',
+        type: 'user-message',
+        content: [{ type: 'text', text: 'Kebab prompt' }],
+      },
+    })
+    hub.ingestCodexNotification('item/completed', {
+      threadId: 'thr_roles',
+      turnId: 'turn_1',
+      item: {
+        id: 'msg_role_user',
+        type: 'message',
+        role: 'user',
+        content: 'Direct string user content',
+      },
+    })
+    hub.ingestCodexNotification('item/completed', {
+      threadId: 'thr_roles',
+      turnId: 'turn_1',
+      item: {
+        id: 'msg_role_assistant',
+        type: 'message',
+        role: 'assistant',
+        text: 'Assistant message via role',
+      },
+    })
+    hub.ingestCodexNotification('item/completed', {
+      threadId: 'thr_roles',
+      turnId: 'turn_1',
+      item: {
+        id: 'msg_role_agent',
+        type: 'message',
+        role: 'agent',
+        text: 'Agent role alias',
+      },
+    })
+    hub.ingestCodexNotification('item/completed', {
+      threadId: 'thr_roles',
+      turnId: 'turn_1',
+      item: {
+        id: 'msg_assistant_snake',
+        type: 'agent_message',
+        text: 'Agent snake',
+      },
+    })
+    hub.ingestCodexNotification('item/completed', {
+      threadId: 'thr_roles',
+      turnId: 'turn_1',
+      item: {
+        id: 'msg_assistant_camel',
+        type: 'assistantMessage',
+        text: 'Assistant camel',
+      },
+    })
+    hub.ingestCodexNotification('item/completed', {
+      threadId: 'thr_roles',
+      turnId: 'turn_1',
+      item: {
+        id: 'msg_assistant_kebab',
+        type: 'assistant-message',
+        text: 'Assistant kebab',
+      },
+    })
+    hub.ingestCodexNotification('item/completed', {
+      threadId: 'thr_roles',
+      turnId: 'turn_1',
+      item: {
+        id: 'msg_role_system',
+        type: 'message',
+        role: 'system',
+        text: 'System message without chat role',
+      },
+    })
+    hub.ingestCodexNotification('item/completed', {
+      threadId: 'thr_roles',
+      turnId: 'turn_1',
+      item: {
+        id: 'item_reason',
+        type: 'reasoning',
+        summary: 'Internal thoughts',
+      },
+    })
+
+    expect(events.map(e => e.event)).toEqual([
+      expect.objectContaining({
+        kind: 'item',
+        itemId: 'msg_user_camel',
+        itemType: 'message',
+        role: 'user',
+        status: 'in-progress',
+        text: 'Hello from desktop',
+      }),
+      expect.objectContaining({
+        kind: 'item',
+        itemId: 'msg_user_pascal',
+        itemType: 'message',
+        role: 'user',
+        status: 'completed',
+        text: 'PascalCase prompt',
+      }),
+      expect.objectContaining({
+        kind: 'item',
+        itemId: 'msg_user_snake',
+        itemType: 'message',
+        role: 'user',
+        status: 'completed',
+        text: 'Snake prompt',
+      }),
+      expect.objectContaining({
+        kind: 'item',
+        itemId: 'msg_user_kebab',
+        itemType: 'message',
+        role: 'user',
+        status: 'completed',
+        text: 'Kebab prompt',
+      }),
+      expect.objectContaining({
+        kind: 'item',
+        itemId: 'msg_role_user',
+        itemType: 'message',
+        role: 'user',
+        status: 'completed',
+        text: 'Direct string user content',
+      }),
+      expect.objectContaining({
+        kind: 'item',
+        itemId: 'msg_role_assistant',
+        itemType: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text: 'Assistant message via role',
+      }),
+      expect.objectContaining({
+        kind: 'item',
+        itemId: 'msg_role_agent',
+        itemType: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text: 'Agent role alias',
+      }),
+      expect.objectContaining({
+        kind: 'item',
+        itemId: 'msg_assistant_snake',
+        itemType: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text: 'Agent snake',
+      }),
+      expect.objectContaining({
+        kind: 'item',
+        itemId: 'msg_assistant_camel',
+        itemType: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text: 'Assistant camel',
+      }),
+      expect.objectContaining({
+        kind: 'item',
+        itemId: 'msg_assistant_kebab',
+        itemType: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text: 'Assistant kebab',
+      }),
+      expect.objectContaining({
+        kind: 'item',
+        itemId: 'msg_role_system',
+        itemType: 'message',
+        status: 'completed',
+        text: 'System message without chat role',
+      }),
+      expect.objectContaining({
+        kind: 'item',
+        itemId: 'item_reason',
+        itemType: 'reasoning',
+        status: 'completed',
+        text: 'Internal thoughts',
+      }),
+    ])
+    expect('role' in events[10]!.event).toBe(false)
+    expect('role' in events[11]!.event).toBe(false)
+
+    sub.unsubscribe()
+    hub.close()
   })
 })

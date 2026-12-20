@@ -4,6 +4,7 @@ export const CORDISX_STREAM_AUTH_PREFIX = 'cordisx-auth.' as const
 
 export type CordisXTaskStreamDeltaChannel = 'text' | 'reasoning' | 'tool-input' | 'tool-output'
 export type CordisXTaskStreamItemType = 'message' | 'reasoning' | 'tool'
+export type CordisXTaskStreamMessageRole = 'user' | 'assistant'
 export type CordisXTaskStreamItemStatus = 'in-progress' | 'completed' | 'failed'
 export type CordisXTaskStreamTurnStatus =
   | 'running'
@@ -39,6 +40,7 @@ export type CordisXTaskStreamEvent =
     readonly turnId?: string
     readonly itemId: string
     readonly itemType: CordisXTaskStreamItemType
+    readonly role?: CordisXTaskStreamMessageRole
     readonly status: CordisXTaskStreamItemStatus
     readonly toolName?: string
     readonly text?: string
