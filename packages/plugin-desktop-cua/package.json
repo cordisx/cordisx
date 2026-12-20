@@ -1,6 +1,6 @@
 {
   "name": "@cordisx/plugin-desktop-cua",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Standalone CordisX Desktop CUA Right-Side Review & Light-Interaction Pane plugin (background native GUI inspection, AX-tree hit-testing, review comments, and unified local/remote Mesh nodes)",
   "type": "module",
   "main": "./dist/index.js",

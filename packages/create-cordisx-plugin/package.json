@@ -1,6 +1,6 @@
 {
   "name": "create-cordisx-plugin",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "description": "Create standalone, workspace, or embedded CordisX plugin projects",
   "type": "module",
   "files": [
