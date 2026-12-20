@@ -5,6 +5,7 @@ import { WebDevelopmentGeneration } from '../launcher/web-development-generation
 import type { PluginGenerationArtifactServer } from '../launcher/plugin-generation-artifact-server.js'
 import { diagnostic, diagnosticError } from '../diagnostics/context.js'
 import type { ManagerWebDevelopmentSource } from './manager-web-development.js'
+import { markEsbuildActive } from './service-owner-watchdog.js'
 
 export function ownerWebDevelopmentSource(
   owner: WebDevelopmentGeneration | undefined,
@@ -80,6 +81,7 @@ export async function prepareServiceWebDevelopment(input: {
     onSourceChanged: input.onSourceChanged,
   })
   try {
+    markEsbuildActive()
     const candidate = await owner.prepare()
     owner.publish(candidate)
     return { owner, candidate }

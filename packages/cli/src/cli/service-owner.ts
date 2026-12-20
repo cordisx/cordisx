@@ -88,6 +88,7 @@ import { type CordisXCliRuntime, waitForAbort } from './run-support.js'
 import { createStartupLifetime } from './startup-lifetime.js'
 import { isServiceOwnedPluginOperation } from './service-plugin-operations.js'
 import { createServiceOwnerLifecyclePolicy } from './service-owner-lifecycle-policy.js'
+import { attachServiceOwnerWatchdog, stopEsbuildIfActive } from './service-owner-watchdog.js'
 import { createSupervisorRuntime } from './supervisor-runtime.js'
 
 /** Internal child entry. A published supervisor generation is required before opening any services. */
@@ -112,6 +113,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
     await withDiagnostics(journal, async () => {
       const configPath = path.join(homeDir, 'config.json')
       const supervisor = await createSupervisorRuntime(environment)
+      const watchdog = attachServiceOwnerWatchdog(homeDir, () => lifetime.abort())
       const generation = randomUUID()
       const store = new PluginActivationStore(homeDir, profileId, generation)
       let services: ReturnType<typeof createProductionManagedServiceLifecycle> | undefined
@@ -160,9 +162,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           }
         })()
       }
-      const stopServices = () => {
-        void services?.dispose().catch(() => undefined)
-      }
+      const stopServices = () => void services?.dispose().catch(() => undefined)
       lifetime.signal.addEventListener('abort', stopServices, { once: true })
       try {
         lifetime.signal.throwIfAborted()
@@ -470,9 +470,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             generation,
             lifecycle: rendererLifecycle,
             loadPolicies,
-            ...(certified === undefined ? {} : {
-              certifiedPermissionForArtifact,
-            }),
+            ...(certified === undefined ? {} : { certifiedPermissionForArtifact }),
             configured: () =>
               ownerConfigured === undefined ? undefined : { config: ownerConfigured, signal: lifetime.signal },
             runtime: () =>
@@ -943,6 +941,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
         if (!lifetime.signal.aborted) failure = error ?? new Error('service owner failed')
       } finally {
         ownerOpen = false
+        watchdog.stop()
         lifetime.signal.removeEventListener('abort', stopServices)
         failure = await ownerWeb.runOwnerCloseSteps([
           () => webRetirement,
@@ -971,6 +970,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           () => managed?.close(),
           () => certified?.dispose(),
           () => releaseRuntimeOwner?.(),
+          () => stopEsbuildIfActive(),
         ], failure)
         if (webRetirementFailure !== undefined) failure ??= webRetirementFailure
         let cleanupRecorded = false

@@ -2,6 +2,7 @@ import type { StandaloneRendererSource } from '../launcher/standalone-renderer-s
 import { ManagerHostCodeEncoder } from './manager-shared-renderer-code.js'
 import { rendererRuntimeImport } from '../launcher/bundle.js'
 import { StandaloneRuntimeBundleCache } from '../launcher/standalone-runtime-bundle.js'
+import { markEsbuildActive } from './service-owner-watchdog.js'
 
 /** Own the immutable Host runtime shared by this service's Manager sessions. */
 export class ServiceRendererRuntime {
@@ -22,6 +23,7 @@ export class ServiceRendererRuntime {
   /** Warm Host code after service readiness, without creating a browser session. */
   prewarmRuntime(): void {
     // A failed speculative build is discarded; the next request retries it.
+    if (!(this.developmentBundles && this.developmentRevision)) markEsbuildActive()
     void Promise.resolve().then(async () => await this.runtimeBundle.prewarm(rendererRuntimeImport()))
       .then(async () => {
         const host = await this.runtimeBundle.currentHost()

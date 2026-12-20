@@ -515,4 +515,46 @@ setInterval(() => {}, 1000)
       }
     },
   )
+
+  it.skipIf(process.platform === 'win32')(
+    'waits for a hidden Host to handle SIGTERM once after its launcher helper exits',
+    async () => {
+      const directory = await mkdtemp(path.join(os.tmpdir(), 'cordisx-hidden-sigterm-test-'))
+      const eventsPath = path.join(directory, 'signals.log')
+      const readyPath = path.join(directory, 'ready')
+      const host = spawn(
+        process.execPath,
+        [
+          '-e',
+          `const { appendFileSync, writeFileSync } = require('node:fs')
+writeFileSync(${JSON.stringify(readyPath)}, 'ready')
+let count = 0
+process.on('SIGTERM', () => {
+  count += 1
+  appendFileSync(${JSON.stringify(eventsPath)}, 'SIGTERM\\n')
+  if (count === 1) setTimeout(() => process.exit(0), 250)
+})
+setInterval(() => {}, 1000)`,
+        ],
+        { stdio: 'ignore', detached: true },
+      )
+      const helper = spawn(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore' })
+      try {
+        await new Promise<void>(resolve => helper.once('exit', () => resolve()))
+        for (let attempt = 0; attempt < 100; attempt += 1) {
+          if (await readFile(readyPath, 'utf8').then(() => true).catch(() => false)) break
+          await new Promise(resolve => setTimeout(resolve, 20))
+        }
+        expect(host.pid).toBeDefined()
+        confirmHiddenCodexOwnership({ child: helper, hostPid: host.pid! })
+        await terminateIsolatedCodex(helper)
+        const signals = (await readFile(eventsPath, 'utf8')).trim().split('\n')
+        expect(signals).toEqual(['SIGTERM'])
+        expect(() => process.kill(host.pid!, 0)).toThrow(/ESRCH/u)
+      } finally {
+        if (host.exitCode === null && host.signalCode === null) host.kill('SIGKILL')
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+  )
 })
