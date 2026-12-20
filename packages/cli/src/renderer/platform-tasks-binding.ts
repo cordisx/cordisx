@@ -60,7 +60,13 @@ export class BrowserPlatformTasksBridge {
     if (this.closed || this.pending.size >= 64) return unavailable
     const requestId = globalThis.crypto.randomUUID()
     if (this.pending.has(requestId)) return unavailable
-    const timeoutMs = operation === 'continuation-start' ? 45_000 : operation === 'runtime-targets' ? 30_000 : 15_000
+    const timeoutMs = operation === 'continuation-start'
+      ? 45_000
+      : operation === 'list'
+      ? 35_000
+      : operation === 'runtime-targets'
+      ? 30_000
+      : 15_000
     const result = await new Promise<unknown>(resolve => {
       const timer = setTimeout(() => {
         this.pending.delete(requestId)

@@ -106,12 +106,15 @@ export class MeshPeerHttpClient {
     }
     const bodyText = input.body !== undefined ? JSON.stringify(input.body) : undefined
     const timeoutMs = input.timeoutMs ?? 8_000
+    const deadline = Date.now() + timeoutMs
     let lastError = 'Peer unreachable'
 
     for (const baseUrl of urls) {
+      const remainingMs = deadline - Date.now()
+      if (remainingMs <= 0) break
       const controller = new AbortController()
       const untrack = input.targetNodeId ? this.trackController(input.targetNodeId, controller) : () => {}
-      const timer = setTimeout(() => controller.abort(), timeoutMs)
+      const timer = setTimeout(() => controller.abort(), remainingMs)
       timer.unref?.()
       try {
         const res = await this.fetchImpl(`${baseUrl}${input.pathAndQuery}`, {
@@ -183,9 +186,12 @@ export class MeshPeerHttpClient {
     }
     const bodyText = input.body !== undefined ? JSON.stringify(input.body) : undefined
     const timeoutMs = input.timeoutMs ?? 5_000
+    const deadline = Date.now() + timeoutMs
     let lastError = 'Peer unreachable'
 
     for (const baseUrl of urls) {
+      const remainingMs = deadline - Date.now()
+      if (remainingMs <= 0) break
       const signedHeaders = auth.signHttpRequest({
         method: input.method,
         pathAndQuery: input.pathAndQuery,
@@ -194,7 +200,7 @@ export class MeshPeerHttpClient {
       })
       const controller = new AbortController()
       const untrack = this.trackController(input.peer.nodeId, controller)
-      const timer = setTimeout(() => controller.abort(), timeoutMs)
+      const timer = setTimeout(() => controller.abort(), remainingMs)
       timer.unref?.()
       try {
         const res = await this.fetchImpl(`${baseUrl}${input.pathAndQuery}`, {
