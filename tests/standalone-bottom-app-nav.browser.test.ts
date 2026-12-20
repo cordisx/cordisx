@@ -173,7 +173,7 @@ it.skipIf(chrome === undefined)(
 
           const manyItems = [
             ...defaultItems,
-            ...Array.from({ length: 10 }, (_, index) =>
+            ...Array.from({ length: 18 }, (_, index) =>
               makeItem(\`extra-\${index + 1}:page\`, \`应用 \${index + 1}\`, 'host:plugins', 40 + index)
             ),
           ];
