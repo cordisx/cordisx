@@ -395,6 +395,29 @@ export interface CordisXTimelineTurnIndexEntry {
   readonly cursor?: string
 }
 
+export type CordisXContextSourceCategory =
+  | 'base-instructions'
+  | 'agents-md'
+  | 'developer-instructions'
+  | 'skills'
+  | 'tools'
+  | 'environment'
+  | 'runtime-context'
+  | 'compacted-history'
+
+export interface CordisXContextSourceItem {
+  readonly id: string
+  readonly category: CordisXContextSourceCategory
+  readonly label: string
+  readonly detail?: string
+  readonly byteSize: number
+  readonly estTokens: number
+  readonly count?: number
+  readonly itemNames?: readonly string[]
+  readonly content?: string
+  readonly truncated?: boolean
+}
+
 export interface CordisXSessionTimelineIndex {
   readonly totalTurns: number
   readonly turns: readonly CordisXTimelineTurnIndexEntry[]
@@ -414,6 +437,7 @@ export interface CordisXSessionProjection extends CordisXSessionSummary {
   readonly totalTurnCount?: number
   readonly historySource?: 'live' | 'raw-transcript'
   readonly timelineIndex?: CordisXSessionTimelineIndex
+  readonly contextSources?: readonly CordisXContextSourceItem[]
 }
 
 export type CordisXPlatformInputReceiptV1 = import('@cordisx/protocol/platform-input-receipt/v1').PlatformInputReceiptV1

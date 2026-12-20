@@ -1,4 +1,5 @@
 import type {
+  CordisXContextSourceItem,
   CordisXNativeGroupSummary,
   CordisXNativeProjectSummary,
   CordisXSessionSummary,
@@ -62,6 +63,7 @@ export interface TailReadResult {
   readonly detectedModelId?: string
   readonly detectedCwd?: string
   readonly detectedTitle?: string
+  readonly contextSources?: readonly CordisXContextSourceItem[]
 }
 
 export interface RuntimeDiscoveryBatch {

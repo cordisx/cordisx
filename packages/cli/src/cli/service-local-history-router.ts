@@ -306,6 +306,9 @@ export async function readTaskWithLocalHistoryFallback(input: {
 
     if (liveResult?.ok) {
       const enrichedSummary = localHistory.enrichSummary(liveResult.value)
+      const liveContextSources = !liveResult.value.contextSources && request.beforeCursor === undefined
+        ? await localHistory.readContextSources?.(request.session).catch(() => undefined)
+        : undefined
       const enriched = applyLivePaginationAndTimelineIndex(
         {
           ...liveResult.value,
@@ -313,6 +316,7 @@ export async function readTaskWithLocalHistoryFallback(input: {
           ref: liveResult.value.ref,
           model: liveResult.value.model,
           turns: liveResult.value.turns,
+          ...(liveContextSources?.length ? { contextSources: liveContextSources } : {}),
         },
         request,
       )

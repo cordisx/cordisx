@@ -3,6 +3,11 @@ import { extractMcpAppToolHint } from '../platform-mcp-apps.js'
 import { appendToolCallOutput, formatToolCallText } from '../providers/tool-call-projection.js'
 import { type JsonLineWithOffsets, scanJsonLinesBackward } from './jsonl-tail-scanner.js'
 import {
+  buildCodexContextSources,
+  type CodexContextObservation,
+  extractCodexContextObservation,
+} from './transcript-codex-context-sources.js'
+import {
   type Activity,
   type AnchoredTurn,
   asObj,
@@ -33,23 +38,27 @@ import type { TailReadOptions, TailReadResult } from './types.js'
 
 const MAX_CODEX_TOOL_OUTPUT_LINE_BYTES = 256 * 1024
 
-const CODEX_ALWAYS_SKIP_MARKERS = [
-  Buffer.from('"world_state"'),
-  Buffer.from('"additional_tools"'),
-]
+const CODEX_WORLD_STATE_MARKER = Buffer.from('"world_state"')
+const CODEX_ADDITIONAL_TOOLS_MARKER = Buffer.from('"additional_tools"')
 
 const CODEX_TOOL_OUTPUT_MARKERS = [
   Buffer.from('"custom_tool_call_output"'),
   Buffer.from('"function_call_output"'),
 ]
 
-function createCodexRawLineSkipper(skippedToolOutputTimes: Map<string, string>): (buf: Buffer) => boolean {
+function createCodexRawLineSkipper(
+  skippedToolOutputTimes: Map<string, string>,
+  includeContextSources: boolean,
+): (buf: Buffer) => boolean {
+  const skipMarkers = includeContextSources
+    ? [CODEX_WORLD_STATE_MARKER]
+    : [CODEX_WORLD_STATE_MARKER, CODEX_ADDITIONAL_TOOLS_MARKER]
   return buf => {
     if (buf.length < 8192) return false
     if (isCodexCompactedRawLine(buf)) return false
     const slices = buf.length > 512 ? [buf.subarray(0, 512), buf] : [buf]
     for (const slice of slices) {
-      if (CODEX_ALWAYS_SKIP_MARKERS.some(marker => slice.includes(marker))) return true
+      if (skipMarkers.some(marker => slice.includes(marker))) return true
       if (
         buf.length >= MAX_CODEX_TOOL_OUTPUT_LINE_BYTES
         && CODEX_TOOL_OUTPUT_MARKERS.some(marker => slice.includes(marker))
@@ -167,7 +176,10 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
   const beforeOffset = parseBeforeCursorOffset(options.beforeCursor)
   const maxBytes = options.maxSerializedBytes ?? DEFAULT_MAX_SERIALIZED_BYTES
 
+  const includeContextSources = beforeOffset === undefined
   const collected: JsonLineWithOffsets[] = []
+  const tailContextObservations: CodexContextObservation[] = []
+  let seenCompactedContext = false
   const skippedToolOutputTimes = new Map<string, string>()
   let taskStartedSeen = 0
   let fallbackUserMessagesSeen = 0
@@ -177,11 +189,24 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
   const scan = await scanJsonLinesBackward(filePath, {
     ...(beforeOffset !== undefined ? { beforeOffset } : {}),
     maxLineBytes: 32 * 1024 * 1024,
-    shouldSkipRawLine: createCodexRawLineSkipper(skippedToolOutputTimes),
+    shouldSkipRawLine: createCodexRawLineSkipper(skippedToolOutputTimes, includeContextSources),
     onRecord(entry) {
       const { record } = entry
       const type = record.type
       const payload = asObj(record.payload)
+
+      if (includeContextSources) {
+        const ctxObs = extractCodexContextObservation(record, entry.startOffset, {
+          skipCompactedPayload: seenCompactedContext,
+        })
+        if (ctxObs) {
+          if (ctxObs.compacted) seenCompactedContext = true
+          tailContextObservations.push(ctxObs)
+        }
+        if (type === 'response_item' && payload?.type === 'additional_tools') {
+          return 'continue'
+        }
+      }
 
       if (!detectedCwd && (type === 'session_meta' || type === 'turn_context') && typeof payload?.cwd === 'string') {
         detectedCwd = payload.cwd
@@ -686,9 +711,18 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
     maxBytes,
   )
 
+  const contextSources = includeContextSources
+    ? await buildCodexContextSources({
+      filePath,
+      reachedBeginning: scan.reachedBeginning,
+      tailObservations: tailContextObservations,
+    })
+    : undefined
+
   return {
     ...fitted,
     ...(detectedModelId ? { detectedModelId } : {}),
     ...(detectedCwd ? { detectedCwd } : {}),
+    ...(contextSources && contextSources.length > 0 ? { contextSources } : {}),
   }
 }

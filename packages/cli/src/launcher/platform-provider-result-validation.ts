@@ -80,6 +80,55 @@ function assertTurn(value: unknown, label: string): void {
   })
 }
 
+const CONTEXT_SOURCE_CATEGORIES = new Set([
+  'base-instructions',
+  'agents-md',
+  'developer-instructions',
+  'skills',
+  'tools',
+  'environment',
+  'runtime-context',
+  'compacted-history',
+])
+
+function assertContextSourceItem(value: unknown, label: string): void {
+  const item = object(value, label)
+  exact(
+    item,
+    ['id', 'category', 'label', 'detail', 'byteSize', 'estTokens', 'count', 'itemNames', 'content', 'truncated'],
+    label,
+  )
+  string(item.id, `${label}.id`, 256)
+  if (!CONTEXT_SOURCE_CATEGORIES.has(String(item.category))) {
+    throw new Error(`${label}.category is invalid`)
+  }
+  string(item.label, `${label}.label`, 256)
+  string(item.detail, `${label}.detail`, 1_024, true)
+  if (typeof item.byteSize !== 'number' || !Number.isFinite(item.byteSize) || item.byteSize < 0) {
+    throw new Error(`${label}.byteSize is invalid`)
+  }
+  if (typeof item.estTokens !== 'number' || !Number.isFinite(item.estTokens) || item.estTokens < 0) {
+    throw new Error(`${label}.estTokens is invalid`)
+  }
+  if (item.count !== undefined && (typeof item.count !== 'number' || !Number.isInteger(item.count) || item.count < 0)) {
+    throw new Error(`${label}.count is invalid`)
+  }
+  if (
+    item.itemNames !== undefined && (
+      !Array.isArray(item.itemNames) || item.itemNames.length > 128
+      || item.itemNames.some(name => typeof name !== 'string' || name.length < 1 || name.length > 256)
+    )
+  ) {
+    throw new Error(`${label}.itemNames is invalid`)
+  }
+  if (item.content !== undefined && (typeof item.content !== 'string' || item.content.length > 32_000)) {
+    throw new Error(`${label}.content is invalid`)
+  }
+  if (item.truncated !== undefined && typeof item.truncated !== 'boolean') {
+    throw new Error(`${label}.truncated is invalid`)
+  }
+}
+
 export function assertProviderSession(
   value: unknown,
   providerId: string,
@@ -89,7 +138,7 @@ export function assertProviderSession(
   exact(
     session,
     detail
-      ? ['ref', 'model', 'state', 'title', 'workspace', 'createdAt', 'updatedAt', 'turns']
+      ? ['ref', 'model', 'state', 'title', 'workspace', 'createdAt', 'updatedAt', 'turns', 'contextSources']
       : ['ref', 'model', 'state', 'title', 'workspace', 'createdAt', 'updatedAt'],
     'Platform provider session',
   )
@@ -115,6 +164,14 @@ export function assertProviderSession(
       throw new Error('Platform provider session.turns is invalid')
     }
     session.turns.forEach((turn, index) => assertTurn(turn, `Platform provider session.turns[${index}]`))
+    if (session.contextSources !== undefined) {
+      if (!Array.isArray(session.contextSources) || session.contextSources.length > 64) {
+        throw new Error('Platform provider session.contextSources is invalid')
+      }
+      session.contextSources.forEach((item, index) =>
+        assertContextSourceItem(item, `Platform provider session.contextSources[${index}]`)
+      )
+    }
   }
 }
 
