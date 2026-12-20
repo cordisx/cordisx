@@ -5,6 +5,7 @@ import {
   type CodexContextObservation,
   dedupeCapContextNames,
   estimateContextTextTokens,
+  extractCodexCompactionInlineSummary,
   extractCodexContextObservation,
   type ExtractedContextEntry,
   type ExtractedToolNamespace,
@@ -15,6 +16,7 @@ import { isCodexCompactedRawLine } from './transcript-parser-common.js'
 export {
   type CodexContextObservation,
   estimateContextTextTokens,
+  extractCodexCompactionInlineSummary,
   extractCodexContextObservation,
   MAX_CONTEXT_SOURCE_CONTENT_CHARS,
 }

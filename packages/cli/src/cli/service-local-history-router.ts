@@ -19,6 +19,7 @@ import { parseMeshProviderId } from '../mesh/protocol-v1.js'
 import { failure } from '../providers/fleet-results.js'
 import { readRuntimeDefaultExecutionPolicy } from '../providers/runtime-default-execution-policy.js'
 import type { CordisXExactProviderAdapter } from '../renderer/platform/platform-service.js'
+import { resolveMeshReadProviderId } from './service-runtime-model-catalog.js'
 
 const LARGE_TRANSCRIPT_THRESHOLD_BYTES = 512 * 1024
 const SAFE_RPC_PROJECTION_BYTES = 360 * 1024
@@ -129,9 +130,12 @@ export async function listTasksViaLocalHistory(input: {
     return await input.fallbackList(input.query)
   }
   input.warmFleetInBackground()
-  const meshProviderIds = (input.activeMeshProviderIds?.() ?? []).filter(id =>
-    !input.query.providerIds?.length || input.query.providerIds.includes(id)
-  )
+  const activeMeshIds = input.activeMeshProviderIds?.() ?? []
+  const meshStatuses = activeMeshIds.map(providerId => ({ providerId, state: 'ready' }))
+  const requestedResolved = input.query.providerIds?.length
+    ? new Set(input.query.providerIds.map(id => resolveMeshReadProviderId(id, meshStatuses)))
+    : undefined
+  const meshProviderIds = activeMeshIds.filter(id => !requestedResolved || requestedResolved.has(id))
   let meshSummaries: readonly CordisXSessionSummary[] = []
   if (meshProviderIds.length > 0 && input.query.cursor === undefined) {
     const byPeer = new Map<string, string[]>()

@@ -58,6 +58,10 @@ export interface ConversationSidebarFilterContribution<TValue = unknown> {
   readonly isActive?: (value: TValue) => boolean
   readonly formatActiveSummary?: (value: TValue, ctx: SidebarFilterCatalogContext) => string | undefined
   readonly matches: (session: CordisXSessionSummary, value: TValue, ctx: SidebarFilterCatalogContext) => boolean
+  readonly toServerQuery?: (
+    value: TValue,
+    ctx: SidebarFilterCatalogContext,
+  ) => { readonly providerIds?: readonly string[] }
 }
 
 export interface ConversationSidebarFilterRegistryV1 {
@@ -253,6 +257,43 @@ export function createMeshDeviceSidebarFilterContribution(input: {
         return value.includes(`node:${remoteNodeId}`)
       }
       return value.includes('local')
+    },
+    toServerQuery: (value, ctx) => {
+      if (!Array.isArray(value) || value.length === 0) return {}
+      const selectedNodes = new Set<string>()
+      let includeLocal = false
+      for (const entry of value) {
+        if (entry === 'local') {
+          includeLocal = true
+        } else if (typeof entry === 'string' && entry.startsWith('node:')) {
+          const nodeId = entry.slice('node:'.length)
+          if (nodeId) selectedNodes.add(nodeId)
+        }
+      }
+      if (selectedNodes.size === 0 && !includeLocal) return {}
+      const selfNodeId = input.getSnapshot().selfNodeId
+      const matched = new Set<string>()
+      const considerProvider = (providerId: string | undefined, hostId?: string) => {
+        if (!providerId) return
+        const parsed = parseMeshProviderId(providerId)
+        const remoteNodeId = parsed?.nodeId
+          ?? (typeof hostId === 'string' && isValidMeshNodeId(hostId) && hostId !== selfNodeId ? hostId : undefined)
+        if (remoteNodeId) {
+          if (selectedNodes.has(remoteNodeId)) matched.add(providerId)
+        } else if (includeLocal) {
+          matched.add(providerId)
+        }
+      }
+      for (const model of ctx?.models ?? []) {
+        considerProvider(model.ref?.providerId, model.hostId)
+      }
+      for (const target of ctx?.runtimeTargets ?? []) {
+        considerProvider(target.model?.ref?.providerId ?? target.providerId, target.hostId)
+      }
+      for (const session of ctx?.sessions ?? []) {
+        considerProvider(session.ref?.providerId, session.hostId)
+      }
+      return matched.size > 0 ? { providerIds: [...matched].sort() } : {}
     },
   }
 }

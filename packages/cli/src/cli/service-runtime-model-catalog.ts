@@ -1,7 +1,16 @@
 import type { ProviderFleet } from '../providers/fleet.js'
 import type { CordisXExactProviderAdapter } from '../renderer/platform/platform-service.js'
 import type { AnyLocalRuntimeConfig, LocalCodexProviderConfig } from '../providers/contracts.js'
-import type { CordisXRuntimeModelTarget } from '../platform-contracts.js'
+import type {
+  CordisXPlatformResult,
+  CordisXRuntimeModelTarget,
+  CordisXSessionPage,
+  CordisXSessionSummary,
+  CordisXTaskControlOutcome,
+  CordisXTasksListInput,
+  CordisXTurnControlOutcome,
+  CordisXTurnStart,
+} from '../platform-contracts.js'
 import { loadHomeConfig } from '../config/home-config.js'
 import {
   applyProviderModelPreferences,
@@ -48,6 +57,87 @@ export function resolveMeshReadProviderId(
   return (runtimeMatch ?? sameNode[0]!).providerId
 }
 
+function rewriteProviderRefBack<Ref extends { readonly providerId: string }>(
+  ref: Ref,
+  resolvedProviderId: string,
+  aliasProviderId: string,
+): Ref {
+  return ref.providerId === resolvedProviderId ? { ...ref, providerId: aliasProviderId } : ref
+}
+
+function rewriteSessionSummaryProviderId<Summary extends CordisXSessionSummary>(
+  summary: Summary,
+  resolvedProviderId: string,
+  aliasProviderId: string,
+): Summary {
+  const nextRef = rewriteProviderRefBack(summary.ref, resolvedProviderId, aliasProviderId)
+  const nextModel = rewriteProviderRefBack(summary.model, resolvedProviderId, aliasProviderId)
+  if (nextRef === summary.ref && nextModel === summary.model) return summary
+  return { ...summary, ref: nextRef, model: nextModel }
+}
+
+function rewriteTaskControlOutcomeProviderId(
+  outcome: CordisXTaskControlOutcome,
+  resolvedProviderId: string,
+  aliasProviderId: string,
+): CordisXTaskControlOutcome {
+  if (outcome.action === 'delete') {
+    const nextSession = rewriteProviderRefBack(outcome.session, resolvedProviderId, aliasProviderId)
+    return nextSession === outcome.session ? outcome : { ...outcome, session: nextSession }
+  }
+  const nextSession = rewriteSessionSummaryProviderId(outcome.session, resolvedProviderId, aliasProviderId)
+  return nextSession === outcome.session ? outcome : { ...outcome, session: nextSession }
+}
+
+function rewriteTurnSessionProviderId<Outcome extends CordisXTurnStart | CordisXTurnControlOutcome>(
+  outcome: Outcome,
+  resolvedProviderId: string,
+  aliasProviderId: string,
+): Outcome {
+  const nextSession = rewriteProviderRefBack(outcome.session, resolvedProviderId, aliasProviderId)
+  return nextSession === outcome.session ? outcome : { ...outcome, session: nextSession }
+}
+
+export function resolveMeshListProviderIds(
+  providerIds: readonly string[] | undefined,
+  providerStatuses: readonly { readonly providerId: string; readonly state: string }[],
+): {
+  readonly providerIds?: readonly string[]
+  readonly aliases: ReadonlyMap<string, string>
+} {
+  if (!providerIds || providerIds.length === 0) {
+    return { aliases: new Map() }
+  }
+  const aliases = new Map<string, string>()
+  const resolved = new Set<string>()
+  for (const providerId of providerIds) {
+    const target = resolveMeshReadProviderId(providerId, providerStatuses)
+    resolved.add(target)
+    if (target !== providerId && !aliases.has(target)) {
+      aliases.set(target, providerId)
+    }
+  }
+  return { providerIds: [...resolved].sort(), aliases }
+}
+
+export function resolveMeshListQuery<Query extends { readonly providerIds?: readonly string[] }>(
+  query: Query,
+  providerStatuses: readonly { readonly providerId: string; readonly state: string }[],
+): Query {
+  if (!query.providerIds?.some(id => parseMeshProviderId(id) !== null)) return query
+  const { providerIds } = resolveMeshListProviderIds(query.providerIds, providerStatuses)
+  return providerIds ? { ...query, providerIds } : query
+}
+
+export async function listTasksWithMeshAliases(
+  fleet: ProviderFleet,
+  external: { list(query: CordisXTasksListInput): Promise<CordisXPlatformResult<CordisXSessionPage>> } | undefined,
+  query: CordisXTasksListInput,
+): Promise<CordisXPlatformResult<CordisXSessionPage>> {
+  const resolved = resolveMeshListQuery(query, fleet.providerStatuses())
+  return external ? await external.list(resolved) : await fleet.listTasks(resolved)
+}
+
 export async function readFleetTaskWithMeshAlias(
   fleet: ProviderFleet,
   session: { readonly providerId: string; readonly remoteSessionId: string },
@@ -56,7 +146,12 @@ export async function readFleetTaskWithMeshAlias(
   const targetSession = resolvedProviderId === session.providerId
     ? session
     : { ...session, providerId: resolvedProviderId }
-  return await fleet.readTask({ session: targetSession })
+  const result = await fleet.readTask({ session: targetSession })
+  if (!result.ok || resolvedProviderId === session.providerId) return result
+  return {
+    ok: true as const,
+    value: rewriteSessionSummaryProviderId(result.value, resolvedProviderId, session.providerId),
+  }
 }
 
 export function wrapMeshAliasExactAdapter(
@@ -69,12 +164,42 @@ export function wrapMeshAliasExactAdapter(
     session.providerId === aliasProviderId ? { ...session, providerId: resolvedProviderId } : session
   return {
     ...adapter,
-    readTask: async req => await adapter.readTask({ ...req, session: rewriteSession(req.session) }),
-    controlTask: async (req, fence) =>
-      await adapter.controlTask({ ...req, session: rewriteSession(req.session) }, fence),
-    submitTurn: async (req, fence) => await adapter.submitTurn({ ...req, session: rewriteSession(req.session) }, fence),
-    controlTurn: async (req, fence) =>
-      await adapter.controlTurn({ ...req, session: rewriteSession(req.session) }, fence),
+    readTask: async req => {
+      const shouldRewriteBack = req.session.providerId === aliasProviderId
+      const result = await adapter.readTask({ ...req, session: rewriteSession(req.session) })
+      if (!result.ok || !shouldRewriteBack) return result
+      return {
+        ok: true,
+        value: rewriteSessionSummaryProviderId(result.value, resolvedProviderId, aliasProviderId),
+      }
+    },
+    controlTask: async (req, fence) => {
+      const shouldRewriteBack = req.session.providerId === aliasProviderId
+      const result = await adapter.controlTask({ ...req, session: rewriteSession(req.session) }, fence)
+      if (!result.ok || !shouldRewriteBack) return result
+      return {
+        ok: true,
+        value: rewriteTaskControlOutcomeProviderId(result.value, resolvedProviderId, aliasProviderId),
+      }
+    },
+    submitTurn: async (req, fence) => {
+      const shouldRewriteBack = req.session.providerId === aliasProviderId
+      const result = await adapter.submitTurn({ ...req, session: rewriteSession(req.session) }, fence)
+      if (!result.ok || !shouldRewriteBack) return result
+      return {
+        ok: true,
+        value: rewriteTurnSessionProviderId(result.value, resolvedProviderId, aliasProviderId),
+      }
+    },
+    controlTurn: async (req, fence) => {
+      const shouldRewriteBack = req.session.providerId === aliasProviderId
+      const result = await adapter.controlTurn({ ...req, session: rewriteSession(req.session) }, fence)
+      if (!result.ok || !shouldRewriteBack) return result
+      return {
+        ok: true,
+        value: rewriteTurnSessionProviderId(result.value, resolvedProviderId, aliasProviderId),
+      }
+    },
   }
 }
 

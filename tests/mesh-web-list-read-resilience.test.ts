@@ -6,7 +6,10 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createServiceCodexPlatform } from '../packages/cli/src/cli/service-codex-platform.js'
 import { listTasksViaLocalHistory } from '../packages/cli/src/cli/service-local-history-router.js'
-import { wrapMeshAliasExactAdapter } from '../packages/cli/src/cli/service-runtime-model-catalog.js'
+import {
+  resolveMeshListProviderIds,
+  wrapMeshAliasExactAdapter,
+} from '../packages/cli/src/cli/service-runtime-model-catalog.js'
 import type {
   CordisXSessionProjection,
   CordisXSessionSummary,
@@ -226,15 +229,16 @@ describe('Mesh Web list/read resilience', () => {
     expect(result.ok).toBe(true)
     if (result.ok) {
       expect(result.value.ref).toEqual({
-        providerId: meshFmAiden,
+        providerId: meshCodexAlias,
         remoteSessionId: '01a22181-1a50-76c1-af23-c33414c4fb1a',
       })
+      expect(result.value.model.providerId).toBe(meshCodexAlias)
       expect(result.value.title).toBe('Web Manager Mesh Session')
     }
     expect(readCalls).toEqual([{ providerId: 'fm-aiden', remoteSessionId: '01a22181-1a50-76c1-af23-c33414c4fb1a' }])
   })
 
-  it('wrapMeshAliasExactAdapter rewrites session.providerId for read/control/submit/controlTurn', async () => {
+  it('wrapMeshAliasExactAdapter rewrites session.providerId on requests and responses for read/control/submit/controlTurn', async () => {
     const alias = 'mesh:node_111111111111111111111111:codex'
     const resolved = 'mesh:node_111111111111111111111111:fm-aiden'
     const seen: string[] = []
@@ -245,36 +249,117 @@ describe('Mesh Web list/read resilience', () => {
       }),
       readTask: async req => {
         seen.push(`read:${req.session.providerId}`)
-        return { ok: false, error: { code: 'task-not-found', message: 'stub' } }
+        return {
+          ok: true,
+          value: {
+            contract: 'cordisx.platform-session-projection/v1',
+            schemaVersion: 1,
+            ref: { providerId: req.session.providerId, remoteSessionId: req.session.remoteSessionId },
+            hostId: 'remote',
+            model: { providerId: req.session.providerId, modelId: 'gpt-5-codex' },
+            cwd: '/srv/app',
+            state: 'active',
+            turns: [],
+          },
+        }
       },
       createTask: async () => ({ ok: false, error: { code: 'adapter-unavailable', message: 'stub' } }),
       controlTask: async req => {
         seen.push(`control:${req.session.providerId}`)
-        return { ok: false, error: { code: 'adapter-unavailable', message: 'stub' } }
+        if (req.action === 'delete') {
+          return {
+            ok: true,
+            value: {
+              action: 'delete',
+              session: { providerId: req.session.providerId, remoteSessionId: req.session.remoteSessionId },
+              deleted: true,
+            },
+          }
+        }
+        return {
+          ok: true,
+          value: {
+            action: req.action,
+            session: makeSummary(req.session.providerId, req.session.remoteSessionId, '2026-12-20T09:00:00Z'),
+          },
+        }
       },
       submitTurn: async req => {
         seen.push(`submit:${req.session.providerId}`)
-        return { ok: false, error: { code: 'adapter-unavailable', message: 'stub' } }
+        return {
+          ok: true,
+          value: {
+            session: { providerId: req.session.providerId, remoteSessionId: req.session.remoteSessionId },
+            turnId: 'turn-1',
+          },
+        }
       },
       controlTurn: async req => {
         seen.push(`controlTurn:${req.session.providerId}`)
-        return { ok: false, error: { code: 'adapter-unavailable', message: 'stub' } }
+        return {
+          ok: true,
+          value: {
+            action: req.action,
+            session: { providerId: req.session.providerId, remoteSessionId: req.session.remoteSessionId },
+            turnId: 'turn-1',
+          },
+        }
       },
     }
     const wrapped = wrapMeshAliasExactAdapter(base, alias, resolved)
     const session = { providerId: alias, remoteSessionId: 's1' }
-    await wrapped.readTask({ session })
-    await wrapped.controlTask({ session, action: 'continue' })
-    await wrapped.submitTurn({ session, message: 'hi' })
-    await wrapped.controlTurn({ session, action: 'interrupt' })
-    await wrapped.readTask({ session: { providerId: 'other', remoteSessionId: 's2' } })
+    const readRes = await wrapped.readTask({ session })
+    expect(readRes.ok && readRes.value.ref.providerId).toBe(alias)
+    expect(readRes.ok && readRes.value.model.providerId).toBe(alias)
+
+    const ctrlRes = await wrapped.controlTask({ session, action: 'continue' })
+    expect(ctrlRes.ok && ctrlRes.value.action === 'continue' && ctrlRes.value.session.ref.providerId).toBe(alias)
+    expect(ctrlRes.ok && ctrlRes.value.action === 'continue' && ctrlRes.value.session.model.providerId).toBe(alias)
+
+    const delRes = await wrapped.controlTask({ session, action: 'delete' })
+    expect(delRes.ok && delRes.value.session.providerId).toBe(alias)
+
+    const submitRes = await wrapped.submitTurn({ session, message: 'hi' })
+    expect(submitRes.ok && submitRes.value.session.providerId).toBe(alias)
+
+    const ctrlTurnRes = await wrapped.controlTurn({ session, action: 'interrupt' })
+    expect(ctrlTurnRes.ok && ctrlTurnRes.value.session.providerId).toBe(alias)
+
+    const otherRes = await wrapped.readTask({ session: { providerId: 'other', remoteSessionId: 's2' } })
+    expect(otherRes.ok && otherRes.value.ref.providerId).toBe('other')
+
+    const directResolvedRes = await wrapped.readTask({ session: { providerId: resolved, remoteSessionId: 's3' } })
+    expect(directResolvedRes.ok && directResolvedRes.value.ref.providerId).toBe(resolved)
+
     expect(seen).toEqual([
       `read:${resolved}`,
+      `control:${resolved}`,
       `control:${resolved}`,
       `submit:${resolved}`,
       `controlTurn:${resolved}`,
       'read:other',
+      `read:${resolved}`,
     ])
+  })
+
+  it('resolveMeshListProviderIds resolves and deduplicates mesh alias providerIds', () => {
+    const statuses = [
+      { providerId: 'openai', state: 'ready' },
+      { providerId: 'mesh:node_111111111111111111111111:fm-aiden', state: 'ready' },
+      { providerId: 'mesh:node_111111111111111111111111:agy-local', state: 'ready' },
+    ]
+    const resolved = resolveMeshListProviderIds(
+      [
+        'mesh:node_111111111111111111111111:codex',
+        'mesh:node_111111111111111111111111:fm-aiden',
+        'openai',
+      ],
+      statuses,
+    )
+    expect(resolved.providerIds).toEqual(['mesh:node_111111111111111111111111:fm-aiden', 'openai'])
+    expect(resolved.aliases.get('mesh:node_111111111111111111111111:fm-aiden')).toBe(
+      'mesh:node_111111111111111111111111:codex',
+    )
   })
 
   it('FleetTaskPagination tolerates individual mesh provider failures and fails only when all fail', async () => {

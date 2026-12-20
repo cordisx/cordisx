@@ -7,6 +7,7 @@ import {
   type SshWorkspacesSnapshot,
 } from './service-ssh-workspaces.js'
 import {
+  listTasksWithMeshAliases,
   readFleetTaskWithMeshAlias,
   serviceRuntimeModelCatalog,
   withMeshExactProviderGeneration as withMeshExact,
@@ -810,10 +811,8 @@ export function createServiceCodexPlatform(input: {
         activeMeshProviderIds: () =>
           fleet?.providerStatuses().filter(s => s.state === 'ready' && s.providerId.startsWith('mesh:'))
             .map(s => s.providerId) ?? [],
-        warmFleetInBackground: () => {
-          if (!fleet && !closed) void ensure().catch(() => undefined)
-        },
-        fallbackList: async q => external ? await external.list(q) : await (await ensure()).listTasks(q),
+        warmFleetInBackground: () => void (!fleet && !closed && ensure().catch(() => undefined)),
+        fallbackList: async q => await listTasksWithMeshAliases(await ensure(), external, q),
         projections: input.externalTasks?.()?.coordinatorTaskProjections?.(),
       }),
     readTask: async value => {
