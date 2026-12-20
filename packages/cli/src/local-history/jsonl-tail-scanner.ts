@@ -343,9 +343,10 @@ export async function scanJsonLinesForward(
     const fileSize = stat.size
     const mtimeMs = stat.mtimeMs
     const ino = stat.ino
-    const startPos = options.startOffset !== undefined && options.startOffset > 0
-      ? Math.min(fileSize, Math.floor(options.startOffset))
-      : 0
+    const startPos =
+      options.startOffset !== undefined && Number.isFinite(options.startOffset) && options.startOffset > 0
+        ? Math.min(fileSize, Math.floor(options.startOffset))
+        : 0
     if (fileSize <= 0 || startPos >= fileSize) {
       return {
         fileSize,

@@ -393,6 +393,14 @@ export interface CordisXTimelineTurnIndexEntry {
   readonly timestamp?: string
   /** Optional opaque cursor pointing to the start of this turn for O(1) seek via `beforeCursor`. */
   readonly cursor?: string
+  /** Optional latest observed active context input tokens for this turn. */
+  readonly activeContextTokens?: number
+  /** Optional observed model context window size for this turn. */
+  readonly contextWindow?: number
+  /** Optional marker indicating this turn experienced a context compaction event. */
+  readonly isCompaction?: boolean
+  /** Optional number of compaction events recorded in this turn. */
+  readonly compactionCount?: number
 }
 
 export type CordisXContextSourceCategory =
