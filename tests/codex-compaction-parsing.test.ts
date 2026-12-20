@@ -233,7 +233,7 @@ describe('Codex compaction parsing across rollout tail, timeline index, live pro
     expect(compactedTurn.id).toBe('01a28f63-9de9-7943-ba5b-0b858ba48cab')
     const compactions = compactedTurn.items.filter(item => item.activity?.kind === 'compaction')
     expect(compactions).toHaveLength(1)
-    expect(compactions[0]).toEqual({
+    expect(compactions[0]).toMatchObject({
       id: '01a28f63-a11f-75b0-966b-8f656ed4fed5',
       kind: 'unknown',
       activity: {
@@ -246,6 +246,10 @@ describe('Codex compaction parsing across rollout tail, timeline index, live pro
       completedAt: new Date(1797702045104).toISOString(),
       durationMs: 44_177,
     })
+    expect(compactions[0]!.text).toContain('Compaction window: #6')
+    expect(compactions[0]!.text).toContain('## Replacement History')
+    expect(compactions[0]!.text).toContain('## Latest Token Usage')
+    expect(compactions[0]!.text).toContain('gpt-6.3-astra')
     expect(compactedTurn.usage).toEqual({
       inputTokens: 55_627,
       outputTokens: 68,
@@ -379,20 +383,22 @@ describe('Codex compaction parsing across rollout tail, timeline index, live pro
 
     const soloTurn = res.turns[0]!
     expect(soloTurn.id).toBe('turn-solo-compacted')
-    expect(soloTurn.items).toEqual([
-      {
-        id: 'win-solo-1',
-        kind: 'unknown',
-        text: 'Summary from prior model window.',
-        activity: {
-          contract: 'cordisx.platform-history-activity/v1',
-          schemaVersion: 1,
-          kind: 'compaction',
-          state: 'completed',
-        },
-        startedAt: '2026-12-14T04:51:26.737Z',
+    expect(soloTurn.items).toHaveLength(1)
+    expect(soloTurn.items[0]).toMatchObject({
+      id: 'win-solo-1',
+      kind: 'unknown',
+      activity: {
+        contract: 'cordisx.platform-history-activity/v1',
+        schemaVersion: 1,
+        kind: 'compaction',
+        state: 'completed',
       },
-    ])
+      startedAt: '2026-12-14T04:51:26.737Z',
+    })
+    expect(soloTurn.items[0]!.text).toContain('## Plaintext Summary')
+    expect(soloTurn.items[0]!.text).toContain('Summary from prior model window.')
+    expect(soloTurn.items[0]!.text).toContain('## Replacement History')
+    expect(soloTurn.items[0]!.text).toContain('## Latest Token Usage')
     expect(soloTurn.usage).toEqual({
       totalTokens: 42_500,
       contextWindow: 258_400,
@@ -505,5 +511,298 @@ describe('Codex compaction parsing across rollout tail, timeline index, live pro
     } finally {
       host.dispose()
     }
+  })
+
+  it('preserves rich encrypted compaction breakdown inline without raw ciphertext and attaches per-step usage inside multi-step turns', async () => {
+    const dir = await makeTempDir('cx-codex-step-usage-')
+    const rolloutPath = path.join(dir, 'rollout-steps.jsonl')
+    const rawCiphertext = 'E'.repeat(120_000)
+
+    const lines = [
+      JSON.stringify({
+        timestamp: '2026-12-20T10:00:00.000Z',
+        type: 'event_msg',
+        payload: { type: 'task_started', turn_id: 'turn-multi-step' },
+      }),
+      JSON.stringify({
+        timestamp: '2026-12-20T10:00:01.000Z',
+        type: 'event_msg',
+        payload: { type: 'user_message', turn_id: 'turn-multi-step', message: 'Investigate compaction cliff' },
+      }),
+      // Step 1: tool call -> 244k tokens
+      JSON.stringify({
+        timestamp: '2026-12-20T10:00:02.000Z',
+        type: 'response_item',
+        payload: {
+          type: 'function_call',
+          id: 'fc_1',
+          call_id: 'call_1',
+          name: 'exec',
+          arguments: '{"cmd":"ls"}',
+          internal_chat_message_metadata_passthrough: { turn_id: 'turn-multi-step' },
+        },
+      }),
+      JSON.stringify({
+        timestamp: '2026-12-20T10:00:03.000Z',
+        type: 'response_item',
+        payload: { type: 'function_call_output', call_id: 'call_1', output: 'file1.ts' },
+      }),
+      JSON.stringify({
+        timestamp: '2026-12-20T10:00:04.000Z',
+        type: 'event_msg',
+        payload: {
+          type: 'token_count',
+          turn_id: 'turn-multi-step',
+          info: {
+            total_token_usage: {
+              input_tokens: 244_000,
+              cached_input_tokens: 200_000,
+              output_tokens: 100,
+              total_tokens: 244_100,
+            },
+            last_token_usage: {
+              input_tokens: 244_000,
+              cached_input_tokens: 200_000,
+              output_tokens: 100,
+              total_tokens: 244_100,
+            },
+            model_context_window: 258_400,
+          },
+        },
+      }),
+      // Duplicate token_count event must be ignored
+      JSON.stringify({
+        timestamp: '2026-12-20T10:00:04.100Z',
+        type: 'event_msg',
+        payload: {
+          type: 'token_count',
+          turn_id: 'turn-multi-step',
+          info: {
+            total_token_usage: {
+              input_tokens: 244_000,
+              cached_input_tokens: 200_000,
+              output_tokens: 100,
+              total_tokens: 244_100,
+            },
+            last_token_usage: { input_tokens: 999, cached_input_tokens: 0, output_tokens: 1, total_tokens: 1_000 },
+            model_context_window: 258_400,
+          },
+        },
+      }),
+      // Mid-turn compaction with encrypted payload + replacement_history + retained_context
+      JSON.stringify({
+        timestamp: '2026-12-20T10:00:05.000Z',
+        type: 'compacted',
+        payload: {
+          window_number: 8,
+          window_id: 'win_8_id',
+          compaction_response_id: 'resp_cmp_8',
+          message: '',
+          replacement_history: [
+            {
+              type: 'compaction',
+              id: 'cmp_01abcdef',
+              encrypted_content: rawCiphertext,
+            },
+            {
+              type: 'message',
+              role: 'developer',
+              content: [{
+                type: 'input_text',
+                text: '<permissions instructions>\n`sandbox_mode` is `workspace-write`\n</permissions instructions>',
+              }],
+              internal_chat_message_metadata_passthrough: { content_item_kinds: ['permissions.instructions'] },
+            },
+            {
+              type: 'message',
+              role: 'user',
+              content: [{ type: 'input_text', text: 'Keep the mesh alias fix small and verified.' }],
+              internal_chat_message_metadata_passthrough: { content_item_kinds: ['user.text'] },
+            },
+            {
+              type: 'function_call_output',
+              call_id: 'call_prev',
+              output: 'previous command output summary line',
+            },
+          ],
+          retained_context: {
+            user_messages: [
+              ...Array.from({ length: 12 }, (_, idx) => ({
+                order: idx + 1,
+                turn_id: `t-${idx + 1}`,
+                text: `User message #${idx + 1}`,
+              })),
+            ],
+            assistant_messages: [{ order: 1, turn_id: 't-1', text: 'Assistant retained reply' }],
+            sender_deliveries: [{ sender: 'worker-a', turn_id: 't-2', text: 'Subagent delivery ok' }],
+            verified_answers: [{ id: 'va-1' }, { id: 'va-2' }],
+            incomplete: ['pending_tool'],
+          },
+          latest_token_usage_record: {
+            turn_id: 'turn-multi-step',
+            model: 'gpt-6.3-astra',
+            usage: { input_tokens: 244_000, cached_input_tokens: 200_000, output_tokens: 100, total_tokens: 244_100 },
+          },
+        },
+      }),
+      // Zero-only post-compaction reset event must NOT attach usage to compaction item
+      JSON.stringify({
+        timestamp: '2026-12-20T10:00:05.500Z',
+        type: 'event_msg',
+        payload: {
+          type: 'token_count',
+          turn_id: 'turn-multi-step',
+          info: {
+            total_token_usage: {
+              input_tokens: 244_000,
+              cached_input_tokens: 200_000,
+              output_tokens: 100,
+              total_tokens: 244_100,
+            },
+            last_token_usage: { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0, total_tokens: 78_000 },
+            model_context_window: 258_400,
+          },
+        },
+      }),
+      // Step 2: tool call -> 78.7k tokens
+      JSON.stringify({
+        timestamp: '2026-12-20T10:00:06.000Z',
+        type: 'response_item',
+        payload: {
+          type: 'function_call',
+          id: 'fc_2',
+          call_id: 'call_2',
+          name: 'read_file',
+          arguments: '{"path":"a.ts"}',
+          internal_chat_message_metadata_passthrough: { turn_id: 'turn-multi-step' },
+        },
+      }),
+      JSON.stringify({
+        timestamp: '2026-12-20T10:00:07.000Z',
+        type: 'event_msg',
+        payload: {
+          type: 'token_count',
+          turn_id: 'turn-multi-step',
+          info: {
+            total_token_usage: {
+              input_tokens: 322_700,
+              cached_input_tokens: 250_000,
+              output_tokens: 300,
+              total_tokens: 323_000,
+            },
+            last_token_usage: {
+              input_tokens: 78_700,
+              cached_input_tokens: 50_000,
+              output_tokens: 200,
+              total_tokens: 78_900,
+            },
+            model_context_window: 258_400,
+          },
+        },
+      }),
+      // Step 3: assistant reply -> 80.6k tokens
+      JSON.stringify({
+        timestamp: '2026-12-20T10:00:08.000Z',
+        type: 'response_item',
+        payload: {
+          type: 'message',
+          id: 'msg_final',
+          role: 'assistant',
+          content: [{ type: 'output_text', text: 'Done after compaction.' }],
+          internal_chat_message_metadata_passthrough: { turn_id: 'turn-multi-step' },
+        },
+      }),
+      JSON.stringify({
+        timestamp: '2026-12-20T10:00:09.000Z',
+        type: 'event_msg',
+        payload: {
+          type: 'token_count',
+          turn_id: 'turn-multi-step',
+          info: {
+            total_token_usage: {
+              input_tokens: 403_300,
+              cached_input_tokens: 329_000,
+              output_tokens: 600,
+              total_tokens: 403_900,
+            },
+            last_token_usage: {
+              input_tokens: 80_600,
+              cached_input_tokens: 79_000,
+              output_tokens: 300,
+              total_tokens: 80_900,
+            },
+            model_context_window: 258_400,
+          },
+        },
+      }),
+      JSON.stringify({
+        timestamp: '2026-12-20T10:00:10.000Z',
+        type: 'event_msg',
+        payload: { type: 'task_complete', turn_id: 'turn-multi-step', last_agent_message: 'Done after compaction.' },
+      }),
+    ]
+    await writeFile(rolloutPath, `${lines.join('\n')}\n`, 'utf8')
+
+    const tail = await readCodexRolloutTail(rolloutPath, { limit: 10 })
+    expect(tail.turns).toHaveLength(1)
+    const turn = tail.turns[0]!
+
+    const tool1 = turn.items.find(i => i.id === 'fc_1')!
+    const compact = turn.items.find(i => i.activity?.kind === 'compaction')!
+    const tool2 = turn.items.find(i => i.id === 'fc_2')!
+    const assistant = turn.items.find(i => i.id === 'msg_final')!
+
+    expect(tool1.usage).toEqual({
+      inputTokens: 244_000,
+      cachedInputTokens: 200_000,
+      outputTokens: 100,
+      totalTokens: 244_100,
+    })
+    expect(compact.usage).toBeUndefined()
+    expect(tool2.usage).toEqual({
+      inputTokens: 78_700,
+      cachedInputTokens: 50_000,
+      outputTokens: 200,
+      totalTokens: 78_900,
+    })
+    expect(assistant.usage).toEqual({
+      inputTokens: 80_600,
+      cachedInputTokens: 79_000,
+      outputTokens: 300,
+      totalTokens: 80_900,
+    })
+
+    // Inline compaction text preserves structured details WITHOUT retaining raw 120KB ciphertext.
+    expect(compact.text).toBeDefined()
+    expect(compact.text!.length).toBeLessThan(16_000)
+    expect(compact.text).not.toContain('E'.repeat(1_000))
+    expect(compact.text).toContain('Compaction window: #8 (win_8_id)')
+    expect(compact.text).toContain('## Encrypted Summary')
+    expect(compact.text).toContain('encrypted and cannot be decrypted locally')
+    expect(compact.text).toContain('cmp_01abcdef')
+    expect(compact.text).toContain('120,000 bytes')
+    expect(compact.text).toContain('## Replacement History')
+    expect(compact.text).toContain('previous command output summary line')
+    expect(compact.text).toContain('## Retained User Messages')
+    expect(compact.text).toContain('Count: 12 (showing latest 10)')
+    expect(compact.text).not.toContain('User message #1\n')
+    expect(compact.text).toContain('User message #12')
+    expect(compact.text).toContain('## Retained Assistant Messages')
+    expect(compact.text).toContain('Assistant retained reply')
+    expect(compact.text).toContain('## Sender Deliveries')
+    expect(compact.text).toContain('Subagent delivery ok')
+    expect(compact.text).toContain('Verified answers: 2')
+    expect(compact.text).toContain('Incomplete: 1 (pending_tool)')
+    expect(compact.text).toContain('## Latest Token Usage')
+    expect(compact.text).toContain('gpt-6.3-astra')
+
+    // contextSources compaction item carries the same deterministic headers
+    const csCompact = tail.contextSources?.find(s => s.id === 'compacted-history')
+    expect(csCompact?.content).toContain('## Encrypted Summary')
+    expect(csCompact?.content).toContain('## Replacement History')
+    expect(csCompact?.content).toContain('## Retained User Messages')
+    expect(csCompact?.content).toContain('## Retained Assistant Messages')
+    expect(csCompact?.content).toContain('## Sender Deliveries')
+    expect(csCompact?.content).toContain('## Latest Token Usage')
   })
 })

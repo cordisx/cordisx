@@ -338,18 +338,20 @@ describe('Mesh fleet sync resilience and alias read routing', () => {
         .toBe(true)
     })
 
+    const meshCodexAlias = formatMeshProviderId(remoteSelf.nodeId, 'codex')
     const result = await localPlatform.readTask({
       session: {
-        providerId: formatMeshProviderId(remoteSelf.nodeId, 'codex'),
+        providerId: meshCodexAlias,
         remoteSessionId: 'bound-sess-42',
       },
     })
     expect(result.ok).toBe(true)
     if (result.ok) {
       expect(result.value.ref).toEqual({
-        providerId: meshFmAiden,
+        providerId: meshCodexAlias,
         remoteSessionId: 'bound-sess-42',
       })
+      expect(result.value.model.providerId).toBe(meshCodexAlias)
       expect(result.value.title).toBe('Channel Bound Session')
     }
     expect(readCalls).toEqual([{ providerId: 'fm-aiden', remoteSessionId: 'bound-sess-42' }])

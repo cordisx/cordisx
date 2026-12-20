@@ -5,6 +5,7 @@ import { type JsonLineWithOffsets, scanJsonLinesBackward } from './jsonl-tail-sc
 import {
   buildCodexContextSources,
   type CodexContextObservation,
+  extractCodexCompactionInlineSummary,
   extractCodexContextObservation,
 } from './transcript-codex-context-sources.js'
 import {
@@ -79,9 +80,44 @@ function slimCodexCompactedRecord(record: Record<string, unknown>): Record<strin
     replacement_history: _rh,
     replacement_history_metadata: _rhm,
     retained_context: _rc,
+    encrypted_content: _ec,
     ...slimPayload
   } = payload
   return { ...record, payload: slimPayload }
+}
+
+function extractCodexStepUsage(payload: Record<string, unknown>): CordisXTaskContentItem['usage'] | undefined {
+  const info = asObj(payload.info)
+  const last = asObj(info?.last_token_usage)
+  if (!last) return undefined
+  const input = typeof last.input_tokens === 'number' && Number.isFinite(last.input_tokens) && last.input_tokens >= 0
+    ? Math.round(last.input_tokens)
+    : undefined
+  const cached = typeof last.cached_input_tokens === 'number'
+      && Number.isFinite(last.cached_input_tokens)
+      && last.cached_input_tokens >= 0
+    ? Math.round(last.cached_input_tokens)
+    : undefined
+  const output =
+    typeof last.output_tokens === 'number' && Number.isFinite(last.output_tokens) && last.output_tokens >= 0
+      ? Math.round(last.output_tokens)
+      : undefined
+  const total = typeof last.total_tokens === 'number' && Number.isFinite(last.total_tokens) && last.total_tokens >= 0
+    ? Math.round(last.total_tokens)
+    : undefined
+  if (input === undefined && cached === undefined && output === undefined && total === undefined) {
+    return undefined
+  }
+  // Skip zero-only reset events (e.g. post-compaction baseline resets with last_in=0 && last_out=0).
+  if ((input ?? 0) === 0 && (output ?? 0) === 0) {
+    return undefined
+  }
+  return {
+    ...(input !== undefined ? { inputTokens: input } : {}),
+    ...(cached !== undefined ? { cachedInputTokens: cached } : {}),
+    ...(output !== undefined ? { outputTokens: output } : {}),
+    ...(total !== undefined ? { totalTokens: total } : {}),
+  }
 }
 
 function extractCodexCompactedTurnId(payload: Record<string, unknown>): string | undefined {
@@ -179,6 +215,7 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
   const includeContextSources = beforeOffset === undefined
   const collected: JsonLineWithOffsets[] = []
   const tailContextObservations: CodexContextObservation[] = []
+  const inlineCompactionSummaries = new Map<number, string>()
   let seenCompactedContext = false
   const skippedToolOutputTimes = new Map<string, string>()
   let taskStartedSeen = 0
@@ -195,17 +232,25 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
       const type = record.type
       const payload = asObj(record.payload)
 
+      let inlineSummary: string | undefined
       if (includeContextSources) {
         const ctxObs = extractCodexContextObservation(record, entry.startOffset, {
           skipCompactedPayload: seenCompactedContext,
         })
         if (ctxObs) {
-          if (ctxObs.compacted) seenCompactedContext = true
+          if (ctxObs.compacted) {
+            seenCompactedContext = true
+            inlineSummary = ctxObs.compacted.compactionItem.content
+          }
           tailContextObservations.push(ctxObs)
         }
         if (type === 'response_item' && payload?.type === 'additional_tools') {
           return 'continue'
         }
+      }
+      if (type === 'compacted' && payload) {
+        const summary = inlineSummary ?? extractCodexCompactionInlineSummary(payload)
+        if (summary) inlineCompactionSummaries.set(entry.startOffset, summary)
       }
 
       if (!detectedCwd && (type === 'session_meta' || type === 'turn_context') && typeof payload?.cwd === 'string') {
@@ -253,6 +298,7 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
     timing: TurnTimingTracker
     usage: TokenUsageAccumulator
     pendingCompactionIndex?: number | undefined
+    lastStepItemIndex?: number | undefined
     compactionFallbackUsage?: CordisXTokenUsage | undefined
   }
 
@@ -265,7 +311,11 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
   const pushTurnItem = (turn: WorkingCodexTurn, item: CordisXTaskContentItem): number => {
     turn.pendingCompactionIndex = undefined
     turn.items.push(item)
-    return turn.items.length - 1
+    const idx = turn.items.length - 1
+    if (item.kind === 'tool' || item.kind === 'assistant-message' || item.activity?.kind === 'compaction') {
+      turn.lastStepItemIndex = idx
+    }
+    return idx
   }
 
   const recordCompaction = (
@@ -340,6 +390,7 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
       ...(input.text !== undefined ? { text: input.text } : {}),
       ...input.timing,
     })
+    turn.lastStepItemIndex = idx
     turn.pendingCompactionIndex = input.pairCandidate || input.state === 'in-progress' ? idx : undefined
   }
 
@@ -378,7 +429,7 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
       const t = ensureTurn(turnId, startOffset)
       const timing = extractRecordTiming(payload, recordTs)
       const rawMsg = typeof payload.message === 'string' ? payload.message.trim() : ''
-      const summary = rawMsg || undefined
+      const summary = inlineCompactionSummaries.get(startOffset) || rawMsg || undefined
       const itemId = asStr(payload.window_id) ?? asStr(payload.compaction_response_id) ?? `compact-${startOffset}`
       const latestUsage = asObj(payload.latest_token_usage_record)
       const fallbackUsage = extractNormalizedUsage(latestUsage?.usage)
@@ -404,6 +455,13 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
         if (delta && target) {
           target.usage.add(delta)
           target.timing.record(recordTs)
+          const stepUsage = extractCodexStepUsage(payload)
+          if (stepUsage && target.lastStepItemIndex !== undefined) {
+            const existing = target.items[target.lastStepItemIndex]
+            if (existing && !existing.usage) {
+              target.items[target.lastStepItemIndex] = { ...existing, usage: stepUsage }
+            }
+          }
         } else if (target) {
           const baselineFallback = extractCodexBaselineFallback(payload)
           if (baselineFallback) {

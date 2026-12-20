@@ -364,6 +364,13 @@ export interface CordisXTaskContentItem {
   readonly completedAt?: string
   /** Optional measured duration in non-negative finite milliseconds. */
   readonly durationMs?: number
+  /** Optional measured token usage for the LLM step associated with this item. */
+  readonly usage?: {
+    readonly inputTokens?: number
+    readonly cachedInputTokens?: number
+    readonly outputTokens?: number
+    readonly totalTokens?: number
+  }
 }
 
 export interface CordisXTurnProjection {

@@ -1,8 +1,22 @@
 import type { CordisXContextSourceCategory, CordisXContextSourceItem } from '../platform-contracts.js'
+import {
+  estimateJsonBytes,
+  extractLatestTokenUsageLines,
+  extractReadableTextFromUnknown,
+  extractRetainedSectionLines,
+  formatByteSize,
+  formatIncompleteFlag,
+  formatNumber,
+  MAX_INLINE_COMPACTION_SUMMARY_CHARS,
+  MAX_REPLACEMENT_PREVIEWS,
+  pushLatestSample,
+  sanitizeExcerpt,
+} from './transcript-codex-compaction-snapshot.js'
 import { asObj, asStr } from './transcript-parser-common.js'
 
 export const MAX_CONTEXT_SOURCE_CONTENT_CHARS = 128_000
 export const MAX_CONTEXT_SOURCE_ITEM_NAMES = 256
+export { MAX_INLINE_COMPACTION_SUMMARY_CHARS }
 const EST_TOKENS_PER_IMAGE = 1_000
 const CJK_RE = /[\u3400-\u4DBF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]/gu
 
@@ -63,45 +77,6 @@ export function boundContextSourceContent(text: string): { readonly content: str
     content: text.slice(0, MAX_CONTEXT_SOURCE_CONTENT_CHARS),
     truncated: true,
   }
-}
-
-function estimateJsonBytes(value: unknown, depth = 0): number {
-  if (value === null || value === undefined) return 4
-  if (depth > 16) return 16
-  switch (typeof value) {
-    case 'string':
-      return Buffer.byteLength(value, 'utf8') + 2
-    case 'number':
-      return String(value).length
-    case 'boolean':
-      return value ? 4 : 5
-    case 'object': {
-      if (Array.isArray(value)) {
-        let total = 2
-        for (let i = 0; i < value.length; i += 1) {
-          total += estimateJsonBytes(value[i], depth + 1) + (i > 0 ? 1 : 0)
-        }
-        return total
-      }
-      let total = 2
-      let first = true
-      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-        if (v === undefined) continue
-        if (!first) total += 1
-        first = false
-        total += Buffer.byteLength(k, 'utf8') + 3 + estimateJsonBytes(v, depth + 1)
-      }
-      return total
-    }
-    default:
-      return 0
-  }
-}
-
-function formatByteSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
 export function dedupeCapContextNames(names: readonly string[]): readonly string[] {
@@ -552,12 +527,20 @@ function estimateReplacementItemHistoryCost(item: Record<string, unknown>): {
   }
 }
 
-function extractCompactedSnapshot(payload: Record<string, unknown>): ExtractedCompactedSnapshot | undefined {
+function extractCompactedSnapshot(
+  payload: Record<string, unknown>,
+  options: { readonly includeEmbedded?: boolean; readonly maxChars?: number } = {},
+): ExtractedCompactedSnapshot | undefined {
+  const includeEmbedded = options.includeEmbedded !== false
   const windowNumber = typeof payload.window_number === 'number' && Number.isFinite(payload.window_number)
     ? Math.round(payload.window_number)
     : undefined
   const windowId = asStr(payload.window_id)
+  const compactionResponseId = asStr(payload.compaction_response_id)
   const rawMessage = typeof payload.message === 'string' ? payload.message.trim() : ''
+  const topLevelEncryptedBytes = typeof payload.encrypted_content === 'string'
+    ? Buffer.byteLength(payload.encrypted_content, 'utf8')
+    : 0
   const replacementHistory = Array.isArray(payload.replacement_history) ? payload.replacement_history : []
   const retainedContext = payload.retained_context
   const retainedContextBytes = retainedContext !== undefined && retainedContext !== null
@@ -565,20 +548,62 @@ function extractCompactedSnapshot(payload: Record<string, unknown>): ExtractedCo
     : 0
   const retainedContextObj = asObj(retainedContext)
   const retainedKeys = retainedContextObj ? Object.keys(retainedContextObj) : []
+  const latestUsageLines = extractLatestTokenUsageLines(payload.latest_token_usage_record)
 
-  if (replacementHistory.length === 0 && retainedContextBytes === 0 && !rawMessage && windowNumber === undefined) {
+  if (
+    replacementHistory.length === 0
+    && retainedContextBytes === 0
+    && !rawMessage
+    && windowNumber === undefined
+    && topLevelEncryptedBytes === 0
+    && latestUsageLines.length === 0
+  ) {
     return undefined
   }
 
   const roleStats = new Map<string, { count: number; bytes: number }>()
+  const rolePreviews = new Map<string, string[]>()
   const embeddedEntries: ExtractedContextEntry[] = []
   const embeddedToolNamespaces: ExtractedToolNamespace[] = []
+  const encryptedItemIds: string[] = []
+  const devLabels: string[] = []
+  const devLabelSet = new Set<string>()
+  const toolNsNames: string[] = []
+  const toolNsSet = new Set<string>()
+
+  const pushDevLabel = (label: string) => {
+    const clean = sanitizeExcerpt(label, 80)
+    if (!clean || devLabelSet.has(clean) || devLabels.length >= 8) return
+    devLabelSet.add(clean)
+    devLabels.push(clean)
+  }
+
+  const pushToolNs = (name: string) => {
+    const clean = name.trim()
+    if (!clean || toolNsSet.has(clean) || toolNsNames.length >= 8) return
+    toolNsSet.add(clean)
+    toolNsNames.push(clean)
+  }
+
+  const pushRolePreview = (bucketKey: string, preview: string | undefined) => {
+    if (!preview) return
+    let list = rolePreviews.get(bucketKey)
+    if (!list) {
+      list = []
+      rolePreviews.set(bucketKey, list)
+    }
+    pushLatestSample(list, preview, MAX_REPLACEMENT_PREVIEWS)
+  }
 
   let historyBytes = 0
   let historyTokens = 0
   let totalReplacementBytes = 0
   let totalImages = 0
-  let totalEncryptedBytes = 0
+  let totalEncryptedBytes = topLevelEncryptedBytes
+  if (topLevelEncryptedBytes > 0) {
+    const topId = asStr(payload.id) ?? asStr(payload.item_id)
+    if (topId) encryptedItemIds.push(topId)
+  }
 
   for (const rawItem of replacementHistory) {
     const item = asObj(rawItem)
@@ -595,7 +620,27 @@ function extractCompactedSnapshot(payload: Record<string, unknown>): ExtractedCo
       bucket.bytes += toolBytes
       totalReplacementBytes += toolBytes
       roleStats.set(bucketKey, bucket)
-      embeddedToolNamespaces.push(...namespaces)
+      for (const ns of namespaces) pushToolNs(ns.name)
+      if (includeEmbedded) embeddedToolNamespaces.push(...namespaces)
+      continue
+    }
+
+    if (itemType === 'compaction') {
+      const cost = estimateReplacementItemHistoryCost(item)
+      bucket.bytes += cost.bytes
+      totalReplacementBytes += cost.bytes
+      historyBytes += cost.bytes
+      historyTokens += cost.tokens
+      totalEncryptedBytes += cost.encryptedBytes
+      roleStats.set(bucketKey, bucket)
+      const cmpId = asStr(item.id)
+      if (cmpId && !encryptedItemIds.includes(cmpId)) encryptedItemIds.push(cmpId)
+      if (cost.encryptedBytes > 0) {
+        pushRolePreview(
+          bucketKey,
+          `${cmpId ? `${cmpId} ` : ''}(encrypted, ${formatByteSize(cost.encryptedBytes)})`,
+        )
+      }
       continue
     }
 
@@ -606,8 +651,23 @@ function extractCompactedSnapshot(payload: Record<string, unknown>): ExtractedCo
         bucket.bytes += promptBytes
         totalReplacementBytes += promptBytes
         roleStats.set(bucketKey, bucket)
-        embeddedEntries.push(...extracted)
+        for (const e of extracted) {
+          pushDevLabel(e.detail ? `${e.label} (${e.detail})` : e.label)
+        }
+        if (includeEmbedded) embeddedEntries.push(...extracted)
         continue
+      }
+      const userText = sanitizeExcerpt(extractReadableTextFromUnknown(item.content), 160)
+      if (userText) {
+        const label = itemRole === 'developer' || itemRole === 'system' ? itemRole : itemRole ?? 'message'
+        if (itemRole === 'developer' || itemRole === 'system') pushDevLabel(userText)
+        else pushRolePreview(bucketKey, `[${label}] ${userText}`)
+      }
+    } else if (itemType === 'function_call_output' || itemType === 'custom_tool_call_output') {
+      const callId = asStr(item.call_id)
+      const preview = sanitizeExcerpt(extractReadableTextFromUnknown(item.output), 120)
+      if (preview) {
+        pushRolePreview(bucketKey, `${callId ? `[${callId}] ` : ''}${preview}`)
       }
     }
 
@@ -626,6 +686,7 @@ function extractCompactedSnapshot(payload: Record<string, unknown>): ExtractedCo
 
   const detailParts: string[] = []
   if (windowNumber !== undefined) detailParts.push(`Window #${windowNumber}`)
+  if (totalEncryptedBytes > 0) detailParts.push(`encrypted ${formatByteSize(totalEncryptedBytes)}`)
   if (replacementHistory.length > 0) detailParts.push(`${replacementHistory.length} items`)
   if (retainedContextBytes > 0) detailParts.push(`retained_context ${formatByteSize(retainedContextBytes)}`)
 
@@ -633,9 +694,12 @@ function extractCompactedSnapshot(payload: Record<string, unknown>): ExtractedCo
     `Compaction window: ${windowNumber !== undefined ? `#${windowNumber}` : 'latest'}${
       windowId ? ` (${windowId})` : ''
     }`,
+  ]
+  if (compactionResponseId) summaryLines.push(`Compaction response: ${compactionResponseId}`)
+  summaryLines.push(
     `replacement_history: ${replacementHistory.length} items (${formatByteSize(totalReplacementBytes)})`,
     ...sortedRoles.map(([role, st]) => `- ${role}: ${st.count} items (${formatByteSize(st.bytes)})`),
-  ]
+  )
   if (totalImages > 0) summaryLines.push(`- embedded images: ${totalImages}`)
   if (totalEncryptedBytes > 0) {
     summaryLines.push(`- encrypted compaction payload: ${formatByteSize(totalEncryptedBytes)}`)
@@ -647,19 +711,97 @@ function extractCompactedSnapshot(payload: Record<string, unknown>): ExtractedCo
       }`,
     )
   }
-  if (rawMessage) summaryLines.push('', rawMessage)
 
-  const effectiveBytes = historyBytes > 0
-    ? historyBytes + retainedContextBytes
+  if (totalEncryptedBytes > 0) {
+    summaryLines.push(
+      '',
+      '## Encrypted Summary',
+      '- Notice: OpenAI/Codex server-side compaction summary is encrypted and cannot be decrypted locally.',
+      ...encryptedItemIds.map(id => `- Item ID: ${id}`),
+      `- Encrypted payload size: ${formatByteSize(totalEncryptedBytes)} (${formatNumber(totalEncryptedBytes)} bytes)`,
+      ...(windowNumber !== undefined || windowId
+        ? [`- Window: ${windowNumber !== undefined ? `#${windowNumber}` : 'latest'}${windowId ? ` (${windowId})` : ''}`]
+        : []),
+      ...(compactionResponseId ? [`- Compaction response ID: ${compactionResponseId}`] : []),
+    )
+  }
+
+  if (replacementHistory.length > 0) {
+    summaryLines.push('', '## Replacement History')
+    for (const [role, st] of sortedRoles) {
+      let suffix = ''
+      if (role === 'developer' && devLabels.length > 0) {
+        suffix = ` — ${devLabels.join(', ')}`
+      } else if (role === 'additional_tools' && toolNsNames.length > 0) {
+        suffix = ` — ${toolNsNames.join(', ')}`
+      }
+      summaryLines.push(`- ${role}: ${st.count} items (${formatByteSize(st.bytes)})${suffix}`)
+      const previews = rolePreviews.get(role)
+      if (previews) {
+        for (const p of previews) summaryLines.push(`  - ${p}`)
+      }
+    }
+  }
+
+  if (retainedContextObj) {
+    const userLines = extractRetainedSectionLines('## Retained User Messages', retainedContextObj.user_messages)
+    if (userLines.length > 0) summaryLines.push('', ...userLines)
+
+    const assistantLines = extractRetainedSectionLines(
+      '## Retained Assistant Messages',
+      retainedContextObj.assistant_messages,
+    )
+    if (assistantLines.length > 0) summaryLines.push('', ...assistantLines)
+
+    const deliveryLines = extractRetainedSectionLines(
+      '## Sender Deliveries',
+      retainedContextObj.sender_deliveries,
+    )
+    const verifiedAnswers = Array.isArray(retainedContextObj.verified_answers)
+      ? retainedContextObj.verified_answers.length
+      : typeof retainedContextObj.verified_answers === 'number' && Number.isFinite(retainedContextObj.verified_answers)
+      ? Math.round(retainedContextObj.verified_answers)
+      : undefined
+    const incompleteSummary = formatIncompleteFlag(retainedContextObj.incomplete)
+    if (deliveryLines.length > 0 || verifiedAnswers !== undefined || incompleteSummary) {
+      if (deliveryLines.length > 0) {
+        summaryLines.push('', ...deliveryLines)
+      } else {
+        summaryLines.push('', '## Sender Deliveries')
+      }
+      if (verifiedAnswers !== undefined) summaryLines.push(`- Verified answers: ${verifiedAnswers}`)
+      if (incompleteSummary) summaryLines.push(`- Incomplete: ${incompleteSummary}`)
+    }
+  }
+
+  if (latestUsageLines.length > 0) {
+    summaryLines.push('', ...latestUsageLines)
+  }
+
+  if (rawMessage) {
+    summaryLines.push('', '## Plaintext Summary', rawMessage)
+  }
+
+  const effectiveBytes = historyBytes > 0 || topLevelEncryptedBytes > 0
+    ? historyBytes + topLevelEncryptedBytes + retainedContextBytes
     : retainedContextBytes > 0
     ? retainedContextBytes
-    : Buffer.byteLength(rawMessage, 'utf8')
+    : rawMessage
+    ? Buffer.byteLength(rawMessage, 'utf8')
+    : Buffer.byteLength(summaryLines.join('\n'), 'utf8')
   const effectiveTokens = historyTokens > 0
-    ? historyTokens
+    ? historyTokens + (topLevelEncryptedBytes > 0 ? Math.max(1, Math.ceil(topLevelEncryptedBytes / 4)) : 0)
+    : topLevelEncryptedBytes > 0
+    ? Math.max(1, Math.ceil(topLevelEncryptedBytes / 4))
     : retainedContextBytes > 0
     ? Math.max(1, Math.ceil(retainedContextBytes / 4))
-    : estimateContextTextTokens(rawMessage)
-  const bounded = boundContextSourceContent(summaryLines.join('\n'))
+    : estimateContextTextTokens(rawMessage || summaryLines.join('\n'))
+
+  const joined = summaryLines.join('\n')
+  const maxChars = options.maxChars ?? MAX_CONTEXT_SOURCE_CONTENT_CHARS
+  const bounded = joined.length <= maxChars
+    ? { content: joined }
+    : { content: joined.slice(0, maxChars), truncated: true as const }
 
   const compactionItem: CordisXContextSourceItem = {
     id: 'compacted-history',
@@ -675,6 +817,18 @@ function extractCompactedSnapshot(payload: Record<string, unknown>): ExtractedCo
   }
 
   return { compactionItem, embeddedEntries, embeddedToolNamespaces }
+}
+
+/**
+ * Formats a compact, memory-safe structured summary from a Codex `compacted` payload
+ * suitable for inline turn items (without retaining raw ciphertext or full history arrays).
+ */
+export function extractCodexCompactionInlineSummary(payload: Record<string, unknown>): string | undefined {
+  const snapshot = extractCompactedSnapshot(payload, {
+    includeEmbedded: false,
+    maxChars: MAX_INLINE_COMPACTION_SUMMARY_CHARS,
+  })
+  return snapshot?.compactionItem.content
 }
 
 /**

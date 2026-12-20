@@ -287,4 +287,46 @@ describe('Host mesh:device conversation sidebar filter contribution', () => {
 
     dispose()
   })
+
+  it('exposes toServerQuery returning matching providerIds for selected local and remote devices', () => {
+    let contribution!: ConversationSidebarFilterContribution<readonly string[]>
+    const hostGlobal: Record<string, unknown> = {
+      [CONVERSATION_SIDEBAR_FILTER_REGISTRY_GLOBAL]: {
+        contract: CONVERSATION_SIDEBAR_FILTER_CONTRACT,
+        register: (c: ConversationSidebarFilterContribution<readonly string[]>) => {
+          contribution = c
+          return () => {}
+        },
+      },
+    }
+
+    const dispose = installMeshDeviceSidebarFilter({
+      hostGlobal,
+      pollIntervalMs: 0,
+      initialStatus: makeStatus([
+        makePeer(PEER_A_NODE_ID, 'gear-dev', 'healthy'),
+        makePeer(PEER_B_NODE_ID, 'lab-gpu', 'healthy'),
+      ]),
+    })
+
+    const ctx = makeContext({
+      runtimeTargets: [
+        { model: { ref: { providerId: 'openai' } } },
+        { model: { ref: { providerId: `mesh:${PEER_A_NODE_ID}:fm-aiden` } } },
+        { model: { ref: { providerId: `mesh:${PEER_A_NODE_ID}:agy-local` } } },
+        { model: { ref: { providerId: `mesh:${PEER_B_NODE_ID}:openai` } } },
+      ],
+    })
+
+    expect(contribution.toServerQuery?.([], ctx)).toEqual({})
+    expect(contribution.toServerQuery?.(['local'], ctx)).toEqual({ providerIds: ['openai'] })
+    expect(contribution.toServerQuery?.([`node:${PEER_A_NODE_ID}`], ctx)).toEqual({
+      providerIds: [`mesh:${PEER_A_NODE_ID}:agy-local`, `mesh:${PEER_A_NODE_ID}:fm-aiden`],
+    })
+    expect(contribution.toServerQuery?.(['local', `node:${PEER_B_NODE_ID}`], ctx)).toEqual({
+      providerIds: [`mesh:${PEER_B_NODE_ID}:openai`, 'openai'],
+    })
+
+    dispose()
+  })
 })
