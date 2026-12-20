@@ -11,7 +11,7 @@ import type { ModelPreferencesMap } from '../model-service-contracts.js'
 import { parseMeshProviderId } from '../mesh/protocol-v1.js'
 import { readAllRuntimeDefaultExecutionPolicies } from '../providers/runtime-default-execution-policy.js'
 
-function inferMeshRemoteRuntimeId(remoteProviderId: string): string {
+export function inferMeshRemoteRuntimeId(remoteProviderId: string): string {
   if (remoteProviderId === 'acp-aiden' || remoteProviderId === 'aiden-local') {
     return 'aiden'
   }
@@ -27,6 +27,35 @@ function inferMeshRemoteRuntimeId(remoteProviderId: string): string {
   }
   if (remoteProviderId.startsWith('acp-dsh-')) return 'dsh'
   return 'codex'
+}
+
+export function resolveMeshReadProviderId(
+  providerId: string,
+  providerStatuses: readonly { readonly providerId: string; readonly state: string }[],
+): string {
+  const parsed = parseMeshProviderId(providerId)
+  if (!parsed) return providerId
+  const ready = providerStatuses.filter(status => status.state === 'ready')
+  if (ready.some(status => status.providerId === providerId)) return providerId
+  const sameNode = ready.filter(status => parseMeshProviderId(status.providerId)?.nodeId === parsed.nodeId)
+  if (sameNode.length === 0) return providerId
+  const desiredRuntime = inferMeshRemoteRuntimeId(parsed.remoteProviderId)
+  const runtimeMatch = sameNode.find(status => {
+    const candidate = parseMeshProviderId(status.providerId)
+    return candidate !== null && inferMeshRemoteRuntimeId(candidate.remoteProviderId) === desiredRuntime
+  })
+  return (runtimeMatch ?? sameNode[0]!).providerId
+}
+
+export async function readFleetTaskWithMeshAlias(
+  fleet: ProviderFleet,
+  session: { readonly providerId: string; readonly remoteSessionId: string },
+) {
+  const resolvedProviderId = resolveMeshReadProviderId(session.providerId, fleet.providerStatuses())
+  const targetSession = resolvedProviderId === session.providerId
+    ? session
+    : { ...session, providerId: resolvedProviderId }
+  return await fleet.readTask({ session: targetSession })
 }
 
 type Service = { readonly providerId: string; readonly title?: string }
