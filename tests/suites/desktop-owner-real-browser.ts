@@ -414,7 +414,7 @@ export async function exerciseDesktopOwner(
     const fixturePackage = process.env.CORDISX_MANAGER_PACKAGE_FIXTURE
     const sidecar = await import(
       fixturePackage === undefined
-        ? '../packages/cli/dist/src/cli/manager-web.js'
+        ? '../../packages/cli/dist/src/cli/manager-web.js'
         : pathToFileURL(path.join(fixturePackage, 'dist/src/cli/manager-web.js')).href
     )
     web = await sidecar.startManagerWeb(managerOwner, { rendererGateway: gateway })
