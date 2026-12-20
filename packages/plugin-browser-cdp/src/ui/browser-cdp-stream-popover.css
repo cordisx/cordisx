@@ -145,8 +145,77 @@
   white-space: nowrap;
 }
 
+/* Ultra-compact narrow-toolbar stream button (30x30px icon trigger: quality glyph + 3-bar FPS signal). */
+.cxb-toolbar
+  .cxb-stream-pill[data-browser-stream-pill][data-stream-density="icon"],
+.cxb-toolbar
+  button.cxb-stream-pill.cxb-stream-pill--interactive[data-browser-stream-pill][data-stream-density="icon"],
+.cxb-stream-pill[data-stream-density="icon"] {
+  width: var(--cxb-toolbar-control-h, 30px);
+  min-width: var(--cxb-toolbar-control-h, 30px);
+  max-width: var(--cxb-toolbar-control-h, 30px);
+  padding: 0;
+  gap: 0;
+}
+
+.cxb-stream-compact-glyph {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+.cxb-stream-compact-quality-icon {
+  transform: translate(-1px, -1px);
+  opacity: 0.88;
+  transition: opacity 120ms ease, color 120ms ease;
+}
+
+.cxb-stream-pill[data-stream-density="icon"][data-fps-tier="idle"]
+  .cxb-stream-compact-quality-icon {
+  opacity: 0.65;
+}
+
+.cxb-stream-pill[data-stream-density="icon"][data-fps-tier="high"]
+  .cxb-stream-compact-quality-icon {
+  color: var(--cx-text, currentColor);
+  opacity: 0.94;
+}
+
+.cxb-stream-fps-bars {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: block;
+  border-radius: 2px;
+  background: var(--cxb-bg, var(--cx-surface, #ffffff));
+  box-shadow: 0 0 0 1px var(--cxb-bg, var(--cx-surface, #ffffff));
+  pointer-events: none;
+}
+
+.cxb-stream-fps-bar--off {
+  fill: currentColor;
+  opacity: 0.22;
+}
+
+.cxb-stream-fps-bars[data-stream-fps-bars="high"] .cxb-stream-fps-bar--on {
+  fill: var(--cx-success, #22c55e);
+}
+
+.cxb-stream-fps-bars[data-stream-fps-bars="medium"] .cxb-stream-fps-bar--on {
+  fill: var(--cx-warning, #eab308);
+}
+
+.cxb-stream-fps-bars[data-stream-fps-bars="low"] .cxb-stream-fps-bar--on {
+  fill: var(--cx-danger, #ef4444);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .cxb-stream-segment-btn {
+  .cxb-stream-segment-btn,
+  .cxb-stream-compact-quality-icon {
     transition: none;
   }
 }

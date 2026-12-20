@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button, IconButton, Input, Popover, Switch } from 'cordisx/ui'
 import type {
   BrowserHistoryEntry,
@@ -13,18 +13,15 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   BrowserBrandIcon,
-  CheckIcon,
   ChevronRightIcon,
   CommentIcon,
   CopyIcon,
   ExternalLinkIcon,
   GlobeIcon,
   HistoryIcon,
-  LockIcon,
   MaximizeIcon,
   MinimizeIcon,
   MinusIcon,
-  MonitorIcon,
   MoreVerticalIcon,
   PanelLeftIcon,
   PlusIcon,
@@ -35,15 +32,59 @@ import {
   SidebarCompactIcon,
   SidebarExpandedIcon,
   SidebarHiddenIcon,
-  UserIcon,
   ZoomIcon,
 } from './browser-cdp-icons.js'
 import { ANONYMOUS_ACCOUNT_RE, detectKnownBrowserBrand } from './browser-cdp-pane-utils.js'
-import { BROWSER_ZOOM_STEPS, formatHistoryRelativeTime, stepBrowserZoom } from './browser-history-store.js'
+import { BROWSER_ZOOM_STEPS, stepBrowserZoom } from './browser-history-store.js'
+import {
+  BrowserFoldedInstanceSection,
+  BrowserHistorySubmenuPanel,
+  BrowserIdentityMenuRows,
+  type BrowserIdentitySubmenuKind,
+  BrowserIdentitySubmenuPanel,
+  type BrowserToolbarAccountItem,
+  formatAccountRowLabel,
+  formatDeviceRowLabel,
+} from './BrowserCdpToolbarMenus.js'
 import type { BrowserPagesSidebarMode } from './BrowserPagesSidebar.js'
 import { BrowserReviewCommentsPopover } from './BrowserReviewCommentsPopover.js'
 import { BrowserStreamFpsPill, BrowserStreamModeMenuPanel } from './BrowserStreamModeMenu.js'
-import type { BrowserStreamMetricsStore, BrowserStreamMode, StreamQualityMode } from './stream-transport.js'
+import type {
+  BrowserStreamMetricsStore,
+  BrowserStreamMode,
+  BrowserStreamPillDensity,
+  StreamQualityMode,
+} from './stream-transport.js'
+
+export const TOOLBAR_FOLD_INSTANCE_BELOW_PX = 500
+export const TOOLBAR_ICON_STREAM_BELOW_PX = 430
+export const TOOLBAR_HYSTERESIS_PX = 16
+
+export type BrowserToolbarDensity = 'wide' | 'compact' | 'narrow'
+
+/**
+ * Resolves the responsive toolbar density for a measured `.cxb-toolbar` width
+ * with hysteresis so dragging a split-pane divider near breakpoints never flickers.
+ */
+export function resolveBrowserToolbarDensity(
+  width: number,
+  previous?: BrowserToolbarDensity,
+): BrowserToolbarDensity {
+  if (!Number.isFinite(width) || width <= 0) return 'wide'
+  if (previous === undefined || previous === 'wide') {
+    if (width < TOOLBAR_ICON_STREAM_BELOW_PX) return 'narrow'
+    if (width < TOOLBAR_FOLD_INSTANCE_BELOW_PX) return 'compact'
+    return 'wide'
+  }
+  if (previous === 'compact') {
+    if (width < TOOLBAR_ICON_STREAM_BELOW_PX) return 'narrow'
+    if (width >= TOOLBAR_FOLD_INSTANCE_BELOW_PX + TOOLBAR_HYSTERESIS_PX) return 'wide'
+    return 'compact'
+  }
+  if (width >= TOOLBAR_FOLD_INSTANCE_BELOW_PX + TOOLBAR_HYSTERESIS_PX) return 'wide'
+  if (width >= TOOLBAR_ICON_STREAM_BELOW_PX + TOOLBAR_HYSTERESIS_PX) return 'compact'
+  return 'narrow'
+}
 
 export interface BrowserCdpToolbarProps {
   readonly zh: boolean
@@ -91,31 +132,13 @@ export interface BrowserCdpToolbarProps {
 
 const BROWSER_PROFILES_SETTINGS_PATH = '/manager/app/browser-profiles-nav/browser-profiles'
 
-function formatAccountRowLabel(profile: PublicBrowserProfile): string {
-  const identity = profile.accountLabel?.trim()
-    || profile.launchConfig?.profileDirectory?.trim()
-    || profile.launchConfig?.runAsUser?.trim()
-  if (identity && identity !== profile.name) {
-    return `${profile.name} · ${identity}`
-  }
-  return profile.name
-}
-
-function formatDeviceRowLabel(node: BrowserMeshNodeSummary, zh: boolean): string {
-  if (node.isSelf) {
-    return node.displayName && node.displayName !== '本机' && node.displayName !== 'Local'
-      ? `${zh ? '本机' : 'Local'} · ${node.displayName}`
-      : (zh ? '本机' : 'Local')
-  }
-  return node.displayName
-}
+type SettingsSubmenuKind = 'history' | BrowserIdentitySubmenuKind | null
 
 /**
  * Minimalist single-row monochrome toolbar for `BrowserCdpPane` built 100% with `cordisx/ui`:
- * - Far left: 2-row identity menu (`[🌐●]` -> 账号 ▸, 设备 ▸; read-only once bound),
- *   followed by Back, Forward, Reload
- * - Center: Flexible URL `Input`
- * - Far right: Single Annotate mode toggle `IconButton` + Chrome-style vertical menu (`[⋮]`)
+ * - Wide (`>= 500px`): Left `[🌐●]` identity button + Back/Forward/Reload, URL input, compact stream pill, Annotate, `[⋮]`
+ * - Compact (`430–499px`): Folds `[🌐●]` into `[⋮]` More menu while keeping Back/Forward/Reload and full stream pill
+ * - Narrow (`< 430px`): Also collapses stream pill into a `30×30px` quality+FPS icon trigger
  */
 export function BrowserCdpToolbar({
   zh,
@@ -159,17 +182,58 @@ export function BrowserCdpToolbar({
   onOpenManageTab,
   onNavigateToSettings,
 }: BrowserCdpToolbarProps) {
+  const toolbarRef = useRef<HTMLDivElement | null>(null)
+  const [toolbarDensity, setToolbarDensity] = useState<BrowserToolbarDensity>('wide')
   const [connectionOpen, setConnectionOpen] = useState(false)
-  const [activeSubmenu, setActiveSubmenu] = useState<'account' | 'device' | null>(null)
+  const [activeSubmenu, setActiveSubmenu] = useState<BrowserIdentitySubmenuKind | null>(null)
   const [streamMenuOpen, setStreamMenuOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [settingsSubmenu, setSettingsSubmenu] = useState<'history' | null>(null)
+  const [settingsSubmenu, setSettingsSubmenu] = useState<SettingsSubmenuKind>(null)
   const [reviewPopoverOpen, setReviewPopoverOpen] = useState(false)
+
+  useLayoutEffect(() => {
+    const el = toolbarRef.current
+    if (!el) return
+    const applyWidth = (measuredWidth: number) => {
+      if (!Number.isFinite(measuredWidth) || measuredWidth <= 0) return
+      setToolbarDensity(prev => resolveBrowserToolbarDensity(measuredWidth, prev))
+    }
+    const rectWidth = el.getBoundingClientRect().width
+    const initialWidth = rectWidth > 0 ? rectWidth : el.clientWidth
+    if (initialWidth > 0) {
+      setToolbarDensity(resolveBrowserToolbarDensity(initialWidth))
+    }
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        const nextWidth = entry.contentRect.width > 0
+          ? entry.contentRect.width
+          : el.getBoundingClientRect().width || el.clientWidth
+        applyWidth(nextWidth)
+      }
+    })
+    observer.observe(el)
+    return () => {
+      observer.disconnect()
+    }
+  }, [])
+
+  const instanceFolded = toolbarDensity !== 'wide'
+  const streamDensity: BrowserStreamPillDensity = toolbarDensity === 'narrow' ? 'icon' : 'full'
+
+  useEffect(() => {
+    if (instanceFolded) {
+      setConnectionOpen(false)
+      setActiveSubmenu(null)
+    } else {
+      setSettingsSubmenu(cur => (cur === 'account' || cur === 'device' ? null : cur))
+    }
+  }, [instanceFolded])
 
   const selectedNode = nodes.find(node => node.nodeId === selectedNodeId) ?? nodes[0]
   const isLocalNodeSelected = !selectedNode || selectedNode.isSelf
 
-  const accountItems = [
+  const accountItems: readonly BrowserToolbarAccountItem[] = [
     ...(isLocalNodeSelected
       ? discovered.map(ep => ({
         value: `discovered:${ep.id}`,
@@ -253,238 +317,112 @@ export function BrowserCdpToolbar({
     setActiveSubmenu(null)
   }
 
+  const closeSettingsMenu = () => {
+    setSettingsOpen(false)
+    setSettingsSubmenu(null)
+  }
+
   const handleOpenAccounts = onOpenManageAccounts ?? onOpenManageTab ?? (() => {})
   const handleOpenDevices = onOpenManageDevices ?? onOpenManageTab ?? (() => {})
 
-  const renderStickyManageHeader = (input: {
-    readonly label: string
-    readonly action: string
-    readonly hasItems: boolean
-    readonly onClick: () => void
-  }) => (
-    <div className="cxb-submenu-sticky-head">
-      <Button
-        size="small"
-        variant="ghost"
-        className="cxb-browser-menu-item"
-        role="menuitem"
-        data-action={input.action}
-        onClick={() => {
-          closeConnectionMenu()
-          input.onClick()
-        }}
-      >
-        <SettingsIcon size={16} />
-        <span>{input.label}</span>
-      </Button>
-      {input.hasItems ? <div className="cxb-browser-menu-divider" /> : null}
-    </div>
-  )
+  const foldedIdentitySubmenu: BrowserIdentitySubmenuKind | null = settingsSubmenu === 'account'
+      || settingsSubmenu === 'device'
+    ? settingsSubmenu
+    : null
 
   return (
     <div
+      ref={toolbarRef}
       className="cxb-toolbar"
       role="toolbar"
       aria-label={zh ? '浏览器工具栏' : 'Browser toolbar'}
       data-single-row-toolbar="true"
+      data-toolbar-density={toolbarDensity}
+      data-instance-folded={instanceFolded ? 'true' : 'false'}
+      data-stream-density={streamDensity}
     >
       <div className="cxb-toolbar-cluster">
-        <Popover
-          open={connectionOpen}
-          onOpenChange={open => {
-            setConnectionOpen(open)
-            if (!open) setActiveSubmenu(null)
-            if (open) {
-              setStreamMenuOpen(false)
-              setSettingsOpen(false)
-              setSettingsSubmenu(null)
-              setReviewPopoverOpen(false)
-            }
-          }}
-          placement="bottom"
-          align="start"
-          aria-label={zh ? '账号与设备' : 'Account & device'}
-          className="cxb-popover-panel"
-          style={{ padding: 0, overflow: 'visible' }}
-          trigger={
-            <IconButton
-              size="small"
-              icon={identityTriggerIcon}
-              label={zh ? '账号与设备' : 'Account & device'}
-              description={`${activeAccountLabel} · ${activeDeviceLabel}`}
-              statusDot={session ? 'connected' : 'idle'}
-              aria-haspopup="menu"
-              aria-expanded={connectionOpen}
-              data-action="browser-instance-menu"
-              onClick={() => {
-                setConnectionOpen(open => {
-                  const next = !open
-                  if (!next) setActiveSubmenu(null)
-                  if (next) {
-                    setStreamMenuOpen(false)
-                    setSettingsOpen(false)
-                    setSettingsSubmenu(null)
-                    setReviewPopoverOpen(false)
-                  }
-                  return next
-                })
+        {!instanceFolded
+          ? (
+            <Popover
+              open={connectionOpen}
+              onOpenChange={open => {
+                setConnectionOpen(open)
+                if (!open) setActiveSubmenu(null)
+                if (open) {
+                  setStreamMenuOpen(false)
+                  closeSettingsMenu()
+                  setReviewPopoverOpen(false)
+                }
               }}
+              placement="bottom"
+              align="start"
+              aria-label={zh ? '账号与设备' : 'Account & device'}
+              className="cxb-popover-panel"
+              style={{ padding: 0, overflow: 'visible' }}
+              trigger={
+                <IconButton
+                  size="small"
+                  icon={identityTriggerIcon}
+                  label={zh ? '账号与设备' : 'Account & device'}
+                  description={`${activeAccountLabel} · ${activeDeviceLabel}`}
+                  statusDot={session ? 'connected' : 'idle'}
+                  aria-haspopup="menu"
+                  aria-expanded={connectionOpen}
+                  data-action="browser-instance-menu"
+                  onClick={() => {
+                    setConnectionOpen(open => {
+                      const next = !open
+                      if (!next) setActiveSubmenu(null)
+                      if (next) {
+                        setStreamMenuOpen(false)
+                        closeSettingsMenu()
+                        setReviewPopoverOpen(false)
+                      }
+                      return next
+                    })
+                  }}
+                />
+              }
+              content={
+                <div
+                  className="cxb-identity-menu-wrap"
+                  data-browser-connection-popover="true"
+                  data-browser-instance-popover="true"
+                  data-connection-readonly={isPageOpened ? 'true' : 'false'}
+                >
+                  <div className="cxb-browser-menu cxb-identity-menu" role="menu">
+                    <BrowserIdentityMenuRows
+                      activeAccountLabel={activeAccountLabel}
+                      activeAccountAvatar={activeAccountAvatar}
+                      activeDeviceLabel={activeDeviceLabel}
+                      isPageOpened={isPageOpened}
+                      readonlyTooltip={readonlyTooltip}
+                      activeSubmenu={activeSubmenu}
+                      onHoverSubmenu={setActiveSubmenu}
+                      onToggleSubmenu={submenu => setActiveSubmenu(cur => (cur === submenu ? null : submenu))}
+                    />
+                  </div>
+                  <BrowserIdentitySubmenuPanel
+                    zh={zh}
+                    activeSubmenu={activeSubmenu}
+                    isPageOpened={isPageOpened}
+                    side="right"
+                    accountItems={accountItems}
+                    selectedSource={selectedSource}
+                    nodes={nodes}
+                    selectedNodeId={selectedNode?.nodeId}
+                    onSelectSource={onSelectSource}
+                    onSelectNode={onSelectNode}
+                    onOpenAccounts={handleOpenAccounts}
+                    onOpenDevices={handleOpenDevices}
+                    onClose={closeConnectionMenu}
+                  />
+                </div>
+              }
             />
-          }
-          content={
-            <div
-              className="cxb-identity-menu-wrap"
-              data-browser-connection-popover="true"
-              data-browser-instance-popover="true"
-              data-connection-readonly={isPageOpened ? 'true' : 'false'}
-            >
-              <div className="cxb-browser-menu cxb-identity-menu" role="menu">
-                {/* Row 1: Account / Profile */}
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="cxb-identity-menu-row"
-                  data-menu-row="account"
-                  data-readonly={isPageOpened ? 'true' : 'false'}
-                  data-active={activeSubmenu === 'account' ? 'true' : 'false'}
-                  aria-disabled={isPageOpened || undefined}
-                  aria-haspopup={!isPageOpened ? 'menu' : undefined}
-                  aria-expanded={!isPageOpened ? activeSubmenu === 'account' : undefined}
-                  title={isPageOpened ? readonlyTooltip : activeAccountLabel}
-                  onMouseEnter={() => {
-                    if (!isPageOpened) setActiveSubmenu('account')
-                  }}
-                  onClick={() => {
-                    if (isPageOpened) return
-                    setActiveSubmenu(cur => (cur === 'account' ? null : 'account'))
-                  }}
-                >
-                  {activeAccountAvatar
-                    ? <img src={activeAccountAvatar} alt="" className="cxb-menu-avatar" />
-                    : <UserIcon size={16} />}
-                  <span className="cxb-browser-menu-label">{activeAccountLabel}</span>
-                  {isPageOpened
-                    ? <LockIcon size={13} className="cxb-menu-trailing-icon" />
-                    : <ChevronRightIcon size={14} className="cxb-menu-trailing-icon" />}
-                </button>
-
-                {/* Row 2: Device / Computer */}
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="cxb-identity-menu-row"
-                  data-menu-row="device"
-                  data-readonly={isPageOpened ? 'true' : 'false'}
-                  data-active={activeSubmenu === 'device' ? 'true' : 'false'}
-                  aria-disabled={isPageOpened || undefined}
-                  aria-haspopup={!isPageOpened ? 'menu' : undefined}
-                  aria-expanded={!isPageOpened ? activeSubmenu === 'device' : undefined}
-                  title={isPageOpened ? readonlyTooltip : activeDeviceLabel}
-                  onMouseEnter={() => {
-                    if (!isPageOpened) setActiveSubmenu('device')
-                  }}
-                  onClick={() => {
-                    if (isPageOpened) return
-                    setActiveSubmenu(cur => (cur === 'device' ? null : 'device'))
-                  }}
-                >
-                  <MonitorIcon size={16} />
-                  <span className="cxb-browser-menu-label">{activeDeviceLabel}</span>
-                  {isPageOpened
-                    ? <LockIcon size={13} className="cxb-menu-trailing-icon" />
-                    : <ChevronRightIcon size={14} className="cxb-menu-trailing-icon" />}
-                </button>
-              </div>
-
-              {/* Cascading Submenu: Accounts under selected device */}
-              {!isPageOpened && activeSubmenu === 'account'
-                ? (
-                  <div className="cxb-submenu-panel" role="menu" data-browser-account-submenu="true">
-                    {renderStickyManageHeader({
-                      label: zh ? '管理账号' : 'Manage accounts',
-                      action: 'open-manage-accounts',
-                      hasItems: accountItems.length > 0,
-                      onClick: handleOpenAccounts,
-                    })}
-                    {accountItems.length > 0
-                      ? (
-                        <div className="cxb-submenu-scroll">
-                          {accountItems.map(item => {
-                            const selected = item.value === selectedSource
-                            return (
-                              <button
-                                key={item.value}
-                                type="button"
-                                role="menuitemradio"
-                                aria-checked={selected}
-                                className="cxb-identity-menu-row"
-                                data-account-option={item.value}
-                                data-selected={selected ? 'true' : 'false'}
-                                onClick={() => {
-                                  onSelectSource(item.value)
-                                  closeConnectionMenu()
-                                }}
-                              >
-                                {item.avatarUrl
-                                  ? <img src={item.avatarUrl} alt="" className="cxb-menu-avatar" />
-                                  : <UserIcon size={16} />}
-                                <span className="cxb-browser-menu-label">{item.label}</span>
-                                {selected ? <CheckIcon size={14} className="cxb-menu-trailing-icon" /> : null}
-                              </button>
-                            )
-                          })}
-                        </div>
-                      )
-                      : null}
-                  </div>
-                )
-                : null}
-
-              {/* Cascading Submenu: Devices / Computers */}
-              {!isPageOpened && activeSubmenu === 'device'
-                ? (
-                  <div className="cxb-submenu-panel" role="menu" data-browser-device-submenu="true">
-                    {renderStickyManageHeader({
-                      label: zh ? '管理设备' : 'Manage devices',
-                      action: 'open-manage-devices',
-                      hasItems: nodes.length > 0,
-                      onClick: handleOpenDevices,
-                    })}
-                    {nodes.length > 0
-                      ? (
-                        <div className="cxb-submenu-scroll">
-                          {nodes.map(node => {
-                            const selected = node.nodeId === selectedNode?.nodeId
-                            const label = formatDeviceRowLabel(node, zh)
-                            return (
-                              <button
-                                key={node.nodeId}
-                                type="button"
-                                role="menuitemradio"
-                                aria-checked={selected}
-                                className="cxb-identity-menu-row"
-                                data-device-option={node.nodeId}
-                                data-selected={selected ? 'true' : 'false'}
-                                onClick={() => {
-                                  onSelectNode(node.nodeId)
-                                  closeConnectionMenu()
-                                }}
-                              >
-                                <MonitorIcon size={16} />
-                                <span className="cxb-browser-menu-label">{label}</span>
-                                {selected ? <CheckIcon size={14} className="cxb-menu-trailing-icon" /> : null}
-                              </button>
-                            )
-                          })}
-                        </div>
-                      )
-                      : null}
-                  </div>
-                )
-                : null}
-            </div>
-          }
-        />
+          )
+          : null}
 
         <IconButton
           size="small"
@@ -548,8 +486,7 @@ export function BrowserCdpToolbar({
                     setStreamMenuOpen(open)
                     if (open) {
                       closeConnectionMenu()
-                      setSettingsOpen(false)
-                      setSettingsSubmenu(null)
+                      closeSettingsMenu()
                       setReviewPopoverOpen(false)
                     }
                   }}
@@ -562,6 +499,7 @@ export function BrowserCdpToolbar({
                     <BrowserStreamFpsPill
                       metricsStore={streamMetricsStore}
                       qualityPreset={streamQuality}
+                      density={streamDensity}
                       zh={zh}
                       expanded={streamMenuOpen}
                       onClick={() => {
@@ -569,8 +507,7 @@ export function BrowserCdpToolbar({
                           const next = !open
                           if (next) {
                             closeConnectionMenu()
-                            setSettingsOpen(false)
-                            setSettingsSubmenu(null)
+                            closeSettingsMenu()
                             setReviewPopoverOpen(false)
                           }
                           return next
@@ -602,6 +539,7 @@ export function BrowserCdpToolbar({
                 <BrowserStreamFpsPill
                   metricsStore={streamMetricsStore}
                   qualityPreset={streamQuality}
+                  density={streamDensity}
                   zh={zh}
                 />
               )
@@ -631,8 +569,7 @@ export function BrowserCdpToolbar({
               if (open) {
                 closeConnectionMenu()
                 setStreamMenuOpen(false)
-                setSettingsOpen(false)
-                setSettingsSubmenu(null)
+                closeSettingsMenu()
               }
             }}
             reviewComments={reviewComments}
@@ -680,6 +617,24 @@ export function BrowserCdpToolbar({
           content={
             <div className="cxb-identity-menu-wrap" data-browser-settings-popover="true">
               <div className="cxb-browser-menu" role="menu">
+                {instanceFolded
+                  ? (
+                    <BrowserFoldedInstanceSection
+                      zh={zh}
+                      connected={Boolean(session)}
+                      identityTriggerIcon={identityTriggerIcon}
+                      activeAccountLabel={activeAccountLabel}
+                      activeAccountAvatar={activeAccountAvatar}
+                      activeDeviceLabel={activeDeviceLabel}
+                      isPageOpened={isPageOpened}
+                      readonlyTooltip={readonlyTooltip}
+                      activeSubmenu={foldedIdentitySubmenu}
+                      onHoverSubmenu={setSettingsSubmenu}
+                      onToggleSubmenu={submenu => setSettingsSubmenu(cur => (cur === submenu ? null : submenu))}
+                    />
+                  )
+                  : null}
+
                 <Button
                   size="small"
                   variant="ghost"
@@ -690,8 +645,7 @@ export function BrowserCdpToolbar({
                   onMouseEnter={() => setSettingsSubmenu(null)}
                   onClick={() => {
                     if (!activeUrl) return
-                    setSettingsOpen(false)
-                    setSettingsSubmenu(null)
+                    closeSettingsMenu()
                     onCopyUrl(activeUrl)
                   }}
                 >
@@ -709,8 +663,7 @@ export function BrowserCdpToolbar({
                   onMouseEnter={() => setSettingsSubmenu(null)}
                   onClick={() => {
                     if (!externalUrl) return
-                    setSettingsOpen(false)
-                    setSettingsSubmenu(null)
+                    closeSettingsMenu()
                     onOpenExternalUrl(externalUrl)
                   }}
                 >
@@ -793,8 +746,7 @@ export function BrowserCdpToolbar({
                       aria-pressed={isFullscreen}
                       data-action="toggle-fullscreen"
                       onClick={() => {
-                        setSettingsOpen(false)
-                        setSettingsSubmenu(null)
+                        closeSettingsMenu()
                         onToggleFullscreen()
                       }}
                     >
@@ -910,8 +862,7 @@ export function BrowserCdpToolbar({
                   data-action="open-browser-settings"
                   onMouseEnter={() => setSettingsSubmenu(null)}
                   onClick={() => {
-                    setSettingsOpen(false)
-                    setSettingsSubmenu(null)
+                    closeSettingsMenu()
                     onNavigateToSettings(BROWSER_PROFILES_SETTINGS_PATH)
                   }}
                 >
@@ -920,65 +871,35 @@ export function BrowserCdpToolbar({
                 </Button>
               </div>
 
-              {/* Cascading Left Submenu: CordisX-internal Browsing History */}
+              {instanceFolded
+                ? (
+                  <BrowserIdentitySubmenuPanel
+                    zh={zh}
+                    activeSubmenu={foldedIdentitySubmenu}
+                    isPageOpened={isPageOpened}
+                    side="left"
+                    accountItems={accountItems}
+                    selectedSource={selectedSource}
+                    nodes={nodes}
+                    selectedNodeId={selectedNode?.nodeId}
+                    onSelectSource={onSelectSource}
+                    onSelectNode={onSelectNode}
+                    onOpenAccounts={handleOpenAccounts}
+                    onOpenDevices={handleOpenDevices}
+                    onClose={closeSettingsMenu}
+                  />
+                )
+                : null}
+
               {settingsSubmenu === 'history'
                 ? (
-                  <div
-                    className="cxb-submenu-panel cxb-submenu-panel--left"
-                    role="menu"
-                    data-browser-history-submenu="true"
-                  >
-                    <div className="cxb-submenu-sticky-head">
-                      <Button
-                        size="small"
-                        variant="ghost"
-                        className="cxb-browser-menu-item"
-                        role="menuitem"
-                        data-action="open-all-history"
-                        onClick={() => {
-                          setSettingsOpen(false)
-                          setSettingsSubmenu(null)
-                          onOpenAllHistory()
-                        }}
-                      >
-                        <HistoryIcon size={16} />
-                        <span>{zh ? '全部历史记录' : 'All history'}</span>
-                      </Button>
-                      <div className="cxb-browser-menu-divider" />
-                    </div>
-                    <div className="cxb-submenu-scroll">
-                      {historyEntries.length === 0
-                        ? (
-                          <div className="cxb-history-submenu-empty">
-                            {zh ? '暂无浏览记录' : 'No recent history'}
-                          </div>
-                        )
-                        : historyEntries.slice(0, 10).map(entry => {
-                          const relTime = formatHistoryRelativeTime(entry.visitedAt, zh)
-                          return (
-                            <button
-                              key={entry.id}
-                              type="button"
-                              role="menuitem"
-                              className="cxb-identity-menu-row cxb-history-submenu-item"
-                              title={`${entry.title}\n${entry.url}`}
-                              data-history-submenu-item={entry.id}
-                              onClick={() => {
-                                setSettingsOpen(false)
-                                setSettingsSubmenu(null)
-                                onOpenHistoryUrl(entry.url)
-                              }}
-                            >
-                              {entry.faviconDataUrl
-                                ? <img src={entry.faviconDataUrl} alt="" className="cxb-menu-avatar" />
-                                : <GlobeIcon size={15} className="cxb-menu-trailing-icon" />}
-                              <span className="cxb-browser-menu-label">{entry.title}</span>
-                              {relTime ? <span className="cxb-history-submenu-time">{relTime}</span> : null}
-                            </button>
-                          )
-                        })}
-                    </div>
-                  </div>
+                  <BrowserHistorySubmenuPanel
+                    zh={zh}
+                    historyEntries={historyEntries}
+                    onOpenAllHistory={onOpenAllHistory}
+                    onOpenHistoryUrl={onOpenHistoryUrl}
+                    onClose={closeSettingsMenu}
+                  />
                 )
                 : null}
             </div>
