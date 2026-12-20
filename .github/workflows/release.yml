@@ -151,3 +151,71 @@ jobs:
               echo "- \`${filename}\`: \`sha256:${digest}\` — https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${filename}"
             done < "$RUNNER_TEMP/pane-plugins-release/PANES-SHA256SUMS"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  notify-marketplace:
+    needs: [publish, github-release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-pane-plugins-${{ github.sha }}
+          path: ${{ runner.temp }}/pane-plugins-release
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.publish.outputs.check_run_id }}
+      - id: payload
+        name: Build Marketplace dispatch payload
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          sums="${RUNNER_TEMP}/pane-plugins-release/PANES-SHA256SUMS"
+          build_entry() {
+            local id="$1" dir="$2" pkg_prefix="$3"
+            local ver file sha url
+            ver=$(jq -r '.version' "${dir}/package.json")
+            file="${pkg_prefix}-${ver}.tgz"
+            sha=$(awk -v f="$file" '$2 == f { print $1 }' "$sums")
+            test -n "$sha"
+            url="${GITHUB_SERVER_URL}/${REPO}/releases/download/${RELEASE_TAG}/${file}"
+            jq -n --arg id "$id" --arg ver "$ver" --arg url "$url" --arg sha "sha256:${sha}" \
+              '{plugin_id: $id, version: $ver, download_url: $url, integrity: $sha}'
+          }
+          plugins_json=$(jq -s '.' \
+            <(build_entry browser-cdp packages/plugin-browser-cdp cordisx-plugin-browser-cdp) \
+            <(build_entry desktop-cua packages/plugin-desktop-cua cordisx-plugin-desktop-cua) \
+            <(build_entry mobile-adb packages/plugin-mobile-adb cordisx-plugin-mobile-adb))
+          dispatch_body=$(jq -n \
+            --arg repo "$REPO" \
+            --arg tag "$RELEASE_TAG" \
+            --argjson plugins "$plugins_json" \
+            '{event_type: "plugin-released", client_payload: {source_repo: $repo, release_tag: $tag, plugins: $plugins}}')
+          echo "DISPATCH_BODY=$dispatch_body" >> "$GITHUB_ENV"
+      - name: Dispatch plugin-released event to cordisx/marketplace
+        continue-on-error: true
+        env:
+          MARKETPLACE_DISPATCH_TOKEN: ${{ secrets.MARKETPLACE_DISPATCH_TOKEN }}
+        run: |
+          if [[ -z "${MARKETPLACE_DISPATCH_TOKEN:-}" ]]; then
+            {
+              echo "### Marketplace Sync Skipped"
+              echo
+              echo "\`MARKETPLACE_DISPATCH_TOKEN\` is not configured in repository or organization secrets."
+              echo "Configure a fine-grained PAT with repository contents and pull-request write permissions on \`cordisx/marketplace\` to enable automatic Marketplace PR creation, or run \`Sync Plugin Release\` manually in \`cordisx/marketplace\` with:"
+              echo '```json'
+              jq '.client_payload.plugins' <<< "$DISPATCH_BODY"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          curl --fail --show-error --silent -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${MARKETPLACE_DISPATCH_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/repos/cordisx/marketplace/dispatches \
+            -d "$DISPATCH_BODY"
+          echo "Dispatched plugin-released event to cordisx/marketplace." >> "$GITHUB_STEP_SUMMARY"

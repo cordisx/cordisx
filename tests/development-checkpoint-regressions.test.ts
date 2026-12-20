@@ -17,9 +17,12 @@ describe('development checkpoint regressions', () => {
     expect(rootManifest.scripts.check).toContain('npm run check:clean-dev')
     expect(cliManifest.scripts.predev).toBe('npm run prepare:dev')
     expect(cliManifest.scripts['prepare:dev']).toBe('npm run build')
-    expect(cliManifest.scripts.build).toContain('npm run build --workspace=@cordisx/channel-runtime')
-    expect(cliManifest.scripts.build).toContain('npm run build --workspace=@cordisx/schemastery-ui')
-    expect(cliManifest.scripts.build).toContain('tsc -p tsconfig.json')
+    const cliBuild = cliManifest.scripts.build === 'node scripts/build-workspace.mjs'
+      ? await readFile(path.join(root, 'packages/cli/scripts/build-workspace.mjs'), 'utf8')
+      : cliManifest.scripts.build
+    expect(cliBuild).toContain('@cordisx/channel-runtime')
+    expect(cliBuild).toContain('@cordisx/schemastery-ui')
+    expect(cliBuild).toContain('tsc')
   })
 
   it('opens the on-demand React Manager before collecting live-smoke state', async () => {

@@ -32,23 +32,20 @@ test('full suites split core, renderer, and integration into balanced shards', (
       { project: 'core' },
       { project: 'renderer' },
       { project: 'integration' },
+      ...(env.EVENT === 'push' || env.BROWSER === 'true' ? [{ project: 'browser' }] : []),
     ])
-    assert.deepEqual(matrix.include, [
-      { project: 'core', shard: '1/4', shard_id: '1' },
-      { project: 'core', shard: '2/4', shard_id: '2' },
-      { project: 'core', shard: '3/4', shard_id: '3' },
-      { project: 'core', shard: '4/4', shard_id: '4' },
-      { project: 'renderer', shard: '1/2', shard_id: '1' },
-      { project: 'renderer', shard: '2/2', shard_id: '2' },
-      { project: 'integration', shard: '1/8', shard_id: '1' },
-      { project: 'integration', shard: '2/8', shard_id: '2' },
-      { project: 'integration', shard: '3/8', shard_id: '3' },
-      { project: 'integration', shard: '4/8', shard_id: '4' },
-      { project: 'integration', shard: '5/8', shard_id: '5' },
-      { project: 'integration', shard: '6/8', shard_id: '6' },
-      { project: 'integration', shard: '7/8', shard_id: '7' },
-      { project: 'integration', shard: '8/8', shard_id: '8' },
-    ])
+    const expectedInclude = [
+      ...Array.from({ length: 6 }, (_, i) => ({ project: 'core', shard: `${i + 1}/6`, shard_id: String(i + 1) })),
+      ...Array.from({ length: 2 }, (_, i) => ({ project: 'renderer', shard: `${i + 1}/2`, shard_id: String(i + 1) })),
+      ...Array.from(
+        { length: 10 },
+        (_, i) => ({ project: 'integration', shard: `${i + 1}/10`, shard_id: String(i + 1) }),
+      ),
+      ...(env.EVENT === 'push' || env.BROWSER === 'true'
+        ? Array.from({ length: 2 }, (_, i) => ({ project: 'browser', shard: `${i + 1}/2`, shard_id: String(i + 1) }))
+        : []),
+    ]
+    assert.deepEqual(matrix.include, expectedInclude)
     assert.equal(matrix.project.includes('browser'), env.EVENT === 'push' || env.BROWSER === 'true')
   }
 })
@@ -231,7 +228,7 @@ test('CI shares preparation and preserves independent full delivery checks', () 
   assert.equal([...workflow.matchAll(/run: npm ci\n/g)].length, 1)
   assert.match(workflow, /max-parallel: 20/)
   assert.match(workflow, /matrix: \$\{\{ fromJSON\(needs.scope.outputs.matrix\) \}\}/)
-  assert.match(workflow, /args\+=\(--shard "\$SHARD"\)/)
+  assert.match(workflow, /ci-test-matrix\.mjs --shard-files "\$PROJECT" "\$SHARD"/)
   assert.ok(workflow.includes("matrix.shard_id || 'all'"))
   for (
     const command of ['check:clean-dev', 'typecheck', 'build', 'check:release', 'check:package', 'check:installed']
@@ -322,6 +319,84 @@ test('browser dependency updates select browser checks without unrelated service
 
 test('Playground browser composition selects browser checks', () => {
   assert.equal(classify({ changes: { 'packages/cli/src/playground/vite/server.ts': 'export {}\n' } }).browser, 'true')
+})
+
+test('pure release version-bump PRs use the release fast-path without skipping package checks', () => {
+  const pkgJson = version =>
+    JSON.stringify(
+      {
+        name: 'cordisx-monorepo',
+        version,
+        dependencies: { debug: '4.4.3' },
+        cordisxSources: {
+          '@cordisx/channel': `github:cordisx/plugin-channel#${version === '1.3.2' ? 'a'.repeat(40) : 'b'.repeat(40)}`,
+        },
+      },
+      null,
+      2,
+    )
+  const lockJson = version =>
+    JSON.stringify(
+      {
+        name: 'cordisx-monorepo',
+        version,
+        packages: {
+          '': { name: 'cordisx-monorepo', version },
+          'packages/cli': { name: 'cordisx', version },
+        },
+      },
+      null,
+      2,
+    )
+  const result = classify({
+    initial: {
+      'package.json': pkgJson('1.3.2'),
+      'packages/cli/package.json': pkgJson('1.3.2'),
+      'package-lock.json': lockJson('1.3.2'),
+      'packages/plugin-browser-cdp/cordisx-package.json': JSON.stringify({ id: 'browser-cdp', version: '0.1.1' }),
+      'scripts/check-release-metadata.mjs': "const expectedVersion = '1.3.2'\nconsole.log(expectedVersion)\n",
+      'scripts/check-installed-channel.mjs': `const CHANNEL_COMMIT = '${'a'.repeat(40)}'\nexport {}\n`,
+    },
+    changes: {
+      'package.json': pkgJson('1.3.3'),
+      'packages/cli/package.json': pkgJson('1.3.3'),
+      'package-lock.json': lockJson('1.3.3'),
+      'packages/plugin-browser-cdp/cordisx-package.json': JSON.stringify({ id: 'browser-cdp', version: '0.1.2' }),
+      'scripts/check-release-metadata.mjs': "const expectedVersion = '1.3.3'\nconsole.log(expectedVersion)\n",
+      'scripts/check-installed-channel.mjs': `const CHANNEL_COMMIT = '${'b'.repeat(40)}'\nexport {}\n`,
+    },
+  })
+  assert.equal(result.release_bump_only, 'true')
+  assert.equal(result.package_checks, 'true')
+  assert.equal(result.full, 'false')
+  assert.equal(result.node_all, 'false')
+  assert.equal(result.docs_only, 'false')
+})
+
+test('release metadata logic or dependency edits fail closed out of release_bump_only', () => {
+  const logicEdit = classify({
+    initial: {
+      'package.json': JSON.stringify({ name: 'cordisx-monorepo', version: '1.3.2' }),
+      'scripts/check-release-metadata.mjs': "const expectedVersion = '1.3.2'\nconsole.log(expectedVersion)\n",
+    },
+    changes: {
+      'package.json': JSON.stringify({ name: 'cordisx-monorepo', version: '1.3.3' }),
+      'scripts/check-release-metadata.mjs': "const expectedVersion = '1.3.3'\nconsole.log('changed')\n",
+    },
+  })
+  assert.equal(logicEdit.release_bump_only, 'false')
+  assert.equal(logicEdit.full, 'true')
+
+  const scriptEdit = classify({
+    initial: {
+      'package.json': JSON.stringify({ name: 'cordisx-monorepo', version: '1.3.2', scripts: { build: 'a' } }),
+    },
+    changes: {
+      'package.json': JSON.stringify({ name: 'cordisx-monorepo', version: '1.3.3', scripts: { build: 'b' } }),
+    },
+  })
+  assert.equal(scriptEdit.release_bump_only, 'false')
+  assert.equal(scriptEdit.node_all, 'true')
 })
 
 test('failed-job reruns reuse the successful prepare artifact and evidence retains scope', () => {
