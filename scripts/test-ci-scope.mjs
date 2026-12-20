@@ -16,7 +16,7 @@ function testMatrix(env) {
   return JSON.parse(output.slice('matrix='.length))
 }
 
-test('full suites split integration into four distinct shards', () => {
+test('full suites split core, renderer, and integration into balanced shards', () => {
   for (
     const env of [
       { EVENT: 'push', BROWSER: 'false', FULL: 'false', NODE_ALL: 'false' },
@@ -25,13 +25,29 @@ test('full suites split integration into four distinct shards', () => {
     ]
   ) {
     const matrix = testMatrix(env)
+    assert.ok(matrix.project.includes('core'))
+    assert.ok(matrix.project.includes('renderer'))
     assert.ok(matrix.project.includes('integration'))
-    assert.deepEqual(matrix.exclude, [{ project: 'integration' }])
+    assert.deepEqual(matrix.exclude, [
+      { project: 'core' },
+      { project: 'renderer' },
+      { project: 'integration' },
+    ])
     assert.deepEqual(matrix.include, [
-      { project: 'integration', shard: '1/4', shard_id: '1' },
-      { project: 'integration', shard: '2/4', shard_id: '2' },
-      { project: 'integration', shard: '3/4', shard_id: '3' },
-      { project: 'integration', shard: '4/4', shard_id: '4' },
+      { project: 'core', shard: '1/4', shard_id: '1' },
+      { project: 'core', shard: '2/4', shard_id: '2' },
+      { project: 'core', shard: '3/4', shard_id: '3' },
+      { project: 'core', shard: '4/4', shard_id: '4' },
+      { project: 'renderer', shard: '1/2', shard_id: '1' },
+      { project: 'renderer', shard: '2/2', shard_id: '2' },
+      { project: 'integration', shard: '1/8', shard_id: '1' },
+      { project: 'integration', shard: '2/8', shard_id: '2' },
+      { project: 'integration', shard: '3/8', shard_id: '3' },
+      { project: 'integration', shard: '4/8', shard_id: '4' },
+      { project: 'integration', shard: '5/8', shard_id: '5' },
+      { project: 'integration', shard: '6/8', shard_id: '6' },
+      { project: 'integration', shard: '7/8', shard_id: '7' },
+      { project: 'integration', shard: '8/8', shard_id: '8' },
     ])
     assert.equal(matrix.project.includes('browser'), env.EVENT === 'push' || env.BROWSER === 'true')
   }
@@ -213,7 +229,7 @@ test('empty diff fails closed to the full gate', () => {
 test('CI shares preparation and preserves independent full delivery checks', () => {
   const workflow = readFileSync(path.join(root, '.github/workflows/check.yml'), 'utf8')
   assert.equal([...workflow.matchAll(/run: npm ci\n/g)].length, 1)
-  assert.match(workflow, /max-parallel: 5/)
+  assert.match(workflow, /max-parallel: 20/)
   assert.match(workflow, /matrix: \$\{\{ fromJSON\(needs.scope.outputs.matrix\) \}\}/)
   assert.match(workflow, /args\+=\(--shard "\$SHARD"\)/)
   assert.ok(workflow.includes("matrix.shard_id || 'all'"))
