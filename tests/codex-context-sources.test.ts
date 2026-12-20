@@ -51,8 +51,8 @@ describe('Codex contextSources extraction, head+tail merging, bounding, and rout
     const initialAgentsMd =
       `# AGENTS.md instructions for /tmp/workspace\n\n<INSTRUCTIONS>\nInitial rules.\n</INSTRUCTIONS>`
     const updatedAgentsMd = `# AGENTS.md instructions for /tmp/workspace\n\n<INSTRUCTIONS>\n${
-      'Updated rule entry.\n'.repeat(600)
-    }\n</INSTRUCTIONS>`
+      'Global rule entry.\n'.repeat(600)
+    }\n${'Project rule entry.\n'.repeat(800)}\n</INSTRUCTIONS>`
     const hostSkillsText = [
       '<skills_instructions>',
       '## Host skills',
@@ -412,19 +412,20 @@ describe('Codex contextSources extraction, head+tail merging, bounding, and rout
       ]),
     )
 
-    // Base instructions deduplicated between session_meta & model.base_instructions, and bounded at 8,000 chars.
+    // Base instructions deduplicated between session_meta & model.base_instructions, and untruncated below 128,000 chars.
     const baseItems = sources.filter(s => s.category === 'base-instructions')
     expect(baseItems).toHaveLength(1)
     expect(baseItems[0]!.byteSize).toBe(Buffer.byteLength(longBaseInstructions, 'utf8'))
-    expect(baseItems[0]!.content?.length).toBe(8_000)
-    expect(baseItems[0]!.truncated).toBe(true)
+    expect(baseItems[0]!.content).toBe(longBaseInstructions)
+    expect(baseItems[0]!.truncated).toBeUndefined()
 
-    // AGENTS.md updated by compaction replacement_history (latest wins) and bounded.
+    // AGENTS.md updated by compaction replacement_history (latest wins) and returned untruncated (~28 KB > 8,000 chars).
     const agentsMd = sources.find(s => s.id === 'agents-md')!
     expect(agentsMd.byteSize).toBe(Buffer.byteLength(updatedAgentsMd, 'utf8'))
     expect(agentsMd.detail).toBe('/tmp/workspace')
-    expect(agentsMd.content?.length).toBe(8_000)
-    expect(agentsMd.truncated).toBe(true)
+    expect(agentsMd.content?.length).toBeGreaterThan(25_000)
+    expect(agentsMd.content).toBe(updatedAgentsMd)
+    expect(agentsMd.truncated).toBeUndefined()
 
     // Host skills captured from head despite >400KB middle turns!
     const skills = sources.find(s => s.id === 'skills:host-skills')!
@@ -627,5 +628,107 @@ describe('Codex contextSources extraction, head+tail merging, bounding, and rout
     expect(projected.contextSources).toEqual(sampleSources)
 
     catalog.close()
+  })
+
+  it('preserves >8k AGENTS.md and >64 Host Skills untruncated, caps content at 128k, and enforces 256k/512 validation bounds', async () => {
+    const root = await makeTempDir('cx-codex-ctx-bounds-')
+    const rolloutPath = path.join(root, 'rollout-bounds.jsonl')
+    const mergedAgentsMd = `# AGENTS.md instructions for /repo\n\n<INSTRUCTIONS>\n${
+      'Global AGENTS rule line.\n'.repeat(560)
+    }\n${'Project AGENTS rule line.\n'.repeat(560)}</INSTRUCTIONS>`
+    expect(mergedAgentsMd.length).toBeGreaterThan(27_000)
+    expect(mergedAgentsMd.length).toBeLessThan(128_000)
+
+    const oversizedBaseInstructions = `You are Codex.\n${'B'.repeat(130_000)}`
+    const skillNames = Array.from({ length: 80 }, (_, idx) => `skill-${String(idx + 1).padStart(2, '0')}`)
+    const hostSkillsText = [
+      '<skills_instructions>',
+      '## Host skills',
+      '### Skill roots',
+      '- `r0` = `/Users/test/.codex/skills`',
+      '### Available skills',
+      ...skillNames.map(name => `- ${name}: (file: r0/${name}/SKILL.md)`),
+      '</skills_instructions>',
+    ].join('\n')
+
+    const lines = [
+      JSON.stringify({
+        type: 'session_meta',
+        payload: { id: 'bounds-1', cwd: '/repo', base_instructions: { text: oversizedBaseInstructions } },
+      }),
+      JSON.stringify({
+        type: 'response_item',
+        payload: {
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_text', text: mergedAgentsMd }],
+          internal_chat_message_metadata_passthrough: { content_item_kinds: ['agents_md.instructions'] },
+        },
+      }),
+      JSON.stringify({
+        type: 'response_item',
+        payload: {
+          type: 'message',
+          role: 'developer',
+          content: [{ type: 'input_text', text: hostSkillsText }],
+          internal_chat_message_metadata_passthrough: { content_item_kinds: ['host_skills.instructions'] },
+        },
+      }),
+    ]
+    await writeFile(rolloutPath, `${lines.join('\n')}\n`, 'utf8')
+
+    const sources = await readCodexRolloutContextSources(rolloutPath)
+
+    // ~28 KB merged AGENTS.md arrives completely untruncated.
+    const agentsMd = sources.find(s => s.id === 'agents-md')!
+    expect(agentsMd.content).toBe(mergedAgentsMd)
+    expect(agentsMd.truncated).toBeUndefined()
+
+    // >128k Base Instructions caps at 128,000 chars and sets truncated: true.
+    const base = sources.find(s => s.id === 'base-instructions')!
+    expect(base.byteSize).toBe(Buffer.byteLength(oversizedBaseInstructions, 'utf8'))
+    expect(base.content?.length).toBe(128_000)
+    expect(base.truncated).toBe(true)
+
+    // 80 Host Skill names (>64) are all preserved without clipping.
+    const skills = sources.find(s => s.id === 'skills:host-skills')!
+    expect(skills.count).toBe(80)
+    expect(skills.itemNames).toEqual(skillNames)
+    expect(skills.truncated).toBeUndefined()
+
+    // Provider result validation accepts up to 256,000 content chars and 512 itemNames, and rejects above.
+    const baseDetail = {
+      ref: { providerId: 'ext-provider', remoteSessionId: 's-bounds' },
+      model: { providerId: 'ext-provider', modelId: 'm1' },
+      state: 'active' as const,
+      workspace: { workspaceHandle: 'ppw_bounds_1' },
+      turns: [],
+    }
+    const maxItemNames = Array.from({ length: 512 }, (_, idx) => `item-${idx}`)
+    const validItem: CordisXContextSourceItem = {
+      id: 'agents-md',
+      category: 'agents-md',
+      label: 'AGENTS.md',
+      byteSize: 256_000,
+      estTokens: 64_000,
+      content: 'x'.repeat(256_000),
+      itemNames: maxItemNames,
+    }
+    expect(() => assertProviderSession({ ...baseDetail, contextSources: [validItem] }, 'ext-provider', true)).not
+      .toThrow()
+    expect(() =>
+      assertProviderSession(
+        { ...baseDetail, contextSources: [{ ...validItem, content: 'x'.repeat(256_001) }] },
+        'ext-provider',
+        true,
+      )
+    ).toThrow(/contextSources\[0\]\.content is invalid/)
+    expect(() =>
+      assertProviderSession(
+        { ...baseDetail, contextSources: [{ ...validItem, itemNames: [...maxItemNames, 'item-512'] }] },
+        'ext-provider',
+        true,
+      )
+    ).toThrow(/contextSources\[0\]\.itemNames is invalid/)
   })
 })

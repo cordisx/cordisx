@@ -115,13 +115,13 @@ function assertContextSourceItem(value: unknown, label: string): void {
   }
   if (
     item.itemNames !== undefined && (
-      !Array.isArray(item.itemNames) || item.itemNames.length > 128
+      !Array.isArray(item.itemNames) || item.itemNames.length > 512
       || item.itemNames.some(name => typeof name !== 'string' || name.length < 1 || name.length > 256)
     )
   ) {
     throw new Error(`${label}.itemNames is invalid`)
   }
-  if (item.content !== undefined && (typeof item.content !== 'string' || item.content.length > 32_000)) {
+  if (item.content !== undefined && (typeof item.content !== 'string' || item.content.length > 256_000)) {
     throw new Error(`${label}.content is invalid`)
   }
   if (item.truncated !== undefined && typeof item.truncated !== 'boolean') {

@@ -1,8 +1,8 @@
 import type { CordisXContextSourceCategory, CordisXContextSourceItem } from '../platform-contracts.js'
 import { asObj, asStr } from './transcript-parser-common.js'
 
-export const MAX_CONTEXT_SOURCE_CONTENT_CHARS = 8_000
-export const MAX_CONTEXT_SOURCE_ITEM_NAMES = 64
+export const MAX_CONTEXT_SOURCE_CONTENT_CHARS = 128_000
+export const MAX_CONTEXT_SOURCE_ITEM_NAMES = 256
 const EST_TOKENS_PER_IMAGE = 1_000
 const CJK_RE = /[\u3400-\u4DBF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]/gu
 
