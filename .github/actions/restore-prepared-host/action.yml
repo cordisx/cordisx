@@ -8,4 +8,9 @@ runs:
         name: prepared-host
         path: ${{ runner.temp }}/prepared-host
     - shell: bash
-      run: tar -xzf "$RUNNER_TEMP/prepared-host/host.tgz"
+      run: |
+        if [[ -f "$RUNNER_TEMP/prepared-host/host.tar.zst" ]]; then
+          tar -I "unzstd" -xf "$RUNNER_TEMP/prepared-host/host.tar.zst"
+        else
+          tar -xzf "$RUNNER_TEMP/prepared-host/host.tar.gz"
+        fi

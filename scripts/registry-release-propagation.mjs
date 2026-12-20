@@ -15,8 +15,8 @@ export function markRegistryPropagationError(error, phase) {
 
 export async function retryRegistryPropagation(label, operation, options = {}) {
   const timeoutMs = options.timeoutMs ?? 10 * 60 * 1000
-  const initialDelayMs = options.initialDelayMs ?? 5000
-  const maxDelayMs = options.maxDelayMs ?? 60 * 1000
+  const initialDelayMs = options.initialDelayMs ?? 3000
+  const maxDelayMs = options.maxDelayMs ?? 15 * 1000
   const factor = options.factor ?? 2
   const wait = options.wait ?? (duration => new Promise(resolve => setTimeout(resolve, duration)))
   const log = options.log ?? console.log

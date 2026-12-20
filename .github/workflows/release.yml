@@ -8,7 +8,6 @@ on:
 permissions:
   actions: read
   contents: read
-  id-token: write
 
 concurrency:
   group: npm-release-${{ github.ref }}
@@ -19,6 +18,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: npm-release
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    outputs:
+      check_run_id: ${{ steps.candidate.outputs.run_id }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -96,3 +101,53 @@ jobs:
           path: .release-cache/release-state.json
           include-hidden-files: true
           retention-days: 90
+
+  github-release:
+    needs: [publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Download the verified pane plugin release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-pane-plugins-${{ github.sha }}
+          path: ${{ runner.temp }}/pane-plugins-release
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.publish.outputs.check_run_id }}
+      - name: Verify pane plugin tarballs and checksums
+        run: node scripts/ci-pane-plugins.mjs verify --directory "$RUNNER_TEMP/pane-plugins-release"
+      - name: Create or update GitHub Release with pane plugin assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          TARGET_SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          assets=("$RUNNER_TEMP/pane-plugins-release"/*.tgz "$RUNNER_TEMP/pane-plugins-release/PANES-SHA256SUMS")
+          test "${#assets[@]}" -eq 4
+          if gh release view "$RELEASE_TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" --repo "$REPO" --clobber "${assets[@]}"
+          else
+            args=(--repo "$REPO" --target "$TARGET_SHA" --title "$RELEASE_TAG" --generate-notes)
+            if [[ "$RELEASE_TAG" == *-* ]]; then
+              args+=(--prerelease)
+            fi
+            gh release create "$RELEASE_TAG" "${args[@]}" "${assets[@]}"
+          fi
+          {
+            echo "### Pane Plugin Release Assets (${RELEASE_TAG})"
+            echo
+            while read -r digest filename; do
+              echo "- \`${filename}\`: \`sha256:${digest}\` — https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${filename}"
+            done < "$RUNNER_TEMP/pane-plugins-release/PANES-SHA256SUMS"
+          } >> "$GITHUB_STEP_SUMMARY"

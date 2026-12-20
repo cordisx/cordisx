@@ -19,9 +19,10 @@ if (sources === undefined || expected.some(name => typeof sources[name] !== 'str
 await rm(targetRoot, { recursive: true, force: true })
 const temporary = await mkdtemp(path.join(os.tmpdir(), 'cordisx-runtime-plugins-'))
 try {
-  for (const name of expected) {
+  await Promise.all(expected.map(async name => {
     const spec = sources[name]
-    const source = path.join(temporary, 'sources', name.replaceAll('/', '__'))
+    const safeName = name.replaceAll('/', '__')
+    const source = path.join(temporary, 'sources', safeName)
     await checkout(spec, source)
     await linkPluginBuildDependencies(source, repositoryRoot)
     await run('npm', ['run', 'build'], source, {
@@ -34,7 +35,7 @@ try {
     })
     await verifyPackage(source, true)
 
-    const tarball = await pack(source, path.join(temporary, 'packages'))
+    const tarball = await pack(source, path.join(temporary, 'packages', safeName))
     const destination = path.join(targetRoot, name)
     await mkdir(destination, { recursive: true })
     await run('tar', ['-xf', tarball, '--strip-components=1', '-C', destination], repositoryRoot)
@@ -49,7 +50,7 @@ try {
         integrity: `sha256:${createHash('sha256').update(await readFile(archive)).digest('hex')}`,
       })
     }
-  }
+  }))
 } finally {
   await rm(temporary, { recursive: true, force: true })
 }

@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { verifyGeneratedViteGraph } from './check-installed-vite-graph.mjs'
 import { usePackedDependencyClosure } from './installed-check-package-cache.mjs'
@@ -97,4 +97,84 @@ export async function verifyGeneratedEmbedded(project, pluginIds, integrated, op
     env: options.installEnvironment,
   })
   assertViteProjectDryRun(dryRun.stdout, pluginIds)
+}
+
+export async function verifyAllGeneratedProjects({
+  temporaryRoot,
+  runnerDirectory,
+  creatorExecutable,
+  options,
+}) {
+  const createTarget = path.join(temporaryRoot, 'from-npm-create')
+  const npxTarget = path.join(temporaryRoot, 'from-npx')
+  const workspaceTarget = path.join(temporaryRoot, 'plugin-workspace')
+  const embeddedWorkspaceTarget = path.join(temporaryRoot, 'embedded-workspace')
+  const embeddedIsolatedTarget = path.join(temporaryRoot, 'embedded-isolated')
+
+  await Promise.all([
+    options.run('npm', ['create', 'cordisx-plugin', createTarget], { cwd: runnerDirectory, env: process.env }),
+    options.run('npm', ['exec', '--', 'create-cordisx-plugin', npxTarget], { cwd: runnerDirectory, env: process.env }),
+    options.run(creatorExecutable, [
+      '--mode',
+      'workspace',
+      workspaceTarget,
+      '--plugin',
+      'alpha',
+      '--plugin',
+      'beta',
+    ], { cwd: runnerDirectory, env: process.env }),
+    mkdir(embeddedWorkspaceTarget, { recursive: true }),
+    mkdir(embeddedIsolatedTarget, { recursive: true }),
+  ])
+
+  await Promise.all([
+    writeFile(
+      path.join(embeddedWorkspaceTarget, 'package.json'),
+      `${JSON.stringify({ name: 'embedded-workspace-fixture', private: true, workspaces: [] }, null, 2)}\n`,
+      'utf8',
+    ),
+    writeFile(
+      path.join(embeddedIsolatedTarget, 'package.json'),
+      `${JSON.stringify({ name: 'embedded-isolated-fixture', private: true }, null, 2)}\n`,
+      'utf8',
+    ),
+  ])
+
+  await options.run(creatorExecutable, [
+    '--mode',
+    'embedded',
+    embeddedWorkspaceTarget,
+    '--plugin',
+    'alpha',
+    '--package-manager',
+    'npm',
+  ], { cwd: runnerDirectory, env: process.env })
+  await options.run(creatorExecutable, [
+    '--mode',
+    'embedded',
+    embeddedWorkspaceTarget,
+    '--plugin',
+    'beta',
+    '--package-manager',
+    'npm',
+  ], { cwd: runnerDirectory, env: process.env })
+  await options.run(creatorExecutable, [
+    '--mode',
+    'embedded',
+    embeddedIsolatedTarget,
+    '--plugin',
+    'solo',
+    '--integration',
+    'isolated',
+    '--package-manager',
+    'npm',
+  ], { cwd: runnerDirectory, env: process.env })
+
+  await Promise.all([
+    verifyGeneratedProject(createTarget, options),
+    verifyGeneratedProject(npxTarget, options),
+    verifyGeneratedWorkspace(workspaceTarget, ['alpha', 'beta'], options),
+    verifyGeneratedEmbedded(embeddedWorkspaceTarget, ['alpha', 'beta'], true, options),
+    verifyGeneratedEmbedded(embeddedIsolatedTarget, ['solo'], false, options),
+  ])
 }

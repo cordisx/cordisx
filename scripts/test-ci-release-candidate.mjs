@@ -160,8 +160,9 @@ test('installed-package packing reuses both configured candidate tarballs', () =
 test('workflow finalizes canonical candidates and persists publication recovery', () => {
   const check = readFileSync(path.join(root, '.github/workflows/check.yml'), 'utf8')
   const release = readFileSync(path.join(root, '.github/workflows/release.yml'), 'utf8')
-  assert.match(check, /max-parallel: 4/)
+  assert.match(check, /max-parallel: 20/)
   assert.match(check, /name: release-packages-\$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/)
+  assert.match(check, /name: release-pane-plugins-\$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/)
   assert.match(check, /path: \.release-cache\/release-packages/)
   assert.match(check, /installed:\n[\s\S]*needs: \[scope, prepare, package\]/)
   assert.match(
@@ -179,6 +180,10 @@ test('workflow finalizes canonical candidates and persists publication recovery'
   assert.match(release, /name: release-state-\$\{\{ github\.sha \}\}-\$\{\{ github\.run_attempt \}\}/)
   assert.match(release, /if: always\(\) && steps\.candidate_ready\.outputs\.ready == 'true'/)
   assert.match(release, /verify-workspace[\s\S]*--tag "\$GITHUB_REF_NAME"/)
+  assert.match(release, /github-release:\n[\s\S]*needs: \[publish\][\s\S]*contents: write/)
+  assert.match(release, /name: release-pane-plugins-\$\{\{ github\.sha \}\}/)
+  assert.equal([...release.matchAll(/id-token: write/g)].length, 1)
+  assert.equal([...release.matchAll(/contents: write/g)].length, 1)
   assert.doesNotMatch(release, /npm ci|npm run build|npm run test:release/)
   assert.doesNotMatch(
     readFileSync(path.join(root, 'scripts/ci-release-candidate.mjs'), 'utf8'),

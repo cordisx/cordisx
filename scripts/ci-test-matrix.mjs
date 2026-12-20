@@ -6,13 +6,19 @@ const matrix = { project: projects }
 // Affected PRs use Vitest's dynamic test selection and remain unsharded.
 // Full suites have a stable file set that Vitest can partition across runners.
 if (EVENT === 'push' || FULL === 'true' || NODE_ALL === 'true') {
-  matrix.exclude = [{ project: 'integration' }]
-  matrix.include = [
-    { project: 'integration', shard: '1/4', shard_id: '1' },
-    { project: 'integration', shard: '2/4', shard_id: '2' },
-    { project: 'integration', shard: '3/4', shard_id: '3' },
-    { project: 'integration', shard: '4/4', shard_id: '4' },
+  matrix.exclude = [
+    { project: 'core' },
+    { project: 'renderer' },
+    { project: 'integration' },
   ]
+  const shardCounts = { core: 4, renderer: 2, integration: 8 }
+  matrix.include = Object.entries(shardCounts).flatMap(([project, total]) =>
+    Array.from({ length: total }, (_, index) => ({
+      project,
+      shard: `${index + 1}/${total}`,
+      shard_id: String(index + 1),
+    }))
+  )
 }
 
 console.log(`matrix=${JSON.stringify(matrix)}`)
