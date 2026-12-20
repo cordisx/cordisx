@@ -1,0 +1,694 @@
+import type { CordisXTaskContentItem, CordisXTokenUsage, CordisXTurnProjection } from '../platform-contracts.js'
+import { extractMcpAppToolHint } from '../platform-mcp-apps.js'
+import { appendToolCallOutput, formatToolCallText } from '../providers/tool-call-projection.js'
+import { type JsonLineWithOffsets, scanJsonLinesBackward } from './jsonl-tail-scanner.js'
+import {
+  type Activity,
+  type AnchoredTurn,
+  asObj,
+  asStr,
+  DEFAULT_MAX_SERIALIZED_BYTES,
+  DEFAULT_TURN_LIMIT,
+  fitAnchoredTurnsToBudget,
+  isCodexCompactedRawLine,
+  makeCompactionActivity,
+  makeToolActivity,
+  MAX_TRANSCRIPT_TOOL_ARGS_CHARS,
+  MAX_TRANSCRIPT_TOOL_OUTPUT_CHARS,
+  MAX_TURN_LIMIT,
+  parseBeforeCursorOffset,
+} from './transcript-parser-common.js'
+import {
+  buildTimingFields,
+  CodexTokenDeltaTracker,
+  extractFastCodexToolOutputTiming,
+  extractNormalizedUsage,
+  extractRecordTiming,
+  normalizeIsoTimestamp,
+  type TimingFields,
+  TokenUsageAccumulator,
+  TurnTimingTracker,
+} from './transcript-telemetry.js'
+import type { TailReadOptions, TailReadResult } from './types.js'
+
+const MAX_CODEX_TOOL_OUTPUT_LINE_BYTES = 256 * 1024
+
+const CODEX_ALWAYS_SKIP_MARKERS = [
+  Buffer.from('"world_state"'),
+  Buffer.from('"additional_tools"'),
+]
+
+const CODEX_TOOL_OUTPUT_MARKERS = [
+  Buffer.from('"custom_tool_call_output"'),
+  Buffer.from('"function_call_output"'),
+]
+
+function createCodexRawLineSkipper(skippedToolOutputTimes: Map<string, string>): (buf: Buffer) => boolean {
+  return buf => {
+    if (buf.length < 8192) return false
+    if (isCodexCompactedRawLine(buf)) return false
+    const slices = buf.length > 512 ? [buf.subarray(0, 512), buf] : [buf]
+    for (const slice of slices) {
+      if (CODEX_ALWAYS_SKIP_MARKERS.some(marker => slice.includes(marker))) return true
+      if (
+        buf.length >= MAX_CODEX_TOOL_OUTPUT_LINE_BYTES
+        && CODEX_TOOL_OUTPUT_MARKERS.some(marker => slice.includes(marker))
+      ) {
+        const timing = extractFastCodexToolOutputTiming(buf)
+        if (timing) skippedToolOutputTimes.set(timing.callId, timing.timestamp)
+        return true
+      }
+    }
+    return false
+  }
+}
+
+function slimCodexCompactedRecord(record: Record<string, unknown>): Record<string, unknown> {
+  const payload = asObj(record.payload)
+  if (!payload) return record
+  const {
+    replacement_history: _rh,
+    replacement_history_metadata: _rhm,
+    retained_context: _rc,
+    ...slimPayload
+  } = payload
+  return { ...record, payload: slimPayload }
+}
+
+function extractCodexCompactedTurnId(payload: Record<string, unknown>): string | undefined {
+  const latestUsage = asObj(payload.latest_token_usage_record)
+  const resumeMeta = asObj(payload.resume_metadata)
+  const turnAttribution = asObj(resumeMeta?.turn_attribution)
+  return asStr(payload.turn_id)
+    ?? asStr(payload.root_turn_id)
+    ?? asStr(latestUsage?.turn_id)
+    ?? asStr(latestUsage?.root_turn_id)
+    ?? asStr(resumeMeta?.last_started_turn_id)
+    ?? asStr(turnAttribution?.turn_id)
+}
+
+function extractCodexBaselineFallback(payload: Record<string, unknown>): CordisXTokenUsage | undefined {
+  const info = asObj(payload.info)
+  if (!info) return undefined
+  const last = asObj(info.last_token_usage)
+  const rawWindow = info.model_context_window ?? info.context_window
+  const contextWindow = typeof rawWindow === 'number' && Number.isFinite(rawWindow) && rawWindow > 0
+    ? Math.round(rawWindow)
+    : undefined
+  const input = typeof last?.input_tokens === 'number' ? last.input_tokens : undefined
+  const output = typeof last?.output_tokens === 'number' ? last.output_tokens : undefined
+  const total = typeof last?.total_tokens === 'number' && Number.isFinite(last.total_tokens) && last.total_tokens > 0
+    ? Math.round(last.total_tokens)
+    : undefined
+  if (input === 0 && output === 0 && total !== undefined) {
+    return {
+      totalTokens: total,
+      ...(contextWindow !== undefined ? { contextWindow } : {}),
+    }
+  }
+  return undefined
+}
+
+const CODEX_INJECTED_USER_PREFIXES = [
+  '# AGENTS.md instructions',
+  '<INSTRUCTIONS>',
+  '<environment_context>',
+  '<permissions instructions>',
+  '<collaboration_mode>',
+  '<skills_instructions>',
+  '<subagent_notification>',
+]
+
+function isInjectedCodexUserText(text: string): boolean {
+  const trimmed = text.trimStart()
+  return CODEX_INJECTED_USER_PREFIXES.some(prefix => trimmed.startsWith(prefix))
+}
+
+function extractCodexContentText(content: unknown): string | undefined {
+  if (typeof content === 'string') return content.trim() ? content : undefined
+  if (!Array.isArray(content)) return undefined
+  const parts: string[] = []
+  for (const raw of content) {
+    const item = asObj(raw)
+    if (!item) continue
+    const t = asStr(item.type)?.toLowerCase()
+    if (
+      (t === 'text' || t === 'input_text' || t === 'output_text' || t === 'summary_text')
+      && typeof item.text === 'string'
+    ) {
+      parts.push(item.text)
+    }
+  }
+  const joined = parts.join('\n')
+  return joined.trim() ? joined : undefined
+}
+
+function isCodexRealUserRecord(record: Record<string, unknown>): boolean {
+  const type = record.type
+  const payload = asObj(record.payload)
+  if (!payload) return false
+  if (type === 'event_msg') {
+    if (payload.type === 'user_message') return true
+    if (payload.type === 'item_completed' && asObj(payload.item)?.type === 'UserMessage') return true
+    return false
+  }
+  if (type === 'response_item' && payload.type === 'message' && payload.role === 'user') {
+    const meta = asObj(payload.internal_chat_message_metadata_passthrough)
+    const kinds = Array.isArray(meta?.content_item_kinds) ? meta.content_item_kinds : undefined
+    if (kinds?.includes('user.text')) return true
+    const text = extractCodexContentText(payload.content)
+    return Boolean(text && !isInjectedCodexUserText(text))
+  }
+  return false
+}
+
+export async function readCodexRolloutTail(filePath: string, options: TailReadOptions = {}): Promise<TailReadResult> {
+  const limit = Math.max(1, Math.min(MAX_TURN_LIMIT, options.limit ?? DEFAULT_TURN_LIMIT))
+  const beforeOffset = parseBeforeCursorOffset(options.beforeCursor)
+  const maxBytes = options.maxSerializedBytes ?? DEFAULT_MAX_SERIALIZED_BYTES
+
+  const collected: JsonLineWithOffsets[] = []
+  const skippedToolOutputTimes = new Map<string, string>()
+  let taskStartedSeen = 0
+  let fallbackUserMessagesSeen = 0
+  let detectedModelId: string | undefined
+  let detectedCwd: string | undefined
+
+  const scan = await scanJsonLinesBackward(filePath, {
+    ...(beforeOffset !== undefined ? { beforeOffset } : {}),
+    maxLineBytes: 32 * 1024 * 1024,
+    shouldSkipRawLine: createCodexRawLineSkipper(skippedToolOutputTimes),
+    onRecord(entry) {
+      const { record } = entry
+      const type = record.type
+      const payload = asObj(record.payload)
+
+      if (!detectedCwd && (type === 'session_meta' || type === 'turn_context') && typeof payload?.cwd === 'string') {
+        detectedCwd = payload.cwd
+      }
+      if (!detectedModelId && payload) {
+        if (type === 'token_usage_record' && typeof payload.model === 'string') detectedModelId = payload.model
+        else if (type === 'compacted') {
+          const ltrModel = asStr(asObj(payload.latest_token_usage_record)?.model)
+          if (ltrModel) detectedModelId = ltrModel
+        } else if (type === 'event_msg' && payload.type === 'thread_settings_applied') {
+          const model = asStr(asObj(payload.thread_settings)?.model)
+          if (model) detectedModelId = model
+        }
+      }
+
+      collected.push(
+        type === 'compacted'
+          ? { ...entry, record: slimCodexCompactedRecord(record) }
+          : entry,
+      )
+
+      if (type === 'event_msg' && payload?.type === 'task_started') {
+        taskStartedSeen += 1
+        // Collect `limit + 1` turn starts so we know with certainty whether an older turn exists.
+        if (taskStartedSeen >= limit + 1) return 'stop'
+      } else if (taskStartedSeen === 0 && isCodexRealUserRecord(record)) {
+        fallbackUserMessagesSeen += 1
+        if (fallbackUserMessagesSeen >= limit + 1) return 'stop'
+      }
+      return 'continue'
+    },
+  })
+
+  collected.reverse()
+
+  interface WorkingCodexTurn {
+    id: string
+    startOffset: number
+    state: CordisXTurnProjection['state']
+    items: CordisXTaskContentItem[]
+    seenItemIds: Set<string>
+    seenUserTexts: Set<string>
+    seenAssistantTexts: Set<string>
+    timing: TurnTimingTracker
+    usage: TokenUsageAccumulator
+    pendingCompactionIndex?: number | undefined
+    compactionFallbackUsage?: CordisXTokenUsage | undefined
+  }
+
+  const turns: WorkingCodexTurn[] = []
+  const turnsById = new Map<string, WorkingCodexTurn>()
+  const toolItemsByCallId = new Map<string, { turn: WorkingCodexTurn; itemIndex: number; rawName: string }>()
+  const tokenTracker = new CodexTokenDeltaTracker()
+  let currentTurn: WorkingCodexTurn | undefined
+
+  const pushTurnItem = (turn: WorkingCodexTurn, item: CordisXTaskContentItem): number => {
+    turn.pendingCompactionIndex = undefined
+    turn.items.push(item)
+    return turn.items.length - 1
+  }
+
+  const recordCompaction = (
+    turn: WorkingCodexTurn,
+    input: {
+      readonly id: string
+      readonly state: Activity['state']
+      readonly text?: string
+      readonly timing: TimingFields
+      readonly trackSeenId?: boolean
+      readonly pairCandidate?: boolean
+    },
+  ): void => {
+    if (input.timing.startedAt) turn.timing.record(input.timing.startedAt)
+    if (input.timing.completedAt) turn.timing.record(input.timing.completedAt)
+
+    if (input.trackSeenId && turn.seenItemIds.has(input.id)) {
+      const existingIdx = turn.items.findIndex(item => item.id === input.id)
+      const existing = existingIdx >= 0 ? turn.items[existingIdx] : undefined
+      if (existing) {
+        const nextState = input.state === 'in-progress' && existing.activity?.state === 'completed'
+          ? 'completed'
+          : input.state
+        const mergedText = existing.text ?? input.text
+        const mergedTiming = buildTimingFields(
+          existing.startedAt ?? input.timing.startedAt,
+          input.timing.completedAt ?? existing.completedAt,
+          input.timing.durationMs ?? existing.durationMs,
+        )
+        turn.items[existingIdx] = {
+          ...existing,
+          activity: makeCompactionActivity(nextState),
+          ...(mergedText !== undefined ? { text: mergedText } : {}),
+          ...mergedTiming,
+        }
+      }
+      if (input.state !== 'in-progress') turn.pendingCompactionIndex = undefined
+      return
+    }
+
+    if (turn.pendingCompactionIndex !== undefined) {
+      const existing = turn.items[turn.pendingCompactionIndex]
+      if (existing) {
+        if (input.trackSeenId) turn.seenItemIds.add(input.id)
+        const nextState = input.state === 'in-progress' && existing.activity?.state === 'completed'
+          ? 'completed'
+          : input.state
+        const mergedText = input.text ?? existing.text
+        const mergedTiming = buildTimingFields(
+          input.timing.startedAt ?? existing.startedAt,
+          input.timing.completedAt ?? existing.completedAt,
+          input.timing.durationMs ?? existing.durationMs,
+        )
+        turn.items[turn.pendingCompactionIndex] = {
+          ...existing,
+          ...(input.trackSeenId ? { id: input.id } : {}),
+          activity: makeCompactionActivity(nextState),
+          ...(mergedText !== undefined ? { text: mergedText } : {}),
+          ...mergedTiming,
+        }
+        if (input.state !== 'in-progress') turn.pendingCompactionIndex = undefined
+        return
+      }
+    }
+
+    if (input.trackSeenId) turn.seenItemIds.add(input.id)
+    const idx = turn.items.length
+    turn.items.push({
+      id: input.id,
+      kind: 'unknown',
+      activity: makeCompactionActivity(input.state),
+      ...(input.text !== undefined ? { text: input.text } : {}),
+      ...input.timing,
+    })
+    turn.pendingCompactionIndex = input.pairCandidate || input.state === 'in-progress' ? idx : undefined
+  }
+
+  const ensureTurn = (turnId: string | undefined, offset: number): WorkingCodexTurn => {
+    if (turnId && turnsById.has(turnId)) {
+      currentTurn = turnsById.get(turnId)!
+      return currentTurn
+    }
+    if (!turnId && currentTurn) return currentTurn
+    const id = turnId ?? `turn-${offset}`
+    const created: WorkingCodexTurn = {
+      id,
+      startOffset: offset,
+      state: 'completed',
+      items: [],
+      seenItemIds: new Set(),
+      seenUserTexts: new Set(),
+      seenAssistantTexts: new Set(),
+      timing: new TurnTimingTracker(),
+      usage: new TokenUsageAccumulator(),
+    }
+    turns.push(created)
+    turnsById.set(id, created)
+    currentTurn = created
+    return created
+  }
+
+  for (const { record, startOffset } of collected) {
+    const type = record.type
+    const payload = asObj(record.payload)
+    if (!payload) continue
+    const recordTs = normalizeIsoTimestamp(record.timestamp)
+
+    if (type === 'compacted') {
+      const turnId = extractCodexCompactedTurnId(payload)
+      const t = ensureTurn(turnId, startOffset)
+      const timing = extractRecordTiming(payload, recordTs)
+      const rawMsg = typeof payload.message === 'string' ? payload.message.trim() : ''
+      const summary = rawMsg || undefined
+      const itemId = asStr(payload.window_id) ?? asStr(payload.compaction_response_id) ?? `compact-${startOffset}`
+      const latestUsage = asObj(payload.latest_token_usage_record)
+      const fallbackUsage = extractNormalizedUsage(latestUsage?.usage)
+      if (fallbackUsage) {
+        t.compactionFallbackUsage ??= fallbackUsage
+      }
+      recordCompaction(t, {
+        id: itemId,
+        state: 'completed',
+        ...(summary ? { text: summary } : {}),
+        timing,
+        pairCandidate: true,
+      })
+      continue
+    }
+
+    if (type === 'event_msg') {
+      const pt = payload.type
+      const turnId = asStr(payload.turn_id) ?? asStr(payload.root_turn_id)
+      if (pt === 'token_count') {
+        const delta = tokenTracker.consume(payload)
+        const target = turnId ? ensureTurn(turnId, startOffset) : currentTurn
+        if (delta && target) {
+          target.usage.add(delta)
+          target.timing.record(recordTs)
+        } else if (target) {
+          const baselineFallback = extractCodexBaselineFallback(payload)
+          if (baselineFallback) {
+            target.compactionFallbackUsage = baselineFallback
+            target.timing.record(recordTs)
+          }
+        }
+      } else if (pt === 'task_started') {
+        const t = ensureTurn(turnId ?? `turn-${startOffset}`, startOffset)
+        t.state = 'in-progress'
+        t.timing.record(recordTs)
+      } else if (pt === 'task_complete') {
+        const t = ensureTurn(turnId, startOffset)
+        t.state = 'completed'
+        t.timing.record(recordTs)
+        const lastMsg = asStr(payload.last_agent_message)
+        if (lastMsg && !t.items.some(i => i.kind === 'assistant-message')) {
+          pushTurnItem(t, {
+            id: `${t.id}-final`,
+            kind: 'assistant-message',
+            text: lastMsg,
+            ...(recordTs ? { startedAt: recordTs } : {}),
+          })
+          t.seenAssistantTexts.add(lastMsg.trim())
+        }
+      } else if (pt === 'turn_aborted') {
+        const t = ensureTurn(turnId, startOffset)
+        t.state = 'interrupted'
+        t.timing.record(recordTs)
+      } else if (pt === 'context_compacted' || pt === 'compacted') {
+        const t = ensureTurn(turnId, startOffset)
+        const timing = extractRecordTiming(payload, recordTs)
+        const rawSummary = asStr(payload.summary) ?? asStr(payload.message)
+        const summary = rawSummary?.trim() || undefined
+        const itemId = asStr(payload.id) ?? asStr(payload.item_id) ?? `compact-${startOffset}`
+        recordCompaction(t, {
+          id: itemId,
+          state: 'completed',
+          ...(summary ? { text: summary } : {}),
+          timing,
+        })
+      } else if (pt === 'user_message' && typeof payload.message === 'string' && payload.message.trim()) {
+        const t = currentTurn && currentTurn.items.length === 0
+          ? currentTurn
+          : ensureTurn(turnId ?? `turn-${startOffset}`, startOffset)
+        t.timing.record(recordTs)
+        const text = payload.message
+        if (!t.seenUserTexts.has(text.trim())) {
+          t.seenUserTexts.add(text.trim())
+          pushTurnItem(t, {
+            id: `user-${startOffset}`,
+            kind: 'user-message',
+            text,
+            ...(recordTs ? { startedAt: recordTs } : {}),
+          })
+        }
+      } else if (pt === 'agent_message' && typeof payload.message === 'string' && payload.message.trim()) {
+        const t = ensureTurn(turnId, startOffset)
+        t.timing.record(recordTs)
+        const text = payload.message
+        if (!t.seenAssistantTexts.has(text.trim())) {
+          t.seenAssistantTexts.add(text.trim())
+          pushTurnItem(t, {
+            id: `agent-${startOffset}`,
+            kind: 'assistant-message',
+            text,
+            ...(recordTs ? { startedAt: recordTs } : {}),
+          })
+        }
+      } else if (pt === 'item_completed' || pt === 'item_started') {
+        const item = asObj(payload.item)
+        if (!item) continue
+        const t = ensureTurn(turnId, startOffset)
+        t.timing.record(recordTs)
+        const itemId = asStr(item.id) ?? `item-${startOffset}`
+        if (item.type === 'ContextCompaction' || item.type === 'contextCompaction') {
+          const isStarted = pt === 'item_started'
+          const itemTiming = extractRecordTiming(item)
+          const payloadTiming = extractRecordTiming(payload, recordTs)
+          const timing = buildTimingFields(
+            itemTiming.startedAt ?? payloadTiming.startedAt ?? recordTs,
+            isStarted ? undefined : (itemTiming.completedAt ?? payloadTiming.completedAt),
+            isStarted ? undefined : (itemTiming.durationMs ?? payloadTiming.durationMs),
+          )
+          const rawSummary = extractCodexContentText(item.content)
+            ?? asStr(item.summary)
+            ?? asStr(item.text)
+            ?? asStr(item.message)
+          const summary = rawSummary?.trim() || undefined
+          recordCompaction(t, {
+            id: asStr(item.id) ?? `compact-${startOffset}`,
+            state: isStarted ? 'in-progress' : 'completed',
+            ...(summary ? { text: summary } : {}),
+            timing,
+            trackSeenId: asStr(item.id) !== undefined,
+          })
+          continue
+        }
+        if (pt === 'item_started') continue
+        if (item.type === 'UserMessage') {
+          const text = extractCodexContentText(item.content)
+          if (text && !t.seenUserTexts.has(text.trim())) {
+            t.seenUserTexts.add(text.trim())
+            t.seenItemIds.add(itemId)
+            const clientId = asStr(item.client_id)
+            pushTurnItem(t, {
+              id: itemId,
+              kind: 'user-message',
+              text,
+              ...(recordTs ? { startedAt: recordTs } : {}),
+              ...(clientId && /^[A-Za-z0-9._:-]{1,160}$/u.test(clientId)
+                ? {
+                  inputAssociation: {
+                    contract: 'cordisx.platform-history-input-association/v1',
+                    schemaVersion: 1,
+                    inputId: clientId,
+                  },
+                }
+                : {}),
+            })
+          }
+        } else if (item.type === 'AgentMessage') {
+          const text = extractCodexContentText(item.content) ?? asStr(item.text)
+          if (text && !t.seenItemIds.has(itemId) && !t.seenAssistantTexts.has(text.trim())) {
+            t.seenItemIds.add(itemId)
+            t.seenAssistantTexts.add(text.trim())
+            pushTurnItem(t, {
+              id: itemId,
+              kind: 'assistant-message',
+              text,
+              ...(recordTs ? { startedAt: recordTs } : {}),
+            })
+          }
+        }
+      }
+      continue
+    }
+
+    if (type === 'response_item') {
+      const pt = payload.type
+      const meta = asObj(payload.internal_chat_message_metadata_passthrough)
+      const metaTurnId = asStr(meta?.turn_id)
+      if (pt === 'compaction' || pt === 'context_compaction' || pt === 'contextCompaction') {
+        const t = ensureTurn(metaTurnId, startOffset)
+        const timing = extractRecordTiming(payload, recordTs)
+        const rawSummary = extractCodexContentText(payload.content)
+          ?? asStr(payload.summary)
+          ?? asStr(payload.text)
+          ?? asStr(payload.message)
+        const summary = rawSummary?.trim() || undefined
+        const rawId = asStr(payload.id)
+        recordCompaction(t, {
+          id: rawId ?? `compact-${startOffset}`,
+          state: 'completed',
+          ...(summary ? { text: summary } : {}),
+          timing,
+          trackSeenId: rawId !== undefined,
+        })
+      } else if (pt === 'message') {
+        const role = payload.role
+        const itemId = asStr(payload.id) ?? `msg-${startOffset}`
+        if (role === 'user' && isCodexRealUserRecord(record)) {
+          const text = extractCodexContentText(payload.content)
+          if (!text) continue
+          const t = metaTurnId
+            ? ensureTurn(metaTurnId, startOffset)
+            : currentTurn && !currentTurn.items.some(i => i.kind === 'assistant-message')
+            ? currentTurn
+            : ensureTurn(`turn-${startOffset}`, startOffset)
+          t.timing.record(recordTs)
+          if (!t.seenItemIds.has(itemId) && !t.seenUserTexts.has(text.trim())) {
+            t.seenItemIds.add(itemId)
+            t.seenUserTexts.add(text.trim())
+            pushTurnItem(t, {
+              id: itemId,
+              kind: 'user-message',
+              text,
+              ...(recordTs ? { startedAt: recordTs } : {}),
+            })
+          }
+        } else if (role === 'assistant') {
+          const text = extractCodexContentText(payload.content)
+          if (!text) continue
+          const t = ensureTurn(metaTurnId, startOffset)
+          t.timing.record(recordTs)
+          if (!t.seenItemIds.has(itemId) && !t.seenAssistantTexts.has(text.trim())) {
+            t.seenItemIds.add(itemId)
+            t.seenAssistantTexts.add(text.trim())
+            pushTurnItem(t, {
+              id: itemId,
+              kind: 'assistant-message',
+              text,
+              ...(recordTs ? { startedAt: recordTs } : {}),
+            })
+          }
+        }
+      } else if (pt === 'reasoning') {
+        const summaryText = extractCodexContentText(payload.summary)
+        if (!summaryText) continue
+        const t = ensureTurn(metaTurnId, startOffset)
+        t.timing.record(recordTs)
+        const itemId = asStr(payload.id) ?? `rs-${startOffset}`
+        if (!t.seenItemIds.has(itemId)) {
+          t.seenItemIds.add(itemId)
+          pushTurnItem(t, {
+            id: itemId,
+            kind: 'reasoning',
+            text: summaryText,
+            ...(recordTs ? { startedAt: recordTs } : {}),
+          })
+        }
+      } else if (pt === 'function_call' || pt === 'custom_tool_call') {
+        const t = ensureTurn(metaTurnId, startOffset)
+        t.timing.record(recordTs)
+        const callId = asStr(payload.call_id)
+        const itemId = asStr(payload.id) ?? callId ?? `tool-${startOffset}`
+        if (!t.seenItemIds.has(itemId)) {
+          t.seenItemIds.add(itemId)
+          const rawName = [asStr(payload.namespace), asStr(payload.name)].filter(Boolean).join(' / ') || String(pt)
+          const rawStatus = asStr(payload.status)
+          const state: Activity['state'] = rawStatus === 'completed'
+            ? 'completed'
+            : rawStatus === 'in_progress' || rawStatus === 'inProgress'
+            ? 'in-progress'
+            : rawStatus === 'failed'
+            ? 'failed'
+            : 'completed'
+          const rawArgs = payload.arguments ?? payload.input
+          const mcpApp = extractMcpAppToolHint({
+            serverName: payload.namespace,
+            toolName: payload.name,
+            rawName: payload.name,
+            arguments: rawArgs,
+          })
+          const detailText = formatToolCallText({
+            arguments: rawArgs,
+            maxArgsChars: MAX_TRANSCRIPT_TOOL_ARGS_CHARS,
+          })
+          const skippedCompletedAt = callId ? skippedToolOutputTimes.get(callId) : undefined
+          if (skippedCompletedAt) t.timing.record(skippedCompletedAt)
+          const timingFields = buildTimingFields(recordTs, skippedCompletedAt)
+          const itemIndex = pushTurnItem(t, {
+            id: itemId,
+            kind: 'tool',
+            text: detailText ?? rawName,
+            activity: makeToolActivity(rawName, skippedCompletedAt && state === 'in-progress' ? 'completed' : state),
+            ...(mcpApp ? { mcpApp } : {}),
+            ...timingFields,
+          })
+          if (callId) {
+            toolItemsByCallId.set(callId, { turn: t, itemIndex, rawName })
+          }
+        }
+      } else if (pt === 'function_call_output' || pt === 'custom_tool_call_output') {
+        const callId = asStr(payload.call_id)
+        const linked = callId ? toolItemsByCallId.get(callId) : undefined
+        if (linked) {
+          const existing = linked.turn.items[linked.itemIndex]
+          if (existing) {
+            const updatedText = appendToolCallOutput(
+              existing.text,
+              linked.rawName,
+              payload.output,
+              MAX_TRANSCRIPT_TOOL_OUTPUT_CHARS,
+            )
+            const updatedTiming = recordTs ? buildTimingFields(existing.startedAt, recordTs) : {}
+            if (recordTs) linked.turn.timing.record(recordTs)
+            linked.turn.items[linked.itemIndex] = {
+              ...existing,
+              ...(updatedText !== undefined ? { text: updatedText } : {}),
+              ...updatedTiming,
+              ...(recordTs && existing.activity?.state === 'in-progress'
+                ? { activity: { ...existing.activity, state: 'completed' } }
+                : {}),
+            }
+          }
+        } else if (currentTurn && recordTs) {
+          currentTurn.timing.record(recordTs)
+        }
+      }
+    }
+  }
+
+  const nonEmptyAnchored: AnchoredTurn[] = turns
+    .filter(t => t.items.length > 0)
+    .map(t => {
+      const timing = t.timing.finalize()
+      const usage = t.usage.finalize() ?? t.compactionFallbackUsage
+      return {
+        startOffset: t.startOffset,
+        turn: {
+          id: t.id,
+          state: t.state,
+          items: t.items,
+          ...timing,
+          ...(usage ? { usage } : {}),
+        },
+      }
+    })
+
+  const fitted = fitAnchoredTurnsToBudget(
+    nonEmptyAnchored,
+    limit,
+    !scan.reachedBeginning,
+    maxBytes,
+  )
+
+  return {
+    ...fitted,
+    ...(detectedModelId ? { detectedModelId } : {}),
+    ...(detectedCwd ? { detectedCwd } : {}),
+  }
+}

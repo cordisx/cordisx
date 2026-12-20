@@ -14,6 +14,7 @@ const names = new Set([
   'fileChange',
   'webSearch',
   'contextCompaction',
+  'ContextCompaction',
 ])
 
 function storedActivity(raw: unknown): Activity | undefined {

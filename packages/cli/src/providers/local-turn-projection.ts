@@ -166,7 +166,17 @@ export function projectItem(value: unknown, fallback: number): CordisXTaskConten
       return { id, kind: 'reasoning', ...(parts.length === 0 ? {} : { text: parts.join('\n') }), ...timing }
     }
     case 'contextCompaction':
-      return { id, kind: 'unknown', activity: activity('compaction', 'unknown'), ...timing }
+    case 'ContextCompaction': {
+      const summaryText = string(item.text) ?? string(item.summary) ?? string(item.message)
+      const state = item.status !== undefined ? toolState(item.status) : 'unknown'
+      return {
+        id,
+        kind: 'unknown',
+        activity: activity('compaction', state),
+        ...(summaryText !== undefined && summaryText.trim() !== '' ? { text: summaryText.trim() } : {}),
+        ...timing,
+      }
+    }
     case 'mcpToolCall':
     case 'dynamicToolCall':
     case 'fileChange':

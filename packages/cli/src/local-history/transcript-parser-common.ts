@@ -3,6 +3,8 @@ import type { CordisXTaskContentItem, CordisXTurnProjection } from '../platform-
 export const DEFAULT_TURN_LIMIT = 30
 export const MAX_TURN_LIMIT = 100
 export const DEFAULT_MAX_SERIALIZED_BYTES = 340 * 1024
+export const MAX_TRANSCRIPT_TOOL_ARGS_CHARS = 12 * 1024
+export const MAX_TRANSCRIPT_TOOL_OUTPUT_CHARS = 8 * 1024
 const MAX_SINGLE_ITEM_CHARS = 48 * 1024
 const MAX_ITEMS_PER_TURN = 64
 const TRUNCATION_NOTICE = '\n\n… [单条消息较长，已截断展示]'
@@ -40,13 +42,41 @@ export function makeToolActivity(name: string, state: Activity['state'] = 'compl
   }
 }
 
-export function makeCompactionActivity(): Activity {
+export function makeCompactionActivity(state: Activity['state'] = 'completed'): Activity {
   return {
     contract: 'cordisx.platform-history-activity/v1',
     schemaVersion: 1,
     kind: 'compaction',
-    state: 'completed',
+    state,
   }
+}
+
+const COMPACTED_TYPE_MARKERS = [
+  Buffer.from('"type":"compacted"'),
+  Buffer.from('"type": "compacted"'),
+]
+
+const NON_COMPACTED_TYPE_MARKERS = [
+  Buffer.from('"type":"world_state"'),
+  Buffer.from('"type": "world_state"'),
+  Buffer.from('"type":"response_item"'),
+  Buffer.from('"type": "response_item"'),
+  Buffer.from('"type":"event_msg"'),
+  Buffer.from('"type": "event_msg"'),
+]
+
+/**
+ * Identifies top-level Codex `type: "compacted"` JSONL lines in O(1) slice scans so
+ * raw-line skippers never discard them when `replacement_history` embeds tool schemas/outputs.
+ */
+export function isCodexCompactedRawLine(buf: Buffer): boolean {
+  const head = buf.length > 512 ? buf.subarray(0, 512) : buf
+  if (NON_COMPACTED_TYPE_MARKERS.some(marker => head.includes(marker))) return false
+  if (COMPACTED_TYPE_MARKERS.some(marker => head.includes(marker))) return true
+  if (buf.length <= 512) return false
+  const tail = buf.subarray(buf.length - 512)
+  return COMPACTED_TYPE_MARKERS.some(marker => tail.includes(marker))
+    && !NON_COMPACTED_TYPE_MARKERS.some(marker => tail.includes(marker))
 }
 
 export function parseBeforeCursorOffset(cursor: string | undefined): number | undefined {
