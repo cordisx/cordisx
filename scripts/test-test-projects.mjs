@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { matchesGlob } from 'node:path'
 import { test } from 'node:test'
 import config from '../vitest.config.mjs'
+import { discoverProjectFiles, partitionProjectFiles, SHARD_COUNTS } from './ci-test-matrix.mjs'
 
 const root = new URL('..', import.meta.url)
 const projects = config.test.projects.map(project => project.test)
@@ -40,4 +41,24 @@ test('default and affected commands do not launch browser or integration groups'
   }
   assert.match(scripts.check, /npm run test:all/)
   assert.equal(scripts['test:all'], 'vitest run')
+})
+
+test('balanced shard partitions cover 100% of every project with zero dropped or duplicated files', () => {
+  for (const [projectName, shardCount] of Object.entries(SHARD_COUNTS)) {
+    const expected = discoverProjectFiles(projectName, root)
+    const shards = partitionProjectFiles(projectName, shardCount, { rootDir: root })
+    assert.equal(shards.length, shardCount, projectName)
+
+    const seen = new Map()
+    for (const [index, shard] of shards.entries()) {
+      assert.ok(shard.files.length > 0, `${projectName} shard ${index + 1}/${shardCount} is empty`)
+      for (const file of shard.files) {
+        assert.equal(seen.has(file), false, `duplicate file ${file} in ${projectName} shard ${index + 1}`)
+        seen.set(file, index)
+      }
+    }
+
+    const actual = [...seen.keys()].sort((left, right) => left.localeCompare(right, 'en'))
+    assert.deepEqual(actual, expected, `${projectName} shard union must equal 100% of project files`)
+  }
 })

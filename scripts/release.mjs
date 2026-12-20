@@ -65,7 +65,11 @@ async function runNpm(args, options = {}) {
   try {
     return await run('npm', [...args, `--registry=${registry}`], {
       cwd: options.cwd ?? repositoryRoot,
-      env: { ...process.env, npm_config_registry: registry },
+      env: {
+        ...process.env,
+        ...options.env,
+        npm_config_registry: registry,
+      },
     })
   } catch (error) {
     error.npmOutput = error.commandOutput
@@ -82,8 +86,25 @@ async function npmJson(args, options) {
   }
 }
 
-async function npmViewJson(args, options) {
-  return npmViewItem(await npmJson(['view', ...args], options), args[0])
+let viewSequence = 0
+async function npmViewJson(args, options = {}) {
+  // Use a fresh per-call npm cache so negative/stale registry metadata is never reused across readback retries.
+  const viewCache = await mkdtemp(path.join(os.tmpdir(), `cordisx-npm-view-${++viewSequence}-`))
+  try {
+    return npmViewItem(
+      await npmJson(['view', ...args], {
+        ...options,
+        env: {
+          ...options.env,
+          npm_config_cache: viewCache,
+          npm_config_prefer_online: 'true',
+        },
+      }),
+      args[0],
+    )
+  } finally {
+    await rm(viewCache, { recursive: true, force: true })
+  }
 }
 
 async function readManifest(pkg) {
@@ -156,15 +177,15 @@ try {
   let releaseState = loaded.state
   const manifestPackages = new Map(releaseManifest.packages.map(pkg => [pkg.name, pkg]))
   const packs = new Map()
-  for (const pkg of releasePackageDefinitions) {
+  await Promise.all(releasePackageDefinitions.map(async pkg => {
     const manifestPackage = manifestPackages.get(pkg.name)
     const packed = await pack(pkg, temporaryRoot)
     if (packed.integrity !== manifestPackage.tarball.integrity) {
       throw new Error(`${pkg.name} workspace tarball does not match the release manifest`)
     }
     packs.set(pkg.name, packed)
-  }
-  for (const pkg of releasePackageDefinitions) await assertRegistryPackage(pkg)
+    await assertRegistryPackage(pkg)
+  }))
 
   const remainingStages = releaseRecoveryStages(loaded.recovery.nextPhase)
   const published = remainingStages.includes('PUBLISHED') || remainingStages.includes('VISIBLE')

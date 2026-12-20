@@ -255,7 +255,7 @@ try {
   await retryRegistryPropagation('release package metadata', async attempt => {
     visibilityAttempt = attempt
     npmCache = registryAttemptCache(temporaryRoot, 'metadata', attempt)
-    for (const packageName of packages) {
+    await Promise.all(packages.map(async packageName => {
       const metadata = await npmViewJson([`${packageName}@${version}`], runner)
       assertReleaseRecoveryPackage(metadata, packageName, releaseManifest)
       assertImmutablePublishedMetadata({
@@ -269,7 +269,7 @@ try {
       if (!hasProvenance(metadata)) {
         throw markRegistryPropagationError(new Error(`${packageName}@${version} provenance is not visible yet`))
       }
-    }
+    }))
   })
   if (remainingStages.includes('VISIBLE')) {
     releaseState = await advanceReleaseRecovery(
@@ -356,89 +356,98 @@ try {
       '.bin',
       process.platform === 'win32' ? 'create-cordisx-plugin.cmd' : 'create-cordisx-plugin',
     )
-    await run('npm', [
-      'create',
-      `cordisx-plugin@${distTag}`,
-      createTarget,
-    ], { cwd: runner })
-    await run('npx', ['--yes', `create-cordisx-plugin@${distTag}`, npxTarget], { cwd: runner })
-    await verifyGeneratedProject(createTarget)
-    await verifyGeneratedProject(npxTarget)
-
-    await run(creatorBin, [
-      '--mode',
-      'workspace',
-      workspaceTarget,
-      '--plugin',
-      'alpha',
-      '--plugin',
-      'beta',
-    ], { cwd: runner })
-    await verifyGeneratedWorkspace(workspaceTarget, ['alpha', 'beta'])
-
-    for (const project of [embeddedWorkspaceTarget, embeddedIsolatedTarget]) {
-      await mkdir(project, { recursive: true })
-    }
-    await writeFile(
-      path.join(embeddedWorkspaceTarget, 'package.json'),
-      `${
-        JSON.stringify(
-          {
-            name: 'embedded-workspace-fixture',
-            private: true,
-            workspaces: [],
-          },
-          null,
-          2,
+    await Promise.all([
+      (async () => {
+        await run('npm', [
+          'create',
+          `cordisx-plugin@${distTag}`,
+          createTarget,
+        ], { cwd: runner })
+        await verifyGeneratedProject(createTarget)
+      })(),
+      (async () => {
+        await run('npx', ['--yes', `create-cordisx-plugin@${distTag}`, npxTarget], { cwd: runner })
+        await verifyGeneratedProject(npxTarget)
+      })(),
+      (async () => {
+        await run(creatorBin, [
+          '--mode',
+          'workspace',
+          workspaceTarget,
+          '--plugin',
+          'alpha',
+          '--plugin',
+          'beta',
+        ], { cwd: runner })
+        await verifyGeneratedWorkspace(workspaceTarget, ['alpha', 'beta'])
+      })(),
+      (async () => {
+        await mkdir(embeddedWorkspaceTarget, { recursive: true })
+        await writeFile(
+          path.join(embeddedWorkspaceTarget, 'package.json'),
+          `${
+            JSON.stringify(
+              {
+                name: 'embedded-workspace-fixture',
+                private: true,
+                workspaces: [],
+              },
+              null,
+              2,
+            )
+          }\n`,
+          'utf8',
         )
-      }\n`,
-      'utf8',
-    )
-    await writeFile(
-      path.join(embeddedIsolatedTarget, 'package.json'),
-      `${
-        JSON.stringify(
-          {
-            name: 'embedded-isolated-fixture',
-            private: true,
-          },
-          null,
-          2,
+        await run(creatorBin, [
+          '--mode',
+          'embedded',
+          embeddedWorkspaceTarget,
+          '--plugin',
+          'alpha',
+          '--package-manager',
+          'npm',
+        ], { cwd: runner })
+        await run(creatorBin, [
+          '--mode',
+          'embedded',
+          embeddedWorkspaceTarget,
+          '--plugin',
+          'beta',
+          '--package-manager',
+          'npm',
+        ], { cwd: runner })
+        await verifyGeneratedEmbedded(embeddedWorkspaceTarget, ['alpha', 'beta'], true)
+      })(),
+      (async () => {
+        await mkdir(embeddedIsolatedTarget, { recursive: true })
+        await writeFile(
+          path.join(embeddedIsolatedTarget, 'package.json'),
+          `${
+            JSON.stringify(
+              {
+                name: 'embedded-isolated-fixture',
+                private: true,
+              },
+              null,
+              2,
+            )
+          }\n`,
+          'utf8',
         )
-      }\n`,
-      'utf8',
-    )
-    await run(creatorBin, [
-      '--mode',
-      'embedded',
-      embeddedWorkspaceTarget,
-      '--plugin',
-      'alpha',
-      '--package-manager',
-      'npm',
-    ], { cwd: runner })
-    await run(creatorBin, [
-      '--mode',
-      'embedded',
-      embeddedWorkspaceTarget,
-      '--plugin',
-      'beta',
-      '--package-manager',
-      'npm',
-    ], { cwd: runner })
-    await run(creatorBin, [
-      '--mode',
-      'embedded',
-      embeddedIsolatedTarget,
-      '--plugin',
-      'solo',
-      '--integration',
-      'isolated',
-      '--package-manager',
-      'npm',
-    ], { cwd: runner })
-    await verifyGeneratedEmbedded(embeddedWorkspaceTarget, ['alpha', 'beta'], true)
-    await verifyGeneratedEmbedded(embeddedIsolatedTarget, ['solo'], false)
+        await run(creatorBin, [
+          '--mode',
+          'embedded',
+          embeddedIsolatedTarget,
+          '--plugin',
+          'solo',
+          '--integration',
+          'isolated',
+          '--package-manager',
+          'npm',
+        ], { cwd: runner })
+        await verifyGeneratedEmbedded(embeddedIsolatedTarget, ['solo'], false)
+      })(),
+    ])
 
     releaseState = await advanceReleaseRecovery(
       releaseStatePath,
@@ -461,7 +470,7 @@ try {
   if (remainingStages.includes('DISTRIBUTED')) {
     await retryRegistryPropagation('release package dist-tags', async attempt => {
       npmCache = registryAttemptCache(temporaryRoot, 'dist-tags', attempt)
-      for (const packageName of packages) {
+      await Promise.all(packages.map(async packageName => {
         const tags = await npmViewJson([packageName, 'dist-tags'], runner)
         try {
           assertReleaseTag(packageName, tags)
@@ -469,7 +478,7 @@ try {
           error.commandOutput = 'ETARGET'
           throw error
         }
-      }
+      }))
     })
     releaseState = await advanceReleaseRecovery(
       releaseStatePath,

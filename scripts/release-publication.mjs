@@ -115,11 +115,11 @@ export async function publishReleasePackages(options) {
     throw new Error(`unsupported publication recovery phase: ${startPhase}`)
   }
 
-  for (const pkg of packages) {
+  await Promise.all(packages.map(async pkg => {
     const metadata = await viewVersion(pkg.name, version)
     if (metadata === undefined) {
       if (uploadEnabled) missing.push(pkg)
-      continue
+      return
     }
     assertImmutablePublishedMetadata({
       pkg,
@@ -132,9 +132,9 @@ export async function publishReleasePackages(options) {
     submitted.add(pkg.name)
     matched.add(pkg.name)
     log(`[release] ${pkg.name}@${version} already matches immutable metadata; skipping publish`)
-  }
+  }))
 
-  for (const pkg of missing) {
+  await Promise.all(missing.map(async pkg => {
     try {
       await publish(pkg)
       log(`[release] submitted ${pkg.name}@${version} with ${distTag}`)
@@ -144,7 +144,7 @@ export async function publishReleasePackages(options) {
       log(`[release] ${pkg.name}@${version} was already submitted; waiting for registry readback`)
     }
     submitted.add(pkg.name)
-  }
+  }))
 
   let visibilityAttempt = 0
   const published = await retry('published package metadata', async attempt => {

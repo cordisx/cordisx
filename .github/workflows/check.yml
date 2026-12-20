@@ -24,6 +24,7 @@ jobs:
       skill_changed: ${{ steps.scope.outputs.skill_changed }}
       package_checks: ${{ steps.scope.outputs.package_checks }}
       node_all: ${{ steps.scope.outputs.node_all }}
+      release_bump_only: ${{ steps.scope.outputs.release_bump_only }}
       matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
@@ -87,8 +88,15 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Cache bundled runtime plugins
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/bundled-plugins-cache
+          key: bundled-plugins-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/cli/package.json', 'packages/cli/src/vite*', 'scripts/prepare-bundled-runtime-plugins.mjs', 'scripts/sdk-build-tools.mjs') }}
       # Git runtime dependencies require their prepare scripts; do this once.
-      - run: npm ci
+      - env:
+          CORDISX_BUNDLED_PLUGINS_CACHE: ${{ runner.temp }}/bundled-plugins-cache
+        run: npm ci
       - name: Build the selected workspace closure
         env:
           FULL: ${{ needs.scope.outputs.full }}
@@ -161,7 +169,7 @@ jobs:
       - run: npm run typecheck:prepared
 
   tests:
-    if: github.event_name == 'push' || needs.scope.outputs.docs_only != 'true'
+    if: github.event_name == 'push' || (needs.scope.outputs.docs_only != 'true' && needs.scope.outputs.release_bump_only != 'true')
     needs: [scope, prepare]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -217,8 +225,12 @@ jobs:
           SHARD: ${{ matrix.shard || '' }}
         run: |
           args=(run --project "$PROJECT" --reporter=default --reporter=json --outputFile=test-result.json)
+          shard_files=()
           if [[ -n "$SHARD" ]]; then
-            args+=(--shard "$SHARD")
+            mapfile -d '' -t shard_files < <(node scripts/ci-test-matrix.mjs --shard-files "$PROJECT" "$SHARD")
+            if (( ${#shard_files[@]} == 0 )); then
+              args+=(--passWithNoTests)
+            fi
           fi
           # Browser selection includes dynamic bundler paths that --changed cannot discover.
           if [[ "$EVENT" == pull_request && "$FULL" != true && "$NODE_ALL" != true && "$PROJECT" != browser ]]; then
@@ -233,7 +245,7 @@ jobs:
             trap 'rm -f "$selected_file" "$filtered_file"' EXIT
             node scripts/ci-dynamic-bundle-tests.mjs "$BASE_SHA" HEAD "$PROJECT" > "$selected_file"
           fi
-          npx --no-install vitest "${args[@]}" || ordinary_status=$?
+          npx --no-install vitest "${args[@]}" "${shard_files[@]}" || ordinary_status=$?
           if [[ -n "${selected_file:-}" && -s "$selected_file" ]]; then
             if ! node scripts/ci-filter-dynamic-bundle-tests.mjs test-result.json "$selected_file" > "$filtered_file"; then
               echo 'Vitest report unavailable or invalid; rerunning all mapped tests and failing this job.' >&2
