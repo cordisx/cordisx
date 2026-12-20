@@ -580,4 +580,55 @@ describe('owner adapter sessions', () => {
       sessions.close()
     }
   })
+
+  it('allows native execution requests during a lifecycle reservation without blocking or being dropped', async () => {
+    let startExecution!: () => void
+    let releaseExecution!: () => void
+    const executionStarted = new Promise<void>(resolve => startExecution = resolve)
+    const executionPending = new Promise<void>(resolve => releaseExecution = resolve)
+    const sessions = new OwnerAdapterSessions({
+      scope,
+      adapter: { appId: 'codex', adapterId: 'codex-desktop' },
+      snapshot: () => snapshot,
+      attach: async () => {},
+      ownerCurrent: () => true,
+      identify: async () => 'alive',
+      management: async () => 'ok',
+      nativeExecution: async (payload, context) => {
+        expect(context.live()).toBe(true)
+        expect(context.current(true)).toBe(true)
+        if ((payload as { hold?: boolean }).hold) {
+          startExecution()
+          await executionPending
+        }
+        return { fields: {} }
+      },
+    })
+    try {
+      const opened = (await sessions.open(processIdentity))!
+      expect(await sessions.admit(opened.sessionId, opened.grant)).toBe(true)
+      const held = sessions.requestNativeExecution(opened.sessionId, opened.grant, {
+        type: 'execution-prepare',
+        hold: true,
+      })
+      await executionStarted
+      const reservation = await sessions.reserveForLifecycle(1_000)
+      expect(reservation.isCurrent()).toBe(true)
+      expect(await sessions.requestManagement(opened.sessionId, opened.grant, { kind: 'execute' })).toEqual({
+        available: false,
+      })
+      expect(
+        await sessions.requestNativeExecution(opened.sessionId, opened.grant, { type: 'execution-prepare' }),
+      ).toEqual({
+        available: true,
+        value: { fields: {} },
+      })
+      expect(reservation.release()).toBe(true)
+      releaseExecution()
+      expect(await held).toEqual({ available: true, value: { fields: {} } })
+    } finally {
+      releaseExecution?.()
+      sessions.close()
+    }
+  })
 })

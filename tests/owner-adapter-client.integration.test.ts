@@ -231,6 +231,10 @@ it('connects two native sessions to one authenticated service and reports owner 
     const reservation = await sessions.reserveForLifecycle()
     expect(reservation.peers).toHaveLength(2)
     await expect(first.certifiedSnapshot()).rejects.toThrow('adapter-owner-unavailable')
+    await expect(
+      first.nativeExecution({ type: 'execution-prepare', method: 'turn/start', params: { threadId: 'synthetic' } }),
+    ).resolves.toEqual({ fields: {}, captureId: 'synthetic-capture' })
+    await first.nativeExecution({ type: 'execution-complete', captureId: 'synthetic-capture', accepted: true })
     expect(reservation.release()).toBe(true)
 
     await first.close()

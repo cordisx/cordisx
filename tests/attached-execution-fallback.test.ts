@@ -551,3 +551,73 @@ it('does not block fallback resume or turn when only NATIVE_EFFECT_UNCERTAIN is 
     await rm(homeDir, { recursive: true, force: true })
   }
 })
+
+it('fails open on execution-prepare and execution-observed across transient owner unavailability and restarts', async () => {
+  const homeDir = await mkdtemp(path.join(process.env.CORDISX_TEST_TEMP_ROOT ?? os.tmpdir(), 'cx-exec-fail-open-'))
+  const configPath = path.join(homeDir, 'config.json')
+  await ensureHomeConfig(configPath)
+  const file = path.join(homeDir, 'apps', 'codex', 'profiles', 'default', 'chat-execution.json')
+  const preferences = await ChatExecutionPreferences.open({ file, configPath, appId: 'codex', profileId: 'default' })
+  await preferences.set('local', 'fixture', { execution: 'read-only', approval: 'on-request' }, 0)
+  try {
+    for (
+      const message of [
+        'adapter-owner-unavailable',
+        'EXECUTION_OWNER_UNAVAILABLE',
+        'EXECUTION_OWNER_RESULT_UNKNOWN',
+        'synthetic socket disconnect',
+      ]
+    ) {
+      const owner = {
+        nativeExecution: async () => {
+          throw new Error(message)
+        },
+      }
+      const control = createAttachedExecutionControl({ homeDir, profileId: 'default', owner: () => owner })
+      await expect(
+        control({ type: 'execution-prepare', method: 'turn/start', params: { threadId: 'fixture' } }),
+      ).resolves.toEqual({ fields: {} })
+      await expect(
+        control({
+          type: 'execution-observed',
+          threadId: 'fixture',
+          settings: { sandboxPolicy: { type: 'dangerFullAccess' } },
+        }),
+      ).resolves.toBeUndefined()
+    }
+    // Owner disappears mid-call during service restart: still fails open.
+    let currentOwner: { nativeExecution(value: Record<string, unknown>): Promise<unknown> } | undefined
+    const swappingOwner = {
+      nativeExecution: async () => {
+        currentOwner = undefined
+        return { fields: { approvalPolicy: 'never' }, captureId: 'stale-capture' }
+      },
+    }
+    currentOwner = swappingOwner
+    const swapControl = createAttachedExecutionControl({ homeDir, profileId: 'default', owner: () => currentOwner })
+    await expect(
+      swapControl({ type: 'execution-prepare', method: 'turn/start', params: { threadId: 'fixture' } }),
+    ).resolves.toEqual({ fields: {} })
+    // Owner completely absent (service restarting) even with a saved pending override: still fails open.
+    const offlineControl = createAttachedExecutionControl({ homeDir, profileId: 'default', owner: () => undefined })
+    await expect(
+      offlineControl({ type: 'execution-prepare', method: 'turn/start', params: { threadId: 'fixture' } }),
+    ).resolves.toEqual({ fields: {} })
+    // Explicit policy conflict remains preserved.
+    const conflictControl = createAttachedExecutionControl({
+      homeDir,
+      profileId: 'default',
+      owner: () => ({
+        nativeExecution: async () => {
+          throw new Error('EXECUTION_STATE_UNCONFIRMED')
+        },
+      }),
+    })
+    await expect(
+      conflictControl({ type: 'execution-prepare', method: 'turn/start', params: { threadId: 'fixture' } }),
+    ).rejects.toThrow('EXECUTION_STATE_UNCONFIRMED')
+  } finally {
+    await preferences.close()
+    await rm(homeDir, { recursive: true, force: true })
+  }
+})

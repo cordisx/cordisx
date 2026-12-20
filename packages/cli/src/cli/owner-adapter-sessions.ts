@@ -95,6 +95,7 @@ export class OwnerAdapterSessions {
   private readonly calls = new Set<symbol>()
   private transitionReads = 0
   private managedLongReads = 0
+  private nonLifecycleCalls = 0
   private readonly callOwners = new Map<symbol, Session>()
   private readonly callsChanged = new Set<() => void>()
   private readonly admission: OwnerAdapterAdmission
@@ -377,7 +378,7 @@ export class OwnerAdapterSessions {
   }
 
   async requestNativeExecution(sessionId: string, grant: string, payload: unknown) {
-    return await this.invoke(sessionId, grant, payload, this.input.nativeExecution)
+    return await this.invoke(sessionId, grant, payload, this.input.nativeExecution, false, false, false, true)
   }
 
   async requestNativeSessionEvents(sessionId: string, grant: string, payload: unknown) {
@@ -460,6 +461,7 @@ export class OwnerAdapterSessions {
     allowUnadmittedRead = false,
     fenceResult = false,
     allowTransitionRead = false,
+    allowDuringReservation = false,
   ): Promise<{ readonly available: true; readonly value: unknown } | { readonly available: false }> {
     const session = await this.lookup(sessionId, grant)
     const reserved = this.reservation
@@ -482,8 +484,9 @@ export class OwnerAdapterSessions {
     }
     if (
       !session || !session.admitted && !allowUnadmittedRead || !handler
-      || this.reservation !== undefined && !transitionRead
-      || this.calls.size >= 32
+      || this.reservation !== undefined && !transitionRead && !allowDuringReservation
+      || !allowDuringReservation && this.calls.size >= 32
+      || allowDuringReservation && this.nonLifecycleCalls >= 32
       || (transitionLongRead || ordinaryLongRead) && this.managedLongReads >= 32
       || transitionRead && !transitionLongRead && this.transitionReads >= 32
     ) {
@@ -499,9 +502,10 @@ export class OwnerAdapterSessions {
       current: write => {
         try {
           return this.current() && this.sessions.get(sessionId) === session && !session.peer.closed
-            && (transitionRead
-              ? this.reservation === reserved || transitionLongRead && this.reservation === undefined
-              : ordinaryLongRead && !write || this.reservation === undefined)
+            && (allowDuringReservation
+              || (transitionRead
+                ? this.reservation === reserved || transitionLongRead && this.reservation === undefined
+                : ordinaryLongRead && !write || this.reservation === undefined))
             && (session.admitted || !write && allowUnadmittedRead
                 && attachmentEqual(this.input.snapshot(), session.snapshot))
         } catch {
@@ -514,6 +518,8 @@ export class OwnerAdapterSessions {
     if (transitionRead || ordinaryLongRead) {
       if (transitionLongRead || ordinaryLongRead) this.managedLongReads++
       else this.transitionReads++
+    } else if (allowDuringReservation) {
+      this.nonLifecycleCalls++
     } else {
       this.calls.add(call)
       this.callOwners.set(call, session)
@@ -532,6 +538,8 @@ export class OwnerAdapterSessions {
       if (transitionRead || ordinaryLongRead) {
         if (transitionLongRead || ordinaryLongRead) this.managedLongReads--
         else this.transitionReads--
+      } else if (allowDuringReservation) {
+        this.nonLifecycleCalls--
       } else {
         this.calls.delete(call)
         this.callOwners.delete(call)

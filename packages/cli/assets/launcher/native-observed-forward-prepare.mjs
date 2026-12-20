@@ -1,4 +1,11 @@
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value) ? value : undefined
+const executionFallbackReason = error => {
+  const text = typeof error?.message === 'string' ? error.message : ''
+  if (text === 'EXECUTION_OWNER_UNAVAILABLE' || text === 'adapter-owner-unavailable') return 'owner-unavailable'
+  if (text === 'EXECUTION_OWNER_RESULT_UNKNOWN') return 'owner-result-unknown'
+  if (text === 'EXECUTION_CONTEXT_UNAVAILABLE') return 'context-unavailable'
+  return 'execution-prepare-fallback'
+}
 
 /** Preserve the original Desktop request while observing execution preparation. */
 export async function prepareObservedForward(line, ports) {
@@ -32,17 +39,21 @@ export async function prepareObservedForward(line, ports) {
       params = prepared.params
       line = JSON.stringify(message)
     } catch (error) {
-      await ports.writeDesktop({
-        id: message.id,
-        error: error?.message === 'EXECUTION_STATE_UNCONFIRMED'
-          ? {
+      if (error?.message === 'EXECUTION_STATE_UNCONFIRMED') {
+        await ports.writeDesktop({
+          id: message.id,
+          error: {
             code: -32000,
             message: 'CX-SEND-EXECUTION-STATE: Not sent. Native and saved execution settings need reconciliation.',
             data: { code: 'CX-SEND-EXECUTION-STATE' },
-          }
-          : { code: -32000, message: 'CordisX chat execution settings could not be applied' },
-      })
-      return undefined
+          },
+        })
+        return undefined
+      }
+      // Fail-open: never block native Codex submission when execution settings preparation is unavailable.
+      ports.diagnostics?.fallback?.(message, 'execution-prepare', executionFallbackReason(error))
+      message = JSON.parse(line)
+      params = object(message?.params)
     }
   }
   return { message, params, originalQueueMessage, line }

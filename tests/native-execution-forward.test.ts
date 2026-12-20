@@ -386,3 +386,88 @@ it('does not replay a resume whose native write outcome is unknown', async () =>
   expect(chat.uncertain).toHaveBeenCalledOnce()
   expect(chat.unpinQueue).toHaveBeenCalledOnce()
 })
+
+it('fails open before write when prepareExecutionWrite hits transient owner unavailability', async () => {
+  const chat = {
+    track: vi.fn(),
+    abandon: vi.fn(async () => {}),
+    abandonCapture: vi.fn(async () => {}),
+    uncertain: vi.fn(async () => {}),
+    unpinQueue: vi.fn(async () => {}),
+    pinQueue: vi.fn(async () => true),
+    prepare: vi.fn(async () => {
+      throw new Error('EXECUTION_OWNER_UNAVAILABLE')
+    }),
+  }
+  const sent = vi.fn()
+  await forwardWithExecutionLease(
+    chat,
+    async (message: any, _lease: unknown, _source: unknown, beforeWrite: () => Promise<boolean>) => {
+      expect(await beforeWrite()).toBe(true)
+      sent(structuredClone(message))
+    },
+    async (tracking: any) => {
+      await tracking.track('request', 'old-capture')
+      await tracking.send({
+        id: 'request',
+        method: 'turn/start',
+        params: { threadId: 'thread', input: [{ type: 'text', text: 'synthetic' }] },
+      })
+    },
+  )
+  expect(sent).toHaveBeenCalledOnce()
+  expect(sent.mock.calls[0]![0].params.input).toEqual([{ type: 'text', text: 'synthetic' }])
+  expect(chat.abandon).toHaveBeenCalledWith('request')
+  expect(chat.uncertain).not.toHaveBeenCalled()
+})
+
+it('fails open before write when prepare returns no captureId and when unpinQueue fails after write', async () => {
+  const chat = {
+    track: vi.fn(),
+    abandon: vi.fn(async () => {}),
+    abandonCapture: vi.fn(async () => {}),
+    uncertain: vi.fn(async () => {}),
+    unpinQueue: vi.fn(async () => {
+      throw new Error('Native control unavailable')
+    }),
+    pinQueue: vi.fn(async () => false),
+    prepare: vi.fn(async (_method: string, params: Record<string, unknown>) => ({ params })),
+  }
+  const sent = vi.fn()
+  await forwardWithExecutionLease(
+    chat,
+    async (message: any, _lease: unknown, _source: unknown, beforeWrite: () => Promise<boolean>) => {
+      expect(await beforeWrite()).toBe(true)
+      sent(structuredClone(message))
+    },
+    async (tracking: any) => {
+      await tracking.track('request', 'old-capture')
+      await tracking.send({ id: 'request', method: 'turn/start', params: { threadId: 'thread', input: [] } })
+    },
+  )
+  expect(sent).toHaveBeenCalledOnce()
+  expect(chat.pinQueue).not.toHaveBeenCalled()
+
+  const pinFailChat = {
+    track: vi.fn(),
+    abandon: vi.fn(async () => {}),
+    abandonCapture: vi.fn(async () => {}),
+    uncertain: vi.fn(async () => {}),
+    unpinQueue: vi.fn(async () => {
+      throw new Error('Native control unavailable')
+    }),
+    pinQueue: vi.fn(async () => {
+      throw new Error('Native control unavailable')
+    }),
+  }
+  await forwardWithExecutionLease(
+    pinFailChat,
+    async () => {},
+    async (tracking: any) => {
+      await tracking.track('queue-req', 'queue-capture')
+      expect(await tracking.pinQueue()).toBe(true)
+      await tracking.unpinQueue()
+    },
+  )
+  expect(pinFailChat.abandon).toHaveBeenCalledWith('queue-req')
+})
