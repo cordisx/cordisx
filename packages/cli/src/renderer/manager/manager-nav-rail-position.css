@@ -54,16 +54,17 @@
 
   .cxr-dialog:is([data-nav-position="top"], [data-nav-position="bottom"])
     .cxr-application-rail {
-    --cx-rail-action-size: 36px;
+    --cx-rail-height: 45px;
+    --cx-rail-action-size: var(--cx-header-control-size, 32px);
     grid-column: 1 / -1;
     width: 100%;
     min-width: 0;
-    height: 48px;
-    min-height: 48px;
+    height: var(--cx-rail-height);
+    min-height: var(--cx-rail-height);
     flex-direction: row;
     align-items: center;
-    gap: 8px;
-    padding: 0 12px;
+    gap: 4px;
+    padding: 0 var(--cx-column-inset, 12px);
     border-inline-end: 0;
     background: var(--cx-surface);
   }
@@ -79,10 +80,25 @@
   }
 
   .cxr-dialog:is([data-nav-position="top"], [data-nav-position="bottom"])
+    .cxr-application-brand {
+    margin-block-end: 0;
+    margin-inline-end: 5px;
+  }
+
+  .cxr-dialog:is([data-nav-position="top"], [data-nav-position="bottom"])
+    .cxr-application-brand::after {
+    inset-block: 0;
+    inset-inline: auto -5px;
+    width: 1px;
+    height: 16px;
+    margin: auto 0;
+  }
+
+  .cxr-dialog:is([data-nav-position="top"], [data-nav-position="bottom"])
     .cxr-application-brand
     .cxr-brand-mark {
-    width: 22px;
-    height: 22px;
+    width: 18px;
+    height: 18px;
   }
 
   .cxr-dialog:is([data-nav-position="top"], [data-nav-position="bottom"])
@@ -110,7 +126,7 @@
     flex: none;
     flex-direction: row;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     margin-inline-start: auto;
   }
 
@@ -118,22 +134,34 @@
     .cxr-application-action[aria-current="page"]::before {
     inset-inline: 0;
     inset-block-start: auto;
-    bottom: -5px;
-    width: 18px;
-    height: 3px;
+    inset-block-end: calc(
+      -1 *
+        (
+        var(--cx-rail-height, 45px) - 1px - var(--cx-rail-action-size, 32px)
+      ) /
+        2
+    );
+    width: 16px;
+    height: 2px;
     margin-inline: auto;
-    border-radius: 3px 3px 0 0;
+    border-radius: 2px 2px 0 0;
   }
 
   .cxr-dialog[data-nav-position="bottom"]
     .cxr-application-action[aria-current="page"]::before {
     inset-inline: 0;
-    top: -5px;
-    bottom: auto;
-    width: 18px;
-    height: 3px;
+    inset-block-start: calc(
+      -1 *
+        (
+        var(--cx-rail-height, 45px) - 1px - var(--cx-rail-action-size, 32px)
+      ) /
+        2
+    );
+    inset-block-end: auto;
+    width: 16px;
+    height: 2px;
     margin-inline: auto;
-    border-radius: 0 0 3px 3px;
+    border-radius: 0 0 2px 2px;
   }
 
   .cxr-dialog:is([data-nav-position="top"], [data-nav-position="bottom"])

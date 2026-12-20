@@ -1,5 +1,49 @@
 .cxr-account-trigger {
   overflow: visible;
+  color: var(--cx-muted);
+}
+
+.cxr-account-trigger:is(:hover, [aria-expanded="true"]):not(:disabled) {
+  background: var(--cx-hover);
+  color: var(--cx-text);
+}
+
+.cxr-account-trigger:active:not(:disabled) {
+  background: var(--cx-pressed, var(--cx-hover));
+  color: var(--cx-text);
+}
+
+.cxr-account-trigger .cxr-account-avatar--md {
+  width: 24px;
+  height: 24px;
+}
+
+.cxr-account-trigger .cxr-account-avatar-fallback {
+  border: 0;
+  background: var(--cx-hover);
+  color: var(--cx-text);
+}
+
+.cxr-account-trigger .cxr-account-avatar-fallback--local {
+  background: transparent;
+  color: inherit;
+}
+
+.cxr-account-trigger .cxr-account-avatar-fallback--initials {
+  font-size: 11px;
+}
+
+.cxr-account-trigger .cxr-account-platform-badge {
+  right: -3px;
+  bottom: -3px;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--cx-surface);
+}
+
+.cxr-account-trigger .cxr-account-platform-badge .cordisx-host-icon {
+  width: 8px;
+  height: 8px;
 }
 
 .cxr-account-avatar {
