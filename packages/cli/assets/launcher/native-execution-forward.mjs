@@ -1,5 +1,10 @@
 import { executionSnapshot, prepareExecutionWrite } from './native-execution-write.mjs'
 
+const isBlockingExecutionWriteError = error =>
+  error?.message === 'EXECUTION_STATE_UNCONFIRMED'
+  || error?.message === 'Execution route changed before dispatch'
+  || error?.message === 'Execution settings changed before dispatch'
+
 /** Release a prepared request only when it is known not to have reached native. */
 export async function forwardWithExecutionLease(chatControl, writeNative, run) {
   let requestId, originalParams, preparedParams, tracked = false, dispatched = false, pinned = false
@@ -31,7 +36,15 @@ export async function forwardWithExecutionLease(chatControl, writeNative, run) {
           try {
             if (beforeWrite && !await beforeWrite()) return false
             if (latePreparation) {
-              pinned = await prepareExecutionWrite(chatControl, requestId, message, originalParams, preparedParams)
+              try {
+                pinned = await prepareExecutionWrite(chatControl, requestId, message, originalParams, preparedParams)
+              } catch (error) {
+                if (isBlockingExecutionWriteError(error)) throw error
+                // Fail-open: transient owner/control unavailability before write must not block native dispatch.
+                await chatControl.abandon(requestId).catch(() => undefined)
+                tracked = false
+                pinned = false
+              }
             }
             return true
           } catch (error) {
@@ -53,14 +66,26 @@ export async function forwardWithExecutionLease(chatControl, writeNative, run) {
         throw error
       } finally {
         if (latePreparation && pinned) {
-          await chatControl.unpinQueue(requestId)
+          await chatControl.unpinQueue(requestId).catch(() => undefined)
           pinned = false
         }
       }
     },
     async pinQueue() {
-      pinned = !tracked || await chatControl.pinQueue(requestId)
-      return pinned
+      if (!tracked) {
+        pinned = true
+        return true
+      }
+      try {
+        pinned = await chatControl.pinQueue(requestId)
+        return pinned
+      } catch (error) {
+        if (error?.message === 'EXECUTION_STATE_UNCONFIRMED') throw error
+        await chatControl.abandon(requestId).catch(() => undefined)
+        tracked = false
+        pinned = true
+        return true
+      }
     },
     async unpinQueue() {
       if (tracked) await chatControl.unpinQueue(requestId)

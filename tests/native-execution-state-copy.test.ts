@@ -300,3 +300,61 @@ it('bounds unanswered same-session observations without dropping new actions or 
     h.dom.window.close()
   }
 })
+
+it.each(
+  [
+    ['EXECUTION_OWNER_UNAVAILABLE', 'owner-unavailable'],
+    ['adapter-owner-unavailable', 'owner-unavailable'],
+    ['EXECUTION_OWNER_RESULT_UNKNOWN', 'owner-result-unknown'],
+    ['EXECUTION_CONTEXT_UNAVAILABLE', 'context-unavailable'],
+    ['Native control unavailable', 'execution-prepare-fallback'],
+  ] as const,
+)(
+  'fails open and preserves original submission when chatControl.prepare rejects with %s',
+  async (errorMessage, expectedReason) => {
+    const { NativeTurnDiagnostics } = await import('../packages/cli/assets/launcher/native-turn-diagnostics.mjs')
+    const events: Record<string, unknown>[] = []
+    const diagnostics = new NativeTurnDiagnostics((event: Record<string, unknown>) => events.push(event))
+    const raw = {
+      id: 42,
+      method: 'turn/start',
+      params: {
+        threadId: 'synthetic-thread',
+        input: [{ type: 'text', text: 'synthetic-keep-open', text_elements: [] }],
+        responsesapiClientMetadata: { 'cordisx.queue_intent': { kind: 'queue', queueId: 'q1' } },
+      },
+    }
+    const line = JSON.stringify(raw)
+    diagnostics.queued(raw)
+    const forwardNative = vi.fn(), writeDesktop = vi.fn(async () => {})
+    const result = await prepareObservedForward(line, {
+      forwardNative,
+      writeDesktop,
+      contextCapture: undefined,
+      tracking: { track: vi.fn() },
+      chatControl: {
+        desktopResponse: () => false,
+        prepare: async (_method: string, params: Record<string, unknown>) => {
+          params.threadId = 'mutated-by-prepare'
+          throw new Error(errorMessage)
+        },
+      },
+      diagnostics,
+    })
+    expect(writeDesktop).not.toHaveBeenCalled()
+    expect(forwardNative).not.toHaveBeenCalled()
+    expect(result).toBeDefined()
+    expect(result!.line).toBe(line)
+    expect(result!.message).toEqual(raw)
+    expect(result!.params).toEqual(raw.params)
+    expect(result!.originalQueueMessage).toEqual(raw)
+    expect(events).toContainEqual(expect.objectContaining({
+      event: 'model-send-stage',
+      phase: 'execution-prepare',
+      state: 'failed',
+      outcome: 'fail-open',
+      reason: expectedReason,
+    }))
+    expect(JSON.stringify(events)).not.toMatch(/synthetic-keep-open|synthetic-thread/u)
+  },
+)

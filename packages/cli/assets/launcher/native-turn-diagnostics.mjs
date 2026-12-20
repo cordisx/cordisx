@@ -94,6 +94,12 @@ export class NativeTurnDiagnostics {
       this.event(entry, 'model-send-stage', { phase, state })
     }
   }
+  fallback(message, phase, reason = 'fail-open') {
+    const entry = this.requests.get(message?.id)
+    if (entry && phases.has(phase)) {
+      this.event(entry, 'model-send-stage', { phase, state: 'failed', outcome: 'fail-open', reason })
+    }
+  }
   async measure(message, phase, operation) {
     this.stage(message, phase, 'pending')
     try {

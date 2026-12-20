@@ -371,9 +371,12 @@ it.skipIf(!configuredCodex || !desktop)(
       }
       const original = structuredClone(unavailable)
       send(unavailable)
-      expect((await read('turn-while-offline')).error).toBeDefined()
+      expect((await read('turn-while-offline')).error).toBeUndefined()
       expect(unavailable).toEqual(original)
-      expect(requests).toBe(2)
+      await vi.waitFor(() => expect(requests).toBe(3), { timeout: 15_000 })
+      await vi.waitFor(() => expect(frames.filter(frame => frame.method === 'turn/completed')).toHaveLength(3), {
+        timeout: 15_000,
+      })
       service = fork(
         path.resolve('tests/fixtures/owner-adapter-execution-service.ts'),
         [home, 'bootstrap-owner-final'],
@@ -391,7 +394,7 @@ it.skipIf(!configuredCodex || !desktop)(
         result: { revision: 3, application: 'saved', override: { execution: 'read-only' } },
       })
       await new Promise(resolve => setTimeout(resolve, 300))
-      expect(requests).toBe(2)
+      expect(requests).toBe(3)
       service.send!({
         id: 'clear-pending',
         operation: 'set',
@@ -418,7 +421,7 @@ it.skipIf(!configuredCodex || !desktop)(
         },
       })
       expect((await read('native-while-offline')).error).toBeUndefined()
-      await vi.waitFor(() => expect(requests).toBe(3), { timeout: 15_000 })
+      await vi.waitFor(() => expect(requests).toBe(4), { timeout: 15_000 })
       await vi.waitFor(async () => {
         const records = (await readFile(thread.result.thread.path, 'utf8')).trim().split('\n').map(line =>
           JSON.parse(line)
@@ -427,10 +430,11 @@ it.skipIf(!configuredCodex || !desktop)(
         expect(contexts.map(item => item.payload?.sandbox_policy?.type)).toEqual([
           'read-only',
           'danger-full-access',
+          'danger-full-access',
           'read-only',
         ])
       }, { timeout: 15_000 })
-      await vi.waitFor(() => expect(frames.filter(frame => frame.method === 'turn/completed')).toHaveLength(3), {
+      await vi.waitFor(() => expect(frames.filter(frame => frame.method === 'turn/completed')).toHaveLength(4), {
         timeout: 15_000,
       })
       service = fork(path.resolve('tests/fixtures/owner-adapter-execution-service.ts'), [
@@ -463,7 +467,7 @@ it.skipIf(!configuredCodex || !desktop)(
         expect.objectContaining({ type: 'execution-prepare', method: 'thread/resume', approval: 'on-request' }),
         expect.objectContaining({ type: 'execution-queue-pin' }),
       ]))
-      expect(requests).toBe(3)
+      expect(requests).toBe(4)
       await vi.waitFor(async () => {
         const received = once(service!, 'message')
         service!.send!({ id: 'read-submitted', operation: 'read', threadId })
@@ -508,7 +512,7 @@ it.skipIf(!configuredCodex || !desktop)(
       send(conflicting)
       expect((await read('after-resume-conflict')).error).toMatchObject({ data: { code: 'CX-SEND-EXECUTION-STATE' } })
       expect(conflicting).toEqual(conflictingOriginal)
-      expect(requests).toBe(3)
+      expect(requests).toBe(4)
       service.send!({
         id: 'new-explicit-choice',
         operation: 'set',
@@ -528,7 +532,7 @@ it.skipIf(!configuredCodex || !desktop)(
         },
       })
       expect((await read('turn-after-resume')).error).toBeUndefined()
-      await vi.waitFor(() => expect(requests).toBe(4), { timeout: 15_000 })
+      await vi.waitFor(() => expect(requests).toBe(5), { timeout: 15_000 })
       await vi.waitFor(async () => {
         const records = (await readFile(thread.result.thread.path, 'utf8')).trim().split('\n').map(line =>
           JSON.parse(line)

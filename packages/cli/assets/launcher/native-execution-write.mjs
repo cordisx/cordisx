@@ -77,6 +77,10 @@ export async function prepareExecutionWrite(chat, requestId, message, original, 
       throw error
     }
     if (route(prepared.params) !== originalRoute) throw new Error('Execution route changed before dispatch')
+    if (typeof prepared.captureId !== 'string') {
+      message.params = prepared.params
+      return false
+    }
     if (await chat.pinQueue(requestId)) {
       message.params = prepared.params
       return true

@@ -6,6 +6,21 @@ import { projectNativeExecutionRequest } from './owner-adapter-native-execution.
 import { ChatExecutionPreferences } from '../launcher/chat-execution-preferences.js'
 import { ChatExecutionDispatchJournal } from '../launcher/chat-execution-dispatch-journal.js'
 
+const NON_TRANSIENT_EXECUTION_ERRORS = new Set([
+  'EXECUTION_STATE_UNCONFIRMED',
+  'EXECUTION_REQUEST_INVALID',
+  'EXECUTION_CAPTURE_UNAVAILABLE',
+  'REVIEW_PROVIDER_SCOPE_MISMATCH',
+  'REVIEW_PARENT_MODEL_NOT_IN_CATALOG',
+])
+
+const isFailOpenExecutionError = (error: unknown): boolean =>
+  !(error instanceof Error && NON_TRANSIENT_EXECUTION_ERRORS.has(error.message))
+
+const isOwnerUnavailableError = (error: unknown): boolean =>
+  error instanceof Error
+  && ['EXECUTION_OWNER_UNAVAILABLE', 'EXECUTION_OWNER_RESULT_UNKNOWN'].includes(error.message)
+
 /** Route execution settings to the live owner; fallback captures are local to this adapter generation. */
 export function createAttachedExecutionControl(input: {
   homeDir: string
@@ -99,7 +114,18 @@ export function createAttachedExecutionControl(input: {
     }
     const owner = input.owner()
     if (!owner) {
-      const result = await attachedExecutionWithoutOwner(input, value)
+      let result: unknown
+      try {
+        result = await attachedExecutionWithoutOwner(input, value)
+      } catch (error) {
+        if (value.type === 'execution-prepare' && isOwnerUnavailableError(error)) {
+          return { fields: {} }
+        }
+        if (value.type === 'execution-observed' && isOwnerUnavailableError(error)) {
+          return undefined
+        }
+        throw error
+      }
       const params = value.params && typeof value.params === 'object' ? value.params as Record<string, unknown> : {}
       if (
         value.type === 'execution-prepare' && (value.method === 'turn/start' || value.method === 'thread/resume')
@@ -116,9 +142,35 @@ export function createAttachedExecutionControl(input: {
       }
       return result
     }
-    const result = await owner.nativeExecution(projectNativeExecutionRequest(value))
-    if (input.owner() !== owner) throw new Error('EXECUTION_OWNER_RESULT_UNKNOWN')
-    return result
+    try {
+      const result = await owner.nativeExecution(projectNativeExecutionRequest(value))
+      if (input.owner() !== owner) {
+        if (value.type === 'execution-prepare') return { fields: {} }
+        if (value.type === 'execution-observed') {
+          try {
+            return await attachedExecutionWithoutOwner(input, projectNativeExecutionRequest(value))
+          } catch (error) {
+            if (isOwnerUnavailableError(error)) return undefined
+            throw error
+          }
+        }
+        throw new Error('EXECUTION_OWNER_RESULT_UNKNOWN')
+      }
+      return result
+    } catch (error) {
+      if (value.type === 'execution-prepare' && isFailOpenExecutionError(error)) {
+        return { fields: {} }
+      }
+      if (value.type === 'execution-observed' && isFailOpenExecutionError(error)) {
+        try {
+          return await attachedExecutionWithoutOwner(input, projectNativeExecutionRequest(value))
+        } catch (fallbackError) {
+          if (isOwnerUnavailableError(fallbackError)) return undefined
+          throw fallbackError
+        }
+      }
+      throw error
+    }
   }
   const perform = async (value: Record<string, unknown>): Promise<unknown> => {
     const params = value.params && typeof value.params === 'object' ? value.params as Record<string, unknown> : {}
@@ -167,7 +219,11 @@ export function createAttachedExecutionControl(input: {
   const active = new Set<Promise<unknown>>()
   let closing = false
   const control = (value: Record<string, unknown>): Promise<unknown> => {
-    if (closing) return Promise.reject(new Error('EXECUTION_OWNER_UNAVAILABLE'))
+    if (closing) {
+      if (value.type === 'execution-prepare') return Promise.resolve({ fields: {} })
+      if (value.type === 'execution-observed') return Promise.resolve(undefined)
+      return Promise.reject(new Error('EXECUTION_OWNER_UNAVAILABLE'))
+    }
     const operation = perform(value)
     active.add(operation)
     void operation.finally(() => active.delete(operation)).catch(() => undefined)
