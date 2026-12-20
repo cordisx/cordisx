@@ -265,6 +265,10 @@ export async function startOwnerWebManager(
     await meshService.syncFleetProviders(fleet)
   })
   await meshService.start().catch(() => undefined)
+  const existingFleet = input.platform?.()?.getFleet?.()
+  if (existingFleet) {
+    await meshService.syncFleetProviders(existingFleet).catch(() => undefined)
+  }
   return {
     ...manager,
     meshService,

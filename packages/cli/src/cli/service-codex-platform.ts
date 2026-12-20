@@ -6,7 +6,7 @@ import {
   type ServiceSshWorkspacesOptions,
   type SshWorkspacesSnapshot,
 } from './service-ssh-workspaces.js'
-import { serviceRuntimeModelCatalog } from './service-runtime-model-catalog.js'
+import { readFleetTaskWithMeshAlias, serviceRuntimeModelCatalog } from './service-runtime-model-catalog.js'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import type {
@@ -822,7 +822,7 @@ export function createServiceCodexPlatform(input: {
           localHistory,
           request: value,
           fleetWarm: fleet !== undefined,
-          liveRead: async req => await (await ensure()).readTask({ session: req.session }),
+          liveRead: async req => await readFleetTaskWithMeshAlias(await ensure(), req.session),
           liveControlActions: liveControlActionsFor,
           liveConnectionState: liveConnectionStateFor,
         })

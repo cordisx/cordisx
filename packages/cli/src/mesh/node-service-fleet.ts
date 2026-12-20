@@ -373,7 +373,7 @@ export class MeshPeerFleetCoordinator {
       pathAndQuery: query,
       principalAssertion: assertion,
       authOverride: zoneAuth,
-      timeoutMs: 3_000,
+      timeoutMs: 5_000,
     })
     if (res.ok && res.data) {
       if (Array.isArray(res.data.providers) && res.data.providers.length > 0) {
@@ -430,6 +430,9 @@ export class MeshPeerFleetCoordinator {
         }
       }
 
+      const activeFleetProviderIds = new Set(
+        fleet.providerStatuses().filter(s => s.state === 'ready').map(s => s.providerId),
+      )
       const nowMs = this.now()
       for (const { peer, rt } of activePeerMap.values()) {
         const existing = this.publishedByPeer.get(peer.nodeId)
@@ -450,7 +453,13 @@ export class MeshPeerFleetCoordinator {
           continue
         }
 
-        const hasActiveConnections = Boolean(existing && !existing.suspended && existing.connections.size > 0)
+        const stillRegisteredInFleet = Boolean(
+          existing
+            && !existing.suspended
+            && existing.connections.size > 0
+            && [...existing.connections.values()].every(c => activeFleetProviderIds.has(c.providerId)),
+        )
+        const hasActiveConnections = stillRegisteredInFleet
         if (hasActiveConnections && existing) {
           for (const conn of existing.connections.values()) {
             conn.updatePeerState(peer)
@@ -481,11 +490,19 @@ export class MeshPeerFleetCoordinator {
           continue
         }
 
+        const uniqueRemoteProviders: MeshRemoteProviderCatalogEntry[] = []
+        const seenRemoteProviderIds = new Set<string>()
+        for (const remote of remoteProviders) {
+          if (seenRemoteProviderIds.has(remote.providerId)) continue
+          seenRemoteProviderIds.add(remote.providerId)
+          uniqueRemoteProviders.push(remote)
+        }
+
         this.discoveryBackoffs.delete(peer.nodeId)
 
         if (hasActiveConnections && existing) {
           const currentIds = [...existing.connections.keys()].sort()
-          const nextIds = [...new Set(remoteProviders.map(p => p.providerId))].sort()
+          const nextIds = uniqueRemoteProviders.map(p => p.providerId).sort()
           if (
             currentIds.length === nextIds.length
             && currentIds.every((id, index) => id === nextIds[index])
@@ -505,7 +522,7 @@ export class MeshPeerFleetCoordinator {
         const connections = new Map<string, MeshPeerProviderConnection>()
         const entries: { readonly connection: MeshPeerProviderConnection; readonly displayName: string }[] = []
         const zoneId = rt.isLegacyDefault ? undefined : rt.zoneId
-        for (const remote of remoteProviders) {
+        for (const remote of uniqueRemoteProviders) {
           const conn = new MeshPeerProviderConnection({
             peer,
             remoteProviderId: remote.providerId,
