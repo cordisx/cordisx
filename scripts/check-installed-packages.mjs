@@ -13,11 +13,7 @@ import {
   packWorkspace,
   usePackedDependencyClosure,
 } from './installed-check-package-cache.mjs'
-import {
-  verifyGeneratedEmbedded,
-  verifyGeneratedProject,
-  verifyGeneratedWorkspace,
-} from './installed-check-generated-projects.mjs'
+import { verifyAllGeneratedProjects } from './installed-check-generated-projects.mjs'
 import { protocolRange, protocolVersion, verifyProtocolLock, verifyProtocolTarball } from './protocol-release-pin.mjs'
 import { verifyInstalledSupervisorLock } from './check-installed-supervisor-lock.mjs'
 
@@ -883,111 +879,26 @@ createElement(AgentAvatar, props)
   }
   await expectMissing(profileRoot, 'named profile data directory')
 
-  const createTarget = path.join(temporaryRoot, 'from-npm-create')
-  const npxTarget = path.join(temporaryRoot, 'from-npx')
-  const workspaceTarget = path.join(temporaryRoot, 'plugin-workspace')
-  const embeddedWorkspaceTarget = path.join(temporaryRoot, 'embedded-workspace')
-  const embeddedIsolatedTarget = path.join(temporaryRoot, 'embedded-isolated')
-  await run('npm', ['create', 'cordisx-plugin', createTarget], {
-    cwd: runnerDirectory,
-    env: process.env,
-  })
-  await run('npm', ['exec', '--', 'create-cordisx-plugin', npxTarget], {
-    cwd: runnerDirectory,
-    env: process.env,
-  })
   const creatorManifest = JSON.parse(
     await readFile(
       path.join(runnerDirectory, 'node_modules/create-cordisx-plugin/package.json'),
       'utf8',
     ),
   )
-  const generatedOptions = {
-    run,
-    cordisxTarball,
-    expectedVersion: creatorManifest.version.includes('-')
-      ? creatorManifest.version
-      : `^${creatorManifest.version}`,
-    dependencyClosure,
-    installEnvironment,
-  }
-  await verifyGeneratedProject(createTarget, generatedOptions)
-  await verifyGeneratedProject(npxTarget, generatedOptions)
-
-  await run(executable('create-cordisx-plugin'), [
-    '--mode',
-    'workspace',
-    workspaceTarget,
-    '--plugin',
-    'alpha',
-    '--plugin',
-    'beta',
-  ], { cwd: runnerDirectory, env: process.env })
-  await verifyGeneratedWorkspace(workspaceTarget, ['alpha', 'beta'], generatedOptions)
-
-  for (const project of [embeddedWorkspaceTarget, embeddedIsolatedTarget]) {
-    await mkdir(project, { recursive: true })
-  }
-  await writeFile(
-    path.join(embeddedWorkspaceTarget, 'package.json'),
-    `${
-      JSON.stringify(
-        {
-          name: 'embedded-workspace-fixture',
-          private: true,
-          workspaces: [],
-        },
-        null,
-        2,
-      )
-    }\n`,
-    'utf8',
-  )
-  await writeFile(
-    path.join(embeddedIsolatedTarget, 'package.json'),
-    `${
-      JSON.stringify(
-        {
-          name: 'embedded-isolated-fixture',
-          private: true,
-        },
-        null,
-        2,
-      )
-    }\n`,
-    'utf8',
-  )
-  await run(executable('create-cordisx-plugin'), [
-    '--mode',
-    'embedded',
-    embeddedWorkspaceTarget,
-    '--plugin',
-    'alpha',
-    '--package-manager',
-    'npm',
-  ], { cwd: runnerDirectory, env: process.env })
-  await run(executable('create-cordisx-plugin'), [
-    '--mode',
-    'embedded',
-    embeddedWorkspaceTarget,
-    '--plugin',
-    'beta',
-    '--package-manager',
-    'npm',
-  ], { cwd: runnerDirectory, env: process.env })
-  await run(executable('create-cordisx-plugin'), [
-    '--mode',
-    'embedded',
-    embeddedIsolatedTarget,
-    '--plugin',
-    'solo',
-    '--integration',
-    'isolated',
-    '--package-manager',
-    'npm',
-  ], { cwd: runnerDirectory, env: process.env })
-  await verifyGeneratedEmbedded(embeddedWorkspaceTarget, ['alpha', 'beta'], true, generatedOptions)
-  await verifyGeneratedEmbedded(embeddedIsolatedTarget, ['solo'], false, generatedOptions)
+  await verifyAllGeneratedProjects({
+    temporaryRoot,
+    runnerDirectory,
+    creatorExecutable: executable('create-cordisx-plugin'),
+    options: {
+      run,
+      cordisxTarball,
+      expectedVersion: creatorManifest.version.includes('-')
+        ? creatorManifest.version
+        : `^${creatorManifest.version}`,
+      dependencyClosure,
+      installEnvironment,
+    },
+  })
 
   console.log(
     `[cordisx] installed tarballs verified: isolated global CLI and native transforms, licenses, pinned Host-owned AgentAvatar runtime, combined multi-binding AgentLoop, executable v4 create/send concurrent replay/approval/introduction/cancel/subscription, owner documents, and generic raster navigation collection${
