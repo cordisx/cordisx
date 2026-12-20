@@ -5,6 +5,7 @@ import type {
   CordisXSessionSummary,
   CordisXTasksListInput,
 } from '../contracts.js'
+import { parseMeshProviderId } from '../mesh/protocol-v1.js'
 import { ProviderAdapterRegistry, ProviderRegistryError } from '../renderer/provider-registry.js'
 import type { ProviderConnection } from './contracts.js'
 
@@ -103,10 +104,36 @@ export class FleetTaskPagination {
     }
     const output: CordisXSessionSummary[] = []
     const limit = query.limit ?? 100
+    let firstMeshFailure: Exclude<CordisXPlatformResult<true>, { ok: true }> | undefined
+    const failedProviders = new Set<string>()
+    const succeededProviders = new Set<string>()
     while (output.length < limit) {
-      const ready = await Promise.all(state.providers.map(async provider => await this.ensureBuffer(provider, query)))
-      const failed = ready.find(result => !result.ok)
-      if (failed !== undefined && !failed.ok) return failed
+      const ready = await Promise.all(
+        state.providers.map(async provider => {
+          const alreadyFinished = provider.done || provider.buffer.length > 0
+          const result = await this.ensureBuffer(provider, query)
+          return { provider, alreadyFinished, result }
+        }),
+      )
+      for (const { provider, alreadyFinished, result } of ready) {
+        if (!result.ok) {
+          if (state.providers.length > 1 && parseMeshProviderId(provider.providerId) !== null) {
+            provider.done = true
+            failedProviders.add(provider.providerId)
+            firstMeshFailure ??= result
+            continue
+          }
+          return result
+        }
+        if (!alreadyFinished) succeededProviders.add(provider.providerId)
+      }
+      if (
+        firstMeshFailure !== undefined
+        && succeededProviders.size === 0
+        && failedProviders.size === state.providers.length
+      ) {
+        return firstMeshFailure
+      }
       const candidates = state.providers.filter(provider => provider.buffer.length > 0)
       if (candidates.length === 0) break
       candidates.sort((left, right) => sessionCompare(left.buffer[0]!, right.buffer[0]!))

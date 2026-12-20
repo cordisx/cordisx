@@ -6,7 +6,11 @@ import {
   type ServiceSshWorkspacesOptions,
   type SshWorkspacesSnapshot,
 } from './service-ssh-workspaces.js'
-import { readFleetTaskWithMeshAlias, serviceRuntimeModelCatalog } from './service-runtime-model-catalog.js'
+import {
+  readFleetTaskWithMeshAlias,
+  serviceRuntimeModelCatalog,
+  withMeshExactProviderGeneration as withMeshExact,
+} from './service-runtime-model-catalog.js'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import type {
@@ -927,14 +931,11 @@ export function createServiceCodexPlatform(input: {
         if (localHistory) {
           // Check paired SSH workspaces and Mesh peers first if connected, otherwise serve from local history.
           if (providerId.startsWith('mesh:') || paired.available.some(ws => ws.id === providerId)) {
-            return await (await ensure()).withExactProviderGeneration(
-              providerId,
-              adapter => operation(withExternal(adapter, owner)),
-            )
+            return await withMeshExact(await ensure(), providerId, operation, a => withExternal(a, owner))
           }
           return await operation(createReadOnlyLocalHistoryAdapter(localHistory))
         }
-        return await (await ensure()).withExactProviderGeneration(providerId, operation)
+        return await withMeshExact(await ensure(), providerId, operation)
       }
       return await operation(withExternal(externalOnly, owner))
     },

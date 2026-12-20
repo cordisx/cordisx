@@ -147,7 +147,7 @@ export class MeshPeerProviderConnection implements ProviderConnection {
     const remoteName = options.remoteDisplayName ?? options.remoteProviderId
     this.displayNameValue = `${options.peer.displayName} · ${remoteName}`
     this.state = options.peer.health === 'offline' ? 'unavailable' : 'ready'
-    this.listTimeoutMs = options.listTimeoutMs ?? 2_500
+    this.listTimeoutMs = options.listTimeoutMs ?? 8_000
     this.requestTimeoutMs = options.requestTimeoutMs ?? 15_000
   }
 
@@ -442,6 +442,9 @@ export class MeshPeerProviderConnection implements ProviderConnection {
     })
 
     if (!res.ok || !res.data) {
+      if (!res.ok && res.status !== 401 && res.status !== 403 && this.cachedSessions.size > 0) {
+        return { ok: true, value: { sessions: [...this.cachedSessions.values()] } }
+      }
       return {
         ok: false,
         error: mapHttpFailureToDiagnostic(res.status, res.errorMessage ?? '', resolved.peer.displayName),
