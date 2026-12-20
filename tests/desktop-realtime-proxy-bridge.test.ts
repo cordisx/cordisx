@@ -108,6 +108,22 @@ describe('Desktop app-server -> service-owner SessionRealtimeHub proxy bridge', 
         status: 'inProgress',
         text: 'Part 1 Part 2',
       })
+
+      const projectedRoleMsg = projectNativeSessionEvent('item/completed', {
+        threadId: 'thr_1',
+        item: {
+          id: 'item_user_role',
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_text', text: 'Sent from desktop' }],
+        },
+      }, 'thr_1')
+      expect(projectedRoleMsg.params.item).toMatchObject({
+        id: 'item_user_role',
+        type: 'message',
+        role: 'user',
+        text: 'Sent from desktop',
+      })
     })
 
     it('drops streaming deltas under control-socket backpressure without dropping lifecycle or approval events', () => {
@@ -511,6 +527,19 @@ describe('Desktop app-server -> service-owner SessionRealtimeHub proxy bridge', 
           params: { threadId: aidenThreadId, turn: { id: 'turn_a1' } },
         })
         chatControl.received({
+          method: 'item/completed',
+          params: {
+            threadId: aidenThreadId,
+            turnId: 'turn_a1',
+            item: {
+              id: 'u1',
+              type: 'message',
+              role: 'user',
+              content: [{ type: 'input_text', text: 'Check repo status' }],
+            },
+          },
+        })
+        chatControl.received({
           method: 'item/reasoning/textDelta',
           params: { threadId: aidenThreadId, turnId: 'turn_a1', itemId: 'r1', delta: 'Checking ' },
         })
@@ -570,6 +599,16 @@ describe('Desktop app-server -> service-owner SessionRealtimeHub proxy bridge', 
 
         expect(aidenEvents.map(e => e.event)).toEqual(expect.arrayContaining([
           expect.objectContaining({ kind: 'turn', providerId: 'aiden', sessionId: aidenThreadId, status: 'running' }),
+          expect.objectContaining({
+            kind: 'item',
+            providerId: 'aiden',
+            sessionId: aidenThreadId,
+            itemId: 'u1',
+            itemType: 'message',
+            role: 'user',
+            status: 'completed',
+            text: 'Check repo status',
+          }),
           expect.objectContaining({
             kind: 'delta',
             providerId: 'aiden',

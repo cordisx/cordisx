@@ -1,15 +1,27 @@
 import type { ControlPlaneTaskEventEnvelopeV1 } from '../control-plane/contracts.js'
 import type {
   CordisXTaskStreamCatalogChangeReason,
-  CordisXTaskStreamDeltaChannel,
   CordisXTaskStreamEvent,
   CordisXTaskStreamItemStatus,
-  CordisXTaskStreamItemType,
   CordisXTaskStreamResyncReason,
-  CordisXTaskStreamSessionStatus,
   CordisXTaskStreamTarget,
   CordisXTaskStreamTurnStatus,
 } from '../platform-task-stream.js'
+import {
+  APPROVAL_REQUEST_METHODS,
+  asNonEmptyString,
+  asObject,
+  classifyCodexDeltaChannel,
+  extractCodexDeltaText,
+  extractCodexItemRole,
+  extractCodexItemText,
+  extractCodexItemType,
+  extractCodexToolName,
+  mapThreadStatus,
+  MAX_ITEM_TEXT_CHARS,
+  normalizeTurnStatus,
+  turnStatusToSessionStatus,
+} from './session-realtime-codex.js'
 
 type PublishableEvent = Exclude<CordisXTaskStreamEvent, { readonly kind: 'resync' }>
 type SessionStatusEvent = Extract<CordisXTaskStreamEvent, { readonly kind: 'session-status' }>
@@ -59,7 +71,6 @@ const DEFAULT_MAX_BUFFER_SIZE = 256
 const DEFAULT_MAX_TRACKED_SESSIONS = 512
 const DEFAULT_CATALOG_COALESCE_MS = 200
 const MAX_DELTA_CHARS = 64 * 1024
-const MAX_ITEM_TEXT_CHARS = 256 * 1024
 const MAX_CATALOG_TITLE_CHARS = 256
 
 const CATALOG_REASON_PRIORITY: Readonly<Record<CordisXTaskStreamCatalogChangeReason, number>> = {
@@ -70,121 +81,8 @@ const CATALOG_REASON_PRIORITY: Readonly<Record<CordisXTaskStreamCatalogChangeRea
   deleted: 5,
 }
 
-const APPROVAL_REQUEST_METHODS = new Set([
-  'approval/requested',
-  'item/commandExecution/requestApproval',
-  'item/fileChange/requestApproval',
-  'item/permissions/requestApproval',
-  'item/tool/requestUserInput',
-  'mcpServer/elicitation/request',
-])
-
-function asObject(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
-}
-
-function asNonEmptyString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim().length > 0 ? value : undefined
-}
-
 function sessionKey(providerId: string, sessionId: string): string {
   return `${providerId}\u0000${sessionId}`
-}
-
-function classifyCodexDeltaChannel(method: string): CordisXTaskStreamDeltaChannel | undefined {
-  if (method === 'item/agentMessage/delta') return 'text'
-  if (/^item\/reasoning\/.*delta$/iu.test(method)) return 'reasoning'
-  if (/^item\/[^/]+\/outputdelta$/iu.test(method)) return 'tool-output'
-  if (/^item\/[^/]+\/inputdelta$/iu.test(method)) return 'tool-input'
-  return undefined
-}
-
-function extractCodexDeltaText(params: Record<string, unknown>): string | undefined {
-  if (typeof params.delta === 'string') return params.delta
-  if (typeof params.text === 'string') return params.text
-  if (typeof params.chunk === 'string') return params.chunk
-  const deltaObj = asObject(params.delta)
-  if (typeof deltaObj?.text === 'string') return deltaObj.text
-  return undefined
-}
-
-function extractCodexItemType(rawType: unknown): CordisXTaskStreamItemType {
-  if (typeof rawType !== 'string') return 'tool'
-  const normalized = rawType.toLowerCase()
-  if (normalized === 'agentmessage' || normalized === 'usermessage' || normalized === 'message') {
-    return 'message'
-  }
-  if (normalized === 'reasoning' || normalized === 'thinking' || normalized === 'thought') {
-    return 'reasoning'
-  }
-  return 'tool'
-}
-
-function extractCodexItemText(item: Record<string, unknown>): string | undefined {
-  if (typeof item.text === 'string') return item.text.slice(0, MAX_ITEM_TEXT_CHARS)
-  if (typeof item.summary === 'string') return item.summary.slice(0, MAX_ITEM_TEXT_CHARS)
-  if (typeof item.output === 'string') return item.output.slice(0, MAX_ITEM_TEXT_CHARS)
-  if (Array.isArray(item.content)) {
-    const parts: string[] = []
-    for (const part of item.content) {
-      const obj = asObject(part)
-      if (typeof obj?.text === 'string') parts.push(obj.text)
-    }
-    if (parts.length > 0) return parts.join('').slice(0, MAX_ITEM_TEXT_CHARS)
-  }
-  return undefined
-}
-
-function extractCodexToolName(item: Record<string, unknown>): string | undefined {
-  return asNonEmptyString(item.toolName)
-    ?? asNonEmptyString(item.tool)
-    ?? asNonEmptyString(item.name)
-    ?? (item.type === 'commandExecution' ? 'commandExecution' : undefined)
-    ?? (item.type === 'fileChange' ? 'fileChange' : undefined)
-    ?? asNonEmptyString(item.type)
-}
-
-function normalizeTurnStatus(rawStatus: unknown): CordisXTaskStreamTurnStatus {
-  const status = typeof rawStatus === 'string' ? rawStatus.toLowerCase() : ''
-  if (status === 'failed' || status === 'error') return 'failed'
-  if (status === 'interrupted' || status === 'cancelled' || status === 'canceled') return 'interrupted'
-  if (status === 'inprogress' || status === 'in-progress' || status === 'running' || status === 'active') {
-    return 'running'
-  }
-  if (status === 'awaiting-approval' || status === 'awaitingapproval' || status === 'waitingapproval') {
-    return 'awaiting-approval'
-  }
-  if (status === 'idle') return 'idle'
-  return 'completed'
-}
-
-function mapThreadStatus(rawStatus: unknown): CordisXTaskStreamSessionStatus | undefined {
-  const statusObj = asObject(rawStatus)
-  const raw = typeof rawStatus === 'string'
-    ? rawStatus
-    : asNonEmptyString(statusObj?.type) ?? asNonEmptyString(statusObj?.status)
-  if (!raw) return undefined
-  const lower = raw.toLowerCase()
-  if (lower === 'active' || lower === 'running' || lower === 'inprogress' || lower === 'in-progress') {
-    return 'running'
-  }
-  if (lower === 'idle' || lower === 'notloaded' || lower === 'completed' || lower === 'closed') {
-    return 'idle'
-  }
-  if (lower === 'awaitingapproval' || lower === 'awaiting-approval' || lower === 'waitingapproval') {
-    return 'awaiting-approval'
-  }
-  if (lower === 'error' || lower === 'failed') return 'error'
-  return undefined
-}
-
-function turnStatusToSessionStatus(status: CordisXTaskStreamTurnStatus): CordisXTaskStreamSessionStatus {
-  if (status === 'running') return 'running'
-  if (status === 'awaiting-approval') return 'awaiting-approval'
-  if (status === 'failed') return 'error'
-  return 'idle'
 }
 
 /**
@@ -532,6 +430,7 @@ export class SessionRealtimeHub {
       const itemId = asNonEmptyString(item?.id) ?? asNonEmptyString(value.itemId)
       if (!item || !itemId) return emitted
       const itemType = extractCodexItemType(item.type)
+      const role = itemType === 'message' ? extractCodexItemRole(item) : undefined
       const rawItemStatus = typeof item.status === 'string' ? item.status.toLowerCase() : ''
       const status: CordisXTaskStreamItemStatus = method === 'item/completed'
         ? (rawItemStatus === 'failed' || rawItemStatus === 'error' ? 'failed' : 'completed')
@@ -549,6 +448,7 @@ export class SessionRealtimeHub {
         ...(turnId === undefined ? {} : { turnId }),
         itemId,
         itemType,
+        ...(role === undefined ? {} : { role }),
         status,
         ...(toolName === undefined ? {} : { toolName }),
         ...(text === undefined ? {} : { text }),
@@ -771,6 +671,7 @@ export class SessionRealtimeHub {
             ...(turnId === undefined ? {} : { turnId }),
             itemId: `${turnId ?? 'turn'}-assistant`,
             itemType: 'message',
+            role: 'assistant',
             status: 'in-progress',
             text: envelope.outputText.slice(0, MAX_ITEM_TEXT_CHARS),
             ts,
@@ -788,6 +689,7 @@ export class SessionRealtimeHub {
             ...(turnId === undefined ? {} : { turnId }),
             itemId: `${turnId ?? 'turn'}-assistant`,
             itemType: 'message',
+            role: 'assistant',
             status: 'completed',
             text: envelope.outputText.slice(0, MAX_ITEM_TEXT_CHARS),
             ts,

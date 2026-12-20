@@ -587,6 +587,7 @@ export type {
   CordisXTaskStreamEvent,
   CordisXTaskStreamItemStatus,
   CordisXTaskStreamItemType,
+  CordisXTaskStreamMessageRole,
   CordisXTaskStreamResyncReason,
   CordisXTaskStreamSessionStatus,
   CordisXTaskStreamSubscribeRequest,
