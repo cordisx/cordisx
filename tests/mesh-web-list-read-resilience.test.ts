@@ -18,7 +18,7 @@ import type {
 import type { LocalMultiRuntimeHistoryCatalog } from '../packages/cli/src/local-history/index.js'
 import { handleMeshPeerHttpRoutes, type MeshLocalTaskBridge } from '../packages/cli/src/mesh/http-routes.js'
 import type { MeshAuth } from '../packages/cli/src/mesh/auth.js'
-import type { MeshPeerHttpClient } from '../packages/cli/src/mesh/http-client.js'
+import { MeshPeerHttpClient } from '../packages/cli/src/mesh/http-client.js'
 import { MeshNodeService } from '../packages/cli/src/mesh/node-service.js'
 import { formatMeshProviderId, type MeshNodeDescriptor } from '../packages/cli/src/mesh/protocol-v1.js'
 import type { ProviderConnection } from '../packages/cli/src/providers/contracts.js'
@@ -537,6 +537,202 @@ describe('Mesh Web list/read resilience', () => {
       if (!denied.ok) {
         expect(denied.error.code).toBe('permission-denied')
       }
+    }
+  })
+
+  it('MeshPeerProviderConnection replaces cached sessions on unfiltered initial page so deleted items do not linger', async () => {
+    const auth = {
+      zoneId: undefined,
+      signPrincipalAssertion: () => ({
+        schemaVersion: 'mesh/v1',
+        principal: { kind: 'owner', id: 'owner' },
+        issuedAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        signature: 'sig-test',
+      }),
+      authorizeAction: () => ({ ok: true }),
+    } as unknown as MeshAuth
+    const peer = makePeerDescriptor('node_dddddddddddddddddddddddd', 'peer-cache')
+    const pid = 'mesh:node_dddddddddddddddddddddddd:openai'
+    let nextResponse: { ok: boolean; status: number; data?: any; errorMessage?: string } = {
+      ok: true,
+      status: 200,
+      data: {
+        sessions: [
+          makeSummary(pid, 's1', '2026-12-20T09:00:00Z'),
+          makeSummary(pid, 's2', '2026-12-20T10:00:00Z'),
+        ],
+      },
+    }
+    const httpClient = {
+      requestPeerJson: async () => nextResponse,
+      openPeerSseStream: async () => {
+        throw new Error('unused')
+      },
+    } as unknown as MeshPeerHttpClient
+
+    const conn = new MeshPeerProviderConnection({
+      peer,
+      remoteProviderId: 'openai',
+      getPeerDescriptor: () => peer,
+      getAuth: () => auth,
+      httpClient,
+    })
+
+    // Initial unfiltered page caches s1 and s2.
+    const first = await conn.listSessions({})
+    expect(first.ok && first.value.sessions.map(s => s.ref.remoteSessionId)).toEqual(['s1', 's2'])
+
+    // Subsequent unfiltered page drops s1 -> cache is replaced with [s2].
+    nextResponse = {
+      ok: true,
+      status: 200,
+      data: { sessions: [makeSummary(pid, 's2', '2026-12-20T10:00:00Z')] },
+    }
+    const second = await conn.listSessions({})
+    expect(second.ok && second.value.sessions.map(s => s.ref.remoteSessionId)).toEqual(['s2'])
+
+    // Transient failure falls back to refreshed cache [s2], not stale s1.
+    nextResponse = { ok: false, status: 503, errorMessage: 'aborted' }
+    const fallback = await conn.listSessions({})
+    expect(fallback.ok && fallback.value.sessions.map(s => s.ref.remoteSessionId)).toEqual(['s2'])
+
+    // Filtered/paginated page does not wipe cached unfiltered sessions.
+    nextResponse = {
+      ok: true,
+      status: 200,
+      data: { sessions: [makeSummary(pid, 's3', '2026-12-20T11:00:00Z')] },
+    }
+    await conn.listSessions({ searchTerm: 's3' })
+    expect(conn.cachedSessionSummaries.map(s => s.ref.remoteSessionId)).toEqual(['s2', 's3'])
+
+    // Empty unfiltered page clears cache so transient failure returns error instead of stale items.
+    nextResponse = { ok: true, status: 200, data: { sessions: [] } }
+    const empty = await conn.listSessions({})
+    expect(empty.ok && empty.value.sessions).toEqual([])
+    nextResponse = { ok: false, status: 503, errorMessage: 'aborted' }
+    const afterEmpty = await conn.listSessions({})
+    expect(afterEmpty.ok).toBe(false)
+  })
+
+  it('MeshPeerHttpClient enforces total timeoutMs deadline across multiple endpoints with fast failover', async () => {
+    vi.useFakeTimers()
+    try {
+      const auth = {
+        signHttpRequest: () => ({ 'x-mesh-sig': 'sig' }),
+      } as unknown as MeshAuth
+      const peer = {
+        nodeId: 'node_eeeeeeeeeeeeeeeeeeeeeeee',
+        endpoints: [
+          { transport: 'lan-http' as const, url: 'http://10.37.51.228:9999', priority: 1 },
+          { transport: 'lan-http' as const, url: 'http://127.0.0.1:9999', priority: 2 },
+        ],
+      }
+
+      // 1) requestPeerJson: hanging endpoint 1 consumes entire 8s budget; endpoint 2 is skipped.
+      const seenPeerUrls: string[] = []
+      const hangingPeerClient = new MeshPeerHttpClient(() => auth, {
+        fetch: async (url, init) => {
+          seenPeerUrls.push(url)
+          return await new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(new Error('aborted'))
+            })
+          })
+        },
+      })
+      const peerPromise = hangingPeerClient.requestPeerJson({
+        peer,
+        method: 'POST',
+        pathAndQuery: '/mesh/v1/tasks/list',
+        body: {},
+        timeoutMs: 8_000,
+      })
+      await vi.advanceTimersByTimeAsync(8_000)
+      const peerRes = await peerPromise
+      expect(peerRes).toMatchObject({ ok: false, status: 503, errorCode: 'PEER_UNREACHABLE' })
+      expect(seenPeerUrls).toEqual(['http://10.37.51.228:9999/mesh/v1/tasks/list'])
+      hangingPeerClient.close()
+
+      // 2) requestPeerJson: fast ECONNREFUSED on endpoint 1 fails over to endpoint 2 within budget.
+      const failoverPeerUrls: string[] = []
+      const failoverPeerClient = new MeshPeerHttpClient(() => auth, {
+        fetch: async url => {
+          failoverPeerUrls.push(url)
+          if (url.startsWith('http://10.37.51.228')) {
+            await new Promise(resolve => setTimeout(resolve, 5))
+            throw new Error('ECONNREFUSED')
+          }
+          return new Response(JSON.stringify({ ok: true }), { status: 200 })
+        },
+      })
+      const failoverPeerPromise = failoverPeerClient.requestPeerJson<{ ok: boolean }>({
+        peer,
+        method: 'GET',
+        pathAndQuery: '/mesh/v1/tasks/models',
+        timeoutMs: 8_000,
+      })
+      await vi.advanceTimersByTimeAsync(5)
+      const failoverPeerRes = await failoverPeerPromise
+      expect(failoverPeerRes).toMatchObject({ ok: true, status: 200, data: { ok: true } })
+      expect(failoverPeerUrls).toEqual([
+        'http://10.37.51.228:9999/mesh/v1/tasks/models',
+        'http://127.0.0.1:9999/mesh/v1/tasks/models',
+      ])
+      failoverPeerClient.close()
+
+      // 3) requestUnsignedJson: hanging endpoint 1 consumes entire 8s budget; endpoint 2 is skipped.
+      const seenUnsignedUrls: string[] = []
+      const hangingUnsignedClient = new MeshPeerHttpClient(() => auth, {
+        fetch: async (url, init) => {
+          seenUnsignedUrls.push(url)
+          return await new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(new Error('aborted'))
+            })
+          })
+        },
+      })
+      const unsignedPromise = hangingUnsignedClient.requestUnsignedJson({
+        endpointUrls: ['http://10.37.51.228:9999', 'http://127.0.0.1:9999'],
+        method: 'GET',
+        pathAndQuery: '/mesh/v1/ping',
+        timeoutMs: 8_000,
+      })
+      await vi.advanceTimersByTimeAsync(8_000)
+      const unsignedRes = await unsignedPromise
+      expect(unsignedRes).toMatchObject({ ok: false, status: 503, errorCode: 'PEER_UNREACHABLE' })
+      expect(seenUnsignedUrls).toEqual(['http://10.37.51.228:9999/mesh/v1/ping'])
+      hangingUnsignedClient.close()
+
+      // 4) requestUnsignedJson: fast error on endpoint 1 fails over to endpoint 2 within budget.
+      const failoverUnsignedUrls: string[] = []
+      const failoverUnsignedClient = new MeshPeerHttpClient(() => auth, {
+        fetch: async url => {
+          failoverUnsignedUrls.push(url)
+          if (url.startsWith('http://10.37.51.228')) {
+            await new Promise(resolve => setTimeout(resolve, 5))
+            throw new Error('ECONNREFUSED')
+          }
+          return new Response(JSON.stringify({ ok: true }), { status: 200 })
+        },
+      })
+      const failoverUnsignedPromise = failoverUnsignedClient.requestUnsignedJson<{ ok: boolean }>({
+        endpointUrls: ['http://10.37.51.228:9999', 'http://127.0.0.1:9999'],
+        method: 'GET',
+        pathAndQuery: '/mesh/v1/ping',
+        timeoutMs: 8_000,
+      })
+      await vi.advanceTimersByTimeAsync(5)
+      const failoverUnsignedRes = await failoverUnsignedPromise
+      expect(failoverUnsignedRes).toMatchObject({ ok: true, status: 200, data: { ok: true } })
+      expect(failoverUnsignedUrls).toEqual([
+        'http://10.37.51.228:9999/mesh/v1/ping',
+        'http://127.0.0.1:9999/mesh/v1/ping',
+      ])
+      failoverUnsignedClient.close()
+    } finally {
+      vi.useRealTimers()
     }
   })
 })

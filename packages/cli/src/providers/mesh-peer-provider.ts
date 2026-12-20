@@ -455,6 +455,19 @@ export class MeshPeerProviderConnection implements ProviderConnection {
       ? res.data.fullSessions
       : (res.data.sessions ?? [])
     const sessions = rawItems.map(item => this.projectRemoteSummary(item as Partial<CordisXSessionSummary>))
+    if (!input.cursor && !input.searchTerm && !input.cwd) {
+      const nextCache = new Map<string, CordisXSessionSummary>()
+      for (const session of sessions) {
+        if (!session.ref.remoteSessionId) continue
+        nextCache.set(session.ref.remoteSessionId, session)
+        while (nextCache.size > 256) {
+          const oldest = nextCache.keys().next().value
+          if (oldest === undefined) break
+          nextCache.delete(oldest)
+        }
+      }
+      this.cachedSessions = nextCache
+    }
     return {
       ok: true,
       value: {
