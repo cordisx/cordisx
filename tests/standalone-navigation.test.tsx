@@ -373,6 +373,8 @@ it('supports unified middle-column collapse and expand across Settings without l
     const [route, setRoute] = React.useState<ManagerRoute>(initialRoute)
     const [isCompact, setIsCompact] = React.useState(compact)
     const [collapsedSections, setCollapsedSections] = React.useState({ settings: false })
+    const [mobileNavOpen, setMobileNavOpen] = React.useState(false)
+    const mobileNavTriggerRef = React.useRef<HTMLButtonElement | null>(null)
     React.useEffect(() => {
       const listener = () => setIsCompact(compact)
       listeners.add(listener)
@@ -382,6 +384,11 @@ it('supports unified middle-column collapse and expand across Settings without l
     }, [])
     const section = standaloneNavigationSection(snapshot, route)
     const collapsed = section !== undefined && !isCompact && collapsedSections[section]
+    const mobileNavAvailable = section !== undefined && isCompact
+    const effectiveMobileNavOpen = mobileNavAvailable && mobileNavOpen
+    React.useEffect(() => {
+      if (!mobileNavAvailable && mobileNavOpen) setMobileNavOpen(false)
+    }, [mobileNavAvailable, mobileNavOpen])
     const router = {
       route,
       navigate: setRoute,
@@ -414,6 +421,8 @@ it('supports unified middle-column collapse and expand across Settings without l
         standaloneMode
         standaloneApplication={standaloneRailOnly(snapshot, route)}
         standaloneNavigationCollapsed={collapsed}
+        mobileNavOpen={effectiveMobileNavOpen}
+        onCloseMobileNav={() => setMobileNavOpen(false)}
         workspaceMode={false}
         open
         surface="modal"
@@ -425,6 +434,9 @@ it('supports unified middle-column collapse and expand across Settings without l
             navigationCollapsed={collapsed}
             {...(collapse === undefined ? {} : { onCollapseNavigation: collapse })}
             {...(expand === undefined ? {} : { onExpandNavigation: expand })}
+            mobileNavOpen={effectiveMobileNavOpen}
+            onMobileNavOpenChange={setMobileNavOpen}
+            mobileNavTriggerRef={mobileNavTriggerRef}
           />
         }
         header={
@@ -437,6 +449,12 @@ it('supports unified middle-column collapse and expand across Settings without l
             workspaceMode={false}
             navigationCollapsed={collapsed}
             {...(expand === undefined ? {} : { onExpandNavigation: expand })}
+            mobileNavAvailable={mobileNavAvailable}
+            mobileNavOpen={effectiveMobileNavOpen}
+            onToggleMobileNav={trigger => {
+              mobileNavTriggerRef.current = trigger
+              setMobileNavOpen(open => !open)
+            }}
           />
         }
       >
@@ -497,14 +515,100 @@ it('supports unified middle-column collapse and expand across Settings without l
     expect(dom.window.document.querySelector('.cxr-column-collapse')).toBeNull()
     expect(dom.window.document.querySelector('.cxr-column-expand')).toBeNull()
 
-    // Narrow viewport disables desktop collapse/expand controls on Settings.
+    // Narrow viewport hides desktop collapse, exposes the mobile left drawer toggle, and wires the push-drawer + scrim.
     await act(async () => dom.window.document.querySelector<HTMLButtonElement>('[aria-label="设置"]')!.click())
     compact = true
     await act(async () => {
       for (const listener of listeners) listener()
     })
     expect(dom.window.document.querySelector('.cxr-column-collapse')).toBeNull()
-    expect(dom.window.document.querySelector('.cxr-column-expand')).toBeNull()
+    const mobileToggle = dom.window.document.querySelector<HTMLButtonElement>(
+      '.cxr-main > .cxr-header .cxr-column-expand[data-mobile-nav-toggle="true"]',
+    )
+    expect(mobileToggle).not.toBeNull()
+    expect(mobileToggle?.getAttribute('aria-expanded')).toBe('false')
+    expect(mobileToggle?.getAttribute('aria-controls')).toBe('cordisx-standalone-settings')
+    expect(dom.window.document.querySelector('.cxr-dialog')?.getAttribute('data-mobile-nav-open')).toBeNull()
+    expect(dom.window.document.querySelector('.cxr-mobile-nav-scrim')).toBeNull()
+
+    // Open drawer via left header toggle -> dialog pushes main, scrim appears, pointerdown on toggle does not double-toggle.
+    await act(async () => mobileToggle!.click())
+    expect(dom.window.document.querySelector('.cxr-dialog')?.getAttribute('data-mobile-nav-open')).toBe('true')
+    expect(dom.window.document.querySelector('.cxr-standalone-settings')?.getAttribute('data-mobile-open')).toBe('true')
+    expect(mobileToggle?.getAttribute('aria-expanded')).toBe('true')
+    const scrim = dom.window.document.querySelector<HTMLElement>('.cxr-mobile-nav-scrim')
+    expect(scrim).not.toBeNull()
+
+    // Clicking scrim closes drawer cleanly.
+    await act(async () => scrim!.click())
+    expect(dom.window.document.querySelector('.cxr-dialog')?.getAttribute('data-mobile-nav-open')).toBeNull()
+    expect(dom.window.document.querySelector('.cxr-standalone-settings')?.getAttribute('data-mobile-open')).toBe(
+      'false',
+    )
+    expect(dom.window.document.querySelector('.cxr-mobile-nav-scrim')).toBeNull()
+
+    // Opening via toggle and pressing Escape closes drawer and restores focus to toggle.
+    await act(async () => mobileToggle!.click())
+    expect(mobileToggle?.getAttribute('aria-expanded')).toBe('true')
+    await act(async () => {
+      dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(mobileToggle?.getAttribute('aria-expanded')).toBe('false')
+    expect(dom.window.document.activeElement).toBe(mobileToggle)
+
+    // Selecting a nav item closes the drawer.
+    await act(async () => mobileToggle!.click())
+    await act(async () => dom.window.document.querySelector<HTMLButtonElement>('[data-tab="plugins"]')!.click())
+    expect(dom.window.document.querySelector('.cxr-dialog')?.getAttribute('data-mobile-nav-open')).toBeNull()
+
+    // Switching from an App route to Settings on mobile lands with drawer CLOSED.
+    await act(async () => dom.window.document.querySelector<HTMLButtonElement>('[aria-label="关于 CordisX"]')!.click())
+    await act(async () => dom.window.document.querySelector<HTMLButtonElement>('[aria-label="设置"]')!.click())
+    expect(dom.window.document.querySelector('.cxr-standalone-settings')?.getAttribute('data-mobile-open')).toBe(
+      'false',
+    )
+    expect(dom.window.document.querySelector('.cxr-dialog')?.getAttribute('data-mobile-nav-open')).toBeNull()
+
+    // Sub-page on compact Settings renders BOTH the mobile drawer toggle and Back button.
+    await act(async () => dom.window.document.querySelector<HTMLButtonElement>('[data-open-subpage]')!.click())
+    const compactLeadingSeat = dom.window.document.querySelector<HTMLElement>(
+      '.cxr-main > .cxr-header .cxr-header-seat',
+    )!
+    expect(compactLeadingSeat.getAttribute('data-leading-group')).toBe('true')
+    expect(compactLeadingSeat.querySelector('[data-mobile-nav-toggle="true"]')).not.toBeNull()
+    expect(compactLeadingSeat.querySelector('[aria-label="返回"]')).not.toBeNull()
+
+    // Desktop embedded pane surface never renders the mobile drawer toggle even at compact widths.
+    const paneRouter: ManagerRouter = {
+      route: { kind: 'primary', page: 'marketplace' },
+      navigate: () => {},
+      replace: () => {},
+      openDetail: () => {},
+      back: () => {},
+      capture: () => [{ kind: 'primary', page: 'marketplace' }],
+    }
+    const paneRootEl = dom.window.document.createElement('div')
+    const paneRoot = createRoot(paneRootEl)
+    try {
+      await act(async () =>
+        paneRoot.render(
+          <ManagerHeader
+            router={paneRouter}
+            snapshot={snapshot}
+            model={model}
+            surface="pane"
+            standaloneMode={false}
+            workspaceMode={false}
+            mobileNavAvailable
+            mobileNavOpen={false}
+            onToggleMobileNav={() => {}}
+          />,
+        )
+      )
+      expect(paneRootEl.querySelector('[data-mobile-nav-toggle="true"]')).toBeNull()
+    } finally {
+      await act(async () => paneRoot.unmount())
+    }
   } finally {
     await act(async () => root.unmount())
     dom.window.close()
@@ -542,6 +646,18 @@ it('unifies standalone header inset, static icon seat, and action sizing across 
   expect(standaloneCss).toContain('--cx-bottom-nav-height: calc(49px + env(safe-area-inset-bottom, 0px));')
   expect(standaloneCss).toContain('grid-template-rows: minmax(0, 1fr) auto;')
   expect(standaloneCss).toContain('padding: 0 var(--cx-column-inset, 12px) env(safe-area-inset-bottom, 0px);')
+  expect(standaloneCss).not.toContain('.cxr-application-list\n    > :first-child')
+  expect(standaloneCss).not.toContain('.cxr-application-list\n    > :last-child')
+  expect(standaloneCss).toContain('--cx-mobile-drawer-width: min(272px, 82vw);')
+  expect(standaloneCss).toContain('.cxr-column-expand:not([data-mobile-nav-toggle="true"])')
+  expect(standaloneCss).toContain('data-mobile-nav-open="true"')
+  expect(standaloneCss).toContain('.cxr-mobile-nav-scrim')
+  expect(standaloneCss).toContain(
+    '[data-workspace-mode="narrow"]:not([data-workspace-keepalive-hidden="true"])',
+  )
+  expect(contentCss).toContain(
+    '@media (max-width: 760px) {\n  .cxr-root[data-manager-surface="standalone"] .cxr-content {\n    --cx-settings-column-padding-inline: 0px;\n  }\n}',
+  )
 })
 
 it('matches main header icon with left settings sidebar icon across all settings sections', async () => {

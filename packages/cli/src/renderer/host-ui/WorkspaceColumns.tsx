@@ -254,6 +254,32 @@ export function WorkspaceColumns({
     })
   }
 
+  const closeNarrowDrawer = React.useCallback((): void => {
+    if (narrowView === undefined) setUncontrolledView('main')
+    onNarrowViewChange?.('main')
+  }, [narrowView, onNarrowViewChange])
+
+  const narrowDrawerOpen = hasMiddle && narrow && activePane === 'middle'
+  const narrowDrawerClosed = hasMiddle && narrow && activePane === 'main'
+
+  React.useEffect(() => {
+    const middleElement = middleRef.current as (HTMLDivElement & { inert: boolean }) | null
+    if (middleElement !== null) middleElement.inert = narrowDrawerClosed || isMiddleCollapsed
+  }, [isMiddleCollapsed, narrowDrawerClosed])
+
+  React.useEffect(() => {
+    if (!narrowDrawerOpen) return
+    const doc = rootRef.current?.ownerDocument
+    if (doc === undefined) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      event.preventDefault()
+      closeNarrowDrawer()
+    }
+    doc.addEventListener('keydown', onKeyDown)
+    return () => doc.removeEventListener('keydown', onKeyDown)
+  }, [closeNarrowDrawer, narrowDrawerOpen])
+
   const handleNarrowBack = (): void => {
     if (narrowView === undefined) setUncontrolledView('middle')
     onNarrowViewChange?.('middle')
@@ -289,17 +315,18 @@ export function WorkspaceColumns({
 
   const effectiveMiddleTopPadding = middleTopPadding ?? (isMiddleCollapsed ? lastHeaderPaddingRef.current : undefined)
 
-  const renderMiddlePane = (hidden: boolean, collapsed: boolean): React.ReactElement => (
+  const renderMiddlePane = (ariaHidden: boolean, collapsed: boolean): React.ReactElement => (
     <div
       ref={middleRef}
       className="cxr-ui-workspace-columns__middle"
       role={middleLabel ? 'region' : undefined}
       aria-label={middleLabel}
       data-collapsed={collapsed ? 'true' : undefined}
-      hidden={hidden || undefined}
-      aria-hidden={hidden || collapsed ? true : undefined}
-      tabIndex={hidden || collapsed ? undefined : -1}
-      style={!hidden && effectiveMiddleTopPadding !== undefined ? { paddingTop: effectiveMiddleTopPadding } : undefined}
+      aria-hidden={ariaHidden || collapsed ? true : undefined}
+      tabIndex={ariaHidden || collapsed ? undefined : -1}
+      style={!ariaHidden && !narrow && effectiveMiddleTopPadding !== undefined
+        ? { paddingTop: effectiveMiddleTopPadding }
+        : undefined}
     >
       {renderLocalCollapseBar
         ? (
@@ -312,15 +339,13 @@ export function WorkspaceColumns({
     </div>
   )
 
-  const renderMainPane = (hidden: boolean): React.ReactElement => (
+  const renderMainPane = (): React.ReactElement => (
     <div
       ref={mainRef}
       className="cxr-ui-workspace-columns__main"
       role={mainLabel ? 'region' : undefined}
       aria-label={mainLabel}
-      hidden={hidden || undefined}
-      aria-hidden={hidden ? true : undefined}
-      tabIndex={hidden ? undefined : -1}
+      tabIndex={-1}
     >
       {isMiddleCollapsed && middleCollapsed === undefined
         ? (
@@ -354,14 +379,20 @@ export function WorkspaceColumns({
         )
         : null}
       {main}
+      {narrowDrawerOpen
+        ? (
+          <div
+            className="cxr-ui-workspace-columns__scrim"
+            aria-hidden="true"
+            onClick={closeNarrowDrawer}
+          />
+        )
+        : null}
     </div>
   )
 
-  const singlePane = !hasMiddle
-    ? 'right'
-    : narrow
-    ? (activePane === 'middle' ? 'left' : 'right')
-    : undefined
+  const overlayLeft = hasMiddle && narrow
+  const singlePane = !hasMiddle ? 'right' : undefined
 
   const portaledCollapse = portalCollapseActive
     ? createPortal(collapseButtonElement, headerCollapseSeat)
@@ -382,8 +413,8 @@ export function WorkspaceColumns({
       {portaledCollapse}
       <ControlledHorizontalSplitPane
         className="cxr-ui-workspace-columns__split"
-        left={hasMiddle ? renderMiddlePane(narrow && activePane !== 'middle', isMiddleCollapsed) : null}
-        right={renderMainPane(hasMiddle && narrow && activePane !== 'main')}
+        left={hasMiddle ? renderMiddlePane(narrowDrawerClosed, isMiddleCollapsed) : null}
+        right={renderMainPane()}
         initialLeftSize={persistedMiddleSizeRef.current}
         minLeftSize={minMiddleSize}
         maxLeftSize={maxMiddleSize}
@@ -391,7 +422,8 @@ export function WorkspaceColumns({
         separatorSize={1}
         onLeftSizeChange={syncMiddleSize}
         mountLeft={hasMiddle}
-        leftCollapsed={isMiddleCollapsed}
+        overlayLeft={overlayLeft}
+        leftCollapsed={overlayLeft ? narrowDrawerClosed : isMiddleCollapsed}
         {...(singlePane !== undefined ? { singlePane } : {})}
       />
     </div>

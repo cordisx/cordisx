@@ -1,6 +1,8 @@
 import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -145,6 +147,9 @@ export function StandaloneNavigation({
   navigationCollapsed = false,
   onCollapseNavigation,
   onExpandNavigation,
+  mobileNavOpen,
+  onMobileNavOpenChange,
+  mobileNavTriggerRef,
 }: {
   readonly snapshot: ManagerSnapshot
   readonly router: ManagerRouter
@@ -155,6 +160,9 @@ export function StandaloneNavigation({
   readonly navigationCollapsed?: boolean
   readonly onCollapseNavigation?: () => void
   readonly onExpandNavigation?: () => void
+  readonly mobileNavOpen?: boolean
+  readonly onMobileNavOpenChange?: (open: boolean) => void
+  readonly mobileNavTriggerRef?: RefObject<HTMLButtonElement | null>
 }) {
   const locale = snapshot.localization.locale
   const zh = locale.toLowerCase().startsWith('zh')
@@ -173,7 +181,18 @@ export function StandaloneNavigation({
     policy,
   )
   const settingsItems = allItems.filter(item => item.placement === 'settings')
-  const [mobileOpen, setMobileOpen] = useState(false)
+  const [uncontrolledMobileOpen, setUncontrolledMobileOpen] = useState(false)
+  const mobileOpen = mobileNavOpen ?? uncontrolledMobileOpen
+  const mobileOpenRef = useRef(mobileOpen)
+  mobileOpenRef.current = mobileOpen
+  const internalDrawerTrigger = useRef<HTMLButtonElement | null>(null)
+  const drawerTrigger = mobileNavTriggerRef ?? internalDrawerTrigger
+  const setMobileOpen = useCallback((next: boolean | ((open: boolean) => boolean)) => {
+    const resolved = typeof next === 'function' ? next(mobileOpenRef.current) : next
+    mobileOpenRef.current = resolved
+    if (mobileNavOpen === undefined) setUncontrolledMobileOpen(resolved)
+    onMobileNavOpenChange?.(resolved)
+  }, [mobileNavOpen, onMobileNavOpenChange])
   const [overflowOpen, setOverflowOpen] = useState(false)
   const [positionMenuPoint, setPositionMenuPoint] = useState<{ readonly x: number; readonly y: number } | null>(null)
   const [compact, setCompact] = useState(() =>
@@ -185,7 +204,6 @@ export function StandaloneNavigation({
     policy.can('host.models.manage') ? { kind: 'primary', page: 'model-services' } : { kind: 'appearance' },
   )
   const menu = useRef<HTMLDivElement>(null)
-  const drawerTrigger = useRef<HTMLButtonElement | null>(null)
   const overflowTrigger = useRef<HTMLButtonElement | null>(null)
   const { preferences, layeredMeta, updatePreferences } = useManagerUiPreferences(
     rail.current?.ownerDocument.defaultView,
@@ -268,7 +286,9 @@ export function StandaloneNavigation({
     }
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null
-      if (target && !menu.current?.contains(target) && !rail.current?.contains(target)) setMobileOpen(false)
+      if (!target || menu.current?.contains(target) || rail.current?.contains(target)) return
+      if (target instanceof Element && target.closest('[data-mobile-nav-toggle="true"]') !== null) return
+      setMobileOpen(false)
     }
     document.addEventListener('keydown', onKeyDown)
     document.addEventListener('pointerdown', onPointerDown)
@@ -276,7 +296,11 @@ export function StandaloneNavigation({
       document.removeEventListener('keydown', onKeyDown)
       document.removeEventListener('pointerdown', onPointerDown)
     }
-  }, [compact, mobileOpen])
+  }, [compact, drawerTrigger, mobileOpen, setMobileOpen])
+  useEffect(() => {
+    const element = menu.current as (HTMLDivElement & { inert: boolean }) | null
+    if (element !== null) element.inert = (compact && !mobileOpen) || (!compact && navigationCollapsed)
+  }, [compact, inSettings, mobileOpen, navigationCollapsed])
   const openApplication = (item: ManagerSettingsNavigationItemSnapshot) => {
     setMobileOpen(false)
     setOverflowOpen(false)
@@ -291,7 +315,7 @@ export function StandaloneNavigation({
     drawerTrigger.current = button
     setOverflowOpen(false)
     if (!inSettings) {
-      setMobileOpen(compact)
+      setMobileOpen(false)
       select(lastSettingsRoute.current)
     } else if (compact) {
       setMobileOpen(open => !open)
@@ -492,7 +516,7 @@ export function StandaloneNavigation({
             className="cxr-standalone-settings"
             data-mobile-open={mobileOpen ? 'true' : 'false'}
             hidden={!compact && navigationCollapsed ? true : undefined}
-            aria-hidden={!compact && navigationCollapsed ? true : undefined}
+            aria-hidden={(compact && !mobileOpen) || (!compact && navigationCollapsed) ? true : undefined}
           >
             <StandaloneSettingsNavigation
               locale={locale}

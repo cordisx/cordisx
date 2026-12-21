@@ -7,6 +7,8 @@ export function ManagerFrame({
   standaloneMode,
   standaloneApplication = false,
   standaloneNavigationCollapsed = false,
+  mobileNavOpen = false,
+  onCloseMobileNav,
   navPosition = 'left',
   workspaceMode,
   open,
@@ -23,6 +25,8 @@ export function ManagerFrame({
   readonly standaloneMode: boolean
   readonly standaloneApplication?: boolean
   readonly standaloneNavigationCollapsed?: boolean
+  readonly mobileNavOpen?: boolean
+  readonly onCloseMobileNav?: () => void
   readonly navPosition?: ManagerNavRailPosition
   readonly workspaceMode: boolean
   readonly open: boolean
@@ -36,6 +40,7 @@ export function ManagerFrame({
   readonly mainRef?: Ref<HTMLElement>
   readonly onClose?: () => void
 }) {
+  const mobileDrawerOpen = surface === 'modal' && !standaloneApplication && mobileNavOpen
   return (
     <div
       ref={frameRef}
@@ -61,6 +66,7 @@ export function ManagerFrame({
         data-standalone-nav-collapsed={surface === 'modal' && !standaloneApplication && standaloneNavigationCollapsed
           ? 'true'
           : undefined}
+        data-mobile-nav-open={mobileDrawerOpen ? 'true' : undefined}
         data-nav-position={surface === 'modal' ? navPosition : undefined}
         role={surface === 'modal' && !standaloneMode ? 'dialog' : undefined}
         aria-modal={surface === 'modal' && !standaloneMode ? 'true' : undefined}
@@ -77,6 +83,9 @@ export function ManagerFrame({
         >
           {surface === 'modal' ? header : null}
           {children}
+          {mobileDrawerOpen && onCloseMobileNav !== undefined
+            ? <div className="cxr-mobile-nav-scrim" aria-hidden="true" onClick={onCloseMobileNav} />
+            : null}
         </main>
       </section>
     </div>

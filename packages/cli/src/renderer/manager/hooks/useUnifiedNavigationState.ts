@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import type { ManagerSnapshot } from '../../manager.js'
 import { type StandaloneNavigationSection, standaloneNavigationSection } from '../components/StandaloneNavigation.js'
 import type { StandaloneMarketplaceFilters } from '../components/StandaloneUtilityNavigation.js'
@@ -32,6 +32,8 @@ export function useUnifiedNavigationState({
     const view = triggerSeat.ownerDocument.defaultView
     return view?.matchMedia?.('(max-width: 760px)').matches ?? false
   })
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const mobileNavTriggerRef = useRef<HTMLButtonElement | null>(null)
   const [collapsedSections, setCollapsedSections] = useState<
     Readonly<Record<StandaloneNavigationSection, boolean>>
   >(() => {
@@ -53,6 +55,21 @@ export function useUnifiedNavigationState({
   }, [triggerSeat])
 
   const activeSection = standaloneNavigationSection(snapshot, route)
+  const mobileNavAvailable = surface !== 'pane' && activeSection !== undefined && compact
+  const effectiveMobileNavOpen = mobileNavAvailable && mobileNavOpen
+
+  useEffect(() => {
+    if (!mobileNavAvailable && mobileNavOpen) setMobileNavOpen(false)
+  }, [mobileNavAvailable, mobileNavOpen])
+
+  const toggleMobileNav = useCallback((trigger: HTMLButtonElement) => {
+    mobileNavTriggerRef.current = trigger
+    setMobileNavOpen(current => !current)
+  }, [])
+  const closeMobileNav = useCallback(() => {
+    setMobileNavOpen(false)
+  }, [])
+
   const navCollapsed = activeSection !== undefined && !compact && collapsedSections[activeSection]
   const collapseNav = activeSection === undefined
     ? undefined
@@ -84,5 +101,11 @@ export function useUnifiedNavigationState({
     navCollapsed,
     collapseNav,
     expandNav,
+    mobileNavAvailable,
+    mobileNavOpen: effectiveMobileNavOpen,
+    setMobileNavOpen,
+    toggleMobileNav,
+    closeMobileNav,
+    mobileNavTriggerRef,
   }
 }
