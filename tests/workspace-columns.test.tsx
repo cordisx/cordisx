@@ -117,7 +117,7 @@ it('keeps the detail mounted while switching between wide and narrow columns', a
     expect(middlePane.hasAttribute('hidden')).toBe(false)
     expect(middlePane.getAttribute('aria-hidden')).toBeNull()
     expect((middlePane as HTMLElement & { inert: boolean }).inert).toBe(false)
-    expect(middlePane.style.paddingTop).toBe('')
+    expect(middlePane.style.paddingTop).toBe('53px')
     expect(detailPane.hasAttribute('hidden')).toBe(false)
     const scrim = detailPane.querySelector<HTMLElement>('.cxr-ui-workspace-columns__scrim')
     expect(scrim).not.toBeNull()
@@ -480,8 +480,12 @@ it('composes Host-owned page.headerActions commands beside the WorkspaceColumns 
     expect(actionButtons[0]!.disabled).toBe(false)
     expect(actionButtons[1]!.disabled).toBe(true)
 
-    // Narrow mode removes the desktop collapse button while retaining Host page header actions.
+    // Narrow mode keeps the drawer collapse button when open and removes it once closed while retaining Host page header actions.
     await act(async () => resize(500))
+    const narrowCollapse = collapseSeat.querySelector<HTMLButtonElement>('button[aria-label="Collapse list"]')
+    expect(narrowCollapse).not.toBeNull()
+    expect(headerActionsSeat.querySelectorAll('button.cordisx-page-chrome-action')).toHaveLength(2)
+    await act(async () => narrowCollapse!.click())
     expect(collapseSeat.children).toHaveLength(0)
     expect(headerActionsSeat.querySelectorAll('button.cordisx-page-chrome-action')).toHaveLength(2)
 
@@ -605,6 +609,105 @@ it('composes with ManagerFrame and ManagerColumnHeader using aligned standalone 
     expect(runtimeSource).not.toContain(
       '[data-workspace-mode="narrow"][data-workspace-pane="main"] .cxr-ui-workspace-columns__middle{display:none}',
     )
+    expect(standaloneCss).toContain('[data-workspace-mode="narrow"][data-workspace-pane="middle"]')
+    expect(standaloneCss).toContain('z-index: 4;')
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
+it('portals the collapse button and reserves header padding for the narrow drawer when open', async () => {
+  const { dom, resize } = setup({ headerHeight: 53 })
+  const main = dom.window.document.querySelector<HTMLElement>('.cxr-main')!
+  const collapseSeat = dom.window.document.querySelector<HTMLElement>('[data-manager-workspace-collapse="true"]')!
+  const root = createRoot(dom.window.document.getElementById('root')!)
+  const onNarrowViewChange = vi.fn()
+  try {
+    await act(async () => resize(500))
+    await act(async () =>
+      root.render(
+        <WorkspaceColumns
+          middle={<nav>List</nav>}
+          main={
+            <button type="button" className="cxr-ui-workspace-columns__expand" aria-expanded="false">
+              Open list
+            </button>
+          }
+          middleLabel="List"
+          mainLabel="Main"
+          narrowView="middle"
+          onNarrowViewChange={onNarrowViewChange}
+          middleCollapsible
+          collapseMiddleLabel="Collapse drawer"
+        />,
+      )
+    )
+    const middlePane = dom.window.document.querySelector<HTMLElement>('[aria-label="List"]')!
+    expect(middlePane.style.paddingTop).toBe('53px')
+    expect(main.style.getPropertyValue('--cxr-workspace-middle-size')).toBe('')
+    const collapseButton = collapseSeat.querySelector<HTMLButtonElement>('button[aria-label="Collapse drawer"]')
+    expect(collapseButton).not.toBeNull()
+
+    await act(async () => collapseButton!.click())
+    expect(onNarrowViewChange).toHaveBeenCalledWith('main')
+    const expandButton = dom.window.document.querySelector<HTMLButtonElement>('.cxr-ui-workspace-columns__expand')!
+    expect(dom.window.document.activeElement).toBe(expandButton)
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
+it('does not portal the collapse button in narrow mode when narrowView is main', async () => {
+  const { dom, resize } = setup({ headerHeight: 53 })
+  const collapseSeat = dom.window.document.querySelector<HTMLElement>('[data-manager-workspace-collapse="true"]')!
+  const root = createRoot(dom.window.document.getElementById('root')!)
+  try {
+    await act(async () => resize(500))
+    await act(async () =>
+      root.render(
+        <WorkspaceColumns
+          middle={<nav>List</nav>}
+          main={<div>Main</div>}
+          middleLabel="List"
+          mainLabel="Main"
+          narrowView="main"
+          middleCollapsible
+          collapseMiddleLabel="Collapse drawer"
+        />,
+      )
+    )
+    expect(collapseSeat.querySelector('button[aria-label="Collapse drawer"]')).toBeNull()
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
+it('renders host:sidebar-expand in the fallback narrow-bar trigger button', async () => {
+  const { dom, resize } = setup()
+  const root = createRoot(dom.window.document.getElementById('root')!)
+  try {
+    await act(async () => resize(500))
+    await act(async () =>
+      root.render(
+        <WorkspaceColumns
+          middle={<nav>List</nav>}
+          main={<div>Main</div>}
+          middleLabel="List"
+          mainLabel="Main"
+          narrowView="main"
+          narrowBackLabel="Open list"
+        />,
+      )
+    )
+    const backButton = dom.window.document.querySelector<HTMLButtonElement>(
+      '.cxr-ui-workspace-columns__narrow-bar button',
+    )
+    expect(backButton).not.toBeNull()
+    expect(backButton?.querySelector('[data-host-icon="host:sidebar-expand"]')).not.toBeNull()
+    expect(backButton?.querySelector('[data-host-icon="action.back"]')).toBeNull()
   } finally {
     await act(async () => root.unmount())
     dom.window.close()
