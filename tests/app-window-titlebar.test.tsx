@@ -85,6 +85,15 @@ describe('detectAppWindowShellMode', () => {
     expect(detectAppWindowShellMode(createFakeMediaHost({ wcoVisible: true }).host)).toBe('pwa-wco')
     expect(detectAppWindowShellMode(createFakeMediaHost({ wcoMedia: true }).host)).toBe('pwa-wco')
   })
+
+  it('ignores non-discriminating matchMedia stubs that match every display-mode', () => {
+    const blanketMatchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} })
+    expect(detectAppWindowShellMode({ matchMedia: blanketMatchMedia })).toBe('browser')
+    expect(detectAppWindowShellMode({
+      navigator: { windowControlsOverlay: { visible: true } },
+      matchMedia: blanketMatchMedia,
+    })).toBe('pwa-wco')
+  })
 })
 
 describe('useAppWindowShellMode', () => {

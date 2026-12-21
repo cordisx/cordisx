@@ -43,12 +43,14 @@ export interface AppWindowHostLike {
 /** Detect the active desktop shell mode so chrome adapts without hardcoded browser assumptions. */
 export function detectAppWindowShellMode(win: AppWindowHostLike | undefined): AppWindowShellMode {
   if (!win) return 'browser'
-  const wcoVisible = win.navigator?.windowControlsOverlay?.visible === true
+  if (win.navigator?.windowControlsOverlay?.visible === true) return 'pwa-wco'
   const wcoMedia = win.matchMedia?.('(display-mode: window-controls-overlay)').matches === true
-  if (wcoVisible || wcoMedia) return 'pwa-wco'
   const standaloneMedia = win.matchMedia?.('(display-mode: standalone)').matches === true
-  if (standaloneMedia) return 'pwa-standalone'
-  return 'browser'
+  if (!wcoMedia && !standaloneMedia) return 'browser'
+  const browserMedia = win.matchMedia?.('(display-mode: browser)').matches === true
+  if (browserMedia) return 'browser'
+  if (wcoMedia) return 'pwa-wco'
+  return 'pwa-standalone'
 }
 
 export function useAppWindowShellMode(win: AppWindowHostLike | undefined): AppWindowShellMode {
