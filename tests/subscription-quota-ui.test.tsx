@@ -5,9 +5,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { QuotaEntry, QuotaSnapshot, RuntimeProfileSummary } from '../packages/cli/src/quota/types.js'
 import { readManagerAddress } from '../packages/cli/src/independent-manager/manager-document-address.js'
 import {
+  aggregateRuntimeProfiles,
   computeWindowBurnProjection,
+  formatRuntimeCardTitle,
+  groupQuotaWindows,
   parseSubscriptionDeepLink,
   quotaEntryTargetPath,
+  quotaRemainingTone,
 } from '../packages/cli/src/renderer/manager/components/quota-format.js'
 import {
   navigateToQuotaEntry,
@@ -67,6 +71,17 @@ const sampleSnapshot: QuotaSnapshot = {
   fetchedAt: '2026-12-22T05:00:00Z',
   cached: false,
   entries: [
+    {
+      id: 'runtime:claude-code:default',
+      kind: 'runtime-subscription',
+      runtime: 'claude-code',
+      profileId: 'default',
+      displayName: 'Claude Code',
+      status: 'unauthenticated',
+      windows: [],
+      fetchedAt: '2026-12-22T05:00:00Z',
+      source: 'config',
+    },
     {
       id: 'runtime:agy:default',
       kind: 'runtime-subscription',
@@ -213,9 +228,23 @@ describe('SubscriptionQuotaAction', () => {
     expect(popover.textContent).toContain('¥66.50')
     expect(popover.querySelector('[data-selector-brand="openai"]')).not.toBeNull()
 
-    // Live entries sorted before unsupported/compact entry
+    // Live entries sorted first, unsupported middle, unauthenticated strictly bottom
     const ids = [...popover.querySelectorAll('[data-quota-entry-id]')].map(el => el.getAttribute('data-quota-entry-id'))
-    expect(ids).toEqual(['runtime:codex:default', 'provider:deepseek', 'runtime:agy:default'])
+    expect(ids).toEqual([
+      'runtime:codex:default',
+      'provider:deepseek',
+      'runtime:agy:default',
+      'runtime:claude-code:default',
+    ])
+    // Corner status dots present, no oval status pills
+    expect(popover.querySelectorAll('.cxr-quota-tile-dot').length).toBe(4)
+    expect(popover.textContent).not.toContain('偏高')
+    expect(popover.textContent).not.toContain('正常')
+    // Remaining % ring chip shown for Codex (90% used -> 10% left, danger red)
+    const codexChip = popover.querySelector('[data-quota-window-chip="primary-7d"]')!
+    expect(codexChip.textContent).toContain('10%')
+    expect(codexChip.getAttribute('data-tone')).toBe('danger')
+    expect(codexChip.querySelector('.cxr-quota-ring')).not.toBeNull()
     expect(dom.window.document.querySelector('.cxr-quota-dot')?.getAttribute('data-level')).toBe('warning')
 
     const refreshBtn = dom.window.document.querySelector<HTMLButtonElement>('[data-quota-refresh="true"]')!
@@ -276,7 +305,7 @@ describe('ProviderQuotaCard', () => {
           headers: { 'content-type': 'application/json' },
         })
       }
-      return new Response(JSON.stringify(sampleSnapshot.entries[2]), {
+      return new Response(JSON.stringify(sampleSnapshot.entries[3]), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       })
@@ -304,11 +333,105 @@ describe('ProviderQuotaCard', () => {
   })
 })
 
+describe('remaining-% tones, title dedup, window grouping, and account aggregation', () => {
+  it('maps remaining-% tones, groups AGY windows cleanly, deduplicates titles, and aggregates shared accounts', () => {
+    expect(quotaRemainingTone(50)).toBe('ok')
+    expect(quotaRemainingTone(30)).toBe('ok')
+    expect(quotaRemainingTone(29.9)).toBe('warning')
+    expect(quotaRemainingTone(15)).toBe('danger')
+    expect(quotaRemainingTone(0)).toBe('danger')
+
+    expect(
+      formatRuntimeCardTitle({
+        runtime: 'agy',
+        id: 'default',
+        displayName: 'AGY',
+        dataMode: 'shared',
+        isDefault: true,
+      }),
+    )
+      .toBe('AGY')
+    expect(
+      formatRuntimeCardTitle({
+        runtime: 'codex',
+        id: 'default',
+        displayName: 'Default',
+        dataMode: 'shared',
+        isDefault: true,
+      }),
+    )
+      .toBe('Codex')
+    expect(
+      formatRuntimeCardTitle({
+        runtime: 'codex',
+        id: 'work',
+        displayName: 'Work',
+        dataMode: 'host-isolated',
+        isDefault: false,
+      }),
+    )
+      .toBe('Codex · Work')
+
+    const groups = groupQuotaWindows([
+      { id: 'gemini-weekly', label: 'Gemini · 7d', usedPercent: 8, remainingPercent: 92, windowSeconds: 604_800 },
+      { id: 'gemini-5h', label: 'Gemini · 5h', usedPercent: 14, remainingPercent: 86, windowSeconds: 18_000 },
+      { id: '3p-weekly', label: 'Claude/GPT · 7d', usedPercent: 0, remainingPercent: 100, windowSeconds: 604_800 },
+      { id: '3p-5h', label: 'Claude/GPT · 5h', usedPercent: 0, remainingPercent: 100, windowSeconds: 18_000 },
+    ])
+    expect(groups.map(g => g.key)).toEqual(['gemini', 'claude-gpt'])
+    expect(groups[0]?.brands).toEqual(['gemini'])
+    expect(groups[0]?.items.map(i => i.shortLabel)).toEqual(['5h', '7d'])
+    expect(groups[1]?.brands).toEqual(['claude', 'openai'])
+
+    const agg = aggregateRuntimeProfiles([
+      {
+        runtime: 'claude-code',
+        id: 'default',
+        displayName: 'Claude Code',
+        dataMode: 'shared',
+        isDefault: true,
+        authStatus: 'unauthenticated',
+      },
+      {
+        runtime: 'codex',
+        id: 'default',
+        displayName: 'Default',
+        dataMode: 'shared',
+        isDefault: true,
+        authStatus: 'authenticated',
+        accountLabel: 'me@example.com',
+      },
+      {
+        runtime: 'codex',
+        id: 'cold',
+        displayName: 'Cold',
+        dataMode: 'shared',
+        isDefault: false,
+        authStatus: 'authenticated',
+        accountLabel: 'me@example.com',
+      },
+    ])
+    expect(agg).toHaveLength(2)
+    expect(agg[0]?.runtime).toBe('codex')
+    expect(agg[0]?.profiles).toHaveLength(2)
+    expect(agg[1]?.runtime).toBe('claude-code')
+  })
+})
+
 describe('RuntimeSubscriptionsSection & RegisterRuntimeProfileDialog', () => {
-  it('renders single-column horizontal rows without standalone register/refresh buttons and opens detail', async () => {
+  it('aggregates same-account rows, sorts unauthenticated bottom, renders corner dots & profile count chip', async () => {
     const fixture = reactManagerFixture()
     try {
       const profiles: RuntimeProfileSummary[] = [
+        {
+          runtime: 'claude-code',
+          id: 'default',
+          displayName: 'Claude Code',
+          dataMode: 'shared',
+          isDefault: true,
+          authStatus: 'unauthenticated',
+          quota: sampleSnapshot.entries[1],
+        },
         {
           runtime: 'codex',
           id: 'default',
@@ -318,36 +441,21 @@ describe('RuntimeSubscriptionsSection & RegisterRuntimeProfileDialog', () => {
           authStatus: 'authenticated',
           accountLabel: 'main@example.com',
           planLabel: 'promax',
-          quota: sampleSnapshot.entries[1],
+          quota: sampleSnapshot.entries[2],
         },
         {
           runtime: 'codex',
-          id: 'work',
-          displayName: 'Work',
-          dataMode: 'host-isolated',
+          id: 'cold-preview',
+          displayName: 'Cold preview',
+          dataMode: 'shared',
           isDefault: false,
-          authStatus: 'unauthenticated',
+          authStatus: 'authenticated',
+          accountLabel: 'main@example.com',
+          planLabel: 'promax',
+          quota: sampleSnapshot.entries[2],
         },
       ]
-      const fetchSpy = vi.fn(async (url: string, init?: RequestInit) => {
-        if (url === '/api/runtime-profiles/codex/work/login' && init?.method === 'POST') {
-          return new Response(
-            JSON.stringify({
-              job: {
-                runtime: 'codex',
-                profileId: 'work',
-                state: 'awaiting-user',
-                verificationUrl: 'https://auth.openai.com/codex/device',
-                userCode: 'WXYZ-5678',
-                startedAt: '2026-12-22T05:00:00Z',
-                updatedAt: '2026-12-22T05:00:01Z',
-              },
-            }),
-            { status: 200 },
-          )
-        }
-        return new Response(JSON.stringify({ profiles }), { status: 200 })
-      })
+      const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ profiles }), { status: 200 }))
       Object.defineProperty(fixture.dom.window, 'fetch', { value: fetchSpy, configurable: true })
 
       const onSelectProfile = vi.fn()
@@ -355,11 +463,29 @@ describe('RuntimeSubscriptionsSection & RegisterRuntimeProfileDialog', () => {
       await vi.waitFor(() =>
         expect(fixture.document.querySelector('[data-runtime-profile-card="codex:default"]')).not.toBeNull()
       )
+      // Aggregated into 1 codex row with count chip 2
+      expect(fixture.document.querySelectorAll('[data-runtime-profile-card]').length).toBe(2)
+      expect(fixture.document.querySelector('[data-profile-count-chip="codex:default"]')?.textContent).toContain('2')
+      // Unauthenticated sorted strictly to bottom
+      const cardKeys = [...fixture.document.querySelectorAll('[data-runtime-profile-card]')].map(el =>
+        el.getAttribute('data-runtime-profile-card')
+      )
+      expect(cardKeys).toEqual(['codex:default', 'claude-code:default'])
+      // Corner status dot present, no standalone register/refresh button, no chunky text buttons
+      expect(fixture.document.querySelectorAll('.cxr-quota-tile-dot').length).toBe(2)
       expect(fixture.document.querySelector('[data-register-profile-toggle="true"]')).toBeNull()
-      expect(fixture.document.body.textContent).toContain('main@example.com')
+      expect(fixture.document.body.textContent).not.toContain('设为默认')
+      expect(fixture.document.body.textContent).not.toContain('Claude Code · Claude Code')
+      expect(fixture.document.body.textContent).not.toContain('Codex · Default')
 
       await fixture.click('[data-runtime-profile-open="codex:default"]')
-      expect(onSelectProfile).toHaveBeenCalledWith(expect.objectContaining({ id: 'default' }))
+      expect(onSelectProfile).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'default' }),
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'default' }),
+          expect.objectContaining({ id: 'cold-preview' }),
+        ]),
+      )
 
       // SWR focus revalidation
       const callsBeforeFocus = fetchSpy.mock.calls.length
@@ -367,10 +493,6 @@ describe('RuntimeSubscriptionsSection & RegisterRuntimeProfileDialog', () => {
         fixture.dom.window.dispatchEvent(new fixture.dom.window.Event('focus'))
       })
       await vi.waitFor(() => expect(fetchSpy.mock.calls.length).toBeGreaterThan(callsBeforeFocus))
-
-      await fixture.click('[data-profile-login="codex:work"]')
-      await vi.waitFor(() => expect(fixture.document.body.textContent).toContain('WXYZ-5678'))
-      expect(fixture.document.body.textContent).toContain('https://auth.openai.com/codex/device')
     } finally {
       await fixture.dispose()
     }
@@ -427,6 +549,7 @@ describe('RuntimeSubscriptionDetailPage', () => {
       })
       Object.defineProperty(fixture.dom.window, 'fetch', { value: fetchSpy, configurable: true })
 
+      const onHeaderActionsChange = vi.fn()
       await fixture.render(
         <RuntimeSubscriptionDetailPage
           profile={{
@@ -438,10 +561,33 @@ describe('RuntimeSubscriptionDetailPage', () => {
             authStatus: 'authenticated',
             accountLabel: 'dev@example.com',
             planLabel: 'promax',
-            quota: sampleSnapshot.entries[1],
+            quota: sampleSnapshot.entries[2],
           }}
+          groupedProfiles={[
+            {
+              runtime: 'codex',
+              id: 'default',
+              displayName: 'Default',
+              dataMode: 'shared',
+              isDefault: true,
+              authStatus: 'authenticated',
+              accountLabel: 'dev@example.com',
+              planLabel: 'promax',
+              quota: sampleSnapshot.entries[2],
+            },
+            {
+              runtime: 'codex',
+              id: 'cold-preview',
+              displayName: 'Cold preview',
+              dataMode: 'shared',
+              isDefault: false,
+              authStatus: 'authenticated',
+              accountLabel: 'dev@example.com',
+            },
+          ]}
           locale="zh-CN"
-          showHeaderBar={true}
+          showHeaderBar={false}
+          onHeaderActionsChange={onHeaderActionsChange}
           onBack={vi.fn()}
           onDeleted={vi.fn()}
           onMutated={vi.fn()}
@@ -451,6 +597,11 @@ describe('RuntimeSubscriptionDetailPage', () => {
       await vi.waitFor(() => expect(fixture.document.querySelector('[data-quota-history-chart="true"]')).not.toBeNull())
       expect(fixture.document.body.textContent).toContain('384–1998')
       expect(fixture.document.body.textContent).toContain('61–384')
+      expect(fixture.document.body.textContent).toContain('剩余 10%')
+      expect(fixture.document.body.textContent).toContain('已用 90%')
+      expect(fixture.document.querySelector('[data-associated-profiles="true"]')).not.toBeNull()
+      expect(fixture.document.querySelector('[data-associated-profile-id="cold-preview"]')).not.toBeNull()
+      expect(onHeaderActionsChange).toHaveBeenCalled()
       expect(fixture.document.querySelector('.cxr-quota-pace-marker')).not.toBeNull()
     } finally {
       await fixture.dispose()
@@ -472,10 +623,10 @@ describe('Subscription deep-link routing', () => {
     expect(parseSubscriptionDeepLink('?subscription=BAD_RT:default')).toBeUndefined()
     expect(parseSubscriptionDeepLink('')).toBeUndefined()
 
-    expect(quotaEntryTargetPath(sampleSnapshot.entries[1]!)).toBe(
+    expect(quotaEntryTargetPath(sampleSnapshot.entries[2]!)).toBe(
       '/manager/model-services?subscription=codex%3Adefault',
     )
-    expect(quotaEntryTargetPath(sampleSnapshot.entries[2]!)).toBe('/manager/model-services/deepseek')
+    expect(quotaEntryTargetPath(sampleSnapshot.entries[3]!)).toBe('/manager/model-services/deepseek')
 
     expect(readManagerAddress('/manager/model-services?subscription=codex%3Adefault')).toEqual({
       kind: 'primary',
@@ -558,10 +709,10 @@ describe('Subscription deep-link routing', () => {
     const onNavigateManage = vi.fn()
     const mockWin = { location: { assign: assignSpy } } as unknown as Window
 
-    navigateToQuotaEntry(sampleSnapshot.entries[1]!, mockWin, onNavigateManage)
+    navigateToQuotaEntry(sampleSnapshot.entries[2]!, mockWin, onNavigateManage)
     expect(assignSpy).toHaveBeenCalledWith('/manager/model-services?subscription=codex%3Adefault')
 
-    navigateToQuotaEntry(sampleSnapshot.entries[2]!, mockWin, onNavigateManage)
+    navigateToQuotaEntry(sampleSnapshot.entries[3]!, mockWin, onNavigateManage)
     expect(assignSpy).toHaveBeenCalledWith('/manager/model-services/deepseek')
 
     navigateToQuotaEntry(sampleSnapshot.entries[1]!, null, onNavigateManage)

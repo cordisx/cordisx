@@ -29,6 +29,7 @@ import managerNavRailPositionCss from './manager-nav-rail-position.css?inline'
 import managerSettingsSearchCss from './manager-settings-search.css?inline'
 import managerAccountMenuCss from './manager-account-menu.css?inline'
 import managerQuotaPopoverCss from './manager-quota-popover.css?inline'
+import managerQuotaDetailCss from './manager-quota-detail.css?inline'
 import searchCss from '../host-ui/search.css?inline'
 import sidebarSearchBarCss from '../host-ui/sidebar-search-bar.css?inline'
 import navTreeCss from '../host-ui/nav-tree.css?inline'
@@ -106,4 +107,4 @@ export const REACT_MANAGER_CORE_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_ST
 export const REACT_MANAGER_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_STYLES__ !== 'undefined'
     && __CORDISX_STANDALONE_EXTERNAL_STYLES__
   ? ''
-  : `${REACT_MANAGER_CORE_STYLES}\n${managerStandaloneCss}\n${managerAppTitlebarCss}\n${managerNavRailPositionCss}\n${managerSettingsSearchCss}\n${managerAccountMenuCss}\n${managerQuotaPopoverCss}\n${HOST_TDESIGN_THEME_OVERRIDES}`
+  : `${REACT_MANAGER_CORE_STYLES}\n${managerStandaloneCss}\n${managerAppTitlebarCss}\n${managerNavRailPositionCss}\n${managerSettingsSearchCss}\n${managerAccountMenuCss}\n${managerQuotaPopoverCss}\n${managerQuotaDetailCss}\n${HOST_TDESIGN_THEME_OVERRIDES}`

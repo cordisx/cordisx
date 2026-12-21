@@ -57,6 +57,7 @@ const preservedRendererStyles = [
   'renderer/manager/manager-settings-search.css',
   'renderer/manager/manager-account-menu.css',
   'renderer/manager/manager-quota-popover.css',
+  'renderer/manager/manager-quota-detail.css',
   'renderer/manager/manager-browse.css',
   'renderer/manager/manager-session-review.css',
   'renderer/manager/desktop-web-manager-modal.css',

@@ -1,5 +1,5 @@
 import { EmptyStateIllustrationStyles } from '../../host-ui/EmptyStateIllustration.js'
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
 import { Checkbox } from 'tdesign-react/es/checkbox/index.js'
 import type { ModelProviderRegistry, ModelProviderSnapshot } from '../../model-providers.js'
@@ -32,7 +32,11 @@ import { ServiceEditorSubPage } from './model-catalog/SharedModelServices.js'
 import { RuntimeSubscriptionsSection } from './model-catalog/RuntimeSubscriptionsSection.js'
 import { RegisterRuntimeProfileDialog } from './model-catalog/RegisterRuntimeProfileDialog.js'
 import { RuntimeSubscriptionDetailPage } from './model-catalog/RuntimeSubscriptionDetailPage.js'
-import { parseSubscriptionDeepLink, quotaRuntimeLabel } from '../components/quota-format.js'
+import {
+  aggregateRuntimeProfiles,
+  formatRuntimeCardTitle,
+  parseSubscriptionDeepLink,
+} from '../components/quota-format.js'
 import { useManagerPermissions } from '../model/rbac-client.js'
 import type { RuntimeProfileSummary } from '../../../quota/types.js'
 import { useSharedModelServicesController } from './model-catalog/useSharedModelServices.js'
@@ -77,6 +81,8 @@ export function ModelServicesPage({
   const [runtimeRefreshToken, setRuntimeRefreshToken] = useState(0)
   const [runtimeProfiles, setRuntimeProfiles] = useState<readonly RuntimeProfileSummary[]>([])
   const [selectedRuntimeProfile, setSelectedRuntimeProfile] = useState<RuntimeProfileSummary | undefined>(undefined)
+  const [selectedGroupedProfiles, setSelectedGroupedProfiles] = useState<readonly RuntimeProfileSummary[]>([])
+  const [detailHeaderActions, setDetailHeaderActions] = useState<ReactNode>(undefined)
   const [deepLinkKey, setDeepLinkKey] = useState<string | undefined>(() => {
     if (typeof window === 'undefined') return undefined
     const parsed = parseSubscriptionDeepLink(window.location.search)
@@ -84,6 +90,8 @@ export function ModelServicesPage({
   })
   const closeRuntimeProfile = () => {
     setSelectedRuntimeProfile(undefined)
+    setSelectedGroupedProfiles([])
+    setDetailHeaderActions(undefined)
     setDeepLinkKey(undefined)
     if (typeof window === 'undefined' || !window.location.search) return
     const params = new URLSearchParams(window.location.search)
@@ -110,7 +118,12 @@ export function ModelServicesPage({
   useEffect(() => {
     if (!deepLinkKey || runtimeProfiles.length === 0) return
     const matched = runtimeProfiles.find(profile => `${profile.runtime}:${profile.id}` === deepLinkKey)
-    if (matched) setSelectedRuntimeProfile(matched)
+    if (!matched) return
+    setSelectedRuntimeProfile(matched)
+    const group = aggregateRuntimeProfiles(runtimeProfiles).find(g =>
+      g.profiles.some(p => p.id === matched.id && p.runtime === matched.runtime)
+    )
+    setSelectedGroupedProfiles(group?.profiles ?? [matched])
   }, [deepLinkKey, runtimeProfiles])
   const addAnchorRef = useRef<HTMLSpanElement>(null)
   const addTriggerRef = useRef<HTMLElement>(null)
@@ -182,8 +195,9 @@ export function ModelServicesPage({
       : detailRuntimeSubPage
       ? {
         id: 'runtime-subscription-detail',
-        title: `${quotaRuntimeLabel(selectedRuntimeProfile!.runtime)} · ${selectedRuntimeProfile!.displayName}`,
+        title: formatRuntimeCardTitle(selectedRuntimeProfile!),
         back: closeRuntimeProfile,
+        ...(detailHeaderActions ? { actions: detailHeaderActions } : {}),
       }
       : undefined)
   const secondaryPageRef = useRef(secondaryPage)
@@ -191,7 +205,7 @@ export function ModelServicesPage({
   useEffect(() => {
     onSecondaryPageChange?.(secondaryPageRef.current)
     return () => onSecondaryPageChange?.(undefined)
-  }, [onSecondaryPageChange, secondaryPage?.id, secondaryPage?.title])
+  }, [onSecondaryPageChange, secondaryPage?.id, secondaryPage?.title, detailHeaderActions])
   const copy = modelProviderCopy(locale)
   useEffect(() => {
     void registry?.refresh()
@@ -496,7 +510,10 @@ export function ModelServicesPage({
               <RuntimeSubscriptionsSection
                 locale={locale}
                 refreshToken={runtimeRefreshToken}
-                onSelectProfile={profile => setSelectedRuntimeProfile(profile)}
+                onSelectProfile={(profile, grouped) => {
+                  setSelectedRuntimeProfile(profile)
+                  setSelectedGroupedProfiles(grouped)
+                }}
                 onProfilesLoaded={setRuntimeProfiles}
               />
             )
@@ -728,8 +745,10 @@ export function ModelServicesPage({
         ? (
           <RuntimeSubscriptionDetailPage
             profile={selectedRuntimeProfile}
+            groupedProfiles={selectedGroupedProfiles}
             locale={locale}
             showHeaderBar={onSecondaryPageChange === undefined}
+            onHeaderActionsChange={onSecondaryPageChange ? setDetailHeaderActions : undefined}
             onBack={closeRuntimeProfile}
             onDeleted={() => {
               closeRuntimeProfile()

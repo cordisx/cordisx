@@ -7,14 +7,14 @@ import {
   clampBarWidth,
   computeWindowBurnProjection,
   formatDurationShort,
-  formatQuotaBalance,
+  formatQuotaBalanceCompact,
   formatQuotaReset,
   quotaErrorNote,
   quotaPaceLabel,
+  quotaRemainingTone,
   quotaSourceLabel,
   quotaStatusLabel,
   quotaStatusTone,
-  quotaWindowTone,
 } from '../../components/quota-format.js'
 
 type PrincipalWindow = Window & {
@@ -131,13 +131,13 @@ export function ProviderQuotaCard({
           <dl className="cxmsd-quota-balance-grid">
             <div className="cxmsd-quota-balance-item">
               <dt>{balance.label ?? (zh ? '可用余额' : 'Available balance')}</dt>
-              <dd data-provider-quota-amount="true">{formatQuotaBalance(balance)}</dd>
+              <dd data-provider-quota-amount="true">{formatQuotaBalanceCompact(balance)}</dd>
             </div>
             {balance.granted !== undefined
               ? (
                 <div className="cxmsd-quota-balance-item">
                   <dt>{zh ? '赠送余额' : 'Granted'}</dt>
-                  <dd>{formatQuotaBalance({ amount: balance.granted, currency: balance.currency })}</dd>
+                  <dd>{formatQuotaBalanceCompact({ amount: balance.granted, currency: balance.currency })}</dd>
                 </div>
               )
               : null}
@@ -145,7 +145,7 @@ export function ProviderQuotaCard({
               ? (
                 <div className="cxmsd-quota-balance-item">
                   <dt>{zh ? '充值余额' : 'Topped up'}</dt>
-                  <dd>{formatQuotaBalance({ amount: balance.toppedUp, currency: balance.currency })}</dd>
+                  <dd>{formatQuotaBalanceCompact({ amount: balance.toppedUp, currency: balance.currency })}</dd>
                 </div>
               )
               : null}
@@ -153,7 +153,7 @@ export function ProviderQuotaCard({
               ? (
                 <div className="cxmsd-quota-balance-item">
                   <dt>{zh ? '已使用' : 'Used'}</dt>
-                  <dd>{formatQuotaBalance({ amount: balance.used, currency: balance.currency })}</dd>
+                  <dd>{formatQuotaBalanceCompact({ amount: balance.used, currency: balance.currency })}</dd>
                 </div>
               )
               : null}
@@ -161,7 +161,7 @@ export function ProviderQuotaCard({
               ? (
                 <div className="cxmsd-quota-balance-item">
                   <dt>{zh ? '额度上限' : 'Limit'}</dt>
-                  <dd>{formatQuotaBalance({ amount: balance.limit, currency: balance.currency })}</dd>
+                  <dd>{formatQuotaBalanceCompact({ amount: balance.limit, currency: balance.currency })}</dd>
                 </div>
               )
               : null}
@@ -171,6 +171,9 @@ export function ProviderQuotaCard({
 
       {entry?.windows.map(win => {
         const resetLabel = formatQuotaReset(win.resetAt, zh)
+        const remPct = Math.max(0, Math.min(100, Math.round(win.remainingPercent)))
+        const usedPct = Math.max(0, Math.min(100, Math.round(win.usedPercent)))
+        const tone = quotaRemainingTone(win.remainingPercent)
         const projection = computeWindowBurnProjection(win)
         const rateSummary = projection?.burnRatePerHour !== undefined
           ? projection.windowSeconds >= 86_400
@@ -192,7 +195,14 @@ export function ProviderQuotaCard({
                 {resetLabel ? ` · ${resetLabel}` : ''}
                 {win.detail ? ` (${win.detail})` : ''}
               </span>
-              <span className="cxr-quota-window-val">{Math.round(win.usedPercent)}%</span>
+              <span className="cxq-window-pct-group">
+                <span className="cxq-window-remaining" data-tone={tone}>
+                  {zh ? `剩余 ${remPct}%` : `${remPct}% left`}
+                </span>
+                <span className="cxq-window-used">
+                  {zh ? `已用 ${usedPct}%` : `${usedPct}% used`}
+                </span>
+              </span>
             </div>
             <div
               className="cxr-quota-bar cxr-quota-bar--pace"
@@ -200,18 +210,18 @@ export function ProviderQuotaCard({
               aria-label={`${providerId} ${win.label}`}
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-valuenow={Math.round(clampBarWidth(win.usedPercent))}
+              aria-valuenow={Math.round(clampBarWidth(win.remainingPercent))}
             >
               <span
                 className="cxr-quota-bar-fill"
-                data-tone={quotaWindowTone(win.usedPercent)}
-                style={{ width: `${clampBarWidth(win.usedPercent)}%` }}
+                data-tone={tone}
+                style={{ width: `${clampBarWidth(win.remainingPercent)}%` }}
               />
               {projection
                 ? (
                   <span
                     className="cxr-quota-pace-marker"
-                    style={{ left: `${clampBarWidth(projection.elapsedPercent)}%` }}
+                    style={{ left: `${clampBarWidth(100 - projection.elapsedPercent)}%` }}
                     aria-hidden="true"
                   />
                 )
