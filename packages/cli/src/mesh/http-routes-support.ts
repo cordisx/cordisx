@@ -26,6 +26,7 @@ import {
 import { handleMeshTopologyLocalManagerRoutes } from './http-routes-topology.js'
 import { normalizeMeshGroups } from './identity-store.js'
 import type { MeshNodeService, VerifiedInboundMeshRequest } from './node-service.js'
+import { effectivePeerDescriptor } from './peer-registry.js'
 import {
   canMeshEdgeControl,
   isValidMeshNodeId,
@@ -360,7 +361,7 @@ export async function maybeForwardDelegatedRequest(input: {
     : undefined
 
   const forwarded = await service.httpClient.requestPeerJson({
-    peer: targetEntry.descriptor,
+    peer: effectivePeerDescriptor(targetEntry),
     method,
     pathAndQuery: forwardPathAndQuery,
     ...(forwardBody ? { body: forwardBody } : {}),
@@ -559,7 +560,7 @@ export async function handleMeshLocalManagerApiRoutes(input: {
     return true
   }
 
-  // Mutations (/api/mesh/invite, /api/mesh/join, /api/mesh/revoke, /api/mesh/policy) require `admin` or `host.mesh.manage`.
+  // Mutations (/api/mesh/invite, /api/mesh/join, /api/mesh/revoke, /api/mesh/policy, /api/mesh/endpoint) require `admin` or `host.mesh.manage`.
   const isAdmin = input.canManageMesh ?? (isAdminPrincipal(principal) || principal.role === 'admin')
   if (!isAdmin) {
     writeMeshJson(response, 403, { error: 'FORBIDDEN', requiredScope: 'host.mesh.manage' })
@@ -696,6 +697,66 @@ export async function handleMeshLocalManagerApiRoutes(input: {
       writeMeshJson(response, 400, {
         ok: false,
         error: 'POLICY_FAILED',
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+    return true
+  }
+
+  if (pathname === '/api/mesh/endpoint' && method === 'POST') {
+    const nodeId = typeof body?.nodeId === 'string' ? body.nodeId.trim() : ''
+    if (!isValidMeshNodeId(nodeId)) {
+      writeMeshJson(response, 400, { ok: false, error: 'INVALID_REQUEST', message: 'Valid nodeId is required' })
+      return true
+    }
+    const action = typeof body?.action === 'string' ? body.action : 'set'
+    const zoneId = typeof body?.zoneId === 'string' && body.zoneId.trim()
+      ? body.zoneId.trim()
+      : undefined
+    if (zoneId !== undefined && !isValidMeshZoneId(zoneId)) {
+      writeMeshJson(response, 400, { ok: false, error: 'INVALID_REQUEST', message: `Invalid zoneId "${zoneId}"` })
+      return true
+    }
+    try {
+      if (action === 'show' || action === 'get') {
+        const endpointOverrides = await service.getPeerEndpointOverrides(nodeId, zoneId)
+        writeMeshJson(response, 200, {
+          schemaVersion: MESH_SCHEMA_VERSION,
+          ok: true,
+          nodeId,
+          endpointOverrides: endpointOverrides ?? null,
+        })
+        return true
+      }
+      if (action === 'clear') {
+        await service.setPeerEndpointOverrides(nodeId, undefined, zoneId)
+        writeMeshJson(response, 200, {
+          schemaVersion: MESH_SCHEMA_VERSION,
+          ok: true,
+          nodeId,
+          endpointOverrides: null,
+        })
+        return true
+      }
+      if (action !== 'set' || !Array.isArray(body?.endpoints)) {
+        writeMeshJson(response, 400, {
+          ok: false,
+          error: 'INVALID_REQUEST',
+          message: 'Valid action (show|set|clear) and endpoints array are required',
+        })
+        return true
+      }
+      const saved = await service.setPeerEndpointOverrides(nodeId, body.endpoints, zoneId)
+      writeMeshJson(response, 200, {
+        schemaVersion: MESH_SCHEMA_VERSION,
+        ok: true,
+        nodeId,
+        endpointOverrides: saved ?? null,
+      })
+    } catch (error) {
+      writeMeshJson(response, 400, {
+        ok: false,
+        error: 'ENDPOINT_OVERRIDE_FAILED',
         message: error instanceof Error ? error.message : String(error),
       })
     }

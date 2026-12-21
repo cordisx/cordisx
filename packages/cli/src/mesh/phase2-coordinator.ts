@@ -26,6 +26,7 @@ import {
   type MeshSharedModelServiceDescriptor,
 } from './model-proxy.js'
 import type { MeshZoneRuntime } from './node-service-fleet.js'
+import { effectivePeerDescriptor } from './peer-registry.js'
 import {
   canMeshEdgeControl,
   isValidMeshZoneId,
@@ -169,7 +170,7 @@ export class MeshPhase2Coordinator {
             }
           }
           const res = await this.host.httpClient.requestPeerJson({
-            peer: entry.descriptor,
+            peer: effectivePeerDescriptor(entry),
             method: 'POST',
             pathAndQuery: '/mesh/v1/sync/manifest',
             body: { zoneId: rt.zoneId, manifest },
@@ -356,7 +357,7 @@ export class MeshPhase2Coordinator {
               ? '/mesh/v1/model-proxy/catalog'
               : `/mesh/v1/model-proxy/catalog?zoneId=${encodeURIComponent(rt.zoneId)}`
             const res = await this.host.httpClient.requestPeerJson<MeshModelProxyCatalogResponse>({
-              peer: entry.descriptor,
+              peer: effectivePeerDescriptor(entry),
               method: 'GET',
               pathAndQuery: query,
               authOverride: rt.auth,
@@ -436,7 +437,7 @@ export class MeshPhase2Coordinator {
     const pathAndQuery = `/api/mesh/model-proxy/${encodeURIComponent(input.serviceId)}${cleanSubpath}${zoneSuffix}`
 
     return await this.host.httpClient.requestPeerRaw({
-      peer: peerEntry.descriptor,
+      peer: effectivePeerDescriptor(peerEntry),
       method: input.method,
       pathAndQuery,
       ...(input.rawBody ? { rawBody: input.rawBody } : {}),

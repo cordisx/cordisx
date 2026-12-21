@@ -27,6 +27,7 @@ import {
   writeMeshJson as writeJson,
 } from './http-routes-support.js'
 import type { MeshNodeService, VerifiedInboundMeshRequest } from './node-service.js'
+import { effectivePeerDescriptor } from './peer-registry.js'
 import { emitRemoteMeshCapabilityVisualEffect } from '../pane-effects/cua-emitter.js'
 import {
   canMeshEdgeControl,
@@ -137,7 +138,7 @@ export async function listNodeCapabilitiesViaMesh(input: {
   const pathAndQuery = query.toString() ? `/mesh/v1/capabilities?${query.toString()}` : '/mesh/v1/capabilities'
 
   const res = await service.httpClient.requestPeerJson<MeshNodeCapabilitiesResponse>({
-    peer: resolved.transportPeer.descriptor,
+    peer: effectivePeerDescriptor(resolved.transportPeer),
     method: 'GET',
     pathAndQuery,
     principalAssertion: assertion,
@@ -247,7 +248,7 @@ export async function updateNodeCapabilityPolicyViaMesh(input: {
   )
 
   const res = await service.httpClient.requestPeerJson<MeshCapabilityPolicyUpdateResponse>({
-    peer: resolved.transportPeer.descriptor,
+    peer: effectivePeerDescriptor(resolved.transportPeer),
     method: 'POST',
     pathAndQuery: '/mesh/v1/capabilities/policy',
     body: {
@@ -363,7 +364,7 @@ export async function invokeNodeCapabilityViaMesh(input: {
   )
 
   const res = await service.httpClient.requestPeerJson<MeshCapabilityInvokeApiResponse>({
-    peer: resolved.transportPeer.descriptor,
+    peer: effectivePeerDescriptor(resolved.transportPeer),
     method: 'POST',
     pathAndQuery: '/mesh/v1/capabilities/invoke',
     body: {

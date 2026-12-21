@@ -4,6 +4,7 @@ import path from 'node:path'
 import { deriveMeshNodeId } from './crypto.js'
 import {
   compareMeshHlc,
+  isValidMeshEndpoint,
   isValidMeshHlc,
   isValidMeshId,
   isValidMeshNodeDescriptor,
@@ -12,6 +13,7 @@ import {
   isValidMeshZoneId,
   MESH_DEFAULT_ZONE_ID,
   MESH_SCHEMA_VERSION,
+  type MeshEndpoint,
   type MeshNodeDescriptor,
   type MeshPeerLinkPolicy,
   type MeshZoneId,
@@ -26,6 +28,110 @@ export interface StoredMeshPeerEntry {
   readonly lastHeartbeatAtMs: number
   readonly missedHeartbeats: number
   readonly linkPolicy?: MeshPeerLinkPolicy
+  readonly endpointOverrides?: readonly MeshEndpoint[]
+}
+
+function normalizeEndpointUrl(url: string): string {
+  return url.replace(/\/+$/u, '')
+}
+
+/**
+ * Validate, strip trailing slashes, deduplicate by URL, and assign strictly
+ * ascending local priorities (`0, 1, ...`) to operator-pinned peer endpoint overrides.
+ * Returns `undefined` when `endpoints` is omitted or empty.
+ */
+export function normalizeMeshEndpointOverrides(
+  endpoints: readonly MeshEndpoint[] | undefined,
+): readonly MeshEndpoint[] | undefined {
+  if (!endpoints || endpoints.length === 0) return undefined
+  const out: MeshEndpoint[] = []
+  const seen = new Set<string>()
+  for (const ep of endpoints) {
+    if (!isValidMeshEndpoint(ep)) {
+      throw new Error('Invalid MeshEndpoint override')
+    }
+    const url = normalizeEndpointUrl(ep.url)
+    if (!url || !isValidMeshEndpoint({ ...ep, url })) {
+      throw new Error('Invalid MeshEndpoint override')
+    }
+    if (seen.has(url)) continue
+    seen.add(url)
+    out.push({
+      transport: ep.transport,
+      url,
+      priority: out.length,
+    })
+  }
+  return out.length > 0 ? out : undefined
+}
+
+function parseStoredEndpointOverrides(raw: unknown): readonly MeshEndpoint[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined
+  const valid: MeshEndpoint[] = []
+  const seen = new Set<string>()
+  for (const ep of raw) {
+    if (!isValidMeshEndpoint(ep)) return undefined
+    const url = normalizeEndpointUrl(ep.url)
+    if (!url || !isValidMeshEndpoint({ ...ep, url })) return undefined
+    if (seen.has(url)) continue
+    seen.add(url)
+    valid.push({
+      transport: ep.transport,
+      url,
+      priority: valid.length,
+    })
+  }
+  return valid.length > 0 ? valid : undefined
+}
+
+/**
+ * Return the ordered effective endpoints for dialing or displaying a peer:
+ * local operator-pinned `endpointOverrides` always come first (deduplicated by URL),
+ * followed by any remaining advertised `descriptor.endpoints` with strictly lower priority.
+ */
+export function effectivePeerEndpoints(entry: StoredMeshPeerEntry): readonly MeshEndpoint[] {
+  const overrides = entry.endpointOverrides
+  if (!overrides || overrides.length === 0) {
+    return entry.descriptor.endpoints
+  }
+  const out: MeshEndpoint[] = []
+  const seen = new Set<string>()
+  for (const ep of overrides) {
+    const url = normalizeEndpointUrl(ep.url)
+    if (!url || seen.has(url)) continue
+    seen.add(url)
+    out.push({
+      transport: ep.transport,
+      url,
+      priority: out.length,
+    })
+  }
+  const minAdvertisedPriority = out.length
+  for (const ep of entry.descriptor.endpoints) {
+    const url = normalizeEndpointUrl(ep.url)
+    if (!url || seen.has(url)) continue
+    seen.add(url)
+    out.push({
+      transport: ep.transport,
+      url,
+      priority: Math.min(65535, minAdvertisedPriority + ep.priority),
+    })
+  }
+  return out
+}
+
+/**
+ * Return a view of `entry.descriptor` whose `endpoints` are `effectivePeerEndpoints(entry)`.
+ * Never mutate or gossip this view back to peers; local `endpointOverrides` stay local.
+ */
+export function effectivePeerDescriptor(entry: StoredMeshPeerEntry): MeshNodeDescriptor {
+  if (!entry.endpointOverrides || entry.endpointOverrides.length === 0) {
+    return entry.descriptor
+  }
+  return {
+    ...entry.descriptor,
+    endpoints: effectivePeerEndpoints(entry),
+  }
 }
 
 interface PeerRegistryDocument {
@@ -161,6 +267,7 @@ export class MeshPeerRegistry {
                   && (!this.zoneId || entry.linkPolicy.zoneId === this.zoneId)
                 ? entry.linkPolicy
                 : undefined
+              const validOverrides = parseStoredEndpointOverrides(entry.endpointOverrides)
               this.peers.set(nodeId, {
                 descriptor: entry.descriptor,
                 admittedAtMs: Number.isFinite(entry.admittedAtMs) ? entry.admittedAtMs : Date.now(),
@@ -169,6 +276,7 @@ export class MeshPeerRegistry {
                   ? entry.missedHeartbeats
                   : 0,
                 ...(validPolicy ? { linkPolicy: validPolicy } : {}),
+                ...(validOverrides ? { endpointOverrides: validOverrides } : {}),
               })
             }
           }
@@ -335,6 +443,49 @@ export class MeshPeerRegistry {
     return out
   }
 
+  getEndpointOverridesSync(nodeId: string): readonly MeshEndpoint[] | undefined {
+    const entry = this.getPeerSync(nodeId)
+    return entry?.endpointOverrides
+  }
+
+  async getEndpointOverrides(nodeId: string): Promise<readonly MeshEndpoint[] | undefined> {
+    await this.ensureLoaded()
+    return this.getEndpointOverridesSync(nodeId)
+  }
+
+  async setEndpointOverrides(
+    nodeId: string,
+    endpoints: readonly MeshEndpoint[] | undefined,
+  ): Promise<StoredMeshPeerEntry> {
+    const normalized = normalizeMeshEndpointOverrides(endpoints)
+    return await this.serialized(async () => {
+      await this.ensureLoaded()
+      const current = this.peers.get(nodeId)
+      if (!current || this.revocations.has(nodeId)) {
+        throw new Error(`Unknown peer nodeId "${nodeId}"`)
+      }
+      const { endpointOverrides: _previous, ...rest } = current
+      const updated: StoredMeshPeerEntry = {
+        ...rest,
+        ...(normalized ? { endpointOverrides: normalized } : {}),
+      }
+      this.peers.set(nodeId, updated)
+      await this.persist()
+      return updated
+    })
+  }
+
+  async listPeerEndpointOverrides(): Promise<Readonly<Record<string, readonly MeshEndpoint[]>>> {
+    await this.ensureLoaded()
+    const out: Record<string, readonly MeshEndpoint[]> = {}
+    for (const [nodeId, entry] of this.peers) {
+      if (!this.revocations.has(nodeId) && entry.endpointOverrides && entry.endpointOverrides.length > 0) {
+        out[nodeId] = entry.endpointOverrides
+      }
+    }
+    return out
+  }
+
   async getZoneSummary(options: { readonly displayName?: string; readonly fallbackMeshId?: string } = {}): Promise<
     MeshZoneSummary
   > {
@@ -416,12 +567,16 @@ export class MeshPeerRegistry {
         : descriptor
 
       const effectiveLinkPolicy = options.linkPolicy ?? existing?.linkPolicy
+      const preservedEndpointOverrides = existing?.endpointOverrides
       const nextEntry: StoredMeshPeerEntry = {
         descriptor: effectiveDescriptor,
         admittedAtMs: existing?.admittedAtMs ?? nowMs,
         lastHeartbeatAtMs: options.resetHeartbeat ? nowMs : (existing?.lastHeartbeatAtMs ?? nowMs),
         missedHeartbeats: options.resetHeartbeat ? 0 : (existing?.missedHeartbeats ?? 0),
         ...(effectiveLinkPolicy ? { linkPolicy: effectiveLinkPolicy } : {}),
+        ...(preservedEndpointOverrides && preservedEndpointOverrides.length > 0
+          ? { endpointOverrides: preservedEndpointOverrides }
+          : {}),
       }
       this.peers.set(descriptor.nodeId, nextEntry)
 

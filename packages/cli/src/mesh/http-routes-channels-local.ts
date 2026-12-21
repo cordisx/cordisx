@@ -20,6 +20,7 @@ import { handleMeshChannelChatLocalManagerRoutes } from './http-routes-channels-
 import { parseOptionalZone, resolvePeerTarget } from './http-routes-capabilities-helpers.js'
 import { writeMeshJson as writeJson } from './http-routes-support.js'
 import type { MeshNodeService } from './node-service.js'
+import { effectivePeerDescriptor } from './peer-registry.js'
 import { canMeshEdgeControl, isValidMeshNodeId, type MeshZoneId } from './protocol-v1.js'
 
 const DEFAULT_OVERVIEW_PEER_TIMEOUT_MS = 4_000
@@ -286,7 +287,7 @@ export async function handleMeshChannelLocalManagerRoutes(input: {
         : '/mesh/v1/channels/snapshot'
 
       const res = await service.httpClient.requestPeerJson<MeshChannelPeerSnapshotResponse>({
-        peer: resolved.transportPeer.descriptor,
+        peer: effectivePeerDescriptor(resolved.transportPeer),
         method: 'GET',
         pathAndQuery,
         principalAssertion: assertion,
@@ -584,7 +585,7 @@ export async function handleMeshChannelLocalManagerRoutes(input: {
       : `/mesh/v1/channels/connections/${encodedToken}/logs`
 
     const res = await service.httpClient.requestPeerJson<MeshChannelLogsResponse>({
-      peer: resolved.transportPeer.descriptor,
+      peer: effectivePeerDescriptor(resolved.transportPeer),
       method: 'GET',
       pathAndQuery,
       principalAssertion: assertion,
@@ -625,7 +626,7 @@ export async function handleMeshChannelLocalManagerRoutes(input: {
   if (resolved.delegated) forwardPayload.targetNodeId = nodeId
 
   const res = await service.httpClient.requestPeerJson<MeshChannelMutationResponse>({
-    peer: resolved.transportPeer.descriptor,
+    peer: effectivePeerDescriptor(resolved.transportPeer),
     method: forwardMethod,
     pathAndQuery: peerPath,
     body: forwardPayload,

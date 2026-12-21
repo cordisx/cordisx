@@ -15,6 +15,7 @@ import {
   writeMeshJson as writeJson,
 } from './http-routes-support.js'
 import type { MeshNodeService, VerifiedInboundMeshRequest } from './node-service.js'
+import { effectivePeerDescriptor } from './peer-registry.js'
 import {
   canMeshEdgeControl,
   MESH_SCHEMA_VERSION,
@@ -217,7 +218,7 @@ export async function queryMeshPeerWorkspaceGitMeta(
     ...(effectiveZone ? [{ zoneId: effectiveZone }] : []),
   )
   const res = await service.httpClient.requestPeerJson<{ readonly ok?: unknown; readonly items?: unknown }>({
-    peer: resolved.transportPeer.descriptor,
+    peer: effectivePeerDescriptor(resolved.transportPeer),
     method: 'POST',
     pathAndQuery: '/mesh/v1/workspaces/git-meta',
     body: {
