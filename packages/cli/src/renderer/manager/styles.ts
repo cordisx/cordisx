@@ -24,6 +24,7 @@ import managerMeshClusterCss from './manager-mesh-cluster.css?inline'
 import managerMeshTopologyCss from './manager-mesh-topology.css?inline'
 import managerMeshAddCss from './manager-mesh-add.css?inline'
 import managerStandaloneCss from './manager-standalone.css?inline'
+import managerAppTitlebarCss from './manager-app-titlebar.css?inline'
 import managerNavRailPositionCss from './manager-nav-rail-position.css?inline'
 import managerSettingsSearchCss from './manager-settings-search.css?inline'
 import managerAccountMenuCss from './manager-account-menu.css?inline'
@@ -104,4 +105,4 @@ export const REACT_MANAGER_CORE_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_ST
 export const REACT_MANAGER_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_STYLES__ !== 'undefined'
     && __CORDISX_STANDALONE_EXTERNAL_STYLES__
   ? ''
-  : `${REACT_MANAGER_CORE_STYLES}\n${managerStandaloneCss}\n${managerNavRailPositionCss}\n${managerSettingsSearchCss}\n${managerAccountMenuCss}\n${HOST_TDESIGN_THEME_OVERRIDES}`
+  : `${REACT_MANAGER_CORE_STYLES}\n${managerStandaloneCss}\n${managerAppTitlebarCss}\n${managerNavRailPositionCss}\n${managerSettingsSearchCss}\n${managerAccountMenuCss}\n${HOST_TDESIGN_THEME_OVERRIDES}`

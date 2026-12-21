@@ -1,0 +1,64 @@
+/* Desktop PWA / Window Controls Overlay titlebar strip with left-aligned navigation controls. */
+
+.cxr-standalone-layer[data-app-window-titlebar="true"] {
+  display: flex;
+  flex-direction: column;
+}
+
+.cxr-standalone-layer[data-app-window-titlebar="true"] > .cxr-dialog {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+}
+
+.cxr-app-window-titlebar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  min-height: 32px;
+  padding-inline: 8px;
+  border-bottom: 1px solid var(--cx-border);
+  background: var(--cx-surface, #17191d);
+  color: var(--cx-muted);
+  user-select: none;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+.cxr-app-window-titlebar[data-shell-mode="pwa-wco"] {
+  height: env(titlebar-area-height, 36px);
+  padding-left: calc(env(titlebar-area-x, 0px) + 8px);
+  padding-right: calc(
+    100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px
+  );
+}
+
+.cxr-app-window-titlebar-nav {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.cxr-app-window-titlebar-button.cxr-ui-icon-button {
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  border-radius: var(--cx-action-radius, 8px);
+}
+
+.cxr-app-window-titlebar-title {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--cx-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
