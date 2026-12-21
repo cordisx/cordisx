@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type {
   CordisXChannelTaskProjection,
   CordisXPlatformCapability,
@@ -123,10 +124,38 @@ export async function listTasksViaLocalHistory(input: {
   readonly warmFleetInBackground: () => void
   readonly fallbackList: (query: CordisXTasksListInput) => Promise<CordisXPlatformResult<CordisXSessionPage>>
 }): Promise<CordisXPlatformResult<CordisXSessionPage>> {
-  const requestedMeshOnly = input.query.providerIds !== undefined
-    && input.query.providerIds.length > 0
-    && input.query.providerIds.every(id => parseMeshProviderId(id) !== null)
+  const requestedProviderIds = input.query.providerIds
+  const requestedMeshOnly = requestedProviderIds !== undefined
+    && requestedProviderIds.length > 0
+    && requestedProviderIds.every(id => parseMeshProviderId(id) !== null)
   if (requestedMeshOnly) {
+    const activeMeshIds = input.activeMeshProviderIds?.() ?? []
+    if (activeMeshIds.length > 0) {
+      const activeMeshSet = new Set(activeMeshIds)
+      const meshStatuses = activeMeshIds.map(providerId => ({ providerId, state: 'ready' }))
+      const resolvedActiveIds = [
+        ...new Set(
+          requestedProviderIds
+            .map(id => resolveMeshReadProviderId(id, meshStatuses))
+            .filter(id => activeMeshSet.has(id)),
+        ),
+      ]
+      if (resolvedActiveIds.length > 0) {
+        return await input.fallbackList({ ...input.query, providerIds: resolvedActiveIds })
+      }
+      const { cursor: _cursor, ...queryWithoutCursor } = input.query
+      return {
+        ok: true,
+        value: {
+          contract: 'cordisx.platform-session-page/v1',
+          schemaVersion: 1,
+          query: queryWithoutCursor,
+          snapshotId: randomUUID(),
+          sessions: [],
+          totalCount: 0,
+        },
+      }
+    }
     return await input.fallbackList(input.query)
   }
   input.warmFleetInBackground()
