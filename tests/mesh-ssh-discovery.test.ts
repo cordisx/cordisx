@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import type { ServerResponse } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ManagerPrincipal } from '../packages/cli/src/cli/manager-auth-principal.js'
 import { executeMeshCommand } from '../packages/cli/src/cli/mesh-command.js'
@@ -9,16 +11,21 @@ import { handleMeshDiscoveryLocalManagerRoutes } from '../packages/cli/src/manag
 import { generateMeshKeypair } from '../packages/cli/src/mesh/crypto.js'
 import { MeshNodeService } from '../packages/cli/src/mesh/node-service.js'
 import {
+  buildRemoteSshInviteCommand,
   clearSshDiscoveryCache,
+  deduplicateSshHostProbes,
   discoverSshMeshCandidates,
   enableSshDiscoveredMeshHost,
   isSafeSshHostAlias,
   parseSshConfigHosts,
   probeSshHostCordisx,
   REMOTE_CORDISX_PROBE_SCRIPT,
+  REMOTE_MINT_INVITE_SCRIPT,
   SshDiscoveryError,
   type SshProbeRunner,
 } from '../packages/cli/src/mesh/ssh-discovery.js'
+
+const execFileAsync = promisify(execFile)
 
 const tempDirs: string[] = []
 
@@ -558,5 +565,156 @@ describe('HTTP discovery routes RBAC gating & `cordisx mesh discover-ssh` CLI', 
     } finally {
       await service.close()
     }
+  })
+})
+
+describe('buildRemoteSshInviteCommand & POSIX remote invite/probe scripts', () => {
+  const entry = {
+    hostAlias: 'yijie-mac',
+    hostName: 'YiJie-MBP-Max.local',
+    port: 22,
+    user: 'yijie',
+  }
+
+  it('quotes the multiline REMOTE_MINT_INVITE_SCRIPT without throwing', () => {
+    const cmd = buildRemoteSshInviteCommand({
+      entry,
+      endpointUrl: 'http://YiJie-MBP-Max.local:19646',
+      probe: {
+        hostAlias: 'yijie-mac',
+        reachable: true,
+        verified: true,
+        probeState: 'ready',
+        reasonCode: 'ok',
+        reason: 'ok',
+        cordisxHome: '/Users/yijie/.cordisx',
+        runtimeNodePath: '/Users/yijie/.local/bin/cordisx',
+        runtimeCliPath: '/Users/yijie/.local/share/cordisx-versions/1.3.3/node_modules/cordisx/dist/src/cli.js',
+        probeDurationMs: 10,
+      },
+    })
+    expect(cmd.startsWith("sh -c '")).toBe(true)
+    expect(cmd).toContain("'http://YiJie-MBP-Max.local:19646'")
+    expect(cmd).toContain("'/Users/yijie/.cordisx'")
+  })
+
+  it('still rejects control characters in untrusted positional arguments', () => {
+    const baseProbe = {
+      hostAlias: 'yijie-mac',
+      reachable: true,
+      verified: true,
+      probeState: 'ready' as const,
+      reasonCode: 'ok' as const,
+      reason: 'ok',
+      probeDurationMs: 10,
+    }
+    expect(() =>
+      buildRemoteSshInviteCommand({
+        entry,
+        endpointUrl: 'http://192.168.1.2:19646\nmalicious',
+        probe: baseProbe,
+      })
+    ).toThrow('Unsafe control character in remote SSH argument')
+    expect(() =>
+      buildRemoteSshInviteCommand({
+        entry,
+        endpointUrl: 'http://192.168.1.2:19646',
+        probe: { ...baseProbe, cordisxHome: '/tmp/foo\rbar' },
+      })
+    ).toThrow('Unsafe control character in remote SSH argument')
+    expect(() =>
+      buildRemoteSshInviteCommand({
+        entry,
+        endpointUrl: 'http://192.168.1.2:19646',
+        probe: { ...baseProbe, runtimeNodePath: '/tmp/node\0bad' },
+      })
+    ).toThrow('Unsafe control character in remote SSH argument')
+  })
+
+  it('executes wrapper runtimeNodePath directly instead of passing runtimeCliPath as arg 1', async () => {
+    const dir = await makeTempDir('cx-ssh-invite-script-')
+    const wrapperPath = path.join(dir, 'cordisx')
+    const fakeCliPath = path.join(dir, 'cli.js')
+    await writeFile(fakeCliPath, '// stub cli\n', 'utf8')
+    await writeFile(
+      wrapperPath,
+      ['#!/bin/sh', 'printf "%s|%s\\n" "$CORDISX_HOME" "$*"'].join('\n'),
+      { encoding: 'utf8', mode: 0o755 },
+    )
+    const { stdout } = await execFileAsync('sh', [
+      '-c',
+      REMOTE_MINT_INVITE_SCRIPT,
+      '_',
+      '/Users/test/.cordisx',
+      wrapperPath,
+      fakeCliPath,
+      'http://192.168.31.55:19646',
+      '',
+      '',
+      '',
+      '',
+    ])
+    expect(stdout.trim()).toBe('/Users/test/.cordisx|mesh invite --endpoint http://192.168.31.55:19646 --json')
+  })
+
+  it('executes node runtimeNodePath with runtimeCliPath when basename is a JS runtime', async () => {
+    const dir = await makeTempDir('cx-ssh-invite-node-')
+    const fakeNodePath = path.join(dir, 'node')
+    const fakeCliPath = path.join(dir, 'cli.js')
+    await writeFile(fakeCliPath, '// stub cli\n', 'utf8')
+    await writeFile(
+      fakeNodePath,
+      ['#!/bin/sh', 'printf "%s|%s\\n" "$CORDISX_HOME" "$*"'].join('\n'),
+      { encoding: 'utf8', mode: 0o755 },
+    )
+    const { stdout } = await execFileAsync('sh', [
+      '-c',
+      REMOTE_MINT_INVITE_SCRIPT,
+      '_',
+      '/Users/test/.cordisx',
+      fakeNodePath,
+      fakeCliPath,
+      'http://192.168.31.55:19646',
+      '',
+      '',
+      '',
+      '',
+    ])
+    expect(stdout.trim()).toBe(
+      `/Users/test/.cordisx|${fakeCliPath} mesh invite --endpoint http://192.168.31.55:19646 --json`,
+    )
+  })
+
+  it('prefers $HOME/.cordisx on non-/proc (macOS) fallback and keeps runtimeNodePath paired with runtimeCliPath', () => {
+    expect(REMOTE_CORDISX_PROBE_SCRIPT).toContain('if [ -d "$HOME/.cordisx" ]; then _p_home="$HOME/.cordisx";')
+
+    const merged = deduplicateSshHostProbes([
+      {
+        hostAlias: 'yijie-mac',
+        reachable: true,
+        verified: true,
+        probeState: 'ready',
+        reasonCode: 'ok',
+        reason: 'ok',
+        nodeId: 'node_1234',
+        runtimeNodePath: '/opt/homebrew/bin/cordisx',
+        probeDurationMs: 10,
+      },
+      {
+        hostAlias: 'yijie-mac',
+        reachable: true,
+        verified: true,
+        probeState: 'ready',
+        reasonCode: 'ok',
+        reason: 'ok',
+        nodeId: 'node_1234',
+        runtimeNodePath: '/opt/homebrew/bin/node',
+        runtimeCliPath: '/opt/pkg/cli.js',
+        probeDurationMs: 12,
+      },
+    ])
+    expect(merged).toHaveLength(1)
+    expect(merged[0]?.runtimeNodePath).toBe('/opt/homebrew/bin/node')
+    expect(merged[0]?.runtimeCliPath).toBe('/opt/pkg/cli.js')
   })
 })

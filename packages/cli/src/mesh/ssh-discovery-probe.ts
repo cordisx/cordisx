@@ -136,7 +136,7 @@ export const REMOTE_CORDISX_PROCESS_PROBE_SCRIPT = [
   '    case "$_line" in *service-owner*) ;; *) continue ;; esac',
   '    case "$_line" in *cordisx*|*cli.js*|*cli.ts*) ;; *) continue ;; esac',
   '    _p_home="$(printf \'%s\\n\' "$_line" | sed -n \'s/.*CORDISX_HOME=\\([^ ]*\\).*/\\1/p\')"',
-  '    [ -n "$_p_home" ] || _p_home="$HOME/.local/share/cordisx"',
+  '    if [ -z "$_p_home" ]; then if [ -d "$HOME/.cordisx" ]; then _p_home="$HOME/.cordisx"; else _p_home="$HOME/.local/share/cordisx"; fi; fi',
   '    _p_node="$(printf \'%s\\n\' "$_line" | awk \'{print $1}\')"',
   '    _p_arg1="$(printf \'%s\\n\' "$_line" | awk \'{print $2}\')"',
   '    _p_cli=""',
@@ -453,7 +453,14 @@ function mergeTwoProbes(base: SshCordisxProbeResult, incoming: SshCordisxProbeRe
   const secondary = preferIncoming ? base : incoming
   const instanceLabel = primary.instanceLabel ?? secondary.instanceLabel
   const cordisxHome = normalizeCordisxHome(primary.cordisxHome) ?? normalizeCordisxHome(secondary.cordisxHome)
-  const runtimeNodePath = primary.runtimeNodePath ?? secondary.runtimeNodePath
+  const runtimeSource = primary.runtimeCliPath
+    ? primary
+    : secondary.runtimeCliPath
+    ? secondary
+    : primary.runtimeNodePath
+    ? primary
+    : secondary
+  const runtimeNodePath = runtimeSource.runtimeNodePath ?? primary.runtimeNodePath ?? secondary.runtimeNodePath
   const runtimeCliPath = primary.runtimeCliPath ?? secondary.runtimeCliPath
   const endpointUrl = primary.endpointUrl ?? secondary.endpointUrl
   const webPort = primary.webPort ?? secondary.webPort

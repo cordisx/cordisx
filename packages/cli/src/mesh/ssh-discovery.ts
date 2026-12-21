@@ -10,11 +10,13 @@ import {
   type SshConfigHostEntry,
 } from './ssh-config-parser.js'
 import {
+  buildRemoteSshInviteCommand,
   enableSshDiscoveredMeshHostInternal,
   type EnableSshHostInput,
   type EnableSshHostResult,
   findConnectedPeerForCandidate,
   mintRemoteSshMeshInvite,
+  REMOTE_MINT_INVITE_SCRIPT,
   type RemoteSshInviteInput,
   type RemoteSshInviteResult,
   type RemoteSshInviteRunner,
@@ -69,6 +71,7 @@ import {
 
 export {
   buildHttpEndpointUrl,
+  buildRemoteSshInviteCommand,
   buildSshEndpointUrl,
   buildSshProbeArgs,
   deduplicateSshHostProbes,
@@ -96,6 +99,7 @@ export {
   REMOTE_CORDISX_BASE_PROBE_SCRIPT,
   REMOTE_CORDISX_PROBE_SCRIPT,
   REMOTE_CORDISX_PROCESS_PROBE_SCRIPT,
+  REMOTE_MINT_INVITE_SCRIPT,
   type RemoteSshInviteInput,
   type RemoteSshInviteResult,
   type RemoteSshInviteRunner,
