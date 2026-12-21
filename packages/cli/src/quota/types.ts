@@ -21,6 +21,8 @@ export interface QuotaWindow {
   readonly label: string
   readonly usedPercent: number
   readonly remainingPercent: number
+  readonly windowSeconds?: number
+  readonly resetAfterSeconds?: number
   readonly resetAt?: string
   readonly detail?: string
 }
@@ -36,11 +38,32 @@ export interface QuotaBalance {
   readonly label?: string
 }
 
+export interface QuotaEntryDetails {
+  readonly approxLocalMessages?: readonly [number, number]
+  readonly approxCloudMessages?: readonly [number, number]
+  readonly resetCreditsAvailable?: number
+  readonly renewalAt?: string
+  readonly modelGroups?: readonly string[]
+}
+
+export interface QuotaHistoryWindowPoint {
+  readonly id: string
+  readonly label: string
+  readonly usedPercent: number
+}
+
+export interface QuotaHistoryPoint {
+  readonly fetchedAt: string
+  readonly windows: readonly QuotaHistoryWindowPoint[]
+  readonly balanceAmount?: number
+}
+
 export interface QuotaEntry {
   readonly id: string
   readonly kind: QuotaEntryKind
   readonly runtime?: QuotaRuntimeId
   readonly profileId?: string
+  readonly aliasProfileIds?: readonly string[]
   readonly providerId?: string
   readonly displayName: string
   readonly accountLabel?: string
@@ -48,6 +71,7 @@ export interface QuotaEntry {
   readonly status: QuotaStatus
   readonly windows: readonly QuotaWindow[]
   readonly balance?: QuotaBalance
+  readonly details?: QuotaEntryDetails
   readonly fetchedAt: string
   readonly source: QuotaSource
   readonly dashboardUrl?: string
@@ -108,6 +132,8 @@ export function buildQuotaWindow(input: {
   readonly id: string
   readonly label: string
   readonly usedPercent: number
+  readonly windowSeconds?: number
+  readonly resetAfterSeconds?: number
   readonly resetAt?: string
   readonly detail?: string
 }): QuotaWindow {
@@ -118,6 +144,13 @@ export function buildQuotaWindow(input: {
     label: input.label,
     usedPercent,
     remainingPercent,
+    ...(typeof input.windowSeconds === 'number' && Number.isFinite(input.windowSeconds) && input.windowSeconds > 0
+      ? { windowSeconds: input.windowSeconds }
+      : {}),
+    ...(typeof input.resetAfterSeconds === 'number' && Number.isFinite(input.resetAfterSeconds)
+        && input.resetAfterSeconds >= 0
+      ? { resetAfterSeconds: input.resetAfterSeconds }
+      : {}),
     ...(input.resetAt ? { resetAt: input.resetAt } : {}),
     ...(input.detail ? { detail: input.detail } : {}),
   }

@@ -4,15 +4,17 @@ import {
   buildQuotaWindow,
   computeQuotaStatusFromBalance,
   computeQuotaStatusFromWindows,
+  parseIsoTimestamp,
   type QuotaBalance,
   type QuotaEntry,
+  type QuotaEntryDetails,
   type QuotaEntryKind,
   type QuotaRuntimeId,
   type QuotaWindow,
   sanitizeQuotaError,
 } from './types.js'
 
-const PROBE_TIMEOUT_MS = 6_000
+const PROBE_TIMEOUT_MS = 10_000
 
 export type ProviderFetchFn = (input: string | URL, init?: RequestInit) => Promise<Response>
 
@@ -274,35 +276,75 @@ export async function probeOpenRouterQuota(input: ProviderQuotaAdapterInput): Pr
   }
 }
 
+function formatOpenCodePlanLabel(product: unknown): string | undefined {
+  if (typeof product !== 'string') return undefined
+  const trimmed = product.trim()
+  if (!trimmed) return undefined
+  if (trimmed.toLowerCase() === 'go') return 'Go'
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1)
+}
+
 export async function probeOpenCodeQuota(input: ProviderQuotaAdapterInput): Promise<QuotaEntry> {
   const base = baseEntry(input, 'https://opencode.ai')
   const key = input.apiKey?.trim()
   if (key && key.startsWith('oc_sk_')) {
+    const headers = { authorization: `Bearer ${key}`, accept: 'application/json' }
     try {
-      const res = await fetchJsonWithTimeout(
-        input.fetchFn,
-        'https://opencode.ai/console/api/v2/usage/export?range=7d',
-        { authorization: `Bearer ${key}`, accept: 'application/json' },
-      )
-      if (res.ok) {
-        const body = asRecord(res.data) ?? {}
-        const usedPercent = asNumber(body.used_percent) ?? asNumber(body.usedPercent)
-        const totalCost = asNumber(body.total_cost) ?? asNumber(body.totalCost)
-        const windows: QuotaWindow[] = usedPercent !== undefined
-          ? [buildQuotaWindow({ id: 'opencode-7d', label: '7d', usedPercent })]
-          : []
-        return {
-          ...base,
-          status: windows.length > 0 ? computeQuotaStatusFromWindows(windows) : 'ok',
-          windows,
-          ...(totalCost !== undefined
-            ? { balance: { amount: totalCost, currency: 'USD', used: totalCost, label: '7d Usage' } }
-            : {}),
-          source: 'live-api',
+      const [usageRes, statusRes] = await Promise.all([
+        fetchJsonWithTimeout(input.fetchFn, 'https://opencode.ai/zen/go/v1/usage', headers),
+        fetchJsonWithTimeout(input.fetchFn, 'https://opencode.ai/console/api/go/status', headers).catch(() => ({
+          ok: false,
+          status: 0,
+          data: undefined,
+        })),
+      ])
+      if (usageRes.ok) {
+        const body = asRecord(usageRes.data) ?? {}
+        const usage = asRecord(body.usage) ?? body
+        const windows: QuotaWindow[] = []
+        const specs: ReadonlyArray<{
+          readonly key: string
+          readonly id: string
+          readonly label: string
+          readonly windowSeconds: number
+        }> = [
+          { key: 'rolling', id: 'rolling-5h', label: '5h', windowSeconds: 18_000 },
+          { key: 'weekly', id: 'weekly-7d', label: '7d', windowSeconds: 604_800 },
+          { key: 'monthly', id: 'monthly-30d', label: '30d', windowSeconds: 2_592_000 },
+        ]
+        for (const spec of specs) {
+          const rawWin = asRecord(usage[spec.key])
+          if (!rawWin) continue
+          const percent = asNumber(rawWin.percent ?? rawWin.used_percent ?? rawWin.usedPercent)
+          if (percent === undefined) continue
+          const resetAt = parseIsoTimestamp(rawWin.resetsAt ?? rawWin.resetAt ?? rawWin.resets_at)
+          windows.push(buildQuotaWindow({
+            id: spec.id,
+            label: spec.label,
+            usedPercent: percent,
+            windowSeconds: spec.windowSeconds,
+            ...(resetAt ? { resetAt } : {}),
+          }))
+        }
+
+        const statusBody = statusRes.ok ? asRecord(statusRes.data) : undefined
+        const planLabel = formatOpenCodePlanLabel(statusBody?.product)
+        const renewalAt = parseIsoTimestamp(statusBody?.termEndsAt ?? statusBody?.term_ends_at)
+        const details: QuotaEntryDetails | undefined = renewalAt ? { renewalAt } : undefined
+
+        if (windows.length > 0) {
+          return {
+            ...base,
+            ...(planLabel ? { planLabel } : {}),
+            ...(details ? { details } : {}),
+            status: computeQuotaStatusFromWindows(windows),
+            windows,
+            source: 'live-api',
+          }
         }
       }
     } catch {
-      // Fall through to telemetry or clean unsupported note.
+      // Fall through to passive telemetry or clean unsupported note.
     }
   }
   const passive = input.providerId ? openCodeAllowanceTelemetry.get(input.providerId) : undefined

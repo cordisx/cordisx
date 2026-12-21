@@ -98,10 +98,21 @@ describe('runtime quota probes', () => {
       expect(headers.get('chatgpt-account-id')).toBe('acct_123')
       return jsonResponse({
         rate_limit: {
-          primary_window: { used_percent: 42, reset_at: '2026-12-22T12:00:00Z' },
-          secondary_window: { used_percent: 88, reset_at: '2026-12-28T00:00:00Z' },
+          primary_window: {
+            used_percent: 57,
+            limit_window_seconds: 604800,
+            reset_after_seconds: 432354,
+            reset_at: 1798322515,
+          },
+          secondary_window: null,
         },
-        credits: { balance: 12.5 },
+        credits: {
+          has_credits: true,
+          balance: '1536.7335505000',
+          approx_local_messages: [384, 1998],
+          approx_cloud_messages: [61, 384],
+        },
+        rate_limit_reset_credits: { available_count: 0 },
       })
     })
 
@@ -117,19 +128,122 @@ describe('runtime quota probes', () => {
       { id: 'default', displayName: 'Default', dataMode: 'shared' },
     )
 
-    expect(entry.status).toBe('warning')
+    expect(entry.status).toBe('ok')
     expect(entry.source).toBe('live-api')
     expect(entry.accountLabel).toBe('dev@cordisx.test')
     expect(entry.planLabel).toBe('plus')
-    expect(entry.windows).toHaveLength(2)
-    expect(entry.windows[0]).toMatchObject({ id: 'primary-5h', usedPercent: 42, remainingPercent: 58 })
-    expect(entry.windows[1]).toMatchObject({ id: 'secondary-7d', usedPercent: 88, remainingPercent: 12 })
-    expect(entry.balance).toMatchObject({ amount: 12.5, currency: 'USD' })
+    expect(entry.windows).toHaveLength(1)
+    expect(entry.windows[0]).toMatchObject({
+      id: 'primary-7d',
+      label: '7d',
+      usedPercent: 57,
+      remainingPercent: 43,
+      windowSeconds: 604800,
+      resetAfterSeconds: 432354,
+    })
+    expect(entry.balance).toMatchObject({ amount: 1536.7335505, currency: 'USD' })
+    expect(entry.details).toEqual({
+      approxLocalMessages: [384, 1998],
+      approxCloudMessages: [61, 384],
+      resetCreditsAvailable: 0,
+    })
 
     const serialized = JSON.stringify(entry)
     expect(serialized).not.toContain(accessToken)
     expect(serialized).not.toContain(refreshToken)
     expect(serialized).not.toContain(idToken)
+  })
+
+  it('omits raw abort error message when falling back to local-session after timeout', async () => {
+    const root = await makeTempDir('cx-quota-abort-')
+    const cordisxHome = path.join(root, '.cordisx')
+    const codexHome = path.join(root, '.codex')
+    const sessionsDir = path.join(codexHome, 'sessions', '2026', '12', '22')
+    await mkdir(sessionsDir, { recursive: true })
+    await writeFile(path.join(codexHome, 'auth.json'), JSON.stringify({ tokens: { access_token: 'tok_abort_test' } }))
+    await writeFile(
+      path.join(sessionsDir, 'rollout-1.jsonl'),
+      JSON.stringify({
+        type: 'event_msg',
+        payload: {
+          rate_limits: {
+            primary: { used_percent: 25, limit_window_seconds: 604800, resets_at: 1798459200 },
+          },
+        },
+      }),
+    )
+    const abortErr = Object.assign(new Error('This operation was aborted'), { name: 'AbortError' })
+    const entry = await probeCodexProfileQuota(
+      {
+        homeDir: cordisxHome,
+        userHomeDir: root,
+        config: undefined,
+        env: {},
+        fetchFn: vi.fn(async () => {
+          throw abortErr
+        }),
+        now: () => new Date('2026-12-22T05:00:00Z'),
+      },
+      { id: 'default', displayName: 'Default', dataMode: 'shared' },
+    )
+    expect(entry.source).toBe('local-session')
+    expect(entry.windows[0]?.label).toBe('7d')
+    expect(entry.errorMessage).toBeUndefined()
+  })
+
+  it('deduplicates concurrent Codex probes sharing the same canonical codexHome', async () => {
+    const root = await makeTempDir('cx-quota-dedup-')
+    const cordisxHome = path.join(root, '.cordisx')
+    const codexHome = path.join(root, '.codex')
+    await mkdir(codexHome, { recursive: true })
+    const idToken = makeFakeJwt({
+      email: 'shared@cordisx.test',
+      'https://api.openai.com/auth': { chatgpt_plan_type: 'promax' },
+    })
+    await writeFile(
+      path.join(codexHome, 'auth.json'),
+      JSON.stringify({ tokens: { access_token: 'tok_shared_abc', id_token: idToken } }),
+    )
+    const config: HomeConfig = {
+      ...createDefaultHomeConfig(),
+      apps: {
+        codex: {
+          defaultProfile: 'default',
+          profiles: {
+            default: { displayName: 'Default', dataMode: 'shared' },
+            'cold-preview': { displayName: 'Cold Preview', dataMode: 'shared' },
+            status: { displayName: 'Status', dataMode: 'shared' },
+          },
+        },
+      },
+    }
+    const fetchFn = vi.fn(async () =>
+      jsonResponse({
+        email: 'shared@cordisx.test',
+        plan_type: 'promax',
+        rate_limit: {
+          primary_window: { used_percent: 12, limit_window_seconds: 604800, reset_at: 1798322515 },
+        },
+      })
+    )
+    const entries = await probeAllRuntimeQuotas({
+      homeDir: cordisxHome,
+      userHomeDir: root,
+      config,
+      env: {},
+      fetchFn,
+      readKeychain: async () => undefined,
+      execCommand: async () => {
+        throw Object.assign(new Error('not found'), { code: 'ENOENT' })
+      },
+      now: () => new Date('2026-12-22T05:00:00Z'),
+    })
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    expect(entries.filter(e => e.runtime === 'codex').map(e => e.id)).toEqual([
+      'runtime:codex:default',
+      'runtime:codex:cold-preview',
+      'runtime:codex:status',
+    ])
   })
 
   it('falls back to latest Codex session JSONL rate_limits when live API fails', async () => {
@@ -201,6 +315,9 @@ describe('runtime quota probes', () => {
       env: {},
       fetchFn: vi.fn(async () => jsonResponse({})),
       readKeychain: async () => undefined,
+      execCommand: async () => {
+        throw Object.assign(new Error('not found'), { code: 'ENOENT' })
+      },
       now: () => new Date('2026-12-22T05:00:00Z'),
     })
     expect(entries.map(e => e.id)).toEqual([
@@ -244,11 +361,16 @@ describe('runtime quota probes', () => {
       env: { CLAUDE_CONFIG_DIR: claudeDir },
       fetchFn,
       readKeychain: async () => undefined,
+      execCommand: async () => {
+        throw Object.assign(new Error('not found'), { code: 'ENOENT' })
+      },
       now: () => new Date('2026-12-22T05:00:00Z'),
     })
     expect(entry.status).toBe('ok')
     expect(entry.planLabel).toBe('max')
     expect(entry.windows).toHaveLength(2)
+    expect(entry.windows[0]?.windowSeconds).toBe(18_000)
+    expect(entry.windows[1]?.windowSeconds).toBe(604_800)
     expect(JSON.stringify(entry)).not.toContain(secretToken)
 
     // Expired token should degrade cleanly without calling network
@@ -266,18 +388,100 @@ describe('runtime quota probes', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
-  it('detects AGY install state and probes DSH DeepSeek balance when configured', async () => {
+  it('parses real AGY CLI usage JSON and falls back cleanly when missing or unauthenticated', async () => {
     const root = await makeTempDir('cx-quota-agy-dsh-')
     await mkdir(path.join(root, '.gemini', 'antigravity'), { recursive: true })
-    const agy = await probeAgyQuota({
+    const agyMissing = await probeAgyQuota({
       homeDir: root,
       userHomeDir: root,
       config: undefined,
       env: {},
       fetchFn: vi.fn(),
+      execCommand: async () => {
+        throw Object.assign(new Error('spawn agy ENOENT'), { code: 'ENOENT' })
+      },
       now: () => new Date('2026-12-22T05:00:00Z'),
     })
-    expect(agy.status).toBe('unsupported')
+    expect(agyMissing.status).toBe('unsupported')
+
+    const agyAuthErr = await probeAgyQuota({
+      homeDir: root,
+      userHomeDir: root,
+      config: undefined,
+      env: {},
+      fetchFn: vi.fn(),
+      execCommand: async () => {
+        throw new Error('Not authenticated. Please sign in.')
+      },
+      now: () => new Date('2026-12-22T05:00:00Z'),
+    })
+    expect(agyAuthErr.status).toBe('unauthenticated')
+
+    const agyLive = await probeAgyQuota({
+      homeDir: root,
+      userHomeDir: root,
+      config: undefined,
+      env: {},
+      fetchFn: vi.fn(),
+      execCommand: async () => ({
+        stderr: '',
+        stdout: JSON.stringify({
+          status: 'SUCCESS',
+          command: {
+            name: 'usage',
+            data: {
+              groups: [
+                {
+                  name: 'Gemini Models',
+                  buckets: [
+                    {
+                      id: 'gemini-weekly',
+                      name: 'Weekly Limit Remaining',
+                      window: 'weekly',
+                      remaining_fraction: 0.9324,
+                      reset_time: '2026-12-28T07:46:14Z',
+                    },
+                    {
+                      id: 'gemini-5h',
+                      name: 'Five Hour Limit Remaining',
+                      window: '5h',
+                      remaining_fraction: 0.8897,
+                      reset_time: '2026-12-22T00:14:46Z',
+                    },
+                  ],
+                },
+                {
+                  name: 'Claude and GPT models',
+                  buckets: [
+                    { id: '3p-weekly', name: 'Weekly Limit Remaining', window: 'weekly', remaining_fraction: 1 },
+                    { id: '3p-5h', name: 'Five Hour Limit Remaining', window: '5h', remaining_fraction: 1 },
+                  ],
+                },
+              ],
+            },
+          },
+        }),
+      }),
+      now: () => new Date('2026-12-22T05:00:00Z'),
+    })
+    expect(agyLive.status).toBe('ok')
+    expect(agyLive.source).toBe('live-api')
+    expect(agyLive.windows).toHaveLength(4)
+    expect(agyLive.windows[0]).toMatchObject({
+      id: 'gemini-weekly',
+      label: 'Gemini · 7d',
+      usedPercent: 6.8,
+      windowSeconds: 604_800,
+    })
+    expect(agyLive.windows[1]).toMatchObject({
+      id: 'gemini-5h',
+      label: 'Gemini · 5h',
+      usedPercent: 11,
+      windowSeconds: 18_000,
+    })
+    expect(agyLive.windows[2]?.label).toBe('Claude/GPT · 7d')
+    expect(agyLive.windows[3]?.label).toBe('Claude/GPT · 5h')
+    expect(agyLive.details?.modelGroups).toEqual(['Gemini Models', 'Claude and GPT models'])
 
     const dsh = await probeDshQuota({
       homeDir: root,
@@ -357,7 +561,7 @@ describe('provider quota probes', () => {
     expect(JSON.stringify(entry)).not.toContain('sk-or-secret-999999')
   })
 
-  it('handles OpenCode Go graceful fallback, oc_sk_ console probe, and passive headers', async () => {
+  it('handles OpenCode Go live /zen/go/v1/usage, status renewal, empty guard, and passive headers', async () => {
     const fallback = await probeOpenCodeQuota({
       id: 'provider:opencode-go',
       kind: 'model-service',
@@ -371,6 +575,19 @@ describe('provider quota probes', () => {
     expect(fallback.status).toBe('unsupported')
     expect(fallback.dashboardUrl).toBe('https://opencode.ai')
     expect(fallback.errorMessage).toContain('OpenCode Go')
+
+    const emptyLive = await probeOpenCodeQuota({
+      id: 'provider:opencode-go',
+      kind: 'model-service',
+      providerId: 'opencode-go',
+      displayName: 'OpenCode Go',
+      baseUrl: 'https://opencode.ai/v1',
+      apiKey: 'oc_sk_empty_test',
+      fetchFn: vi.fn(async () => jsonResponse({ usage: {} })),
+      now,
+    })
+    expect(emptyLive.status).toBe('unsupported')
+    expect(emptyLive.windows).toHaveLength(0)
 
     recordOpenCodeAllowanceHeaders('opencode-go', {
       'x-opencode-allowance-used-percent': '72',
@@ -389,19 +606,39 @@ describe('provider quota probes', () => {
     expect(fromHeader.source).toBe('response-header')
     expect(fromHeader.windows[0]?.usedPercent).toBe(72)
 
-    const fromConsole = await probeOpenCodeQuota({
+    const fetchLive = vi.fn(async (url: string | URL) => {
+      if (String(url).includes('/console/api/go/status')) {
+        return jsonResponse({ product: 'go', termEndsAt: '2027-01-22T00:00:00.000Z' })
+      }
+      return jsonResponse({
+        usage: {
+          rolling: { status: 'ok', percent: 15, resetsAt: '2026-12-22T08:00:00.000Z' },
+          weekly: { status: 'ok', percent: 30, resetsAt: '2026-12-28T00:00:00.000Z' },
+          monthly: { status: 'ok', percent: 4, resetsAt: '2027-01-22T00:00:00.000Z' },
+        },
+      })
+    })
+    const fromLive = await probeOpenCodeQuota({
       id: 'provider:opencode-go',
       kind: 'model-service',
       providerId: 'opencode-go',
       displayName: 'OpenCode Go',
-      baseUrl: 'https://opencode.ai/v1',
+      baseUrl: 'https://opencode.ai/zen/go/v1',
       apiKey: 'oc_sk_console_secret_123',
-      fetchFn: vi.fn(async () => jsonResponse({ used_percent: 30, total_cost: 4.5 })),
+      fetchFn: fetchLive,
       now,
     })
-    expect(fromConsole.source).toBe('live-api')
-    expect(fromConsole.windows[0]?.usedPercent).toBe(30)
-    expect(JSON.stringify(fromConsole)).not.toContain('oc_sk_console_secret_123')
+    expect(fromLive.source).toBe('live-api')
+    expect(fromLive.status).toBe('ok')
+    expect(fromLive.planLabel).toBe('Go')
+    expect(fromLive.details?.renewalAt).toBe('2027-01-22T00:00:00.000Z')
+    expect(fromLive.windows.map(w => ({ id: w.id, label: w.label, used: w.usedPercent, sec: w.windowSeconds })))
+      .toEqual([
+        { id: 'rolling-5h', label: '5h', used: 15, sec: 18_000 },
+        { id: 'weekly-7d', label: '7d', used: 30, sec: 604_800 },
+        { id: 'monthly-30d', label: '30d', used: 4, sec: 2_592_000 },
+      ])
+    expect(JSON.stringify(fromLive)).not.toContain('oc_sk_console_secret_123')
   })
 
   it('probes Moonshot and SiliconFlow balances', async () => {
@@ -475,6 +712,9 @@ describe('provider quota probes', () => {
       env: {},
       fetchFn,
       readKeychain: async () => undefined,
+      execCommand: async () => {
+        throw Object.assign(new Error('not found'), { code: 'ENOENT' })
+      },
       now: () => new Date(nowMs),
       cacheTtlMs: 60_000,
     })
@@ -496,8 +736,73 @@ describe('provider quota probes', () => {
     await service.getSnapshot()
     expect(calls).toBe(3)
 
+    // Same balance within 5 minutes is deduped in history
+    const historySame = await service.getHistory('provider:deepseek')
+    expect(historySame).toHaveLength(1)
+
+    // After 5 minutes, new point is recorded
+    nowMs += 5 * 60_000
+    await service.getSnapshot({ forceRefresh: true })
+    const historyLater = await service.getHistory('provider:deepseek')
+    expect(historyLater).toHaveLength(2)
+    expect(JSON.stringify(historyLater)).not.toContain('sk-ds-cached-secret')
+
     const list = await probeAllModelServiceQuotas({ config, env: {}, fetchFn, now })
     expect(list).toHaveLength(1)
     expect(JSON.stringify(list)).not.toContain('sk-ds-cached-secret')
+  })
+
+  it('deduplicates shared Codex profiles in QuotaService snapshot with aliasProfileIds', async () => {
+    const homeDir = await makeTempDir('cx-quota-svc-dedup-')
+    const codexHome = path.join(homeDir, '.codex')
+    await mkdir(codexHome, { recursive: true })
+    const idToken = makeFakeJwt({
+      email: 'dup@cordisx.test',
+      'https://api.openai.com/auth': { chatgpt_plan_type: 'promax' },
+    })
+    await writeFile(
+      path.join(codexHome, 'auth.json'),
+      JSON.stringify({ tokens: { access_token: 'tok_svc_dup', id_token: idToken } }),
+    )
+    const configPath = path.join(homeDir, 'config.json')
+    const config: HomeConfig = {
+      ...createDefaultHomeConfig(),
+      apps: {
+        codex: {
+          defaultProfile: 'default',
+          profiles: {
+            default: { displayName: 'Default', dataMode: 'shared' },
+            'cold-preview': { displayName: 'Cold Preview', dataMode: 'shared' },
+          },
+        },
+      },
+    }
+    await writeFile(configPath, JSON.stringify(config))
+    const service = new QuotaService({
+      homeDir,
+      userHomeDir: homeDir,
+      configPath,
+      env: {},
+      fetchFn: vi.fn(async () =>
+        jsonResponse({
+          email: 'dup@cordisx.test',
+          plan_type: 'promax',
+          rate_limit: { primary_window: { used_percent: 40, limit_window_seconds: 604800 } },
+        })
+      ),
+      readKeychain: async () => undefined,
+      execCommand: async () => {
+        throw Object.assign(new Error('not found'), { code: 'ENOENT' })
+      },
+      now: () => new Date('2026-12-22T05:00:00Z'),
+    })
+    const snap = await service.getSnapshot()
+    const codexEntries = snap.entries.filter(e => e.runtime === 'codex')
+    expect(codexEntries).toHaveLength(1)
+    expect(codexEntries[0]?.id).toBe('runtime:codex:default')
+    expect(codexEntries[0]?.aliasProfileIds).toEqual(['cold-preview'])
+    // Alias profile resolves to canonical history
+    const aliasHistory = await service.getHistory('runtime:codex:cold-preview')
+    expect(aliasHistory).toHaveLength(1)
   })
 })

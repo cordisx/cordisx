@@ -146,6 +146,9 @@ describe('RuntimeProfilesService', () => {
       env: {},
       fetchFn: vi.fn(async () => new Response('{}', { status: 200 })),
       readKeychain: async () => undefined,
+      execCommand: async () => {
+        throw Object.assign(new Error('not found'), { code: 'ENOENT' })
+      },
     })
     const invalidateSpy = vi.spyOn(quotaService, 'invalidate')
     const fakeChild = makeFakeChild()
@@ -191,6 +194,7 @@ describe('RuntimeProfilesService', () => {
 describe('manager-web quota HTTP routes & RBAC', () => {
   it('blocks guest principals at both allowlist and route level', async () => {
     expect(isGuestBlockedApiPath('/api/quotas')).toBe(true)
+    expect(isGuestBlockedApiPath('/api/quotas/history')).toBe(true)
     expect(isGuestBlockedApiPath('/api/runtime-profiles')).toBe(true)
     expect(isGuestBlockedApiPath('/api/runtime-profiles/codex/work')).toBe(true)
     expect(isGuestBlockedApiPath('/api/model-services/deepseek/quota')).toBe(true)
@@ -222,6 +226,9 @@ describe('manager-web quota HTTP routes & RBAC', () => {
       env: {},
       fetchFn: vi.fn(async () => new Response('{}', { status: 200 })),
       readKeychain: async () => undefined,
+      execCommand: async () => {
+        throw Object.assign(new Error('not found'), { code: 'ENOENT' })
+      },
     })
     const runtimeProfilesService = new RuntimeProfilesService({
       homeDir,
@@ -292,6 +299,25 @@ describe('manager-web quota HTTP routes & RBAC', () => {
       quotaServices,
     })
     expect(providerQuota.status).toBe(200)
+
+    const badHistory = await invokeRoute({
+      method: 'GET',
+      urlPath: '/api/quotas/history',
+      principal: member,
+      canManageModels: false,
+      quotaServices,
+    })
+    expect(badHistory.status).toBe(400)
+
+    const okHistory = await invokeRoute({
+      method: 'GET',
+      urlPath: '/api/quotas/history?entryId=runtime%3Acodex%3Adefault',
+      principal: member,
+      canManageModels: false,
+      quotaServices,
+    })
+    expect(okHistory.status).toBe(200)
+    expect(okHistory.json).toMatchObject({ entryId: 'runtime:codex:default', points: [] })
 
     quotaServices.close()
   })

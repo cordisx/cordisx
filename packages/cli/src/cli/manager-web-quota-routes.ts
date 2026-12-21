@@ -121,13 +121,16 @@ export async function handleManagerWebQuotaRoutes(params: {
   const pathname = url.pathname
 
   const isQuotas = pathname === '/api/quotas'
+  const isQuotaHistory = pathname === '/api/quotas/history'
   const providerMatch = PROVIDER_QUOTA_PATH_RE.exec(pathname)
   const isProfilesRoot = pathname === '/api/runtime-profiles'
   const profileMatch = RUNTIME_PROFILE_PATH_RE.exec(pathname)
   const defaultMatch = RUNTIME_PROFILE_DEFAULT_RE.exec(pathname)
   const loginMatch = RUNTIME_PROFILE_LOGIN_RE.exec(pathname)
 
-  if (!isQuotas && !providerMatch && !isProfilesRoot && !profileMatch && !defaultMatch && !loginMatch) {
+  if (
+    !isQuotas && !isQuotaHistory && !providerMatch && !isProfilesRoot && !profileMatch && !defaultMatch && !loginMatch
+  ) {
     return false
   }
 
@@ -158,6 +161,25 @@ export async function handleManagerWebQuotaRoutes(params: {
       return true
     }
     json(response, 200, snapshot)
+    return true
+  }
+
+  if (isQuotaHistory) {
+    if (request.method !== 'GET') {
+      json(response, 405, { error: 'METHOD_NOT_ALLOWED' })
+      return true
+    }
+    const entryId = url.searchParams.get('entryId')?.trim()
+    if (!entryId || entryId.length > 160) {
+      json(response, 400, { error: 'INVALID_REQUEST' })
+      return true
+    }
+    const points = await quotaService.getHistory(entryId)
+    if (!activeSession()) {
+      revoked()
+      return true
+    }
+    json(response, 200, { entryId, points })
     return true
   }
 

@@ -10,17 +10,24 @@ import {
   computeQuotaStatusFromWindows,
   parseIsoTimestamp,
   type QuotaEntry,
+  type QuotaEntryDetails,
   type QuotaWindow,
   type RuntimeProfileDataMode,
   sanitizeQuotaError,
 } from './types.js'
 
 const execFileAsync = promisify(execFile)
-const PROBE_TIMEOUT_MS = 6_000
+const PROBE_TIMEOUT_MS = 10_000
+const AGY_EXEC_TIMEOUT_MS = 8_000
 const MAX_SESSION_SCAN_FILES = 16
 const MAX_SESSION_TAIL_BYTES = 256 * 1024
 
 export type QuotaFetchFn = (input: string | URL, init?: RequestInit) => Promise<Response>
+export type QuotaExecCommandFn = (
+  cmd: string,
+  args: readonly string[],
+  opts: { readonly timeoutMs: number },
+) => Promise<{ readonly stdout: string; readonly stderr: string }>
 
 export interface RuntimeProbeContext {
   readonly homeDir: string
@@ -30,6 +37,7 @@ export interface RuntimeProbeContext {
   readonly fetchFn: QuotaFetchFn
   readonly now: () => Date
   readonly readKeychain?: (service: string) => Promise<string | undefined>
+  readonly execCommand?: QuotaExecCommandFn
 }
 
 export interface SafeJwtClaims {
@@ -146,16 +154,56 @@ function asNumber(value: unknown): number | undefined {
   return undefined
 }
 
-function parseCodexWindow(raw: unknown, id: string, label: string): QuotaWindow | undefined {
+function deriveCodexWindowLabel(windowSeconds: number | undefined, fallbackLabel: string): string {
+  if (windowSeconds === undefined || !Number.isFinite(windowSeconds) || windowSeconds <= 0) {
+    return fallbackLabel
+  }
+  if (windowSeconds <= 21_600) return `${Math.max(1, Math.round(windowSeconds / 3_600))}h`
+  if (windowSeconds <= 86_400) return `${Math.round(windowSeconds / 3_600)}h`
+  if (windowSeconds >= 518_400 && windowSeconds <= 691_200) return '7d'
+  if (windowSeconds >= 86_400) return `${Math.round(windowSeconds / 86_400)}d`
+  return `${Math.max(1, Math.round(windowSeconds / 3_600))}h`
+}
+
+function asRangeTuple(value: unknown): readonly [number, number] | undefined {
+  if (!Array.isArray(value) || value.length < 2) return undefined
+  const lo = asNumber(value[0])
+  const hi = asNumber(value[1])
+  if (lo === undefined || hi === undefined) return undefined
+  return [lo, hi]
+}
+
+function isAbortError(error: unknown): boolean {
+  if (error instanceof Error) {
+    if (error.name === 'AbortError' || error.name === 'TimeoutError') return true
+    if (/operation was aborted|aborted/i.test(error.message)) return true
+  }
+  return /operation was aborted|AbortError/i.test(String(error ?? ''))
+}
+
+function parseCodexWindow(
+  raw: unknown,
+  slot: string,
+  fallbackLabel: string,
+  defaultWindowSeconds?: number,
+): QuotaWindow | undefined {
   const obj = asRecord(raw)
   if (!obj) return undefined
   const used = asNumber(obj.used_percent) ?? asNumber(obj.usedPercent)
   if (used === undefined) return undefined
+  const windowSeconds = asNumber(obj.limit_window_seconds)
+    ?? asNumber(obj.limitWindowSeconds)
+    ?? defaultWindowSeconds
+  const resetAfterSeconds = asNumber(obj.reset_after_seconds) ?? asNumber(obj.resetAfterSeconds)
+  const label = deriveCodexWindowLabel(windowSeconds, fallbackLabel)
+  const id = `${slot}-${label}`
   const resetAt = parseIsoTimestamp(obj.reset_at ?? obj.resets_at ?? obj.resetAt)
   return buildQuotaWindow({
     id,
     label,
     usedPercent: used,
+    ...(windowSeconds !== undefined && windowSeconds > 0 ? { windowSeconds } : {}),
+    ...(resetAfterSeconds !== undefined && resetAfterSeconds >= 0 ? { resetAfterSeconds } : {}),
     ...(resetAt ? { resetAt } : {}),
   })
 }
@@ -210,8 +258,8 @@ async function readCodexSessionRateLimits(codexHome: string): Promise<readonly Q
         const rateLimits = asRecord(payload?.rate_limits) ?? asRecord(parsed.rate_limits)
         if (!rateLimits) continue
         const windows: QuotaWindow[] = []
-        const primary = parseCodexWindow(rateLimits.primary, 'primary-5h', '5h')
-        const secondary = parseCodexWindow(rateLimits.secondary, 'secondary-7d', '7d')
+        const primary = parseCodexWindow(rateLimits.primary, 'primary', '5h')
+        const secondary = parseCodexWindow(rateLimits.secondary, 'secondary', '7d')
         if (primary) windows.push(primary)
         if (secondary) windows.push(secondary)
         if (windows.length > 0) return windows
@@ -337,10 +385,10 @@ export async function probeCodexProfileQuota(
     const body = asRecord(await res.json()) ?? {}
     const rateLimit = asRecord(body.rate_limit) ?? asRecord(body.rateLimit)
     const windows: QuotaWindow[] = []
-    const primary = parseCodexWindow(rateLimit?.primary_window ?? rateLimit?.primaryWindow, 'primary-5h', '5h')
+    const primary = parseCodexWindow(rateLimit?.primary_window ?? rateLimit?.primaryWindow, 'primary', '5h')
     const secondary = parseCodexWindow(
       rateLimit?.secondary_window ?? rateLimit?.secondaryWindow,
-      'secondary-7d',
+      'secondary',
       '7d',
     )
     if (primary) windows.push(primary)
@@ -353,6 +401,18 @@ export async function probeCodexProfileQuota(
         amount: creditBalanceNum,
         currency: 'USD',
         label: 'Credits',
+      }
+      : undefined
+    const approxLocalMessages = asRangeTuple(credits?.approx_local_messages ?? credits?.approxLocalMessages)
+    const approxCloudMessages = asRangeTuple(credits?.approx_cloud_messages ?? credits?.approxCloudMessages)
+    const resetCreditsObj = asRecord(body.rate_limit_reset_credits ?? body.rateLimitResetCredits)
+    const resetCreditsAvailable = asNumber(resetCreditsObj?.available_count ?? resetCreditsObj?.availableCount)
+    const details: QuotaEntryDetails | undefined = approxLocalMessages || approxCloudMessages
+        || resetCreditsAvailable !== undefined
+      ? {
+        ...(approxLocalMessages ? { approxLocalMessages } : {}),
+        ...(approxCloudMessages ? { approxCloudMessages } : {}),
+        ...(resetCreditsAvailable !== undefined ? { resetCreditsAvailable } : {}),
       }
       : undefined
     const planLabel = typeof body.plan_type === 'string' && body.plan_type.trim()
@@ -369,6 +429,7 @@ export async function probeCodexProfileQuota(
       status: computeQuotaStatusFromWindows(windows, 'ok'),
       windows,
       ...(balance ? { balance } : {}),
+      ...(details ? { details } : {}),
       source: 'live-api',
     }
   } catch (error) {
@@ -379,7 +440,7 @@ export async function probeCodexProfileQuota(
         status: computeQuotaStatusFromWindows(localWindows),
         windows: localWindows,
         source: 'local-session',
-        errorMessage: sanitizeQuotaError(error, secrets),
+        ...(!isAbortError(error) ? { errorMessage: sanitizeQuotaError(error, secrets) } : {}),
       }
     }
     return {
@@ -387,7 +448,7 @@ export async function probeCodexProfileQuota(
       status: 'error',
       windows: [],
       source: 'live-api',
-      errorMessage: sanitizeQuotaError(error, secrets),
+      errorMessage: isAbortError(error) ? 'Request timed out' : sanitizeQuotaError(error, secrets),
     }
   }
 }
@@ -407,7 +468,12 @@ async function readMacKeychainClaudeCredentials(): Promise<string | undefined> {
   }
 }
 
-function parseClaudeWindow(raw: unknown, id: string, label: string): QuotaWindow | undefined {
+function parseClaudeWindow(
+  raw: unknown,
+  id: string,
+  label: string,
+  windowSeconds: number,
+): QuotaWindow | undefined {
   const obj = asRecord(raw)
   if (!obj) return undefined
   const utilization = asNumber(obj.utilization) ?? asNumber(obj.used_percent)
@@ -417,6 +483,7 @@ function parseClaudeWindow(raw: unknown, id: string, label: string): QuotaWindow
     id,
     label,
     usedPercent: utilization,
+    windowSeconds,
     ...(resetAt ? { resetAt } : {}),
   })
 }
@@ -493,8 +560,8 @@ export async function probeClaudeCodeQuota(ctx: RuntimeProbeContext): Promise<Qu
     }
     const body = asRecord(await res.json()) ?? {}
     const windows: QuotaWindow[] = []
-    const fiveHour = parseClaudeWindow(body.five_hour, 'five-hour', '5h')
-    const sevenDay = parseClaudeWindow(body.seven_day, 'seven-day', '7d')
+    const fiveHour = parseClaudeWindow(body.five_hour, 'five-hour', '5h', 18_000)
+    const sevenDay = parseClaudeWindow(body.seven_day, 'seven-day', '7d', 604_800)
     if (fiveHour) windows.push(fiveHour)
     if (sevenDay) windows.push(sevenDay)
     return {
@@ -514,24 +581,181 @@ export async function probeClaudeCodeQuota(ctx: RuntimeProbeContext): Promise<Qu
   }
 }
 
+function shortenAgyGroupName(name: string): string {
+  const normalized = name.trim().toLowerCase()
+  if (normalized === 'gemini models') return 'Gemini'
+  if (normalized === 'claude and gpt models') return 'Claude/GPT'
+  return name.trim() || 'AGY'
+}
+
+function isEnoentError(error: unknown): boolean {
+  if (error && typeof error === 'object' && 'code' in error && (error as { code?: unknown }).code === 'ENOENT') {
+    return true
+  }
+  return /\bENOENT\b|command not found|not found/i.test(String(error ?? ''))
+}
+
+function isAgyAuthError(text: string): boolean {
+  return /unauthenticat|not authenticated|not logged in|please (?:log ?in|sign ?in)|auth(?:entication)? required|login required/i
+    .test(text)
+}
+
+async function defaultExecAgyCommand(
+  userHome: string,
+  args: readonly string[],
+  timeoutMs: number,
+): Promise<{ readonly stdout: string; readonly stderr: string }> {
+  const candidates = ['agy', path.join(userHome, '.local', 'bin', 'agy')]
+  let lastError: unknown
+  for (const cmd of candidates) {
+    try {
+      const result = await execFileAsync(cmd, [...args], {
+        timeout: timeoutMs,
+        maxBuffer: 512 * 1024,
+      })
+      return {
+        stdout: typeof result.stdout === 'string' ? result.stdout : String(result.stdout ?? ''),
+        stderr: typeof result.stderr === 'string' ? result.stderr : String(result.stderr ?? ''),
+      }
+    } catch (error) {
+      lastError = error
+      if (isEnoentError(error)) continue
+      throw error
+    }
+  }
+  throw lastError ?? Object.assign(new Error('agy not found'), { code: 'ENOENT' })
+}
+
 export async function probeAgyQuota(ctx: RuntimeProbeContext): Promise<QuotaEntry> {
   const fetchedAt = ctx.now().toISOString()
   const userHome = ctx.userHomeDir ?? os.homedir()
   const agyDir = path.join(userHome, '.gemini', 'antigravity')
-  const installed = await pathExists(agyDir)
-  return {
+  const base: Omit<QuotaEntry, 'status' | 'windows' | 'source'> = {
     id: 'runtime:agy:default',
     kind: 'runtime-subscription',
     runtime: 'agy',
     profileId: 'default',
     displayName: 'AGY',
-    status: installed ? 'unsupported' : 'unauthenticated',
-    windows: [],
     fetchedAt,
-    source: 'config',
-    errorMessage: installed
-      ? 'Local AGY session detected; no public quota API available'
-      : 'AGY local config not detected',
+  }
+  try {
+    const args = ['usage', '--output-format', 'json'] as const
+    const { stdout, stderr } = ctx.execCommand
+      ? await ctx.execCommand('agy', args, { timeoutMs: AGY_EXEC_TIMEOUT_MS })
+      : await defaultExecAgyCommand(userHome, args, AGY_EXEC_TIMEOUT_MS)
+    const trimmed = stdout.trim()
+    if (!trimmed) {
+      const combined = stderr.trim()
+      if (combined && isAgyAuthError(combined)) {
+        return {
+          ...base,
+          status: 'unauthenticated',
+          windows: [],
+          source: 'live-api',
+          errorMessage: 'AGY CLI requires sign-in',
+        }
+      }
+      return {
+        ...base,
+        status: 'error',
+        windows: [],
+        source: 'live-api',
+        errorMessage: 'AGY CLI returned empty output',
+      }
+    }
+    const parsed = asRecord(JSON.parse(trimmed))
+    const statusText = typeof parsed?.status === 'string' ? parsed.status.toUpperCase() : ''
+    const commandData = asRecord(asRecord(parsed?.command)?.data)
+    const groupsRaw = Array.isArray(commandData?.groups) ? commandData.groups : []
+    if (statusText && statusText !== 'SUCCESS') {
+      const errText = `${stderr} ${typeof parsed?.error === 'string' ? parsed.error : ''}`.trim()
+      return {
+        ...base,
+        status: isAgyAuthError(errText) ? 'unauthenticated' : 'error',
+        windows: [],
+        source: 'live-api',
+        errorMessage: errText ? sanitizeQuotaError(errText) : `AGY returned status ${statusText}`,
+      }
+    }
+    const windows: QuotaWindow[] = []
+    const modelGroups: string[] = []
+    for (const rawGroup of groupsRaw) {
+      const group = asRecord(rawGroup)
+      if (!group) continue
+      const groupName = typeof group.name === 'string' && group.name.trim() ? group.name.trim() : 'AGY'
+      modelGroups.push(groupName)
+      const shortGroup = shortenAgyGroupName(groupName)
+      const buckets = Array.isArray(group.buckets) ? group.buckets : []
+      for (const rawBucket of buckets) {
+        const bucket = asRecord(rawBucket)
+        if (!bucket) continue
+        const remainingFraction = asNumber(bucket.remaining_fraction ?? bucket.remainingFraction)
+        if (remainingFraction === undefined) continue
+        const rawWindow = typeof bucket.window === 'string' ? bucket.window.trim().toLowerCase() : ''
+        const windowLabel = rawWindow === 'weekly' ? '7d' : rawWindow === '5h' ? '5h' : (rawWindow || 'limit')
+        const windowSeconds = rawWindow === 'weekly' ? 604_800 : rawWindow === '5h' ? 18_000 : undefined
+        const resetAt = parseIsoTimestamp(bucket.reset_time ?? bucket.resetTime)
+        const id = typeof bucket.id === 'string' && bucket.id.trim()
+          ? bucket.id.trim()
+          : `${shortGroup.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${windowLabel}`
+        windows.push(buildQuotaWindow({
+          id,
+          label: `${shortGroup} · ${windowLabel}`,
+          usedPercent: (1 - remainingFraction) * 100,
+          ...(windowSeconds !== undefined ? { windowSeconds } : {}),
+          ...(resetAt ? { resetAt } : {}),
+        }))
+      }
+    }
+    if (windows.length === 0) {
+      return {
+        ...base,
+        status: 'unsupported',
+        windows: [],
+        source: 'live-api',
+        errorMessage: 'No quota buckets returned by AGY CLI',
+      }
+    }
+    return {
+      ...base,
+      status: computeQuotaStatusFromWindows(windows, 'ok'),
+      windows,
+      ...(modelGroups.length > 0 ? { details: { modelGroups } } : {}),
+      source: 'live-api',
+    }
+  } catch (error) {
+    if (isEnoentError(error)) {
+      const installed = await pathExists(agyDir)
+      return {
+        ...base,
+        status: installed ? 'unsupported' : 'unauthenticated',
+        windows: [],
+        source: 'config',
+        errorMessage: installed
+          ? 'Local AGY session detected; install agy CLI to query live quota'
+          : 'AGY CLI not detected',
+      }
+    }
+    const errStderr = error && typeof error === 'object' && 'stderr' in error
+      ? String((error as { stderr?: unknown }).stderr ?? '')
+      : ''
+    const combined = `${error instanceof Error ? error.message : String(error ?? '')} ${errStderr}`.trim()
+    if (isAgyAuthError(combined)) {
+      return {
+        ...base,
+        status: 'unauthenticated',
+        windows: [],
+        source: 'live-api',
+        errorMessage: 'AGY CLI requires sign-in',
+      }
+    }
+    return {
+      ...base,
+      status: 'error',
+      windows: [],
+      source: 'live-api',
+      errorMessage: sanitizeQuotaError(error),
+    }
   }
 }
 
@@ -593,8 +817,31 @@ export async function probeAllRuntimeQuotas(ctx: RuntimeProbeContext): Promise<r
   if (!codexProfiles.some(p => p.id === 'default')) {
     codexProfiles.unshift({ id: 'default', displayName: 'Default', dataMode: 'shared' })
   }
+
+  // Deduplicate concurrent Codex probes sharing the exact same canonical codexHome.
+  const userHome = ctx.userHomeDir ?? os.homedir()
+  const inflightByHome = new Map<string, Promise<QuotaEntry>>()
+  const codexTasks = codexProfiles.map(async (profile): Promise<QuotaEntry> => {
+    const codexHome = path.resolve(
+      resolveCodexProfileHome(ctx.homeDir, profile.id, profile.dataMode, ctx.env, userHome),
+    )
+    let sharedPromise = inflightByHome.get(codexHome)
+    if (!sharedPromise) {
+      sharedPromise = probeCodexProfileQuota(ctx, profile)
+      inflightByHome.set(codexHome, sharedPromise)
+    }
+    const baseEntry = await sharedPromise
+    if (baseEntry.profileId === profile.id) return baseEntry
+    return {
+      ...baseEntry,
+      id: `runtime:codex:${profile.id}`,
+      profileId: profile.id,
+      displayName: profile.id === 'default' ? `Codex (${profile.displayName})` : `Codex · ${profile.displayName}`,
+    }
+  })
+
   const tasks: Array<Promise<QuotaEntry>> = [
-    ...codexProfiles.map(profile => probeCodexProfileQuota(ctx, profile)),
+    ...codexTasks,
     probeClaudeCodeQuota(ctx),
     probeAgyQuota(ctx),
     probeDshQuota(ctx),

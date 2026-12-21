@@ -4,13 +4,15 @@ import type { CordisXSessionPrincipalV1 } from '../../../cli/manager-auth-princi
 import type { QuotaEntry, QuotaSnapshot } from '../../../quota/types.js'
 import { HostThemeProjection } from '../../host-theme.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
+import { IconButton } from '../../host-ui/IconButton.js'
+import { ModelBrandIcon } from '../../host-ui/ModelBrandIcon.js'
 import type { ManagerNavRailPosition } from '../model/ui-preferences.js'
 import {
   clampBarWidth,
   formatQuotaBalance,
-  formatQuotaReset,
+  formatQuotaResetCompact,
+  quotaEntryBrand,
   quotaErrorNote,
-  quotaSourceLabel,
   quotaStatusLabel,
   quotaStatusTone,
   quotaWindowTone,
@@ -21,72 +23,132 @@ type PrincipalWindow = Window & {
   readonly __cordisxSessionPrincipalV1?: CordisXSessionPrincipalV1
 }
 
-function QuotaEntryRow({ entry, zh }: { readonly entry: QuotaEntry; readonly zh: boolean }) {
-  const note = quotaErrorNote(entry, zh)
+function ClockMiniIcon() {
   return (
-    <div className="cxr-quota-item" data-quota-entry-id={entry.id} data-quota-status={entry.status}>
-      <div className="cxr-quota-item-top">
-        <span className="cxr-quota-item-name">{entry.displayName}</span>
-        <span className="cxr-quota-badge" data-tone={quotaStatusTone(entry.status)}>
-          {quotaStatusLabel(entry.status, zh)}
+    <svg className="cxr-quota-mini-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M8 4.8V8l2.2 1.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+function WalletMiniIcon() {
+  return (
+    <svg className="cxr-quota-mini-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="2" y="3.5" width="12" height="9" rx="2" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M10.5 8h3.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <circle cx="11" cy="8" r="0.6" fill="currentColor" />
+    </svg>
+  )
+}
+
+function isLiveEntry(entry: QuotaEntry): boolean {
+  return entry.windows.length > 0 || entry.balance !== undefined
+}
+
+function QuotaEntryCard({
+  entry,
+  zh,
+  onSelect,
+}: {
+  readonly entry: QuotaEntry
+  readonly zh: boolean
+  readonly onSelect: (entry: QuotaEntry) => void
+}) {
+  const note = quotaErrorNote(entry, zh)
+  const brand = quotaEntryBrand(entry)
+  const compact = !isLiveEntry(entry)
+  const tone = quotaStatusTone(entry.status)
+
+  return (
+    <div
+      className="cxr-quota-item"
+      data-quota-entry-id={entry.id}
+      data-quota-status={entry.status}
+      data-compact={compact ? 'true' : undefined}
+      role="button"
+      tabIndex={0}
+      onClick={() => onSelect(entry)}
+      onKeyDown={event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        onSelect(entry)
+      }}
+    >
+      <div className="cxr-quota-item-head">
+        <span className="cxr-quota-brand-tile" aria-hidden="true">
+          <ModelBrandIcon brand={brand} kind="provider" />
         </span>
-      </div>
-      {entry.accountLabel || entry.planLabel
-        ? (
-          <div className="cxr-quota-item-meta">
-            {entry.planLabel ? <span className="cxr-quota-badge">{entry.planLabel}</span> : null}
-            {entry.accountLabel ? <span>{entry.accountLabel}</span> : null}
-            <span>{quotaSourceLabel(entry.source, zh)}</span>
+        <div className="cxr-quota-item-heading">
+          <div className="cxr-quota-item-top">
+            <span className="cxr-quota-item-name">{entry.displayName}</span>
+            {entry.planLabel ? <span className="cxr-quota-plan-pill">{entry.planLabel}</span> : null}
+            <span className="cxr-quota-status-chip" data-tone={tone}>
+              <span className="cxr-quota-status-dot" data-tone={tone} aria-hidden="true" />
+              {quotaStatusLabel(entry.status, zh)}
+            </span>
           </div>
-        )
-        : null}
+          {entry.accountLabel
+            ? <span className="cxr-quota-item-account">{entry.accountLabel}</span>
+            : null}
+        </div>
+      </div>
+
       {entry.balance
         ? (
           <div className="cxr-quota-balance-row">
-            <span className="cxr-quota-note">{entry.balance.label ?? (zh ? '余额' : 'Balance')}</span>
+            <span className="cxr-quota-meta-label">
+              <WalletMiniIcon />
+              <span>{entry.balance.label ?? (zh ? '余额' : 'Balance')}</span>
+            </span>
             <span className="cxr-quota-balance-amount">{formatQuotaBalance(entry.balance)}</span>
           </div>
         )
         : null}
-      {entry.windows.map(win => {
-        const resetLabel = formatQuotaReset(win.resetAt, zh)
-        return (
-          <div key={win.id} className="cxr-quota-window">
-            <div className="cxr-quota-window-row">
-              <span>{win.label}{resetLabel ? ` · ${resetLabel}` : ''}</span>
-              <span className="cxr-quota-window-val">{Math.round(win.usedPercent)}%</span>
-            </div>
-            <div
-              className="cxr-quota-bar"
-              role="progressbar"
-              aria-label={`${entry.displayName} ${win.label}`}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(clampBarWidth(win.usedPercent))}
-            >
-              <span
-                className="cxr-quota-bar-fill"
-                data-tone={quotaWindowTone(win.usedPercent)}
-                style={{ width: `${clampBarWidth(win.usedPercent)}%` }}
-              />
-            </div>
+
+      {entry.windows.length > 0
+        ? (
+          <div className="cxr-quota-windows">
+            {entry.windows.map(win => {
+              const resetCompact = formatQuotaResetCompact(win.resetAt, zh)
+              return (
+                <div key={win.id} className="cxr-quota-window">
+                  <div className="cxr-quota-window-row">
+                    <span className="cxr-quota-window-label">
+                      <span>{win.label}</span>
+                      {resetCompact
+                        ? (
+                          <span className="cxr-quota-reset-meta">
+                            <ClockMiniIcon />
+                            {resetCompact}
+                          </span>
+                        )
+                        : null}
+                    </span>
+                    <span className="cxr-quota-window-val">{Math.round(win.usedPercent)}%</span>
+                  </div>
+                  <div
+                    className="cxr-quota-bar"
+                    role="progressbar"
+                    aria-label={`${entry.displayName} ${win.label}`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round(clampBarWidth(win.usedPercent))}
+                  >
+                    <span
+                      className="cxr-quota-bar-fill"
+                      data-tone={quotaWindowTone(win.usedPercent)}
+                      style={{ width: `${clampBarWidth(win.usedPercent)}%` }}
+                    />
+                  </div>
+                </div>
+              )
+            })}
           </div>
         )
-      })}
-      {note ? <p className="cxr-quota-note">{note}</p> : null}
-      {entry.dashboardUrl && (entry.status === 'unsupported' || entry.status === 'unauthenticated')
-        ? (
-          <a
-            className="cxr-quota-console-link"
-            href={entry.dashboardUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <span>{zh ? '控制台查看' : 'Open console'}</span>
-            <HostIcon token="external-link" size={12} />
-          </a>
-        )
         : null}
+
+      {note && compact ? <p className="cxr-quota-note cxr-quota-note-compact">{note}</p> : null}
     </div>
   )
 }
@@ -102,6 +164,7 @@ function SubscriptionQuotaPopover({
   error,
   onRefresh,
   onManage,
+  onOpenEntry,
   onClose,
 }: {
   readonly anchor: HTMLButtonElement
@@ -114,6 +177,7 @@ function SubscriptionQuotaPopover({
   readonly error: string | undefined
   readonly onRefresh: () => void
   readonly onManage: () => void
+  readonly onOpenEntry: (entry: QuotaEntry) => void
   readonly onClose: (restoreFocus: boolean) => void
 }) {
   const popoverRef = useRef<HTMLDivElement>(null)
@@ -145,7 +209,7 @@ function SubscriptionQuotaPopover({
       if (!view) return
       const rect = anchor.getBoundingClientRect()
       const popover = popoverRef.current
-      const popWidth = Math.max(popover?.offsetWidth || 320, 260)
+      const popWidth = Math.max(popover?.offsetWidth || 336, 280)
       const popHeight = popover?.offsetHeight || 280
       const margin = 8
       const viewportW = view.innerWidth || 1024
@@ -208,57 +272,30 @@ function SubscriptionQuotaPopover({
   }, [anchor, onClose])
 
   const entries = snapshot?.entries ?? []
-  const runtimeEntries = entries.filter(item => item.kind === 'runtime-subscription')
-  const serviceEntries = entries.filter(item => item.kind === 'model-service')
+  const sortedEntries = [
+    ...entries.filter(isLiveEntry),
+    ...entries.filter(item => !isLiveEntry(item)),
+  ]
 
   return createPortal(
     <div
       ref={popoverRef}
       className="cxr-quota-popover"
       role="dialog"
-      aria-label={zh ? '订阅额度与余额' : 'Subscription quotas and balances'}
+      aria-label={zh ? '订阅额度' : 'Subscription quotas'}
       data-quota-popover="true"
       data-popover-placement={placement}
       style={positionStyle}
     >
-      <div className="cxr-quota-popover-header">
-        <h3 className="cxr-quota-popover-title">{zh ? '订阅额度与余额' : 'Quotas & Balances'}</h3>
-        <button
-          type="button"
-          className="cxr-quota-icon-btn"
-          data-quota-refresh="true"
-          aria-label={zh ? '刷新额度' : 'Refresh quotas'}
-          title={zh ? '刷新' : 'Refresh'}
-          disabled={loading}
-          onClick={onRefresh}
-        >
-          <HostIcon token="reload-plugin" size={14} />
-        </button>
-      </div>
       <div className="cxr-quota-popover-body">
         {error ? <p className="cxr-quota-note">{error}</p> : null}
         {!snapshot && loading
           ? <p className="cxr-quota-empty">{zh ? '正在加载额度...' : 'Loading quotas...'}</p>
           : null}
-        {snapshot && runtimeEntries.length === 0 && serviceEntries.length === 0
+        {snapshot && sortedEntries.length === 0
           ? <p className="cxr-quota-empty">{zh ? '暂无可显示的订阅或余额数据' : 'No quota data available'}</p>
           : null}
-        {runtimeEntries.length > 0
-          ? (
-            <section className="cxr-quota-section" aria-label={zh ? '运行时订阅' : 'Runtime subscriptions'}>
-              <h4 className="cxr-quota-section-title">{zh ? '运行时订阅' : 'Runtime subscriptions'}</h4>
-              {runtimeEntries.map(entry => <QuotaEntryRow key={entry.id} entry={entry} zh={zh} />)}
-            </section>
-          )
-          : null}
-        {serviceEntries.length > 0
-          ? (
-            <section className="cxr-quota-section" aria-label={zh ? '模型服务余额' : 'Model service balances'}>
-              <h4 className="cxr-quota-section-title">{zh ? '模型服务余额' : 'Model service balances'}</h4>
-              {serviceEntries.map(entry => <QuotaEntryRow key={entry.id} entry={entry} zh={zh} />)}
-            </section>
-          )
-          : null}
+        {sortedEntries.map(entry => <QuotaEntryCard key={entry.id} entry={entry} zh={zh} onSelect={onOpenEntry} />)}
       </div>
       <div className="cxr-quota-popover-footer">
         <button
@@ -267,9 +304,22 @@ function SubscriptionQuotaPopover({
           data-quota-manage-link="true"
           onClick={onManage}
         >
-          <span>{zh ? '管理订阅与多账号' : 'Manage subscriptions & accounts'}</span>
-          <HostIcon token="external-link" size={13} />
+          <span className="cxr-quota-manage-btn-left">
+            <HostIcon token="models-read" size={14} />
+            <span>{zh ? '管理订阅与多账号' : 'Manage subscriptions & accounts'}</span>
+          </span>
+          <HostIcon token="external-link" size={12} />
         </button>
+        <IconButton
+          tag="button"
+          icon="reload-plugin"
+          className="cxr-quota-footer-refresh"
+          data-quota-refresh="true"
+          label={zh ? '刷新额度' : 'Refresh quotas'}
+          disabled={loading}
+          loading={loading}
+          onClick={onRefresh}
+        />
       </div>
     </div>,
     anchor.ownerDocument.body,
@@ -284,6 +334,7 @@ export function SubscriptionQuotaAction({
   zh,
   railExpanded,
   onNavigateManage,
+  onOpenEntry,
 }: {
   readonly compact: boolean
   readonly surface: 'standalone' | 'pane' | 'modal'
@@ -291,6 +342,7 @@ export function SubscriptionQuotaAction({
   readonly zh: boolean
   readonly railExpanded: boolean
   readonly onNavigateManage: () => void
+  readonly onOpenEntry?: (entry: QuotaEntry) => void
 }) {
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const [open, setOpen] = useState(false)
@@ -372,6 +424,11 @@ export function SubscriptionQuotaAction({
             onManage={() => {
               setOpen(false)
               onNavigateManage()
+            }}
+            onOpenEntry={entry => {
+              setOpen(false)
+              if (onOpenEntry) onOpenEntry(entry)
+              else onNavigateManage()
             }}
             onClose={restoreFocus => {
               setOpen(false)

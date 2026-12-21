@@ -5,9 +5,12 @@ import { HostIcon } from '../../../host-ui/HostIcon.js'
 import { IconButton } from '../../../host-ui/IconButton.js'
 import {
   clampBarWidth,
+  computeWindowBurnProjection,
+  formatDurationShort,
   formatQuotaBalance,
   formatQuotaReset,
   quotaErrorNote,
+  quotaPaceLabel,
   quotaSourceLabel,
   quotaStatusLabel,
   quotaStatusTone,
@@ -168,6 +171,19 @@ export function ProviderQuotaCard({
 
       {entry?.windows.map(win => {
         const resetLabel = formatQuotaReset(win.resetAt, zh)
+        const projection = computeWindowBurnProjection(win)
+        const rateSummary = projection?.burnRatePerHour !== undefined
+          ? projection.windowSeconds >= 86_400
+            ? `${(projection.burnRatePerDay ?? 0).toFixed(1)}%/${zh ? '天' : 'd'}`
+            : `${projection.burnRatePerHour.toFixed(1)}%/${zh ? '时' : 'h'}`
+          : undefined
+        const etaSummary = projection && projection.paceTone !== 'exhausted'
+            && projection.estimatedExhaustionSeconds !== undefined
+            && projection.estimatedExhaustionSeconds < projection.remainingSeconds
+          ? (zh
+            ? `预计约 ${formatDurationShort(projection.estimatedExhaustionSeconds, true)}耗尽`
+            : `ETA ~${formatDurationShort(projection.estimatedExhaustionSeconds, false)}`)
+          : undefined
         return (
           <div key={win.id} className="cxr-quota-window">
             <div className="cxr-quota-window-row">
@@ -179,7 +195,7 @@ export function ProviderQuotaCard({
               <span className="cxr-quota-window-val">{Math.round(win.usedPercent)}%</span>
             </div>
             <div
-              className="cxr-quota-bar"
+              className="cxr-quota-bar cxr-quota-bar--pace"
               role="progressbar"
               aria-label={`${providerId} ${win.label}`}
               aria-valuemin={0}
@@ -191,7 +207,25 @@ export function ProviderQuotaCard({
                 data-tone={quotaWindowTone(win.usedPercent)}
                 style={{ width: `${clampBarWidth(win.usedPercent)}%` }}
               />
+              {projection
+                ? (
+                  <span
+                    className="cxr-quota-pace-marker"
+                    style={{ left: `${clampBarWidth(projection.elapsedPercent)}%` }}
+                    aria-hidden="true"
+                  />
+                )
+                : null}
             </div>
+            {projection
+              ? (
+                <div className="cxq-pace-legend">
+                  <span>{quotaPaceLabel(projection.paceTone, zh)}</span>
+                  {rateSummary ? <span>{rateSummary}</span> : null}
+                  {etaSummary ? <span>{etaSummary}</span> : null}
+                </div>
+              )
+              : null}
           </div>
         )
       })}

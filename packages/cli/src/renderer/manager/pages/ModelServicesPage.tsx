@@ -30,6 +30,11 @@ import { startupPageActionAvailable } from '../../model-startup-store.js'
 import { useModelTransfer } from './model-catalog/useModelTransfer.js'
 import { ServiceEditorSubPage } from './model-catalog/SharedModelServices.js'
 import { RuntimeSubscriptionsSection } from './model-catalog/RuntimeSubscriptionsSection.js'
+import { RegisterRuntimeProfileDialog } from './model-catalog/RegisterRuntimeProfileDialog.js'
+import { RuntimeSubscriptionDetailPage } from './model-catalog/RuntimeSubscriptionDetailPage.js'
+import { quotaRuntimeLabel } from '../components/quota-format.js'
+import { useManagerPermissions } from '../model/rbac-client.js'
+import type { RuntimeProfileSummary } from '../../../quota/types.js'
 import { useSharedModelServicesController } from './model-catalog/useSharedModelServices.js'
 import { resolveModelPreferencesClient, useModelPreferences } from './model-catalog/useModelPreferences.js'
 import { useManagerModelDefaultPreferences } from '../model/model-default-preferences.js'
@@ -67,6 +72,14 @@ export function ModelServicesPage({
   const [filters, setFilters] = useState<ReadonlySet<CatalogFilter>>(() => new Set(['selectable']))
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [sharedAvailable, setSharedAvailable] = useState(false)
+  const [addMenuOpen, setAddMenuOpen] = useState(false)
+  const [registerDialogOpen, setRegisterDialogOpen] = useState(false)
+  const [runtimeRefreshToken, setRuntimeRefreshToken] = useState(0)
+  const [selectedRuntimeProfile, setSelectedRuntimeProfile] = useState<RuntimeProfileSummary | undefined>(undefined)
+  const addAnchorRef = useRef<HTMLSpanElement>(null)
+  const addTriggerRef = useRef<HTMLElement>(null)
+  const policy = useManagerPermissions(typeof window !== 'undefined' ? window : null)
+  const canManageRuntimeProfiles = policy.can('host.models.manage')
   const shared = useSharedModelServicesController({
     client: sharedClient,
     locale,
@@ -118,6 +131,7 @@ export function ModelServicesPage({
   const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key)
   const zh = locale.startsWith('zh')
   const editingSubPage = !transfer.exporting && shared.editing !== undefined
+  const detailRuntimeSubPage = !transfer.exporting && !editingSubPage && selectedRuntimeProfile !== undefined
   const secondaryPage: ModelServicesSecondaryPage | undefined = modelServicesSecondaryPage(transfer, locale)
     ?? (editingSubPage
       ? {
@@ -128,6 +142,12 @@ export function ModelServicesPage({
           ? `编辑服务 · ${shared.editingService?.displayName ?? shared.editing!.id}`
           : `Edit service · ${shared.editingService?.displayName ?? shared.editing!.id}`,
         back: () => shared.changeEditing(undefined),
+      }
+      : detailRuntimeSubPage
+      ? {
+        id: 'runtime-subscription-detail',
+        title: `${quotaRuntimeLabel(selectedRuntimeProfile!.runtime)} · ${selectedRuntimeProfile!.displayName}`,
+        back: () => setSelectedRuntimeProfile(undefined),
       }
       : undefined)
   const secondaryPageRef = useRef(secondaryPage)
@@ -330,18 +350,65 @@ export function ModelServicesPage({
               />
             </>
           }
-          trailing={shared.available && sharedClient?.modelServicesWritable !== false && !transfer.exporting
+          trailing={!transfer.exporting
+              && ((shared.available && sharedClient?.modelServicesWritable !== false) || canCreate
+                || canManageRuntimeProfiles)
             ? (
-              <div className="cxms-shared-header cxms-toolbar-add">
+              <span ref={addAnchorRef} className="cxms-shared-header cxms-toolbar-add">
                 <IconButton
+                  ref={addTriggerRef}
                   tag="button"
                   className="cxms-add-service-button"
                   icon="add"
-                  label={addServiceLabel}
-                  disabled={!canAddSharedService || shared.editing !== undefined}
-                  onClick={openAddService}
+                  label={zh ? '添加' : 'Add'}
+                  data-model-services-add-trigger="true"
+                  aria-haspopup="menu"
+                  aria-expanded={addMenuOpen}
+                  onClick={() => setAddMenuOpen(open => !open)}
                 />
-              </div>
+                <HostMenuSurface
+                  open={addMenuOpen}
+                  label={zh ? '添加' : 'Add'}
+                  anchorRef={addAnchorRef}
+                  returnFocusRef={addTriggerRef}
+                  align="end"
+                  className="cxmp-filter-menu"
+                  onClose={() => setAddMenuOpen(false)}
+                >
+                  <button
+                    type="button"
+                    className="cxmp-filter-menu-item"
+                    role="menuitem"
+                    data-menu-initial="true"
+                    data-add-menu-service="true"
+                    disabled={(!canAddSharedService && !canCreate) || shared.editing !== undefined}
+                    onClick={() => {
+                      setAddMenuOpen(false)
+                      openAddService()
+                    }}
+                  >
+                    <HostIcon token="models-read" />
+                    <span>{addServiceLabel}</span>
+                  </button>
+                  {canManageRuntimeProfiles
+                    ? (
+                      <button
+                        type="button"
+                        className="cxmp-filter-menu-item"
+                        role="menuitem"
+                        data-add-menu-runtime-account="true"
+                        onClick={() => {
+                          setAddMenuOpen(false)
+                          setRegisterDialogOpen(true)
+                        }}
+                      >
+                        <HostIcon token="runtime" />
+                        <span>{zh ? '注册运行时账号' : 'Register runtime account'}</span>
+                      </button>
+                    )
+                    : null}
+                </HostMenuSurface>
+              </span>
             )
             : null}
         />
@@ -389,7 +456,13 @@ export function ModelServicesPage({
           data-empty-layout={noConnections && shared.editing === undefined ? 'hero' : undefined}
         >
           {!transfer.exporting && shared.editing === undefined
-            ? <RuntimeSubscriptionsSection locale={locale} />
+            ? (
+              <RuntimeSubscriptionsSection
+                locale={locale}
+                refreshToken={runtimeRefreshToken}
+                onSelectProfile={profile => setSelectedRuntimeProfile(profile)}
+              />
+            )
             : null}
           {!transfer.exporting && shared.readUnavailable && shared.available
             ? (
@@ -614,7 +687,27 @@ export function ModelServicesPage({
             showHeaderBar={onSecondaryPageChange === undefined}
           />
         )
+        : secondaryPage.id === 'runtime-subscription-detail' && selectedRuntimeProfile
+        ? (
+          <RuntimeSubscriptionDetailPage
+            profile={selectedRuntimeProfile}
+            locale={locale}
+            showHeaderBar={onSecondaryPageChange === undefined}
+            onBack={() => setSelectedRuntimeProfile(undefined)}
+            onDeleted={() => {
+              setSelectedRuntimeProfile(undefined)
+              setRuntimeRefreshToken(t => t + 1)
+            }}
+            onMutated={() => setRuntimeRefreshToken(t => t + 1)}
+          />
+        )
         : <ModelTransferPage transfer={transfer} locale={locale} />}
+      <RegisterRuntimeProfileDialog
+        open={registerDialogOpen}
+        locale={locale}
+        onClose={() => setRegisterDialogOpen(false)}
+        onCreated={() => setRuntimeRefreshToken(t => t + 1)}
+      />
       {modelPreferences.error !== undefined
         ? (
           <div className="cxms-preferences-toast" role="alert" data-model-preferences-error="true">

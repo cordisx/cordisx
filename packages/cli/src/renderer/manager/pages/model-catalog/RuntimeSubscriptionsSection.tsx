@@ -1,16 +1,16 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
-import { Input } from 'tdesign-react/es/input/index.js'
-import { Select } from 'tdesign-react/es/select/index.js'
 import type { CordisXSessionPrincipalV1 } from '../../../../cli/manager-auth-principal.js'
-import type { RuntimeProfileDataMode, RuntimeProfileLoginJob, RuntimeProfileSummary } from '../../../../quota/types.js'
+import type { RuntimeProfileLoginJob, RuntimeProfileSummary } from '../../../../quota/types.js'
 import { HostIcon } from '../../../host-ui/HostIcon.js'
 import { IconButton } from '../../../host-ui/IconButton.js'
+import { ModelBrandIcon } from '../../../host-ui/ModelBrandIcon.js'
 import {
   clampBarWidth,
   formatQuotaBalance,
-  formatQuotaReset,
+  formatQuotaResetCompact,
   quotaErrorNote,
+  quotaRuntimeBrand,
   quotaRuntimeLabel,
   quotaStatusLabel,
   quotaStatusTone,
@@ -26,7 +26,15 @@ function profileKey(profile: Pick<RuntimeProfileSummary, 'runtime' | 'id'>): str
   return `${profile.runtime}:${profile.id}`
 }
 
-export function RuntimeSubscriptionsSection({ locale }: { readonly locale: string }) {
+export function RuntimeSubscriptionsSection({
+  locale,
+  refreshToken = 0,
+  onSelectProfile,
+}: {
+  readonly locale: string
+  readonly refreshToken?: number
+  readonly onSelectProfile?: (profile: RuntimeProfileSummary) => void
+}) {
   const zh = locale.toLowerCase().startsWith('zh')
   const sectionRef = useRef<HTMLElement>(null)
   const policy = useManagerPermissions(sectionRef.current?.ownerDocument.defaultView)
@@ -35,10 +43,6 @@ export function RuntimeSubscriptionsSection({ locale }: { readonly locale: strin
   const [profiles, setProfiles] = useState<readonly RuntimeProfileSummary[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
-  const [showCreate, setShowCreate] = useState(false)
-  const [displayName, setDisplayName] = useState('')
-  const [profileId, setProfileId] = useState('')
-  const [dataMode, setDataMode] = useState<RuntimeProfileDataMode>('host-isolated')
   const [busyKey, setBusyKey] = useState<string | undefined>(undefined)
   const [loginJobs, setLoginJobs] = useState<Readonly<Record<string, RuntimeProfileLoginJob>>>({})
 
@@ -78,9 +82,28 @@ export function RuntimeSubscriptionsSection({ locale }: { readonly locale: strin
     }
   }, [isGuestReadOnly, zh])
 
+  // SWR: fetch on mount and when refreshToken bumps (e.g. after registering a profile).
   useEffect(() => {
     if (isGuestReadOnly) return
-    void loadProfiles(false)
+    void loadProfiles(refreshToken > 0)
+  }, [isGuestReadOnly, loadProfiles, refreshToken])
+
+  // SWR: revalidate automatically on window focus and tab visibility change.
+  useEffect(() => {
+    if (isGuestReadOnly) return
+    const view = sectionRef.current?.ownerDocument.defaultView ?? (typeof window !== 'undefined' ? window : null)
+    const doc = sectionRef.current?.ownerDocument ?? (typeof document !== 'undefined' ? document : null)
+    if (!view || !doc) return
+    const onFocus = () => void loadProfiles(false)
+    const onVisibility = () => {
+      if (doc.visibilityState === 'visible') void loadProfiles(false)
+    }
+    view.addEventListener('focus', onFocus)
+    doc.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      view.removeEventListener('focus', onFocus)
+      doc.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [isGuestReadOnly, loadProfiles])
 
   // Poll active login jobs until completion/failure/timeout.
@@ -117,45 +140,6 @@ export function RuntimeSubscriptionsSection({ locale }: { readonly locale: strin
   }, [loginJobs, loadProfiles])
 
   if (isGuestReadOnly) return null
-
-  const handleCreate = async (event: FormEvent) => {
-    event.preventDefault()
-    const fetchFn = getFetch()
-    if (!fetchFn) return
-    const trimmedName = displayName.trim()
-    const trimmedId = profileId.trim().toLowerCase()
-    if (!trimmedName || !trimmedId) {
-      setError(zh ? '请填写显示名称和 Profile ID' : 'Display name and profile ID are required')
-      return
-    }
-    setBusyKey('create')
-    setError(undefined)
-    try {
-      const res = await fetchFn('/api/runtime-profiles', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          runtime: 'codex',
-          id: trimmedId,
-          displayName: trimmedName,
-          dataMode,
-        }),
-      })
-      const payload = await res.json().catch(() => ({})) as { readonly error?: string; readonly message?: string }
-      if (!res.ok) {
-        setError(payload.message ?? payload.error ?? `HTTP ${res.status}`)
-        return
-      }
-      setDisplayName('')
-      setProfileId('')
-      setDataMode('host-isolated')
-      setShowCreate(false)
-      await loadProfiles(true)
-    } finally {
-      setBusyKey(undefined)
-    }
-  }
 
   const handleSetDefault = async (profile: RuntimeProfileSummary) => {
     const fetchFn = getFetch()
@@ -234,90 +218,21 @@ export function RuntimeSubscriptionsSection({ locale }: { readonly locale: strin
       aria-label={zh ? '运行时订阅与多账号' : 'Runtime subscriptions & accounts'}
       data-runtime-subscriptions-section="true"
     >
-      <div className="cxms-subscriptions-header">
-        <h3 className="cxms-subscriptions-title">
-          {zh ? '运行时订阅与多账号' : 'Runtime subscriptions & accounts'}
-        </h3>
-        <div className="cxms-subscriptions-actions">
-          <IconButton
-            tag="button"
-            icon="reload-plugin"
-            label={zh ? '刷新订阅额度' : 'Refresh subscription quotas'}
-            loading={loading}
-            onClick={() => void loadProfiles(true)}
-          />
-          {canManage
-            ? (
-              <Button
-                tag="button"
-                size="small"
-                variant="outline"
-                data-register-profile-toggle="true"
-                onClick={() => setShowCreate(open => !open)}
-              >
-                {showCreate
-                  ? (zh ? '取消' : 'Cancel')
-                  : (zh ? '注册新账号 Profile' : 'Register new profile')}
-              </Button>
-            )
-            : null}
-        </div>
-      </div>
-
-      {error ? <p className="cxms-profile-error" role="alert">{error}</p> : null}
-
-      {showCreate && canManage
+      {error
         ? (
-          <form className="cxms-profile-form" data-register-profile-form="true" onSubmit={e => void handleCreate(e)}>
-            <label className="cxms-profile-field">
-              <span>{zh ? '显示名称' : 'Display name'}</span>
-              <Input
-                value={displayName}
-                placeholder={zh ? '例如：工作账号' : 'e.g. Work account'}
-                data-profile-display-name="true"
-                onChange={value => setDisplayName(String(value))}
-              />
-            </label>
-            <label className="cxms-profile-field">
-              <span>{zh ? 'Profile ID (slug)' : 'Profile ID (slug)'}</span>
-              <Input
-                value={profileId}
-                placeholder="work"
-                data-profile-id-input="true"
-                onChange={value => setProfileId(String(value))}
-              />
-            </label>
-            <label className="cxms-profile-field">
-              <span>{zh ? '数据模式' : 'Data mode'}</span>
-              <Select
-                value={dataMode}
-                options={[
-                  { label: zh ? '隔离账号 (host-isolated)' : 'Isolated (host-isolated)', value: 'host-isolated' },
-                  { label: zh ? '共享本机 (shared)' : 'Shared (shared)', value: 'shared' },
-                ]}
-                onChange={value => setDataMode(value === 'shared' ? 'shared' : 'host-isolated')}
-              />
-            </label>
-            <div className="cxms-profile-form-actions">
-              <Button
-                tag="button"
-                type="submit"
-                size="small"
-                theme="primary"
-                loading={busyKey === 'create'}
-                data-profile-create-submit="true"
-              >
-                {zh ? '注册' : 'Register'}
-              </Button>
-            </div>
-          </form>
+          <div className="cxms-subscriptions-actions">
+            <p className="cxms-profile-error" role="alert">{error}</p>
+            <Button tag="button" size="small" variant="text" onClick={() => void loadProfiles(true)}>
+              {zh ? '重试' : 'Retry'}
+            </Button>
+          </div>
         )
         : null}
 
       {profiles.length === 0 && loading
         ? <p className="cxr-quota-note">{zh ? '正在读取订阅与账号...' : 'Loading subscriptions...'}</p>
         : (
-          <div className="cxms-subscriptions-grid">
+          <div className="cxms-subscriptions-list">
             {profiles.map(profile => {
               const key = profileKey(profile)
               const quota = profile.quota
@@ -328,72 +243,140 @@ export function RuntimeSubscriptionsSection({ locale }: { readonly locale: strin
                 && !profile.isDefault
               const canSetDefault = canManage && profile.runtime === 'codex' && !profile.isDefault
               const canLogin = canManage && profile.runtime === 'codex'
+              const modeLabel = profile.dataMode === 'host-isolated'
+                ? (zh ? '独立' : 'isolated')
+                : (zh ? '共享' : 'shared')
               return (
                 <article
                   key={key}
-                  className="cxms-profile-card"
+                  className="cxms-sub-row"
                   data-runtime-profile-card={key}
                 >
-                  <div className="cxms-profile-header">
-                    <div className="cxms-profile-identity">
-                      <span className="cxms-profile-name">
-                        {quotaRuntimeLabel(profile.runtime)} · {profile.displayName}
+                  <div className="cxms-sub-row-main">
+                    <button
+                      type="button"
+                      className="cxms-sub-row-body"
+                      data-runtime-profile-open={key}
+                      onClick={() => onSelectProfile?.(profile)}
+                    >
+                      <span className="cxms-sub-icon-box" aria-hidden="true">
+                        <ModelBrandIcon brand={quotaRuntimeBrand(profile.runtime)} kind="provider" />
                       </span>
-                      <span className="cxms-profile-sub">
-                        {profile.accountLabel ?? (profile.id === 'default' ? 'default' : profile.id)}
-                      </span>
-                    </div>
-                    {quota
-                      ? (
-                        <span className="cxr-quota-badge" data-tone={quotaStatusTone(quota.status)}>
-                          {quotaStatusLabel(quota.status, zh)}
-                        </span>
-                      )
-                      : null}
-                  </div>
-                  <div className="cxms-profile-badges">
-                    {profile.isDefault
-                      ? <span className="cxr-quota-badge">{zh ? '默认' : 'Default'}</span>
-                      : null}
-                    {profile.planLabel ? <span className="cxr-quota-badge">{profile.planLabel}</span> : null}
-                    {profile.runtime === 'codex'
-                      ? <span className="cxr-quota-badge">{profile.dataMode}</span>
-                      : null}
-                  </div>
-                  {quota?.balance
-                    ? (
-                      <div className="cxr-quota-balance-row">
-                        <span className="cxr-quota-note">{quota.balance.label ?? (zh ? '余额' : 'Balance')}</span>
-                        <span className="cxr-quota-balance-amount">{formatQuotaBalance(quota.balance)}</span>
-                      </div>
-                    )
-                    : null}
-                  {quota?.windows.map(win => {
-                    const resetLabel = formatQuotaReset(win.resetAt, zh)
-                    return (
-                      <div key={win.id} className="cxr-quota-window">
-                        <div className="cxr-quota-window-row">
-                          <span>{win.label}{resetLabel ? ` · ${resetLabel}` : ''}</span>
-                          <span className="cxr-quota-window-val">{Math.round(win.usedPercent)}%</span>
+                      <div className="cxms-sub-info">
+                        <div className="cxms-sub-title-row">
+                          <span className="cxms-sub-name">
+                            {quotaRuntimeLabel(profile.runtime)} · {profile.displayName}
+                          </span>
+                          {profile.isDefault
+                            ? <span className="cxr-quota-badge">{zh ? '默认' : 'Default'}</span>
+                            : null}
+                          {profile.planLabel ? <span className="cxr-quota-plan-pill">{profile.planLabel}</span> : null}
+                          {profile.runtime === 'codex'
+                            ? <span className="cxr-quota-badge">{modeLabel}</span>
+                            : null}
+                          {quota
+                            ? (
+                              <span className="cxr-quota-status-chip" data-tone={quotaStatusTone(quota.status)}>
+                                <span className="cxr-quota-status-dot" aria-hidden="true" />
+                                {quotaStatusLabel(quota.status, zh)}
+                              </span>
+                            )
+                            : null}
                         </div>
-                        <div
-                          className="cxr-quota-bar"
-                          role="progressbar"
-                          aria-label={`${profile.displayName} ${win.label}`}
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          aria-valuenow={Math.round(clampBarWidth(win.usedPercent))}
-                        >
-                          <span
-                            className="cxr-quota-bar-fill"
-                            data-tone={quotaWindowTone(win.usedPercent)}
-                            style={{ width: `${clampBarWidth(win.usedPercent)}%` }}
+                        <div className="cxms-sub-meta-row">
+                          <span>
+                            {profile.accountLabel ?? (profile.id === 'default' ? 'default' : profile.id)}
+                          </span>
+                          {quota?.balance
+                            ? (
+                              <span className="cxr-quota-window-val">
+                                {quota.balance.label ? `${quota.balance.label} ` : ''}
+                                {formatQuotaBalance(quota.balance)}
+                              </span>
+                            )
+                            : null}
+                          {quota && quota.windows.length > 0
+                            ? (
+                              <span className="cxms-sub-quota-strip">
+                                {quota.windows.map(win => {
+                                  const resetCompact = formatQuotaResetCompact(win.resetAt, zh)
+                                  return (
+                                    <span key={win.id} className="cxms-sub-mini-window">
+                                      <span>{win.label}</span>
+                                      <span
+                                        className="cxms-sub-mini-bar"
+                                        role="progressbar"
+                                        aria-label={`${profile.displayName} ${win.label}`}
+                                        aria-valuemin={0}
+                                        aria-valuemax={100}
+                                        aria-valuenow={Math.round(clampBarWidth(win.usedPercent))}
+                                      >
+                                        <span
+                                          className="cxr-quota-bar-fill"
+                                          data-tone={quotaWindowTone(win.usedPercent)}
+                                          style={{ width: `${clampBarWidth(win.usedPercent)}%` }}
+                                        />
+                                      </span>
+                                      <span className="cxr-quota-window-val">{Math.round(win.usedPercent)}%</span>
+                                      {resetCompact ? <span>· {resetCompact}</span> : null}
+                                    </span>
+                                  )
+                                })}
+                              </span>
+                            )
+                            : note
+                            ? <span>{note}</span>
+                            : null}
+                        </div>
+                      </div>
+                    </button>
+
+                    <div className="cxms-sub-row-actions">
+                      {canSetDefault
+                        ? (
+                          <Button
+                            tag="button"
+                            size="small"
+                            variant="outline"
+                            disabled={isBusy}
+                            data-profile-set-default={key}
+                            onClick={() => void handleSetDefault(profile)}
+                          >
+                            {zh ? '设为默认' : 'Set default'}
+                          </Button>
+                        )
+                        : null}
+                      {canLogin
+                        ? (
+                          <Button
+                            tag="button"
+                            size="small"
+                            variant="outline"
+                            disabled={isBusy || job?.state === 'starting' || job?.state === 'awaiting-user'}
+                            data-profile-login={key}
+                            onClick={() => void handleStartLogin(profile)}
+                          >
+                            {zh ? '登录账号' : 'Sign in'}
+                          </Button>
+                        )
+                        : null}
+                      {canDelete
+                        ? (
+                          <IconButton
+                            tag="button"
+                            icon="delete"
+                            theme="danger"
+                            label={zh ? `删除 ${profile.displayName}` : `Delete ${profile.displayName}`}
+                            disabled={isBusy}
+                            data-profile-delete={key}
+                            onClick={() => void handleDelete(profile)}
                           />
-                        </div>
-                      </div>
-                    )
-                  })}
-                  {note ? <p className="cxr-quota-note">{note}</p> : null}
+                        )
+                        : null}
+                      {onSelectProfile ? <span className="cxms-sub-chevron" aria-hidden="true" /> : null}
+                    </div>
+                  </div>
+
                   {job && job.state !== 'idle'
                     ? (
                       <div className="cxms-profile-login-box" data-profile-login-state={job.state}>
@@ -425,62 +408,6 @@ export function RuntimeSubscriptionsSection({ locale }: { readonly locale: strin
                       </div>
                     )
                     : null}
-                  <div className="cxms-profile-actions">
-                    {canSetDefault
-                      ? (
-                        <Button
-                          tag="button"
-                          size="small"
-                          variant="outline"
-                          disabled={isBusy}
-                          data-profile-set-default={key}
-                          onClick={() => void handleSetDefault(profile)}
-                        >
-                          {zh ? '设为默认' : 'Set default'}
-                        </Button>
-                      )
-                      : null}
-                    {canLogin
-                      ? (
-                        <Button
-                          tag="button"
-                          size="small"
-                          variant="outline"
-                          disabled={isBusy || job?.state === 'starting' || job?.state === 'awaiting-user'}
-                          data-profile-login={key}
-                          onClick={() => void handleStartLogin(profile)}
-                        >
-                          {zh ? '登录账号' : 'Sign in'}
-                        </Button>
-                      )
-                      : null}
-                    {canDelete
-                      ? (
-                        <IconButton
-                          tag="button"
-                          icon="delete"
-                          theme="danger"
-                          label={zh ? `删除 ${profile.displayName}` : `Delete ${profile.displayName}`}
-                          disabled={isBusy}
-                          data-profile-delete={key}
-                          onClick={() => void handleDelete(profile)}
-                        />
-                      )
-                      : null}
-                    {quota?.dashboardUrl && (quota.status === 'unsupported' || quota.status === 'unauthenticated')
-                      ? (
-                        <a
-                          className="cxr-quota-console-link"
-                          href={quota.dashboardUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          <span>{zh ? '控制台' : 'Console'}</span>
-                          <HostIcon token="external-link" size={11} />
-                        </a>
-                      )
-                      : null}
-                  </div>
                 </article>
               )
             })}

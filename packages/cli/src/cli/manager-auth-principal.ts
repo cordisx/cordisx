@@ -98,6 +98,7 @@ const GUEST_BLOCKED_API_PREFIXES = [
   '/api/rbac/',
   '/api/config/',
   '/api/model-services/',
+  '/api/quotas/',
   '/api/runtime-profiles/',
   '/api/usage/',
   '/api/mesh/',

@@ -186,6 +186,15 @@ export class RuntimeProfilesService {
       for (const entry of snapshot.entries) {
         if (entry.kind === 'runtime-subscription' && entry.runtime) {
           quotaMap.set(`${entry.runtime}:${entry.profileId ?? 'default'}`, entry)
+          if (entry.aliasProfileIds) {
+            for (const aliasId of entry.aliasProfileIds) {
+              quotaMap.set(`${entry.runtime}:${aliasId}`, {
+                ...entry,
+                id: `runtime:${entry.runtime}:${aliasId}`,
+                profileId: aliasId,
+              })
+            }
+          }
         }
       }
     }
