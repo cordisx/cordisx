@@ -678,6 +678,7 @@ export function createManagerWebAuthController(options: ManagerWebAuthController
       ensureAuthProvidersLoaded,
       getPublicOrigin: resolvePublicOrigin,
       requestOrigin,
+      ...(options.webAccess ? { webAccess: options.webAccess } : {}),
       ...(options.authProviderFetch ? { authProviderFetch: options.authProviderFetch } : {}),
       ...(options.authProviderApiBaseUrl ? { authProviderApiBaseUrl: options.authProviderApiBaseUrl } : {}),
       ...(cookieNames.suffix ? { cookieSuffix: cookieNames.suffix } : {}),

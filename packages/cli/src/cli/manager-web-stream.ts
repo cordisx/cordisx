@@ -69,6 +69,8 @@ export interface AttachManagerWebStreamOptions {
   readonly heartbeatIntervalMs?: number
   /** Optional sibling WebSocket pathnames on the same HTTP server to leave unhandled by this listener. */
   readonly ignorePathnames?: readonly string[]
+  /** When true, compare `X-Forwarded-Host` (first hop) before `Host` against the resolved allowlisted authority. */
+  readonly trustForwardedHost?: boolean
 }
 
 export type ManagerSessionTerminationReason =
@@ -550,7 +552,14 @@ export function attachManagerWebStream(options: AttachManagerWebStreamOptions): 
       const managerOrigin = options.getManagerOrigin(request)
       if (!authority || !managerOrigin) return rejectUpgrade(socket, 503, 'Service Unavailable')
 
-      if (request.headers.host !== authority) {
+      const forwardedHostHeader = options.trustForwardedHost ? request.headers['x-forwarded-host'] : undefined
+      const firstForwardedHost = (Array.isArray(forwardedHostHeader) ? forwardedHostHeader[0] : forwardedHostHeader)
+        ?.split(',')[0]?.trim().toLowerCase()
+      const incomingHost = options.trustForwardedHost
+        ? (firstForwardedHost || request.headers.host?.trim().toLowerCase())
+        : request.headers.host
+      const expectedAuthority = options.trustForwardedHost ? authority.toLowerCase() : authority
+      if (incomingHost !== expectedAuthority) {
         return rejectUpgrade(socket, 403, 'Forbidden')
       }
       const origin = request.headers.origin

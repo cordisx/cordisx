@@ -11,7 +11,6 @@ import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { extractApiKeyFromRequest } from '../auth/api-keys.js'
 import { createApiKeySession } from './manager-web-api-key-routes.js'
-import type { HomeConfigWebAccess } from '../config/home-config-web-auth.js'
 import type { PluginManagementRpcOperation } from '../launcher/management-rpc.js'
 import {
   isGuestPrincipal,
@@ -41,7 +40,12 @@ import { MANAGER_RENDERER_BINDING_WIRE_BYTES } from '../independent-manager/owne
 import { rendererManagementWrite } from '../management/renderer-operation-mode.js'
 import * as managerResume from './manager-session-resume.js'
 import type { ManagerRecoveryStore } from './manager-recovery-store.js'
-import { listenManagerWeb, listenManagerWebPublic } from './manager-web-listener.js'
+import {
+  buildPublicOriginAllowlist,
+  createListenerOriginResolver,
+  listenManagerWeb,
+  listenManagerWebPublic,
+} from './manager-web-listener.js'
 import { makeManagerSessionRoom } from './manager-web-session-capacity.js'
 import { ManagerBootstrapEntries } from './manager-bootstrap-entries.js'
 import { ManagerDirectSessionAttempts } from './manager-direct-session-attempts.js'
@@ -60,7 +64,7 @@ import {
 import { createManagerWebSessionRetirer } from './manager-web-session-retire.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import { canonicalManagedConsoleBrowserOrigins } from '../launcher/managed-console-browser-gateway.js'
-import { canonicalManagerBrowserOrigin, isManagerBrowserOrigin } from '../independent-manager/manager-browser-origin.js'
+import { canonicalManagerBrowserOrigin } from '../independent-manager/manager-browser-origin.js'
 import { managerWebBody as body, managerWebJson as json, managerWebObject as object } from './manager-web-http.js'
 import { ManagerWebCompressionCache, wrapManagerWebCompression } from './manager-web-compression.js'
 import {
@@ -113,6 +117,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
   const publicOrigin = options.publicOrigin === undefined
     ? undefined
     : canonicalManagerBrowserOrigin(options.publicOrigin)
+  const publicAllowlist = buildPublicOriginAllowlist(options.webAccess, publicOrigin)
   const devChannel = new development.ManagerWebDevelopmentChannel(options.development)
   const hostCode = new ManagerHostCodeReader()
   const bootstrapCache = new ManagerRendererBootstrapCache()
@@ -137,6 +142,13 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
   let managerOrigin = ''
   let publicListenerOrigin: string | undefined
   let publicListenerAuthority: string | undefined
+  const resolveRequestOrigin = createListenerOriginResolver({
+    publicAllowlist,
+    getManagerOrigin: () => managerOrigin,
+    getAuthority: () => authority,
+    getPublicListenerOrigin: () => publicListenerOrigin,
+    getPublicListenerAuthority: () => publicListenerAuthority,
+  })
   let publicServer: Server | undefined
   let streamController: ReturnType<typeof attachManagerWebStream> | undefined
   let publicStreamController: ReturnType<typeof attachManagerWebStream> | undefined
@@ -304,16 +316,10 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
       options.meshService
       && await handleMeshPeerHttpRoutes({ request, response, service: options.meshService, usageOverview })
     ) return
-    const dynamicPublicOrigin = isPublicListener && publicListenerAuthority === undefined && request.headers.host
-        && isManagerBrowserOrigin(`http://${request.headers.host}`)
-      ? `http://${request.headers.host}`
-      : undefined
-    const effectiveOrigin = isPublicListener
-      ? (dynamicPublicOrigin ?? publicListenerOrigin ?? `http://${request.headers.host ?? authority}`)
-      : managerOrigin
-    const effectiveAuthority = isPublicListener
-      ? (publicListenerAuthority ?? request.headers.host ?? authority)
-      : authority
+    const { effectiveOrigin, effectiveAuthority, publicHostRejected } = resolveRequestOrigin(
+      request,
+      isPublicListener,
+    )
     response.setHeader('cache-control', 'no-store')
     response.setHeader('referrer-policy', 'no-referrer')
     response.setHeader('x-content-type-options', 'nosniff')
@@ -328,9 +334,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
     if (!isPublicListener && request.headers.host !== effectiveAuthority) {
       return json(response, 403, { error: 'INVALID_HOST' })
     }
-    if (
-      isPublicListener && publicListenerAuthority !== undefined && request.headers.host !== publicListenerAuthority
-    ) {
+    if (isPublicListener && publicHostRejected) {
       return json(response, 403, { error: 'INVALID_HOST' })
     }
     const hasApiKeyHeader = extractApiKeyFromRequest(request) !== undefined
@@ -920,6 +924,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
     targetServer: Server,
     getAuthority: (req?: IncomingMessage) => string,
     getManagerOrigin: (req?: IncomingMessage) => string,
+    trustForwardedHost = false,
   ) =>
     options.realtimeHub && attachManagerWebStream({
       server: targetServer,
@@ -934,6 +939,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
         : { authorizeSubscription: options.authorizeStreamSubscription }),
       authorizePrincipal: principalStreamAuthorizer,
       ...(browserCdp.ignoreStreamPathnames ? { ignorePathnames: browserCdp.ignoreStreamPathnames } : {}),
+      ...(trustForwardedHost ? { trustForwardedHost: true } : {}),
     })
   streamController = attachStream(server, () => authority, () => managerOrigin)
   browserCdp.attachServer(server, () => managerOrigin)
@@ -945,21 +951,15 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
     publicServer = createServer((request, response) => void handleHttpRequest(request, response, true))
     if (options.onUnavailable) publicServer.on('error', options.onUnavailable)
     const bound = await listenManagerWebPublic(publicServer, bindHost, options.webAccess.port ?? 19646)
-    publicListenerOrigin = options.webAccess.publicOrigin
-      ?? `http://${bindHost === '0.0.0.0' ? '127.0.0.1' : bindHost}:${bound.port}`
-    publicListenerAuthority = options.webAccess.publicOrigin ? new URL(options.webAccess.publicOrigin).host : undefined
-    const resolvePublicOrigin = (req?: IncomingMessage) =>
-      publicListenerAuthority === undefined && req?.headers.host && isManagerBrowserOrigin(`http://${req.headers.host}`)
-        ? `http://${req.headers.host}`
-        : publicListenerOrigin!
+    const primary = options.webAccess.publicOrigin ?? publicAllowlist[0]
+    publicListenerOrigin = primary ?? `http://${bindHost === '0.0.0.0' ? '127.0.0.1' : bindHost}:${bound.port}`
+    publicListenerAuthority = primary ? new URL(primary).host : undefined
+    const resolvePublicOrigin = (req?: IncomingMessage) => resolveRequestOrigin(req, true).effectiveOrigin
     publicStreamController = attachStream(
       publicServer,
-      req =>
-        publicListenerAuthority
-          ?? (req?.headers.host && isManagerBrowserOrigin(`http://${req.headers.host}`)
-            ? req.headers.host
-            : new URL(publicListenerOrigin!).host),
+      req => resolveRequestOrigin(req, true).effectiveAuthority,
       resolvePublicOrigin,
+      publicAllowlist.length > 0,
     )
     browserCdp.attachServer(publicServer, resolvePublicOrigin)
   }

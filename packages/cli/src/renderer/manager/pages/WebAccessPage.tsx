@@ -6,6 +6,22 @@ import { SchemaForm } from '../../host-ui/SchemaForm.js'
 import type { NotificationCenter } from '../../notifications/model.js'
 import { asRecord, type AuthSettingsPayload } from '../model/auth-settings.js'
 
+function parseAdditionalOriginsInput(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.filter((item): item is string => typeof item === 'string').map(item => item.trim()).filter(Boolean)
+  }
+  if (typeof raw !== 'string') return []
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const entry of raw.split(/[\r\n,]+/u)) {
+    const trimmed = entry.trim()
+    if (!trimmed || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    result.push(trimmed)
+  }
+  return result
+}
+
 function buildWebAccessFormValue(webAccess: HomeConfigWebAccess): Record<string, unknown> {
   return {
     webAccess: {
@@ -13,6 +29,7 @@ function buildWebAccessFormValue(webAccess: HomeConfigWebAccess): Record<string,
       bindHost: webAccess.bindHost ?? '0.0.0.0',
       port: webAccess.port ?? 19646,
       publicOrigin: webAccess.publicOrigin ?? '',
+      additionalOrigins: (webAccess.additionalOrigins ?? []).join('\n'),
     },
   }
 }
@@ -24,12 +41,15 @@ function serializeWebAccessDraft(draft: Readonly<Record<string, unknown>>): {
   const bindHost = typeof rawWeb.bindHost === 'string' ? rawWeb.bindHost.trim() : ''
   const publicOrigin = typeof rawWeb.publicOrigin === 'string' ? rawWeb.publicOrigin.trim() : ''
   const port = typeof rawWeb.port === 'number' && Number.isInteger(rawWeb.port) ? rawWeb.port : undefined
+  const additionalOrigins = parseAdditionalOriginsInput(rawWeb.additionalOrigins)
+    .filter(origin => origin !== publicOrigin)
   return {
     webAccess: {
       enabled: Boolean(rawWeb.enabled),
       ...(bindHost ? { bindHost } : {}),
       ...(port !== undefined ? { port } : {}),
       ...(publicOrigin ? { publicOrigin } : {}),
+      ...(additionalOrigins.length > 0 ? { additionalOrigins } : {}),
     },
   }
 }
@@ -131,6 +151,19 @@ export function WebAccessPage(
           ? '用于生成登录回调与分享链接的完整外部访问地址。'
           : 'External base URL used for sign-in callbacks and share links.',
         placeholder: 'http://10.37.51.228:19646',
+        defaultValue: '',
+        visibleWhen: { field: 'webAccess.enabled', equals: true },
+        group: webAccessGroup,
+      },
+      {
+        key: 'webAccess.additionalOrigins',
+        type: 'string',
+        role: 'textarea',
+        label: zh ? '附加访问根地址' : 'Additional origins',
+        description: zh
+          ? '逗号或换行分隔的反向代理 / HTTPS 访问地址；列出的地址会自动生成对应的 OAuth 回调地址。'
+          : 'Comma- or newline-separated reverse-proxy / HTTPS origins. Listed origins automatically receive matching OAuth callback URLs.',
+        placeholder: 'https://example.org:25979',
         defaultValue: '',
         visibleWhen: { field: 'webAccess.enabled', equals: true },
         group: webAccessGroup,

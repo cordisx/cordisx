@@ -30,6 +30,7 @@ import {
   findAuthInstanceForRoute,
   handleAuthInstanceCrudRoutes,
   handleAuthSettingsRoute,
+  resolveActivePublicOrigin,
 } from './manager-auth-instances.js'
 import type { AuthProviderRegistry } from './manager-auth-providers.js'
 import {
@@ -179,6 +180,7 @@ export interface ManagerWebAuthOptions {
   readonly ensureAuthProvidersLoaded?: () => Promise<void>
   readonly getPublicOrigin: () => string | undefined
   readonly requestOrigin: string
+  readonly webAccess?: HomeConfigWebAccess | undefined
   readonly authProviderFetch?: (input: string, init?: RequestInit) => Promise<Response>
   readonly authProviderApiBaseUrl?: string
   readonly cookieSuffix?: string
@@ -255,15 +257,19 @@ function buildHostContextForProvider(input: {
   readonly webAccess?: HomeConfigWebAccess
   readonly fullConfig?: HomeConfig
 }) {
-  const publicOrigin = input.auth.getPublicOrigin() ?? input.webAccess?.publicOrigin ?? input.auth.requestOrigin
+  const activeOrigin = resolveActivePublicOrigin({
+    requestOrigin: input.auth.requestOrigin,
+    getPublicOrigin: input.auth.getPublicOrigin,
+    webAccess: input.webAccess ?? input.auth.webAccess,
+  })
   const cookieNames = resolveCookieNames(input.auth)
   return buildAuthProviderHostContext({
     providerId: input.providerId,
     ...(input.instanceId ? { instanceId: input.instanceId } : {}),
     homeDir: input.auth.homeDir,
     profileId: input.auth.profileId,
-    publicOrigin,
-    secure: isSecureRequest(input.request, publicOrigin),
+    publicOrigin: activeOrigin,
+    secure: isSecureRequest(input.request, activeOrigin),
     ...(cookieNames.suffix ? { cookieSuffix: cookieNames.suffix } : {}),
     env: input.auth.env ?? process.env,
     ...(input.auth.authProviderFetch ? { fetchImpl: input.auth.authProviderFetch } : {}),
@@ -282,11 +288,15 @@ async function describeRegisteredProviders(input: {
   }
   readonly includeConfig: boolean
 }) {
-  const publicOrigin = input.auth.getPublicOrigin() ?? input.cfg.webAccess?.publicOrigin ?? input.auth.requestOrigin
+  const activeOrigin = resolveActivePublicOrigin({
+    requestOrigin: input.auth.requestOrigin,
+    getPublicOrigin: input.auth.getPublicOrigin,
+    webAccess: input.cfg.webAccess ?? input.auth.webAccess,
+  })
   return await describeConfiguredAuthInstances({
     request: input.request,
     auth: input.auth,
-    secure: isSecureRequest(input.request, publicOrigin),
+    secure: isSecureRequest(input.request, activeOrigin),
     cfg: input.cfg,
     includeConfig: input.includeConfig,
   })
@@ -329,7 +339,12 @@ export async function handlePublicAuthRoutes(input: {
 
   if (request.method === 'GET' && url.pathname === '/api/auth/continue') {
     const next = sanitizeAuthNextPath(url.searchParams.get('next'))
-    const secure = isSecureRequest(request, auth.getPublicOrigin() ?? auth.requestOrigin)
+    const activeOrigin = resolveActivePublicOrigin({
+      requestOrigin: auth.requestOrigin,
+      getPublicOrigin: auth.getPublicOrigin,
+      webAccess: auth.webAccess,
+    })
+    const secure = isSecureRequest(request, activeOrigin)
     const legacyOwned = auth.inspectOwnedLegacyCookies?.(request)
     // Clear only the temporary renderer cookie; keep cordisx_share_session so
     // Browser Back to /share/:shareId stays authorized without losing access.
@@ -761,7 +776,12 @@ export async function handleAuthenticatedAuthRoutes(input: {
       managerWebJson(response, 400, { error: 'INVALID_REQUEST' })
       return true
     }
-    const secure = isSecureRequest(request, auth.getPublicOrigin())
+    const activeOrigin = resolveActivePublicOrigin({
+      requestOrigin: auth.requestOrigin,
+      getPublicOrigin: auth.getPublicOrigin,
+      webAccess: auth.webAccess,
+    })
+    const secure = isSecureRequest(request, activeOrigin)
     if (rawBody.mode === 'loopback-owner') {
       if (input.isLoopbackOwnerAllowed !== true) {
         managerWebJson(response, 403, { error: 'FORBIDDEN' })
@@ -827,7 +847,12 @@ export async function handleAuthenticatedAuthRoutes(input: {
       ? bodyObj.accountId.trim()
       : undefined
     const logoutAll = bodyObj?.all === true
-    const secure = isSecureRequest(request, auth.getPublicOrigin())
+    const activeOrigin = resolveActivePublicOrigin({
+      requestOrigin: auth.requestOrigin,
+      getPublicOrigin: auth.getPublicOrigin,
+      webAccess: auth.webAccess,
+    })
+    const secure = isSecureRequest(request, activeOrigin)
     const legacyOwned = auth.inspectOwnedLegacyCookies?.(request)
 
     if (auth.revokeBrowserGrants) {
@@ -908,7 +933,12 @@ export async function handleAuthenticatedAuthRoutes(input: {
       managerWebJson(response, 403, { error: 'FORBIDDEN' })
       return true
     }
-    const secure = isSecureRequest(request, auth.getPublicOrigin() ?? auth.requestOrigin)
+    const activeOrigin = resolveActivePublicOrigin({
+      requestOrigin: auth.requestOrigin,
+      getPublicOrigin: auth.getPublicOrigin,
+      webAccess: auth.webAccess,
+    })
+    const secure = isSecureRequest(request, activeOrigin)
     return await handleAuthInstanceCrudRoutes({ request, response, url, auth, secure })
   }
 
@@ -917,7 +947,12 @@ export async function handleAuthenticatedAuthRoutes(input: {
       managerWebJson(response, 403, { error: 'FORBIDDEN', requiredScope: 'host.accounts.manage' })
       return true
     }
-    const secure = isSecureRequest(request, auth.getPublicOrigin() ?? auth.requestOrigin)
+    const activeOrigin = resolveActivePublicOrigin({
+      requestOrigin: auth.requestOrigin,
+      getPublicOrigin: auth.getPublicOrigin,
+      webAccess: auth.webAccess,
+    })
+    const secure = isSecureRequest(request, activeOrigin)
     return await handleAuthSettingsRoute({
       request,
       response,

@@ -7,6 +7,7 @@ import {
 } from '../auth-provider-contract.js'
 import { type HomeConfig, updateHomeConfigAtomic } from '../config/home-config.js'
 import {
+  configuredPublicOrigins,
   DEFAULT_AUTH_ONBOARDING_POLICY,
   type HomeConfigAuth,
   type HomeConfigAuthInstance,
@@ -75,6 +76,7 @@ export interface AuthInstanceContextOptions {
   readonly ensureAuthProvidersLoaded?: () => Promise<void>
   readonly getPublicOrigin: () => string | undefined
   readonly requestOrigin: string
+  readonly webAccess?: HomeConfigWebAccess | undefined
   readonly authProviderFetch?: (input: string, init?: RequestInit) => Promise<Response>
   readonly authProviderApiBaseUrl?: string
   readonly cookieSuffix?: string
@@ -229,6 +231,38 @@ export function generateUniqueAuthInstanceId(type: string, existingIds: Readonly
   return `${type}-${Date.now()}`
 }
 
+/** Resolve the active origin for OAuth callbacks, accepting `requestOrigin` only when allowlisted. */
+export function resolveActivePublicOrigin(input: {
+  readonly requestOrigin: string
+  readonly getPublicOrigin: () => string | undefined
+  readonly webAccess?: HomeConfigWebAccess | undefined
+}): string {
+  const allowed = configuredPublicOrigins(input.webAccess)
+  let normalizedRequestOrigin: string | undefined
+  try {
+    normalizedRequestOrigin = new URL(input.requestOrigin).origin
+  } catch {
+    normalizedRequestOrigin = undefined
+  }
+  const primary = input.getPublicOrigin() ?? input.webAccess?.publicOrigin
+  let normalizedPrimary: string | undefined
+  if (primary) {
+    try {
+      normalizedPrimary = new URL(primary).origin
+    } catch {
+      normalizedPrimary = undefined
+    }
+  }
+  if (
+    normalizedRequestOrigin
+    && (allowed.includes(normalizedRequestOrigin)
+      || (normalizedPrimary !== undefined && normalizedPrimary === normalizedRequestOrigin))
+  ) {
+    return normalizedRequestOrigin
+  }
+  return primary ?? input.requestOrigin
+}
+
 export async function describeConfiguredAuthInstances(input: {
   readonly request: IncomingMessage
   readonly auth: AuthInstanceContextOptions
@@ -241,7 +275,11 @@ export async function describeConfiguredAuthInstances(input: {
   readonly includeConfig: boolean
 }): Promise<readonly DescribedAuthInstance[]> {
   await input.auth.ensureAuthProvidersLoaded?.()
-  const publicOrigin = input.auth.getPublicOrigin() ?? input.cfg.webAccess?.publicOrigin ?? input.auth.requestOrigin
+  const publicOrigin = resolveActivePublicOrigin({
+    requestOrigin: input.auth.requestOrigin,
+    getPublicOrigin: input.auth.getPublicOrigin,
+    webAccess: input.cfg.webAccess ?? input.auth.webAccess,
+  })
   const instances = resolveConfiguredAuthInstances(input.cfg.auth, input.auth.authProviderRegistry)
 
   return await Promise.all(
