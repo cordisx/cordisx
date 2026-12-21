@@ -1,5 +1,11 @@
-import type { ChannelStoreState } from './store.js'
-import type { ChannelConversationRef, ChannelOutboundSourceSession, ChannelTenantRef } from './types.js'
+import type { ChannelRichtextBlockV3, ChannelRichtextInlineV3 } from './outbound-richtext-v3.js'
+import type { ChannelStoreState, StoredOutboxRecord } from './store.js'
+import type {
+  ChannelContentBlock,
+  ChannelConversationRef,
+  ChannelOutboundSourceSession,
+  ChannelTenantRef,
+} from './types.js'
 import { sanitizedThread } from './runtime-validation.js'
 
 export interface ChannelTransportActivity {
@@ -31,6 +37,136 @@ export interface ChannelTransportActivity {
 const same = (left: ChannelConversationRef, right: ChannelTenantRef & { readonly conversationId?: string }) =>
   left.adapterId === right.adapterId && left.accountId === right.accountId && left.tenantId === right.tenantId
   && (right.conversationId === undefined || left.conversationId === right.conversationId)
+
+function mediaLabel(type: string): string {
+  switch (type) {
+    case 'image':
+      return '[图片]'
+    case 'file':
+      return '[文件]'
+    case 'audio':
+      return '[语音]'
+    case 'video':
+      return '[视频]'
+    default:
+      return '[附件]'
+  }
+}
+
+function inboxAttachmentLabel(mediaType: string): string {
+  const lower = mediaType.toLowerCase()
+  if (lower.startsWith('image/')) return '[图片]'
+  if (lower.startsWith('audio/')) return '[语音]'
+  if (lower.startsWith('video/')) return '[视频]'
+  return '[文件]'
+}
+
+function formatInlineCode(text: string): string {
+  const runs = text.match(/`+/gu) ?? []
+  const delimiter = '`'.repeat(Math.max(0, ...runs.map(run => run.length)) + 1)
+  const pad = text.startsWith('`') || text.endsWith('`') || (text.startsWith(' ') && text.endsWith(' '))
+  return `${delimiter}${pad ? ' ' : ''}${text}${pad ? ' ' : ''}${delimiter}`
+}
+
+function formatCodeBlock(text: string, language?: string): string {
+  const runs = text.match(/`+/gu) ?? []
+  const fence = '`'.repeat(Math.max(3, ...runs.map(run => run.length + 1)))
+  const lang = language ? language.toLowerCase() : ''
+  return `${fence}${lang}\n${text}\n${fence}`
+}
+
+function formatStyledText(text: string, style: 'plain' | 'strong' | 'emphasis' | 'code'): string {
+  if (!text) return ''
+  switch (style) {
+    case 'strong':
+      return `**${text}**`
+    case 'emphasis':
+      return `*${text}*`
+    case 'code':
+      return formatInlineCode(text)
+    default:
+      return text
+  }
+}
+
+function formatRichtextNode(node: ChannelRichtextInlineV3): string {
+  switch (node.type) {
+    case 'text':
+      return formatStyledText(node.text, node.style)
+    case 'mention':
+      return `@${node.userId}`
+    case 'link':
+      return `[${node.text}](${node.url})`
+    case 'image':
+      return '[图片]'
+  }
+}
+
+function formatRichtextBlock(block: ChannelRichtextBlockV3): string {
+  if (!('type' in block)) {
+    return formatStyledText(block.text, block.style)
+  }
+  switch (block.type) {
+    case 'paragraph':
+      return block.nodes.map(formatRichtextNode).join('')
+    case 'code':
+      return formatCodeBlock(block.text, block.language)
+    case 'inline-code':
+      return formatInlineCode(block.text)
+  }
+}
+
+function extractInboxDisplayText(blocks: readonly ChannelContentBlock[]): string {
+  const text = blocks.filter(block => block.type === 'text').map(block => block.text).join('\n')
+  if (text.trim().length > 0) return text
+  return blocks
+    .filter(block => block.type !== 'text')
+    .map(block => block.type === 'attachment' ? inboxAttachmentLabel(block.mediaType) : '[附件]')
+    .join('\n')
+}
+
+export function extractOutboxDisplayText(record: StoredOutboxRecord): string {
+  if (record.text.trim().length > 0) return record.text
+  if (record.content) {
+    let extracted = ''
+    switch (record.content.type) {
+      case 'text':
+        extracted = record.content.text
+        break
+      case 'card':
+        extracted = [record.content.title, record.content.body].filter(Boolean).join('\n\n')
+        break
+      case 'richtext':
+        extracted = record.content.blocks
+          .map(formatRichtextBlock)
+          .filter(part => part.trim().length > 0)
+          .join('\n\n')
+        break
+      case 'image':
+      case 'file':
+      case 'audio':
+      case 'video':
+        extracted = mediaLabel(record.content.type)
+        break
+    }
+    if (extracted.trim().length > 0) return extracted
+  }
+  if (record.questionCard) {
+    const question = record.questionCard.question.trim()
+    const options = record.questionCard.options.map(option => option.trim()).filter(Boolean)
+    const formatted = [question, options.length > 0 ? options.map(option => `- ${option}`).join('\n') : '']
+      .filter(Boolean)
+      .join('\n\n')
+    if (formatted.length > 0) return formatted
+  }
+  if (record.fallback?.mode === 'text' && record.fallback.text.trim().length > 0) {
+    return record.fallback.text
+  }
+  if (record.media) {
+    return mediaLabel(record.media.type)
+  }
+  return ''
+}
 
 /** Launcher management reads actual transport facts, never task text or recalled handles. */
 export function conversationReadback(
@@ -65,7 +201,7 @@ export function conversationReadback(
       direction: 'incoming',
       state: record.status === 'applied' ? 'received' : record.status === 'dead-letter' ? 'failed' : record.status,
       occurredAt: record.receivedAt,
-      text: record.envelope.input.content.filter(block => block.type === 'text').map(block => block.text).join('\n'),
+      text: extractInboxDisplayText(record.envelope.input.content),
       ...(event.actor === undefined ? {} : { actorId: event.actor.userId }),
       eventId: event.eventId,
       ...(event.messageId === undefined ? {} : { externalMessageId: event.messageId }),
@@ -93,7 +229,7 @@ export function conversationReadback(
         ? 'unknown'
         : record.status,
       occurredAt: record.createdAt,
-      text: record.text,
+      text: extractOutboxDisplayText(record),
       ...(record.externalMessageId === undefined ? {} : { externalMessageId: record.externalMessageId }),
       ...(record.target.semantics !== 'conversation' && record.target.threadId
           && record.target.threadId !== record.target.conversationId
