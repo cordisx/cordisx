@@ -1,6 +1,6 @@
 {
   "name": "cordisx",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "description": "An experimental Cordis-powered UI plugin host for Codex Desktop",
   "type": "module",
   "files": [
