@@ -1,0 +1,449 @@
+import { JSDOM } from 'jsdom'
+import React, { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { QuotaEntry, QuotaSnapshot, RuntimeProfileSummary } from '../packages/cli/src/quota/types.js'
+import { computeWindowBurnProjection } from '../packages/cli/src/renderer/manager/components/quota-format.js'
+import { SubscriptionQuotaAction } from '../packages/cli/src/renderer/manager/components/SubscriptionQuotaAction.js'
+import { ProviderQuotaCard } from '../packages/cli/src/renderer/manager/pages/model-catalog/ProviderQuotaCard.js'
+import { RegisterRuntimeProfileDialog } from '../packages/cli/src/renderer/manager/pages/model-catalog/RegisterRuntimeProfileDialog.js'
+import { RuntimeSubscriptionDetailPage } from '../packages/cli/src/renderer/manager/pages/model-catalog/RuntimeSubscriptionDetailPage.js'
+import { RuntimeSubscriptionsSection } from '../packages/cli/src/renderer/manager/pages/model-catalog/RuntimeSubscriptionsSection.js'
+import { reactManagerFixture } from './helpers/react-manager.js'
+
+vi.mock('../packages/cli/src/renderer/host-ui/HostIcon.js', () => ({
+  HostIcon: ({ token }: { readonly token: string }) => <span data-host-icon={token} />,
+}))
+
+const globals = {
+  window: globalThis.window,
+  document: globalThis.document,
+  HTMLElement: globalThis.HTMLElement,
+  Element: globalThis.Element,
+  Node: globalThis.Node,
+  MutationObserver: globalThis.MutationObserver,
+  requestAnimationFrame: globalThis.requestAnimationFrame,
+  cancelAnimationFrame: globalThis.cancelAnimationFrame,
+  IS_REACT_ACT_ENVIRONMENT: globalThis.IS_REACT_ACT_ENVIRONMENT,
+}
+
+afterEach(() => {
+  Object.assign(globalThis, globals)
+  vi.restoreAllMocks()
+})
+
+function setupDom() {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+    url: 'http://127.0.0.1:19646/',
+  })
+  const raf = (cb: FrameRequestCallback) => dom.window.setTimeout(() => cb(Date.now()), 0)
+  const caf = (id: number) => dom.window.clearTimeout(id)
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    HTMLInputElement: dom.window.HTMLInputElement,
+    Element: dom.window.Element,
+    Node: dom.window.Node,
+    MutationObserver: dom.window.MutationObserver,
+    requestAnimationFrame: raf,
+    cancelAnimationFrame: caf,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })
+  return dom
+}
+
+const sampleSnapshot: QuotaSnapshot = {
+  fetchedAt: '2026-12-22T05:00:00Z',
+  cached: false,
+  entries: [
+    {
+      id: 'runtime:agy:default',
+      kind: 'runtime-subscription',
+      runtime: 'agy',
+      profileId: 'default',
+      displayName: 'AGY',
+      status: 'unsupported',
+      windows: [],
+      fetchedAt: '2026-12-22T05:00:00Z',
+      source: 'config',
+      errorMessage: 'AGY CLI not detected',
+    },
+    {
+      id: 'runtime:codex:default',
+      kind: 'runtime-subscription',
+      runtime: 'codex',
+      profileId: 'default',
+      displayName: 'Codex (Default)',
+      accountLabel: 'dev@example.com',
+      planLabel: 'promax',
+      status: 'warning',
+      windows: [{
+        id: 'primary-7d',
+        label: '7d',
+        usedPercent: 90,
+        remainingPercent: 10,
+        windowSeconds: 604_800,
+        resetAt: '2026-12-26T05:00:00Z',
+      }],
+      balance: { amount: 1536.73, currency: 'USD', label: 'Credits' },
+      details: {
+        approxLocalMessages: [384, 1998],
+        approxCloudMessages: [61, 384],
+        resetCreditsAvailable: 0,
+      },
+      fetchedAt: '2026-12-22T05:00:00Z',
+      source: 'live-api',
+    },
+    {
+      id: 'provider:deepseek',
+      kind: 'model-service',
+      providerId: 'deepseek',
+      displayName: 'DeepSeek',
+      status: 'ok',
+      windows: [],
+      balance: { amount: 66.5, currency: 'CNY', granted: 6.5, toppedUp: 60 },
+      fetchedAt: '2026-12-22T05:00:00Z',
+      source: 'live-api',
+    },
+  ],
+}
+
+describe('computeWindowBurnProjection', () => {
+  it('computes elapsed percent, burn rate, pace tone, and guards edge cases', () => {
+    const nowMs = Date.parse('2026-12-25T17:00:00Z') // 3.5 days elapsed in 7d window
+    const steady = computeWindowBurnProjection({
+      id: 'p-7d',
+      label: '7d',
+      usedPercent: 50,
+      remainingPercent: 50,
+      windowSeconds: 604_800,
+      resetAt: '2026-12-29T05:00:00Z',
+    }, nowMs)
+    expect(steady?.elapsedPercent).toBeCloseTo(50, 1)
+    expect(steady?.paceTone).toBe('steady')
+    expect(steady?.paceRatio).toBeCloseTo(1, 2)
+
+    const exhausted = computeWindowBurnProjection({
+      id: 'p-5h',
+      label: '5h',
+      usedPercent: 100,
+      remainingPercent: 0,
+      windowSeconds: 18_000,
+      resetAt: '2026-12-25T20:00:00Z',
+    }, nowMs)
+    expect(exhausted?.paceTone).toBe('exhausted')
+    expect(exhausted?.estimatedExhaustionSeconds).toBe(0)
+
+    const zeroUsed = computeWindowBurnProjection({
+      id: 'p-5h',
+      label: '5h',
+      usedPercent: 0,
+      remainingPercent: 100,
+      resetAt: '2026-12-25T20:00:00Z',
+    }, nowMs)
+    expect(zeroUsed?.paceTone).toBe('comfortable')
+    expect(zeroUsed?.burnRatePerHour).toBe(0)
+
+    const tooEarly = computeWindowBurnProjection({
+      id: 'p-5h',
+      label: '5h',
+      usedPercent: 10,
+      remainingPercent: 90,
+      windowSeconds: 18_000,
+      resetAt: new Date(nowMs + 17_980_000).toISOString(),
+    }, nowMs)
+    expect(tooEarly?.burnRatePerHour).toBeUndefined()
+
+    const missingReset = computeWindowBurnProjection({
+      id: 'p-5h',
+      label: '5h',
+      usedPercent: 20,
+      remainingPercent: 80,
+    }, nowMs)
+    expect(missingReset).toBeUndefined()
+  })
+})
+
+describe('SubscriptionQuotaAction', () => {
+  it('renders unified icon-rich popover without header title or section headings, live entries first', async () => {
+    const dom = setupDom()
+    const fetchSpy = vi.fn(async () =>
+      new Response(JSON.stringify(sampleSnapshot), { status: 200, headers: { 'content-type': 'application/json' } })
+    )
+    Object.defineProperty(dom.window, 'fetch', { value: fetchSpy, configurable: true })
+
+    const onNavigateManage = vi.fn()
+    const onOpenEntry = vi.fn()
+    const root = createRoot(dom.window.document.getElementById('root')!)
+    await act(async () => {
+      root.render(
+        <SubscriptionQuotaAction
+          compact={false}
+          surface="standalone"
+          navPosition="left"
+          zh={true}
+          railExpanded={false}
+          onNavigateManage={onNavigateManage}
+          onOpenEntry={onOpenEntry}
+        />,
+      )
+    })
+
+    const trigger = dom.window.document.querySelector<HTMLButtonElement>('[data-standalone-quota-trigger="true"]')!
+    await act(async () => trigger.click())
+    await vi.waitFor(() =>
+      expect(dom.window.document.querySelector('[data-quota-entry-id="runtime:codex:default"]')).not.toBeNull()
+    )
+
+    const popover = dom.window.document.querySelector('[data-quota-popover="true"]')!
+    expect(popover.textContent).not.toContain('订阅额度与余额')
+    expect(popover.textContent).not.toContain('运行时订阅')
+    expect(popover.textContent).not.toContain('模型服务余额')
+    expect(popover.textContent).toContain('¥66.50')
+    expect(popover.querySelector('[data-selector-brand="openai"]')).not.toBeNull()
+
+    // Live entries sorted before unsupported/compact entry
+    const ids = [...popover.querySelectorAll('[data-quota-entry-id]')].map(el => el.getAttribute('data-quota-entry-id'))
+    expect(ids).toEqual(['runtime:codex:default', 'provider:deepseek', 'runtime:agy:default'])
+    expect(dom.window.document.querySelector('.cxr-quota-dot')?.getAttribute('data-level')).toBe('warning')
+
+    const refreshBtn = dom.window.document.querySelector<HTMLButtonElement>('[data-quota-refresh="true"]')!
+    await act(async () => refreshBtn.click())
+    expect(fetchSpy).toHaveBeenCalledWith('/api/quotas?refresh=1', { credentials: 'same-origin' })
+
+    // Clicking an entry triggers onOpenEntry and closes popover
+    const codexCard = popover.querySelector<HTMLElement>('[data-quota-entry-id="runtime:codex:default"]')!
+    await act(async () => codexCard.click())
+    expect(onOpenEntry).toHaveBeenCalledTimes(1)
+    expect(dom.window.document.querySelector('[data-quota-popover="true"]')).toBeNull()
+
+    // Reopen, Escape closes popover
+    await act(async () => trigger.click())
+    await vi.waitFor(() => expect(dom.window.document.querySelector('[data-quota-popover="true"]')).not.toBeNull())
+    await act(async () => {
+      dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(dom.window.document.querySelector('[data-quota-popover="true"]')).toBeNull()
+
+    // Reopen and click manage footer button
+    await act(async () => trigger.click())
+    await vi.waitFor(() => expect(dom.window.document.querySelector('[data-quota-manage-link="true"]')).not.toBeNull())
+    const manageBtn = dom.window.document.querySelector<HTMLButtonElement>('[data-quota-manage-link="true"]')!
+    await act(async () => manageBtn.click())
+    expect(onNavigateManage).toHaveBeenCalledTimes(1)
+
+    await act(async () => root.unmount())
+  })
+})
+
+describe('ProviderQuotaCard', () => {
+  it('renders live balance for DeepSeek and burn projection for OpenCode Go windows', async () => {
+    const dom = setupDom()
+    const opencodeEntry: QuotaEntry = {
+      id: 'provider:opencode-go',
+      kind: 'model-service',
+      providerId: 'opencode-go',
+      displayName: 'OpenCode Go',
+      planLabel: 'Go',
+      status: 'ok',
+      windows: [{
+        id: 'rolling-5h',
+        label: '5h',
+        usedPercent: 20,
+        remainingPercent: 80,
+        windowSeconds: 18_000,
+        resetAt: new Date(Date.now() + 3 * 3600_000).toISOString(),
+      }],
+      fetchedAt: '2026-12-22T05:00:00Z',
+      source: 'live-api',
+      dashboardUrl: 'https://opencode.ai',
+    }
+    const fetchSpy = vi.fn(async (url: string) => {
+      if (url.includes('opencode-go')) {
+        return new Response(JSON.stringify(opencodeEntry), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response(JSON.stringify(sampleSnapshot.entries[2]), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+    Object.defineProperty(dom.window, 'fetch', { value: fetchSpy, configurable: true })
+
+    const root = createRoot(dom.window.document.getElementById('root')!)
+    await act(async () => {
+      root.render(
+        <>
+          <ProviderQuotaCard providerId="deepseek" locale="zh-CN" />
+          <ProviderQuotaCard providerId="opencode-go" locale="zh-CN" />
+        </>,
+      )
+    })
+
+    await vi.waitFor(() =>
+      expect(dom.window.document.querySelector('[data-provider-quota-amount="true"]')?.textContent).toBe('¥66.50')
+    )
+    const opencodeCard = dom.window.document.querySelector('[data-provider-quota-card="opencode-go"]')!
+    expect(opencodeCard.querySelector('.cxr-quota-pace-marker')).not.toBeNull()
+    expect(opencodeCard.textContent).toContain('5h')
+
+    await act(async () => root.unmount())
+  })
+})
+
+describe('RuntimeSubscriptionsSection & RegisterRuntimeProfileDialog', () => {
+  it('renders single-column horizontal rows without standalone register/refresh buttons and opens detail', async () => {
+    const fixture = reactManagerFixture()
+    try {
+      const profiles: RuntimeProfileSummary[] = [
+        {
+          runtime: 'codex',
+          id: 'default',
+          displayName: 'Default',
+          dataMode: 'shared',
+          isDefault: true,
+          authStatus: 'authenticated',
+          accountLabel: 'main@example.com',
+          planLabel: 'promax',
+          quota: sampleSnapshot.entries[1],
+        },
+        {
+          runtime: 'codex',
+          id: 'work',
+          displayName: 'Work',
+          dataMode: 'host-isolated',
+          isDefault: false,
+          authStatus: 'unauthenticated',
+        },
+      ]
+      const fetchSpy = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/runtime-profiles/codex/work/login' && init?.method === 'POST') {
+          return new Response(
+            JSON.stringify({
+              job: {
+                runtime: 'codex',
+                profileId: 'work',
+                state: 'awaiting-user',
+                verificationUrl: 'https://auth.openai.com/codex/device',
+                userCode: 'WXYZ-5678',
+                startedAt: '2026-12-22T05:00:00Z',
+                updatedAt: '2026-12-22T05:00:01Z',
+              },
+            }),
+            { status: 200 },
+          )
+        }
+        return new Response(JSON.stringify({ profiles }), { status: 200 })
+      })
+      Object.defineProperty(fixture.dom.window, 'fetch', { value: fetchSpy, configurable: true })
+
+      const onSelectProfile = vi.fn()
+      await fixture.render(<RuntimeSubscriptionsSection locale="zh-CN" onSelectProfile={onSelectProfile} />)
+      await vi.waitFor(() =>
+        expect(fixture.document.querySelector('[data-runtime-profile-card="codex:default"]')).not.toBeNull()
+      )
+      expect(fixture.document.querySelector('[data-register-profile-toggle="true"]')).toBeNull()
+      expect(fixture.document.body.textContent).toContain('main@example.com')
+
+      await fixture.click('[data-runtime-profile-open="codex:default"]')
+      expect(onSelectProfile).toHaveBeenCalledWith(expect.objectContaining({ id: 'default' }))
+
+      // SWR focus revalidation
+      const callsBeforeFocus = fetchSpy.mock.calls.length
+      await act(async () => {
+        fixture.dom.window.dispatchEvent(new fixture.dom.window.Event('focus'))
+      })
+      await vi.waitFor(() => expect(fetchSpy.mock.calls.length).toBeGreaterThan(callsBeforeFocus))
+
+      await fixture.click('[data-profile-login="codex:work"]')
+      await vi.waitFor(() => expect(fixture.document.body.textContent).toContain('WXYZ-5678'))
+      expect(fixture.document.body.textContent).toContain('https://auth.openai.com/codex/device')
+    } finally {
+      await fixture.dispose()
+    }
+  })
+
+  it('registers a new profile via RegisterRuntimeProfileDialog', async () => {
+    const fixture = reactManagerFixture()
+    try {
+      const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ profile: { id: 'team' } }), { status: 201 }))
+      vi.stubGlobal('fetch', fetchSpy)
+      const onCreated = vi.fn()
+      const onClose = vi.fn()
+      await fixture.render(
+        <RegisterRuntimeProfileDialog open={true} locale="zh-CN" onClose={onClose} onCreated={onCreated} />,
+      )
+      await fixture.type('input[placeholder*="工作账号"]', 'Team')
+      await fixture.type('input[placeholder="work"]', 'team')
+      await fixture.click('[data-profile-create-submit="true"]')
+      await vi.waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
+      expect(fetchSpy).toHaveBeenCalledWith(
+        '/api/runtime-profiles',
+        expect.objectContaining({ method: 'POST' }),
+      )
+    } finally {
+      await fixture.dispose()
+    }
+  })
+})
+
+describe('RuntimeSubscriptionDetailPage', () => {
+  it('renders burn-rate KPIs, credits capacity, and history chart', async () => {
+    const fixture = reactManagerFixture()
+    try {
+      const fetchSpy = vi.fn(async (url: string) => {
+        if (url.includes('/api/quotas/history')) {
+          return new Response(
+            JSON.stringify({
+              entryId: 'runtime:codex:default',
+              points: [
+                {
+                  fetchedAt: '2026-12-21T05:00:00Z',
+                  windows: [{ id: 'primary-7d', label: '7d', usedPercent: 40 }],
+                },
+                {
+                  fetchedAt: '2026-12-22T05:00:00Z',
+                  windows: [{ id: 'primary-7d', label: '7d', usedPercent: 90 }],
+                },
+              ],
+            }),
+            { status: 200 },
+          )
+        }
+        return new Response(JSON.stringify({ profiles: [] }), { status: 200 })
+      })
+      Object.defineProperty(fixture.dom.window, 'fetch', { value: fetchSpy, configurable: true })
+
+      await fixture.render(
+        <RuntimeSubscriptionDetailPage
+          profile={{
+            runtime: 'codex',
+            id: 'default',
+            displayName: 'Default',
+            dataMode: 'shared',
+            isDefault: true,
+            authStatus: 'authenticated',
+            accountLabel: 'dev@example.com',
+            planLabel: 'promax',
+            quota: sampleSnapshot.entries[1],
+          }}
+          locale="zh-CN"
+          showHeaderBar={true}
+          onBack={vi.fn()}
+          onDeleted={vi.fn()}
+          onMutated={vi.fn()}
+        />,
+      )
+
+      await vi.waitFor(() => expect(fixture.document.querySelector('[data-quota-history-chart="true"]')).not.toBeNull())
+      expect(fixture.document.body.textContent).toContain('384–1998')
+      expect(fixture.document.body.textContent).toContain('61–384')
+      expect(fixture.document.querySelector('.cxr-quota-pace-marker')).not.toBeNull()
+    } finally {
+      await fixture.dispose()
+    }
+  })
+})

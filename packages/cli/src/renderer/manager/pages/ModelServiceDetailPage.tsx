@@ -21,6 +21,7 @@ import editorCss from './model-catalog/model-service-editor.css?inline'
 import detailCss from './model-service-detail.css?inline'
 import { CatalogBinding, catalogQuery, catalogTime } from './model-catalog/CatalogBinding.js'
 import { ServiceEditor } from './model-catalog/SharedModelServices.js'
+import { ProviderQuotaCard } from './model-catalog/ProviderQuotaCard.js'
 import {
   computeVisibleModelGroup,
   formatModelCountBadge,
@@ -463,6 +464,8 @@ function DefaultModelServiceDetail({
               : null}
           </dl>
         </header>
+
+        <ProviderQuotaCard providerId={providerId} locale={locale} />
 
         {sharedService && shared.editing !== undefined && shared.okState
           ? (

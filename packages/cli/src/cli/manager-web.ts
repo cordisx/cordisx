@@ -28,7 +28,7 @@ import { handlePublicBrandingRoutes } from './manager-web-branding-routes.js'
 import type { StartManagerWebOptions } from './manager-web-options.js'
 import { handleManagerWebServiceRoutes } from './manager-web-service-routes.js'
 import { handleManagerWebUsageRoutes } from './manager-web-usage-routes.js'
-import { UsageOverviewService } from '../local-history/index.js'
+import { createManagerWebTelemetryServices } from './manager-web-quota-routes.js'
 import type { ManagerOwner } from './manager-owner.js'
 import type { ManagerRendererGatewayProof } from './manager-renderer-gateway.js'
 import { createManagerRendererGraphSession } from './manager-renderer-graph-session.js'
@@ -124,14 +124,8 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
   const staticCache = new ManagerWebStaticAssetCache()
   const compressionCache = new ManagerWebCompressionCache()
   const shellHomeDir = options.homeDir ?? owner.homeDir
-  const ownedUsageOverview = options.usageOverview
-    ? undefined
-    : new UsageOverviewService({
-      ...(options.localHistory ? { localHistory: options.localHistory } : {}),
-      ...(options.env ? { env: options.env } : {}),
-      ...(shellHomeDir ? { homeDir: shellHomeDir } : {}),
-    })
-  const usageOverview = options.usageOverview ?? ownedUsageOverview
+  const telemetry = createManagerWebTelemetryServices({ ...options, homeDir: shellHomeDir })
+  const { usageOverview, quotaServices } = telemetry
   const sessions = new Map<string, BrowserSession>()
   const browserSessionId = createManagerBrowserSessionIdIssuer(options.rendererGateway)
   const resumes = new managerResume.ManagerSessionResumeGrants(
@@ -611,6 +605,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
           principal: session.principal,
           canManageModels: policy.can('host.models.manage'),
           usageOverview,
+          quotaServices,
           meshService: options.meshService,
           activeSession,
           revoked,
@@ -974,7 +969,7 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
     revokeUrl,
     bootstrapCacheStats: () => bootstrapCache.stats(),
     async close(input: { readonly preserveResume?: boolean } = {}) {
-      ownedUsageOverview?.close()
+      telemetry.close()
       devChannel.close()
       bootstrapCache.clear()
       compressionCache.clear()

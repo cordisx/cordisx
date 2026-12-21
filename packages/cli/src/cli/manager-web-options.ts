@@ -4,6 +4,8 @@ import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import type { LocalMultiRuntimeHistoryCatalog, UsageOverviewService } from '../local-history/index.js'
 import type { MeshNodeService } from '../mesh/node-service.js'
 import type { PaneCommandHub } from '../pane-control/command-hub.js'
+import type { QuotaService } from '../quota/service.js'
+import type { RuntimeProfilesService } from '../quota/runtime-profiles-service.js'
 import type { AuthProviderRegistry } from './manager-auth-providers.js'
 import type { ManagerRecoveryStore } from './manager-recovery-store.js'
 import type { ManagerRendererGatewayProof } from './manager-renderer-gateway.js'
@@ -54,6 +56,10 @@ export interface StartManagerWebOptions {
   readonly localHistory?: LocalMultiRuntimeHistoryCatalog | undefined
   /** Optional pre-configured usage overview service (useful for tests). */
   readonly usageOverview?: UsageOverviewService | undefined
+  /** Optional pre-configured quota service (useful for tests). */
+  readonly quotaService?: QuotaService | undefined
+  /** Optional pre-configured runtime profiles service (useful for tests). */
+  readonly runtimeProfilesService?: RuntimeProfilesService | undefined
   /** Optional reserved `team` configuration layer provider plugged into the layered config engine. */
   readonly teamConfigLayerProvider?: ConfigLayerProvider
   /** Enable/disable automatic `@cordisx/plugin-browser-cdp` server/Mesh runtime wiring (defaults to true). */

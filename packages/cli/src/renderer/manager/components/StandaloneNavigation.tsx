@@ -18,6 +18,7 @@ import { type ManagerRoute, type ManagerRouter, primaryFor } from '../model/rout
 import { filterNavigationItemsByPolicy, useManagerPermissions } from '../model/rbac-client.js'
 import { type ManagerNavRailPosition, projectAppRailItems, useManagerUiPreferences } from '../model/ui-preferences.js'
 import { AccountMenu } from './AccountMenu.js'
+import { SubscriptionQuotaAction } from './SubscriptionQuotaAction.js'
 import { PwaUpdateAction } from './PwaUpdateAction.js'
 import { AppRailOverflowPopover } from './AppRailOverflowPopover.js'
 import { NavRailPositionContextMenu } from './NavRailPositionContextMenu.js'
@@ -432,6 +433,18 @@ export function StandaloneNavigation({
             : null}
         </div>
         <div className="cxr-application-utilities">
+          <SubscriptionQuotaAction
+            compact={compact}
+            surface={surface}
+            navPosition={navPosition}
+            zh={zh}
+            railExpanded={railExpanded}
+            onNavigateManage={() => {
+              setMobileOpen(false)
+              setOverflowOpen(false)
+              select({ kind: 'primary', page: 'model-services' })
+            }}
+          />
           <PwaUpdateAction
             surface={surface}
             compact={compact}
