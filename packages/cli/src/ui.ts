@@ -191,7 +191,7 @@ export interface WorkspaceColumnsProps extends Omit<React.HTMLAttributes<HTMLDiv
   readonly narrowBreakpoint?: number
   /** Controlled active pane when in narrow mode. */
   readonly narrowView?: WorkspaceColumnsPane
-  /** Initial active pane when uncontrolled in narrow mode. Defaults to 'middle' when middle exists. */
+  /** Initial active pane when uncontrolled in narrow mode. Defaults to 'main'. */
   readonly defaultNarrowView?: WorkspaceColumnsPane
   readonly onNarrowViewChange?: (view: WorkspaceColumnsPane) => void
   readonly onNarrowModeChange?: (narrow: boolean) => void

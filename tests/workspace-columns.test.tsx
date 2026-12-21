@@ -480,12 +480,9 @@ it('composes Host-owned page.headerActions commands beside the WorkspaceColumns 
     expect(actionButtons[0]!.disabled).toBe(false)
     expect(actionButtons[1]!.disabled).toBe(true)
 
-    // Narrow mode keeps the drawer collapse button when open and removes it once closed while retaining Host page header actions.
+    // Narrow mode defaults to the main pane (drawer closed) when defaultNarrowView is omitted, keeping Host page header actions intact.
     await act(async () => resize(500))
-    const narrowCollapse = collapseSeat.querySelector<HTMLButtonElement>('button[aria-label="Collapse list"]')
-    expect(narrowCollapse).not.toBeNull()
-    expect(headerActionsSeat.querySelectorAll('button.cordisx-page-chrome-action')).toHaveLength(2)
-    await act(async () => narrowCollapse!.click())
+    expect(dom.window.document.querySelector('[data-workspace-pane]')?.getAttribute('data-workspace-pane')).toBe('main')
     expect(collapseSeat.children).toHaveLength(0)
     expect(headerActionsSeat.querySelectorAll('button.cordisx-page-chrome-action')).toHaveLength(2)
 
@@ -679,6 +676,35 @@ it('does not portal the collapse button in narrow mode when narrowView is main',
       )
     )
     expect(collapseSeat.querySelector('button[aria-label="Collapse drawer"]')).toBeNull()
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
+it('defaults to the main pane (drawer closed) in narrow mode when defaultNarrowView is omitted', async () => {
+  const { dom, resize } = setup()
+  const root = createRoot(dom.window.document.getElementById('root')!)
+  try {
+    await act(async () => resize(500))
+    await act(async () =>
+      root.render(
+        <WorkspaceColumns
+          middle={<nav>Sessions</nav>}
+          main={<div>Main detail</div>}
+          middleLabel="Sessions"
+          mainLabel="Detail"
+          narrowBackLabel="Open list"
+        />,
+      )
+    )
+    const rootEl = dom.window.document.querySelector<HTMLElement>('.cxr-ui-workspace-columns')!
+    const middlePane = dom.window.document.querySelector<HTMLElement>('[aria-label="Sessions"]')!
+    expect(rootEl.getAttribute('data-workspace-mode')).toBe('narrow')
+    expect(rootEl.getAttribute('data-workspace-pane')).toBe('main')
+    expect(middlePane.getAttribute('aria-hidden')).toBe('true')
+    expect((middlePane as HTMLElement & { inert: boolean }).inert).toBe(true)
+    expect(dom.window.document.querySelector('.cxr-ui-workspace-columns__scrim')).toBeNull()
   } finally {
     await act(async () => root.unmount())
     dom.window.close()

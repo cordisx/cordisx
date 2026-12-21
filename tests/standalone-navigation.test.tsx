@@ -854,3 +854,92 @@ it('round-trips /manager/auth-providers/:id secondary detail routes with parent 
   ).toBe('/manager/auth-providers/policy')
   expect(managerHeaderBackRoute({ kind: 'auth-global-policy' })).toEqual({ kind: 'auth-providers' })
 })
+
+it('remembers each application tab sub-route across switches and resets to root when re-tapping the active tab', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+    url: 'https://example.test/',
+  })
+  Object.defineProperty(dom.window, 'matchMedia', {
+    value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
+  })
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    Element: dom.window.Element,
+    Node: dom.window.Node,
+    MutationObserver: dom.window.MutationObserver,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })
+  const third = item('third:page', 'third')
+  const appSnapshot = {
+    localization: { locale: 'zh-CN' },
+    settingsNavigationItems: [one, third, two],
+  } as unknown as ManagerSnapshot
+  const navigate = vi.fn()
+  const renderAt = (route: ManagerRoute) => (
+    <StandaloneNavigation
+      snapshot={appSnapshot}
+      router={{ route, navigate, replace: vi.fn(), openDetail: vi.fn(), back: vi.fn() }}
+    />
+  )
+  const firstDefaultRoute: ManagerRoute = { kind: 'manager-content', id: one.id, reference: one.route }
+  const firstSubRoute: ManagerRoute = {
+    kind: 'manager-content',
+    id: one.id,
+    reference: { id: 'sub-a', params: { item: '1' } },
+  }
+  const thirdDefaultRoute: ManagerRoute = { kind: 'manager-content', id: third.id, reference: third.route }
+  const thirdSubRoute: ManagerRoute = {
+    kind: 'manager-content',
+    id: third.id,
+    reference: { id: 'sub-b', params: { item: '2' } },
+  }
+  const root = createRoot(dom.window.document.getElementById('root')!)
+  try {
+    await act(async () => root.render(renderAt(firstSubRoute)))
+    const firstBtn = () => dom.window.document.querySelector<HTMLButtonElement>('[data-application-id="first:page"]')!
+    const thirdBtn = () => dom.window.document.querySelector<HTMLButtonElement>('[data-application-id="third:page"]')!
+    const secondBtn = () => dom.window.document.querySelector<HTMLButtonElement>('[data-application-id="second:page"]')!
+
+    // Switching to an unvisited tab navigates to its default root route.
+    await act(async () => thirdBtn().click())
+    expect(navigate).toHaveBeenLastCalledWith(thirdDefaultRoute)
+
+    // Navigate into a sub-route on the third tab, then switch back to the first tab: restores first's remembered sub-route.
+    await act(async () => root.render(renderAt(thirdSubRoute)))
+    await act(async () => firstBtn().click())
+    expect(navigate).toHaveBeenLastCalledWith(firstSubRoute)
+
+    // Switch through Settings and back to the third tab: restores third's remembered sub-route.
+    await act(async () => root.render(renderAt({ kind: 'primary', page: 'plugins' })))
+    await act(async () => thirdBtn().click())
+    expect(navigate).toHaveBeenLastCalledWith(thirdSubRoute)
+
+    // Re-tapping the already-active tab navigates back to its default root route and clears its remembered sub-route.
+    await act(async () => root.render(renderAt(thirdSubRoute)))
+    await act(async () => thirdBtn().click())
+    expect(navigate).toHaveBeenLastCalledWith(thirdDefaultRoute)
+
+    // Switching away before a route update and returning uses the cleared default root route.
+    await act(async () => root.render(renderAt(firstSubRoute)))
+    await act(async () => thirdBtn().click())
+    expect(navigate).toHaveBeenLastCalledWith(thirdDefaultRoute)
+
+    // Re-tapping active first tab resets it to its default root route too.
+    await act(async () => firstBtn().click())
+    expect(navigate).toHaveBeenLastCalledWith(firstDefaultRoute)
+
+    // Permission-review tabs continue to route to their permission review screen.
+    await act(async () => secondBtn().click())
+    expect(navigate).toHaveBeenLastCalledWith({
+      kind: 'permission',
+      pluginId: 'second',
+      capability: 'ui.extension-points.render',
+      fingerprint: 'review-2',
+    })
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
