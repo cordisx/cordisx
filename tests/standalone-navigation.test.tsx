@@ -539,9 +539,9 @@ it('unifies standalone header inset, static icon seat, and action sizing across 
   expect(contentCss).toContain('.cxr-titlebar-actions .cxr-ui-icon-action')
   expect(contentCss).toContain('line-height: 0;')
   expect(detailsCss).not.toContain('width: min(680px, 100%);')
-  expect(standaloneCss).toContain('--cx-bottom-nav-height: calc(53px + env(safe-area-inset-bottom, 0px));')
+  expect(standaloneCss).toContain('--cx-bottom-nav-height: calc(49px + env(safe-area-inset-bottom, 0px));')
   expect(standaloneCss).toContain('grid-template-rows: minmax(0, 1fr) auto;')
-  expect(standaloneCss).toContain('padding: 0 12px env(safe-area-inset-bottom, 0px);')
+  expect(standaloneCss).toContain('padding: 0 var(--cx-column-inset, 12px) env(safe-area-inset-bottom, 0px);')
 })
 
 it('matches main header icon with left settings sidebar icon across all settings sections', async () => {
