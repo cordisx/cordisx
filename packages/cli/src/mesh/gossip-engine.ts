@@ -1,6 +1,11 @@
 import type { MeshAuth } from './auth.js'
 import type { MeshPeerHttpClient } from './http-client.js'
-import type { MeshPeerRegistry, StoredMeshPeerEntry } from './peer-registry.js'
+import {
+  effectivePeerDescriptor,
+  effectivePeerEndpoints,
+  type MeshPeerRegistry,
+  type StoredMeshPeerEntry,
+} from './peer-registry.js'
 import {
   canMeshEdgeRelayMembership,
   MESH_SCHEMA_VERSION,
@@ -133,7 +138,7 @@ export class MeshGossipEngine {
     const offlineDueForProbe: StoredMeshPeerEntry[] = []
 
     for (const entry of entries) {
-      const hasHttp = entry.descriptor.endpoints.some(
+      const hasHttp = effectivePeerEndpoints(entry).some(
         ep => ep.url.startsWith('http://') || ep.url.startsWith('https://'),
       )
       if (!hasHttp) continue
@@ -226,7 +231,7 @@ export class MeshGossipEngine {
     if (!auth || this.options.registry.isRevokedSync(peer.nodeId)) return false
 
     const res = await this.options.httpClient.requestPeerJson<MeshHeartbeatResponse>({
-      peer,
+      peer: effectivePeerDescriptor(peerEntry),
       method: 'POST',
       pathAndQuery: '/mesh/v1/gossip/heartbeat',
       body: payload,

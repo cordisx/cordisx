@@ -18,7 +18,7 @@ import {
   MeshIdentityStore,
   type MeshInitOptions,
 } from './identity-store.js'
-import { MeshPeerRegistry } from './peer-registry.js'
+import { effectivePeerDescriptor, MeshPeerRegistry } from './peer-registry.js'
 import { MeshPhase2Coordinator } from './phase2-coordinator.js'
 import { MeshTopologyService } from './topology-service.js'
 import {
@@ -47,6 +47,7 @@ import {
   type PeerRevocationRecord,
 } from './protocol-v1.js'
 import {
+  buildMeshStatusResponse,
   createNodeCapabilityManager,
   mergeInviterReachableEndpoints,
   MeshInboundSseTracker,
@@ -386,63 +387,12 @@ export class MeshNodeService {
   async getStatus(zoneId?: MeshZoneId): Promise<MeshStatusResponse> {
     const self = await this.getSelfDescriptor(undefined, zoneId)
     const zones = await this.listZones()
-
-    if (zoneId) {
-      const rt = this.zoneRuntimes.get(zoneId)
-      if (!rt) {
-        throw new Error(`Node is not joined to zone "${zoneId}"`)
-      }
-      const [peers, revocations, peerLinkPolicies] = await Promise.all([
-        rt.registry.listPeers({ excludeNodeId: self.nodeId }),
-        rt.registry.listRevocations(),
-        rt.registry.listPeerLinkPolicies(),
-      ])
-      return {
-        schemaVersion: MESH_SCHEMA_VERSION,
-        ok: true,
-        meshId: rt.meshId,
-        self,
-        peers,
-        revokedNodeIds: revocations.map(r => r.revokedNodeId),
-        versionVector: {},
-        zoneId,
-        zones,
-        peerLinkPolicies,
-      }
-    }
-
-    const peerMap = new Map<string, MeshNodeDescriptor>()
-    const revokedSet = new Set<string>()
-    const linkPolicies: Record<string, MeshPeerLinkPolicy> = {}
-
-    for (const rt of this.zoneRuntimes.values()) {
-      const [zonePeers, zoneRevocations, zonePolicies] = await Promise.all([
-        rt.registry.listPeers({ excludeNodeId: self.nodeId }),
-        rt.registry.listRevocations(),
-        rt.registry.listPeerLinkPolicies(),
-      ])
-      for (const peer of zonePeers) {
-        peerMap.set(peer.nodeId, peer)
-      }
-      for (const rev of zoneRevocations) {
-        revokedSet.add(rev.revokedNodeId)
-      }
-      for (const [nodeId, policy] of Object.entries(zonePolicies)) {
-        linkPolicies[nodeId] = policy
-      }
-    }
-
-    return {
-      schemaVersion: MESH_SCHEMA_VERSION,
-      ok: true,
-      meshId: self.meshId,
+    return await buildMeshStatusResponse({
       self,
-      peers: [...peerMap.values()].sort((a, b) => a.nodeId.localeCompare(b.nodeId)),
-      revokedNodeIds: [...revokedSet],
-      versionVector: {},
-      ...(zones.length > 0 ? { zones } : {}),
-      ...(Object.keys(linkPolicies).length > 0 ? { peerLinkPolicies: linkPolicies } : {}),
-    }
+      zones,
+      ...(zoneId ? { zoneId } : {}),
+      zoneRuntimes: this.zoneRuntimes,
+    })
   }
 
   async getPeerLinkPolicy(nodeId: string, zoneId?: MeshZoneId): Promise<MeshPeerLinkPolicy | undefined> {
@@ -467,6 +417,47 @@ export class MeshNodeService {
     await rt.registry.setLinkPolicy(nodeId, policy)
     await this.syncFleetProviders()
     return policy
+  }
+
+  async getPeerEndpointOverrides(
+    nodeId: string,
+    zoneId?: MeshZoneId,
+  ): Promise<readonly MeshEndpoint[] | undefined> {
+    if (zoneId) {
+      return await this.zoneRuntimes.get(zoneId)?.registry.getEndpointOverrides(nodeId)
+    }
+    for (const rt of this.zoneRuntimes.values()) {
+      const overrides = await rt.registry.getEndpointOverrides(nodeId)
+      if (overrides) return overrides
+    }
+    return undefined
+  }
+
+  async setPeerEndpointOverrides(
+    nodeId: string,
+    endpoints: readonly MeshEndpoint[] | undefined,
+    zoneId?: MeshZoneId,
+  ): Promise<readonly MeshEndpoint[] | undefined> {
+    let targetRt: MeshZoneRuntime | undefined
+    if (zoneId) {
+      targetRt = this.zoneRuntimes.get(zoneId)
+      if (!targetRt) {
+        throw new Error(`Node is not joined to zone "${zoneId}"`)
+      }
+    } else {
+      for (const rt of this.zoneRuntimes.values()) {
+        if (await rt.registry.getPeer(nodeId)) {
+          targetRt = rt
+          break
+        }
+      }
+    }
+    const registry = targetRt?.registry ?? this.peerRegistry
+    const gossip = targetRt?.gossip ?? this.gossip
+    const updated = await registry.setEndpointOverrides(nodeId, endpoints)
+    gossip.clearBackoff(nodeId)
+    await this.syncFleetProviders()
+    return updated.endpointOverrides
   }
 
   /**
@@ -943,7 +934,7 @@ export class MeshNodeService {
       }&targetNodeId=${encodeURIComponent(input.targetNodeId)}`
       : input.pathAndQuery
     return await this.httpClient.requestPeerJson<T>({
-      peer: viaEntry.descriptor,
+      peer: effectivePeerDescriptor(viaEntry),
       method: input.method,
       pathAndQuery,
       ...(body ? { body } : {}),

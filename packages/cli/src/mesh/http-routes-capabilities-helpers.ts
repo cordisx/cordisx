@@ -8,6 +8,7 @@ import {
   resolveDefaultCapabilityPolicy,
 } from './capabilities.js'
 import type { MeshNodeService, MeshZoneRuntime } from './node-service.js'
+import { effectivePeerEndpoints } from './peer-registry.js'
 import {
   isValidMeshNodeId,
   isValidMeshZoneId,
@@ -62,7 +63,7 @@ export function parseOptionalZone(raw: unknown): MeshZoneId | undefined {
 }
 
 function hasHttpEndpoint(peer: NonNullable<ReturnType<MeshZoneRuntime['registry']['getPeerSync']>>): boolean {
-  return peer.descriptor.endpoints.some(ep => ep.url.startsWith('http://') || ep.url.startsWith('https://'))
+  return effectivePeerEndpoints(peer).some(ep => ep.url.startsWith('http://') || ep.url.startsWith('https://'))
 }
 
 export function resolvePeerTarget(

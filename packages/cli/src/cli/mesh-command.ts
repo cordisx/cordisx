@@ -30,36 +30,18 @@ import type { SshDiscoveryResponse, SshProbeRunner } from '../mesh/ssh-discovery
 import { executeMeshDiscoverSshSubcommand } from './mesh-discover-ssh-command.js'
 import { managerRendererGatewayPaths } from './manager-renderer-gateway.js'
 import { executeMeshCapabilitiesSubcommand } from './mesh-capabilities-command.js'
+import {
+  executeMeshEndpointSubcommand,
+  formatMeshPeersText,
+  formatMeshStatusText,
+  MESH_COMMAND_HELP,
+} from './mesh-endpoint-command.js'
+export { MESH_COMMAND_HELP }
 import { executeMeshSyncSubcommand } from './mesh-sync-command.js'
 import { executeMeshTopologySubcommand } from './mesh-topology-command.js'
 import type { CordisXCliRuntime } from './run-runtime.js'
 import { rootFromConfigPath } from './run-support.js'
 import { readSupervisorState } from './supervisor-state.js'
-
-export const MESH_COMMAND_HELP = `Usage:
-  cordisx mesh init [--name <name>] [--groups <csv>] [--zone <zoneId>] [--json]
-  cordisx mesh invite [--ttl <dur>] [--groups <csv>] [--endpoint <url>] [--zone <zoneId>] [--direction <dir>] [--export-scopes <csv>] [--relay-membership <true|false>] [--max-delegated-hops <n>] [--profile <id>] [--json]
-  cordisx mesh join <token> [--name <name>] [--endpoint <url>] [--groups <csv>] [--zone <zoneId>] [--direction <dir>] [--export-scopes <csv>] [--relay-membership <true|false>] [--max-delegated-hops <n>] [--profile <id>] [--json]
-  cordisx mesh peers [--zone <zoneId>] [--profile <id>] [--json]
-  cordisx mesh status [--zone <zoneId>] [--profile <id>] [--json]
-  cordisx mesh zones [--profile <id>] [--json]
-  cordisx mesh policy show <nodeId> [--zone <zoneId>] [--profile <id>] [--json]
-  cordisx mesh policy set <nodeId> --zone <zoneId> [--direction <dir>] [--export-scopes <csv>] [--relay-membership <true|false>] [--max-delegated-hops <n>] [--profile <id>] [--json]
-  cordisx mesh sync status [--zone <zoneId>] [--profile <id>] [--json]
-  cordisx mesh sync publish [--file <path>] [--core <json>] [--plugins <json>] [--runtimes <json>] [--locked <csv>] [--zone <zoneId>] [--profile <id>] [--json]
-  cordisx mesh sync plan [--zone <zoneId>] [--profile <id>] [--json]
-  cordisx mesh sync apply [--zone <zoneId>] [--rollback] [--profile <id>] [--json]
-  cordisx mesh topology show [--zone <zoneId>] [--endpoint <url>] [--profile <id>] [--json]
-  cordisx mesh topology invite [--zone <zoneId>] [--direction <dir>] [--relay <true|false>] [--export <scopes>] [--endpoint <url>] [--profile <id>] [--json]
-  cordisx mesh topology connect <token> [--device <kind>] [--transport <kind>] [--direction <dir>] [--relay <true|false>] [--export <scopes>] [--endpoint <url>] [--profile <id>] [--json]
-  cordisx mesh topology link <nodeId> [--zone <zoneId>] [--direction <dir>] [--relay <true|false>] [--export <scopes>] [--device <kind>] [--transport <kind>] [--endpoint <url>] [--profile <id>] [--json]
-  cordisx mesh topology disconnect <nodeId> [--zone <zoneId>] [--reason <text>] [--endpoint <url>] [--profile <id>] [--json]
-  cordisx mesh capabilities [nodeId] [--zone <zoneId>] [--via <nodeId>] [--endpoint <url>] [--profile <id>] [--json]
-  cordisx mesh invoke <nodeId> <capabilityId> <action> [--params <json>] [--zone <zoneId>] [--via <nodeId>] [--timeout <ms>] [--endpoint <url>] [--profile <id>] [--json]
-  cordisx mesh discover-ssh [--profile <id>] [--json]
-  cordisx mesh revoke <nodeId> [--zone <zoneId>] [--reason <text>] [--profile <id>] [--json]
-
-Symmetric Peer-to-Peer Mesh management (@cordisx/protocol/mesh/v1).`
 
 export class CordisXMeshCommandError extends Error {
   readonly code: string
@@ -208,6 +190,7 @@ export async function executeMeshCommand(
     'revoke',
     'zones',
     'policy',
+    'endpoint',
     'sync',
     'topology',
     'capabilities',
@@ -216,7 +199,7 @@ export async function executeMeshCommand(
   ])
   if (!validSubcommands.has(subcommand)) {
     throw new CordisXMeshCommandError(
-      `Unknown mesh subcommand: "${subcommand}" (expected init, invite, join, peers, status, zones, policy, sync, topology, capabilities, invoke, discover-ssh, or revoke)`,
+      `Unknown mesh subcommand: "${subcommand}" (expected init, invite, join, peers, status, zones, policy, endpoint, sync, topology, capabilities, invoke, discover-ssh, or revoke)`,
       { code: 'invalid-request' },
     )
   }
@@ -740,6 +723,17 @@ export async function executeMeshCommand(
     return { output: lines.join('\n') }
   }
 
+  if (subcommand === 'endpoint') {
+    return await executeMeshEndpointSubcommand({
+      positionals,
+      ...(zoneId ? { zoneId } : {}),
+      jsonOut,
+      tryDaemonRequest: daemonSubcommandRequest,
+      createLocalService,
+      createError: makeMeshError,
+    })
+  }
+
   if (subcommand === 'policy') {
     const action = positionals[0]
     const targetNodeId = positionals[1]
@@ -889,40 +883,20 @@ export async function executeMeshCommand(
               peers: status.peers,
               revokedNodeIds: status.revokedNodeIds,
               ...(status.peerLinkPolicies ? { peerLinkPolicies: status.peerLinkPolicies } : {}),
+              ...(status.peerEndpointOverrides ? { peerEndpointOverrides: status.peerEndpointOverrides } : {}),
             },
             null,
             2,
           ),
         }
       }
-      if (status.peers.length === 0) {
-        return { output: `[cordisx] No paired Mesh peers (self=${status.self.nodeId}).` }
-      }
-      const lines = status.peers.map(peer => {
-        const groupsBadge = peer.groups.length > 0 ? ` groups=${peer.groups.join(',')}` : ''
-        const policy = status.peerLinkPolicies?.[peer.nodeId]
-        const zoneBadge = policy
-          ? ` zone=${policy.zoneId}(${policy.controlDirection})`
-          : (peer.zoneId ? ` zone=${peer.zoneId}` : '')
-        const url = peer.endpoints[0]?.url ?? '-'
-        return `${peer.nodeId}  ${peer.displayName}  [${peer.health}]${zoneBadge}${groupsBadge}  sessions=${peer.activeSessionCount}  endpoint=${url}`
-      })
-      return { output: lines.join('\n') }
+      return { output: formatMeshPeersText(status) }
     }
 
     if (jsonOut) {
       return { output: JSON.stringify(status, null, 2) }
     }
-    const onlineCount = status.peers.filter(p => p.health !== 'offline').length
-    return {
-      output: [
-        `Mesh: ${status.meshId}${status.zoneId ? ` (${status.zoneId})` : ''}`,
-        `Self: ${status.self.nodeId} (${status.self.displayName}) [${status.self.health}]`,
-        ...(status.zones && status.zones.length > 0 ? [`Zones: ${status.zones.map(z => z.zoneId).join(', ')}`] : []),
-        `Peers: ${status.peers.length} total (${onlineCount} online, ${status.peers.length - onlineCount} offline)`,
-        `Revoked: ${status.revokedNodeIds.length}`,
-      ].join('\n'),
-    }
+    return { output: formatMeshStatusText(status) }
   }
 
   // revoke

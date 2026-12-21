@@ -177,6 +177,12 @@ describe('Mesh fleet sync resilience and alias read routing', () => {
     })
     const registry = {
       listPeers: vi.fn().mockResolvedValue([peer]),
+      listPeerEntries: vi.fn().mockResolvedValue([{
+        descriptor: peer,
+        admittedAtMs: 0,
+        lastHeartbeatAtMs: 0,
+        missedHeartbeats: 0,
+      }]),
       getPeerSync: vi.fn().mockReturnValue({ descriptor: peer }),
       getLinkPolicySync: vi.fn().mockReturnValue(undefined),
       isRevokedSync: vi.fn().mockReturnValue(false),
