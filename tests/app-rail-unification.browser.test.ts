@@ -36,9 +36,11 @@ interface RailMetrics {
   readonly utilGap: number
   readonly railPadLeft: number
   readonly railPadRight: number
-  readonly brandRect: { left: number; right: number; width: number; height: number }
+  readonly brandRect: { top: number; bottom: number; left: number; right: number; width: number; height: number }
   readonly brandRadius: number
   readonly brandMarkSize: number
+  readonly brandDivider: { top: number; bottom: number; width: number; height: number }
+  readonly listRect: { top: number; bottom: number; left: number; right: number; width: number; height: number }
   readonly activeRect: { top: number; bottom: number; left: number; right: number; width: number; height: number }
   readonly activeRadius: number
   readonly activeIconSize: number
@@ -85,6 +87,7 @@ async function readMetrics(cdp: CdpClient): Promise<RailMetrics> {
     const util = nav.querySelector('.cxr-application-utilities');
     const header = document.querySelector('.cxr-header');
     const brand = nav.querySelector('.cxr-application-brand');
+    const brandAfter = getComputedStyle(brand, '::after');
     const brandMark = brand.querySelector('.cxr-brand-mark');
     const active = nav.querySelector('.cxr-application-list button[aria-current="page"]');
     const activeIcon = active.querySelector('.cordisx-host-icon');
@@ -110,6 +113,12 @@ async function readMetrics(cdp: CdpClient): Promise<RailMetrics> {
       : activeR.bottom - beforeBottomOffset - beforeHeight;
     const indicatorBottom = indicatorTop + beforeHeight;
     const indicatorLeft = !Number.isNaN(beforeLeftOffset) ? activeR.left + beforeLeftOffset : activeR.left;
+    const brandR = brand.getBoundingClientRect();
+    const afterBottomOffset = brandAfter.bottom === 'auto' ? NaN : parsePx(brandAfter.bottom);
+    const afterHeight = parsePx(brandAfter.height);
+    const afterWidth = parsePx(brandAfter.width);
+    const dividerBottom = !Number.isNaN(afterBottomOffset) ? brandR.bottom - afterBottomOffset : brandR.bottom;
+    const dividerTop = dividerBottom - afterHeight;
     const navS = getComputedStyle(nav);
     const fbS = accountFallback ? getComputedStyle(accountFallback) : null;
     return {
@@ -123,6 +132,13 @@ async function readMetrics(cdp: CdpClient): Promise<RailMetrics> {
       brandRect: rr(brand),
       brandRadius: parsePx(getComputedStyle(brand).borderTopLeftRadius),
       brandMarkSize: brandMark.getBoundingClientRect().width,
+      brandDivider: {
+        top: Math.round(dividerTop * 10) / 10,
+        bottom: Math.round(dividerBottom * 10) / 10,
+        width: afterWidth,
+        height: afterHeight,
+      },
+      listRect: rr(list),
       activeRect: rr(active),
       activeRadius: parsePx(getComputedStyle(active).borderTopLeftRadius),
       activeIconSize: activeIcon.getBoundingClientRect().width,
@@ -409,6 +425,8 @@ it.skipIf(chrome === undefined)(
       // Flush 2px indicator right on the bottom border (railRect.bottom - 1px border).
       expect(topMetrics.activeIndicator.height).toBe(2)
       expect(topMetrics.activeIndicator.bottom).toBe(topMetrics.railRect.bottom - 1)
+      expect(topMetrics.brandDivider.width).toBe(1)
+      expect(topMetrics.brandDivider.height).toBe(16)
       await captureIfRequested(cdp, '01-top-dark')
 
       await cdp.evaluate('globalThis.__setTheme("light")')
@@ -430,6 +448,8 @@ it.skipIf(chrome === undefined)(
       expect(bottomMetrics.settingsBtnRect.right).toBe(bottomMetrics.headerTrailRect.right)
       expect(bottomMetrics.activeIndicator.height).toBe(2)
       expect(bottomMetrics.activeIndicator.top).toBe(bottomMetrics.railRect.top + 1)
+      expect(bottomMetrics.brandDivider.width).toBe(1)
+      expect(bottomMetrics.brandDivider.height).toBe(16)
       await captureIfRequested(cdp, '03-bottom-dark')
 
       await cdp.evaluate('globalThis.__setTheme("light")')
@@ -453,6 +473,12 @@ it.skipIf(chrome === undefined)(
       expect(leftMetrics.activeIndicator.width).toBe(2)
       expect(Math.abs(leftMetrics.activeIndicator.left - leftMetrics.railRect.left)).toBeLessThanOrEqual(0.5)
       expect(leftMetrics.accountFallbackBorder).toBe(0)
+      // Horizontal brand divider sits pixel-for-pixel flush with main > header's 1px bottom border.
+      expect(leftMetrics.brandDivider.width).toBe(20)
+      expect(leftMetrics.brandDivider.height).toBe(1)
+      expect(leftMetrics.brandDivider.bottom).toBe(leftMetrics.headerRect.bottom)
+      expect(leftMetrics.brandDivider.top).toBe(leftMetrics.headerRect.bottom - 1)
+      expect(leftMetrics.listRect.top).toBe(leftMetrics.brandDivider.bottom + leftMetrics.railGap)
       await captureIfRequested(cdp, '05-left-dark')
 
       await cdp.evaluate('globalThis.__setTheme("light")')
@@ -475,6 +501,8 @@ it.skipIf(chrome === undefined)(
       expect(mobileMetrics.accountFallbackBorder).toBe(0)
       expect(mobileMetrics.activeIndicator.height).toBe(2)
       expect(mobileMetrics.activeIndicator.top).toBe(mobileMetrics.railRect.top + 1)
+      expect(mobileMetrics.brandDivider.width).toBe(1)
+      expect(mobileMetrics.brandDivider.height).toBe(16)
       await captureIfRequested(cdp, '07-mobile-dark')
 
       await cdp.evaluate('globalThis.__setTheme("light")')

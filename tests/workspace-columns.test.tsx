@@ -561,6 +561,8 @@ it('composes with ManagerFrame and ManagerColumnHeader using aligned standalone 
     )
     expect(standaloneCss).toContain('--cx-rail-brand-inset: calc(')
     expect(standaloneCss).toContain('var(--cx-header-height, 53px)')
+    expect(standaloneCss).toContain('margin-block-end: calc(var(--cx-rail-brand-inset) + 1px);')
+    expect(standaloneCss).toContain('inset-block-end: calc(-1 * (var(--cx-rail-brand-inset) + 1px));')
     expect(standaloneCss).toContain('var(--cxr-workspace-middle-size, 280px)')
     expect(standaloneCss).not.toContain('calc(var(--cxr-workspace-middle-size, 280px) + 4px)')
     expect(standaloneCss).toContain(':not(:has(.cxr-tabs, .cxr-manager-record-summary))')
