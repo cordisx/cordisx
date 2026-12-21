@@ -1,9 +1,11 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChannelRuntime, type ChannelTenantRef, type ChannelTransportActivity } from '@cordisx/channel-runtime'
 import type { ManagerPrincipal } from '../packages/cli/src/cli/manager-auth-principal.js'
+import { listLocalMeshChannelConversations } from '../packages/cli/src/cli/local-mesh-channel-chat.js'
+import type { LocalChannelService } from '../packages/cli/src/launcher/channel-service.js'
 import { ChannelConversationTools } from '../packages/cli/src/launcher/channel-conversation-tools.js'
 import {
   type MeshChannelBindingsResponse,
@@ -524,5 +526,73 @@ describe('Mesh Channel accountAvatar + Unified Channel Chat & Bot-Identity Send'
         origin: 'cli',
       },
     })
+  })
+
+  it('resolves DM user avatars in listLocalMeshChannelConversations via transport actorId and senderAvatar fallback', async () => {
+    const ref: ChannelTenantRef = { adapterId: 'feishu', accountId: 'cli_dm_bot', tenantId: 'tenant_dm' }
+    const validAvatar = makeValidAvatar()
+    const cachedAvatar = makeValidAvatar()
+    const conversations = Array.from({ length: 10 }, (_, idx) => ({
+      id: `oc_dm_${idx}`,
+      name: `User ${idx}`,
+      kind: 'direct' as const,
+    }))
+    const entries: ChannelTransportActivity[] = conversations.flatMap((conv, idx) => [
+      {
+        conversation: { ...ref, conversationId: conv.id, kind: 'direct' as const },
+        id: `in_old_${idx}`,
+        direction: 'incoming' as const,
+        state: 'received' as const,
+        occurredAt: `2026-12-20T0${idx}:00:00.000Z`,
+        text: 'older',
+        actorId: `ou_old_${idx}`,
+      },
+      {
+        conversation: { ...ref, conversationId: conv.id, kind: 'direct' as const },
+        id: `in_new_${idx}`,
+        direction: 'incoming' as const,
+        state: 'received' as const,
+        occurredAt: `2026-12-20T0${idx}:05:00.000Z`,
+        text: 'newer',
+        actorId: `ou_new_${idx}`,
+      },
+    ])
+    const conversationIdentity = vi.fn(async () => ({ name: 'DM Name' }))
+    const senderAvatar = vi.fn(async (query: { userId: string }) =>
+      query.userId === 'ou_new_9' ? validAvatar : undefined
+    )
+    const cachedSenderAvatar = vi.fn((query: { userId: string }) =>
+      query.userId === 'ou_new_0' ? cachedAvatar : undefined
+    )
+    const service = {
+      conversationAccess: () => ({
+        generation: 'g1',
+        runtime: {
+          accountConversationReadback: () => ({ revision: entries.length, entries }),
+          localConversationRefs: () => [],
+        },
+        accounts: () => [{ ref, state: 'ready' }],
+        conversations: async () => ({ conversations, complete: true }),
+        displayConversations: async () => ({ conversations, complete: true }),
+        conversationDisplay: () => ({}),
+        conversationIdentity,
+        senderAvatar,
+        cachedSenderAvatar,
+        drain: async () => {},
+      }),
+    } as unknown as LocalChannelService
+
+    const res = await listLocalMeshChannelConversations({ service, ref }, { limit: 20 })
+    expect(res.ok).toBe(true)
+    // Sorted newest-first: index 0 is oc_dm_9, index 9 is oc_dm_0.
+    expect(res.items[0]).toMatchObject({ conversationId: 'oc_dm_9', avatar: validAvatar })
+    expect(res.items[9]).toMatchObject({ conversationId: 'oc_dm_0', avatar: cachedAvatar })
+    expect(conversationIdentity).toHaveBeenCalledTimes(8)
+    expect(conversationIdentity.mock.calls[0]?.[0]).toMatchObject({
+      conversationId: 'oc_dm_9',
+      actor: { ...ref, userId: 'ou_new_9' },
+    })
+    expect(senderAvatar).toHaveBeenCalledTimes(8)
+    expect(cachedSenderAvatar).toHaveBeenCalledWith({ ...ref, userId: 'ou_new_0' })
   })
 })

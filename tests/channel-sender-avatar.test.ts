@@ -160,6 +160,14 @@ describe('channel sender avatar resolution and security', () => {
     // Explicit accountId still resolves cleanly.
     const explicit = await live.senderAvatar({ adapterId: 'feishu', accountId: 'cli_dev', userId: EVENT.actor!.userId })
     expect(explicit?.data).toBe(SAMPLE_PNG_BASE64)
+    expect(live.cachedSenderAvatar({ ...TENANT, userId: EVENT.actor!.userId })?.data).toBe(SAMPLE_PNG_BASE64)
+    expect(live.cachedSenderAvatar({ adapterId: 'feishu', userId: EVENT.actor!.userId })).toBeUndefined()
+
+    // conversationDisplay and conversationIdentity fall back to senderDisplay cached avatar for direct chats.
+    live.observe({ source: { event: EVENT }, content: [{ type: 'text', text: 'hi' }] } as never)
+    expect(live.conversationDisplay(EVENT).avatar?.data).toBe(SAMPLE_PNG_BASE64)
+    const identity = await live.conversationIdentity({ ...EVENT, actor: undefined })
+    expect(identity.avatar?.data).toBe(SAMPLE_PNG_BASE64)
     live.clear()
   })
 

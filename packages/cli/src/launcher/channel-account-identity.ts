@@ -14,14 +14,22 @@ export interface FeishuBotProfile {
 }
 
 const MAX_IMAGE_BYTES = 2_097_152
+const AVATAR_RETRY_COOLDOWN_MS = 60_000
+const ALLOWED_AVATAR_DOMAINS = [
+  'feishucdn.com',
+  'larksuitecdn.com',
+  'larkofficecdn.com',
+  'byteimg.com',
+  'byted-static.com',
+  'feishu.cn',
+  'larkoffice.com',
+] as const
 
 function avatarUrl(value: string): URL {
   const url = new URL(value)
   if (
     url.protocol !== 'https:' || url.username !== '' || url.password !== '' || url.port !== ''
-    || !['feishucdn.com', 'larksuitecdn.com', 'larkofficecdn.com'].some(domain =>
-      url.hostname === domain || url.hostname.endsWith(`.${domain}`)
-    )
+    || !ALLOWED_AVATAR_DOMAINS.some(domain => url.hostname === domain || url.hostname.endsWith(`.${domain}`))
   ) throw new Error('channel-account-avatar-source-unavailable')
   return url
 }
@@ -100,7 +108,13 @@ export class ChannelAccountIdentityStore {
   private readonly lifetime = new AbortController()
   private readonly records = new Map<
     string,
-    { profile: ChannelAccountIdentity; avatarUrl?: string; revision: number }
+    {
+      profile: ChannelAccountIdentity
+      avatarUrl?: string
+      revision: number
+      retryAfter?: number
+      inFlight?: boolean
+    }
   >()
   private readonly pending = new Set<Promise<void>>()
 
@@ -114,27 +128,49 @@ export class ChannelAccountIdentityStore {
     const name = input.name?.replace(/[\u0000-\u001F\u007F]/gu, '\uFFFD').trim()
     const accountName = name === undefined || name === '' ? undefined : Array.from(name).slice(0, 256).join('')
     const source = input.avatarUrl !== undefined && input.avatarUrl.length <= 4_096 ? input.avatarUrl : undefined
-    if (prior?.avatarUrl === source && prior?.profile.accountName === accountName) return
-    if (prior !== undefined && prior.avatarUrl === source) {
+    const sameSource = prior !== undefined && prior.avatarUrl === source
+    const shouldRetryAvatar = sameSource
+      && source !== undefined
+      && prior.profile.accountAvatar === undefined
+      && !prior.inFlight
+      && (prior.retryAfter === undefined || Date.now() >= prior.retryAfter)
+    if (sameSource && prior.profile.accountName === accountName && !shouldRetryAvatar) return
+    if (sameSource && !shouldRetryAvatar) {
       const { accountName: _priorName, ...artwork } = prior.profile
       prior.profile = Object.freeze({ ...artwork, ...(accountName === undefined ? {} : { accountName }) })
       return
     }
-    const record = {
+    const record: {
+      profile: ChannelAccountIdentity
+      avatarUrl?: string
+      revision: number
+      retryAfter?: number
+      inFlight?: boolean
+    } = {
       profile: Object.freeze({
         ...(accountName === undefined ? {} : { accountName }),
       }) as ChannelAccountIdentity,
       ...(source === undefined ? {} : { avatarUrl: source }),
       revision: (prior?.revision ?? 0) + 1,
+      inFlight: source !== undefined,
     }
     this.records.set(key, record)
     if (source === undefined) return
     const work = this.loadAvatar(source, this.lifetime.signal).then(image => {
+      record.inFlight = false
       if (this.lifetime.signal.aborted || this.records.get(key) !== record) return
       const icon = cloneBrandIconV1({ kind: 'raster-image', image })
-      if (typeof icon === 'string') return
+      if (typeof icon === 'string') {
+        record.retryAfter = Date.now() + AVATAR_RETRY_COOLDOWN_MS
+        return
+      }
+      delete record.retryAfter
       record.profile = Object.freeze({ ...record.profile, accountAvatar: icon.image })
-    }).catch(() => undefined)
+    }).catch(() => {
+      record.inFlight = false
+      if (this.lifetime.signal.aborted || this.records.get(key) !== record) return
+      record.retryAfter = Date.now() + AVATAR_RETRY_COOLDOWN_MS
+    })
     this.pending.add(work)
     void work.finally(() => this.pending.delete(work))
   }
