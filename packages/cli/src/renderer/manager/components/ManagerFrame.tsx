@@ -13,6 +13,7 @@ export function ManagerFrame({
   surface,
   locale,
   sidebar,
+  titlebar,
   header,
   children,
   frameRef,
@@ -28,6 +29,7 @@ export function ManagerFrame({
   readonly surface: 'pane' | 'modal'
   readonly locale: string
   readonly sidebar: ReactNode
+  readonly titlebar?: ReactNode
   readonly header: ReactNode
   readonly children: ReactNode
   readonly frameRef?: Ref<HTMLDivElement>
@@ -43,6 +45,7 @@ export function ManagerFrame({
       data-cordisx-manager-pane={open && surface === 'pane' ? 'true' : undefined}
       data-cordisx-manager-modal={open && surface === 'modal' && !standaloneMode ? 'true' : undefined}
       data-cordisx-manager-workspace={workspaceMode ? 'true' : undefined}
+      data-app-window-titlebar={standaloneMode && titlebar != null ? 'true' : undefined}
       aria-hidden={open ? undefined : true}
       inert={!open}
       style={open ? undefined : { display: 'none' }}
@@ -50,6 +53,7 @@ export function ManagerFrame({
         if (!standaloneMode && surface === 'modal' && event.target === event.currentTarget) onClose?.()
       }}
     >
+      {standaloneMode ? titlebar : null}
       <section
         className={surface === 'pane' ? 'cxr-pane-shell' : 'cxr-dialog'}
         data-standalone-application={surface === 'modal' && standaloneApplication ? 'true' : undefined}

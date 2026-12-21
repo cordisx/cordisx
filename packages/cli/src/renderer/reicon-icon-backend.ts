@@ -41,6 +41,7 @@ import FolderOpen from 'reicon/icons/FolderOpen'
 import Frame from 'reicon/icons/Frame'
 import Globe from 'reicon/icons/Globe'
 import History from 'reicon/icons/History'
+import Home from 'reicon/icons/Home'
 import HandHeart from 'reicon/icons/HandHeart'
 import InfoCircle from 'reicon/icons/InfoCircle'
 import Import from 'reicon/icons/Import'
@@ -184,6 +185,7 @@ export const BUILTIN_HOST_SURFACE_ICON_KEYS = [
   'host:folder-open',
   'host:globe',
   'host:hierarchy',
+  'host:home',
   'host:layout',
   'host:link',
   'host:log-out',
@@ -255,6 +257,7 @@ const HOST_SURFACE_GLYPHS = Object.freeze(
     'host:folder-open': FolderOpen,
     'host:globe': Globe,
     'host:hierarchy': DiagramTree,
+    'host:home': Home,
     'host:layout': Layout,
     'host:link': Link,
     'host:log-out': Logout4,

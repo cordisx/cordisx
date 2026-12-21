@@ -1,0 +1,194 @@
+/* Desktop PWA / Window Controls Overlay titlebar strip with left-aligned navigation controls. */
+
+.cxr-standalone-layer[data-app-window-titlebar="true"] {
+  display: flex;
+  flex-direction: column;
+}
+
+.cxr-standalone-layer[data-app-window-titlebar="true"] > .cxr-dialog {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+}
+
+.cxr-app-window-titlebar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  min-height: 32px;
+  padding-inline: 8px;
+  border-bottom: 1px solid var(--cx-border);
+  background: var(--cx-surface, #17191d);
+  color: var(--cx-muted);
+  user-select: none;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+.cxr-app-window-titlebar[data-shell-mode="pwa-wco"] {
+  height: env(titlebar-area-height, 36px);
+  padding-left: calc(env(titlebar-area-x, 0px) + 8px);
+  padding-right: calc(
+    100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px
+  );
+}
+
+.cxr-app-window-titlebar-nav {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.cxr-app-window-titlebar-button.cxr-ui-icon-button {
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  border-radius: var(--cx-action-radius, 8px);
+}
+
+.cxr-app-window-titlebar-title {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--cx-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cxr-pwa-update-trigger {
+  color: var(--cx-muted);
+}
+
+.cxr-pwa-update-trigger:is(:hover, [aria-expanded="true"]):not(:disabled) {
+  background: var(--cx-hover);
+  color: var(--cx-text);
+}
+
+.cxr-pwa-update-icon {
+  display: inline-grid;
+  place-items: center;
+}
+
+.cxr-pwa-update-icon[data-spinning="true"] {
+  animation: cxr-pwa-spin 0.9s linear infinite;
+}
+
+@keyframes cxr-pwa-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cxr-pwa-update-icon[data-spinning="true"] {
+    animation: none;
+  }
+}
+
+.cxr-pwa-update-popover {
+  position: fixed;
+  z-index: 1200;
+  display: flex;
+  width: 248px;
+  max-width: calc(100vw - 16px);
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-action-radius, 10px);
+  background: var(--cx-surface-raised, var(--cx-surface));
+  color: var(--cx-text);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+}
+
+.cxr-pwa-update-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cxr-pwa-update-popover-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.cxr-pwa-update-version {
+  padding: 2px 6px;
+  border: 1px solid var(--cx-border);
+  border-radius: 999px;
+  color: var(--cx-muted);
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.cxr-pwa-update-status-text {
+  margin: 0;
+  color: var(--cx-text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.cxr-pwa-update-status-text[data-status="update-available"] {
+  color: var(--cx-primary, var(--cx-text));
+  font-weight: 500;
+}
+
+.cxr-pwa-update-meta {
+  margin: 0;
+  color: var(--cx-muted);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.cxr-pwa-update-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.cxr-pwa-update-btn {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-action-radius, 8px);
+  background: transparent;
+  color: var(--cx-text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cxr-pwa-update-btn:hover:not(:disabled) {
+  background: var(--cx-hover);
+}
+
+.cxr-pwa-update-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.cxr-pwa-update-btn--primary {
+  border-color: var(--cx-primary, var(--cx-border));
+  background: var(--cx-primary, var(--cx-hover));
+  color: var(--cx-primary-foreground, var(--cx-surface));
+}
+
+.cxr-pwa-update-btn--primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}

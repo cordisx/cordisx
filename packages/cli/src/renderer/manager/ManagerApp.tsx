@@ -17,6 +17,7 @@ import { managerCopy, productLocale } from '../ui-copy.js'
 import { StandaloneNavigation, standaloneRailOnly } from './components/StandaloneNavigation.js'
 import type { StandaloneMarketplaceFilters } from './components/StandaloneUtilityNavigation.js'
 import { ManagerFrame } from './components/ManagerFrame.js'
+import { useAppWindowTitlebar } from './components/AppWindowTitlebar.js'
 import { GuestShareLoadingSkeleton } from './components/GuestShareLoadingSkeleton.js'
 import { canKeepManagerContentWarm, ManagerContentKeepAlive } from './components/ManagerContentKeepAlive.js'
 import { ManagerHeader } from './components/ManagerHeader.js'
@@ -458,6 +459,13 @@ export function ManagerApp(
   const { guestReadOnly } = useGuestReadOnlySession(triggerSeat.ownerDocument.defaultView, snapshot, router)
   const embeddedModelDetail = useEmbeddedModelDetail(router.route, model)
   const permissionsPolicy = useManagerPermissions(triggerSeat.ownerDocument.defaultView)
+  const appWindowTitlebar = useAppWindowTitlebar({
+    enabled: standaloneMode,
+    windowTarget: triggerSeat.ownerDocument.defaultView,
+    locale: snapshot.localization.locale,
+    routeKey: JSON.stringify(router.route),
+    onNavigateHome: () => router.restore([{ kind: 'primary', page: 'plugins' }]),
+  })
   const { preferences: uiPreferences } = useManagerUiPreferences(triggerSeat.ownerDocument.defaultView)
   const brandingWindow = standaloneMode ? triggerSeat.ownerDocument.defaultView : null
   useEffect(() => {
@@ -928,6 +936,7 @@ export function ManagerApp(
                 />
               )}
             header={guestReadOnly ? null : header}
+            titlebar={appWindowTitlebar}
             frameRef={managerFrame}
             mainRef={managerMain}
             onClose={closeManager}
