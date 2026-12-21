@@ -12,6 +12,7 @@ import {
 import { managerModel, managerRouter, managerSnapshot, reactManagerFixture } from './helpers/react-manager.js'
 
 vi.mock('../packages/cli/src/renderer/host-ui/BrandMark.js', () => ({
+  AnimatedBrandMark: () => <span />,
   BrandMark: () => <span data-mock-brand="true" />,
   createBrandMarkElement: (doc: Document) => doc.createElement('span'),
 }))

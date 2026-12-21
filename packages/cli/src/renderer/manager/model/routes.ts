@@ -99,7 +99,7 @@ export function normalizeManagerHistory(history: readonly ManagerRoute[]): reado
   const normalized = history.map(normalizeManagerRoute).filter((route, index, routes) => (
     index === 0 || JSON.stringify(routes[index - 1]) !== JSON.stringify(route)
   ))
-  return normalized.length > 0 ? normalized : [{ kind: 'primary', page: 'plugins' }]
+  return normalized.length > 0 ? normalized : [{ kind: 'primary', page: 'about' }]
 }
 
 export function primaryFor(route: ManagerRoute): ManagerPrimaryPage {

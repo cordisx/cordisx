@@ -17,6 +17,7 @@ import {
 import { managerModel, reactManagerFixture } from './helpers/react-manager.js'
 
 vi.mock('../packages/cli/src/renderer/host-ui/BrandMark.js', () => ({
+  AnimatedBrandMark: () => <span />,
   BrandMark: () => <span />,
   createBrandMarkElement: (document: Document) => document.createElement('span'),
 }))
@@ -132,7 +133,7 @@ it('uses only the fixed same-origin stylesheet for an external standalone shell'
     expect(asset.getAttribute('rel')).toBe('stylesheet')
     expect(asset.getAttribute('href')).toBe('/manager-host.css')
     await vi.waitFor(() =>
-      expect(fixture.document.querySelector('[data-manager-surface="standalone"] [data-unified-plugins-page]'))
+      expect(fixture.document.querySelector('[data-manager-surface="standalone"] .cxr-about-identity'))
         .not.toBeNull()
     )
     await act(async () => dispose?.())

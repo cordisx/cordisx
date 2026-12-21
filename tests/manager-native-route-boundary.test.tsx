@@ -6,6 +6,7 @@ import { createManagerMarketplaceStore } from '../packages/cli/src/renderer/mana
 import { managerModel, managerSnapshot, reactManagerFixture } from './helpers/react-manager.js'
 
 vi.mock('../packages/cli/src/renderer/host-ui/BrandMark.js', () => ({
+  AnimatedBrandMark: () => <span />,
   BrandMark: () => <span data-brand-mark="true" />,
   createBrandMarkElement: (document: Document) => document.createElement('span'),
 }))
@@ -87,6 +88,8 @@ describe('Manager native route boundary', () => {
         />,
       )
       await fixture.click('[data-cordisx-manager-trigger]')
+      await fixture.click('[data-standalone-settings-trigger="true"]')
+      await fixture.click('[data-tab="plugins"]')
       await fixture.click('[data-plugin-id="gateway"]')
       await fixture.click('[data-plugin-detail-tab="config"]')
       const draft = fixture.element('[aria-label="Draft configuration"]') as HTMLInputElement

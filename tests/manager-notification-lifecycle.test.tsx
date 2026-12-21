@@ -8,6 +8,7 @@ import {
 import { managerModel, managerSnapshot, reactManagerFixture } from './helpers/react-manager.js'
 
 vi.mock('../packages/cli/src/renderer/host-ui/BrandMark.js', () => ({
+  AnimatedBrandMark: () => <span />,
   BrandMark: () => <span data-brand-mark="true" />,
   createBrandMarkElement: (document: Document) => document.createElement('span'),
 }))
@@ -74,6 +75,8 @@ describe('Manager-owned notification surfaces', () => {
         <ManagerApp model={managerModel()} marketplace={marketplace()} triggerSeat={seat} />,
       )
       await fixture.click('[data-cordisx-manager-trigger]')
+      await fixture.click('[data-standalone-settings-trigger="true"]')
+      await fixture.click('[data-tab="plugins"]')
       await fixture.click('[data-tab="notification-rules"]')
       expect(fixture.document.querySelector('[data-cordisx-manager-modal] [data-notification-rules-page]'))
         .not.toBeNull()
@@ -138,6 +141,7 @@ describe('Manager-owned notification surfaces', () => {
         />,
       )
       await fixture.click('[data-cordisx-manager-trigger]')
+      await fixture.click('[data-standalone-settings-trigger="true"]')
       await fixture.click('[data-tab="marketplace"]')
       await fixture.click('[data-marketplace-plugin="example"] [aria-label="Install"]')
       expect(pending[0]?.signal.aborted).toBe(false)

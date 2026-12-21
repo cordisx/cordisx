@@ -7,6 +7,7 @@ import { catalogFixture, catalogView } from './helpers/catalog-management-fixtur
 import { managerModel, managerSnapshot, reactManagerFixture } from './helpers/react-manager.js'
 
 vi.mock('../packages/cli/src/renderer/host-ui/BrandMark.js', () => ({
+  AnimatedBrandMark: () => <span />,
   BrandMark: () => <span data-brand-mark="true" />,
   createBrandMarkElement: (document: Document, className?: string) => {
     const node = document.createElement('span')
@@ -158,6 +159,7 @@ describe('Manager model transfer', () => {
       const { ManagerApp } = await import('../packages/cli/src/renderer/manager/ManagerApp.js')
       await fixture.render(<ManagerApp model={model} marketplace={{} as MarketplaceModel} triggerSeat={seat} />)
       await fixture.click('[data-cordisx-manager-trigger]')
+      await fixture.click('[data-standalone-settings-trigger="true"]')
       await fixture.click('[data-tab="model-services"]')
       const list = fixture.element('.cxmp-results')
       list.scrollTop = 173

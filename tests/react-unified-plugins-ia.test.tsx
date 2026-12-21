@@ -341,6 +341,7 @@ describe('unified Plugins information architecture', () => {
       { kind: 'primary', page: 'marketplace' },
       { kind: 'primary', page: 'plugins' },
     ])
+    expect(normalizeManagerHistory([])).toEqual([{ kind: 'primary', page: 'about' }])
     expect(primaryFor({ kind: 'plugin-bundle', bundleId: 'workflow', page: 'readme' })).toBe('plugins')
     expect(primaryFor({ kind: 'marketplace-sources' })).toBe('marketplace')
   })

@@ -258,7 +258,7 @@ export function createStandaloneStartup(document: Document): StandaloneStartupSu
   let disposed = false
   let currentState: State = 'loading'
   let shellProjection = readInitialShellProjection(document)
-  let route: ManagerRoute = { kind: 'primary', page: 'plugins' }
+  let route: ManagerRoute = { kind: 'primary', page: 'about' }
   let activate: ((route: ManagerRoute) => void) | undefined
   const reportRoute = (next: ManagerRoute) => {
     route = next

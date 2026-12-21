@@ -34,6 +34,7 @@ import { managerModel, reactManagerFixture } from './helpers/react-manager.js'
 import { activation, origin, rendererId, sessionToken } from './fixtures/standalone-manager-client.js'
 
 vi.mock('../packages/cli/src/renderer/host-ui/BrandMark.js', () => ({
+  AnimatedBrandMark: () => <span />,
   BrandMark: () => <span />,
   createBrandMarkElement: (document: Document) => document.createElement('span'),
 }))

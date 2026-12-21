@@ -12,7 +12,7 @@ const PLAYGROUND_ROUTE_KEY = 'cordisx.playground.manager.history.v1'
 
 function initialHistory(storage?: Storage, standaloneStorage?: Storage): readonly ManagerRoute[] {
   if (standaloneStorage !== undefined) {
-    const restored = readStandaloneManagerRoute(standaloneStorage) ?? { kind: 'primary', page: 'plugins' }
+    const restored = readStandaloneManagerRoute(standaloneStorage) ?? { kind: 'primary', page: 'about' }
     if (
       restored.kind === 'primary'
       || restored.kind === 'appearance'
@@ -33,14 +33,14 @@ function initialHistory(storage?: Storage, standaloneStorage?: Storage): readonl
     }
     return [{ kind: 'primary', page: primaryFor(restored) }, restored]
   }
-  if (storage === undefined) return [{ kind: 'primary', page: 'plugins' }]
+  if (storage === undefined) return [{ kind: 'primary', page: 'about' }]
   try {
     const value = JSON.parse(storage.getItem(PLAYGROUND_ROUTE_KEY) ?? 'null')
     return Array.isArray(value) && value.length > 0
       ? normalizeManagerHistory(value as readonly ManagerRoute[])
-      : [{ kind: 'primary', page: 'plugins' }]
+      : [{ kind: 'primary', page: 'about' }]
   } catch {
-    return [{ kind: 'primary', page: 'plugins' }]
+    return [{ kind: 'primary', page: 'about' }]
   }
 }
 
@@ -57,7 +57,7 @@ export function useManagerRouter(
     return located ? [located] : initialHistory(storage, standaloneStorage)
   })
   const entries = useRef(history)
-  const route = history.at(-1) ?? { kind: 'primary' as const, page: 'plugins' as const }
+  const route = history.at(-1) ?? { kind: 'primary' as const, page: 'about' as const }
   const commit = useCallback((next: readonly ManagerRoute[]) => {
     entries.current = next
     setHistory(next)
@@ -94,7 +94,7 @@ export function useManagerRouter(
   useLayoutEffect(() => {
     if (!browser) return
     const read = () => {
-      const next = readManagerAddress(browserAddress(browser)) ?? { kind: 'primary' as const, page: 'plugins' as const }
+      const next = readManagerAddress(browserAddress(browser)) ?? { kind: 'primary' as const, page: 'about' as const }
       if (JSON.stringify(next) !== JSON.stringify(entries.current.at(-1))) commit([next])
     }
     browser.addEventListener('popstate', read)

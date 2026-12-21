@@ -5,6 +5,7 @@ import type { ManagerModel, ManagerSnapshot } from '../packages/cli/src/renderer
 import { installReactCordisXManager } from '../packages/cli/src/renderer/manager/install.js'
 
 vi.mock('../packages/cli/src/renderer/host-ui/BrandMark.js', () => ({
+  AnimatedBrandMark: () => <span />,
   BrandMark: () => <span data-brand-mark="true" />,
   createBrandMarkElement: (document: Document) => document.createElement('span'),
 }))

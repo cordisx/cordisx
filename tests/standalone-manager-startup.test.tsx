@@ -10,6 +10,7 @@ import { modelProviderCopy } from '../packages/cli/src/renderer/model-provider-c
 import { managerModel, reactManagerFixture } from './helpers/react-manager.js'
 
 vi.mock('../packages/cli/src/renderer/host-ui/BrandMark.js', () => ({
+  AnimatedBrandMark: () => <span />,
   BrandMark: () => <span />,
   createBrandMarkElement: (document: Document) => document.createElement('span'),
 }))
@@ -27,9 +28,10 @@ it('shows navigable Host chrome before admission and preserves the selected page
     expect(starting().querySelector('[data-manager-starting][aria-busy=true]')).not.toBeNull()
     expect(starting().textContent).not.toContain('正在连接 CordisX')
     expect(starting().querySelector('[data-installed-plugin-results]')).toBeNull()
+    expect(starting().querySelector('[data-standalone-settings-trigger="true"]')).not.toBeNull()
+    expect(starting().querySelector('.cxr-standalone-settings')).toBeNull()
     const startingSearch = () => starting().querySelector<HTMLInputElement>('.cxr-main input[type=search]')
-    expect(startingSearch()?.getAttribute('aria-label')).toBe(managerCopy('zh-CN', 'plugins.collection-search-label'))
-    expect(startingSearch()?.disabled).toBe(true)
+    expect(startingSearch()).toBeNull()
 
     const navigation = new HostManagerNavigationController()
     await act(async () => {
@@ -40,6 +42,7 @@ it('shows navigable Host chrome before admission and preserves the selected page
     })
     const live = fixture.element('[data-cordisx-react-manager]')
     expect(live.hidden).toBe(true)
+    await fixture.click('[data-cordisx-manager-startup] [data-standalone-settings-trigger="true"]')
     await fixture.click('[data-cordisx-manager-startup] [data-tab=model-services]')
     starting().querySelector<HTMLElement>('[data-tab=model-services]')!.focus()
     expect(starting().querySelector('.cxr-main > .cxr-header .cxr-heading')?.textContent).toContain('模型服务')
@@ -75,7 +78,7 @@ it('keeps the navigation visible and shows failure inside the Manager without fa
       startup.unavailable()
     })
     expect(startup!.connected()).toBe(false)
-    expect(fixture.document.querySelector('[data-tab=plugins]')).not.toBeNull()
+    expect(fixture.document.querySelector('[data-standalone-settings-trigger="true"]')).not.toBeNull()
     expect(fixture.element('[data-cordisx-manager-startup] p[role=status]').textContent).toContain('连接不可用')
     expect(fixture.document.querySelector('[data-installed-plugin-results]')).toBeNull()
   } finally {
@@ -92,6 +95,7 @@ it('shows the matching browse toolbar while each primary page is waiting', async
     await act(async () => {
       startup = createStandaloneStartup(fixture.document)
     })
+    await fixture.click('[data-cordisx-manager-startup] [data-standalone-settings-trigger="true"]')
     for (
       const [trigger, page, label] of [
         ['[data-tab=plugins]', 'plugins', managerCopy('zh-CN', 'plugins.collection-search-label')],
@@ -145,7 +149,7 @@ it.each([
     const text = fixture.element('[data-cordisx-manager-startup] p[role=status]').textContent
     expect(text).toContain(message)
     expect(text).toContain('HTTPS')
-    expect(fixture.document.querySelector('[data-tab=plugins]')).not.toBeNull()
+    expect(fixture.document.querySelector('[data-standalone-settings-trigger="true"]')).not.toBeNull()
   } finally {
     await act(async () => startup?.dispose())
     await fixture.dispose()

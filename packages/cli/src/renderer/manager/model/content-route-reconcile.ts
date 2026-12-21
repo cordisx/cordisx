@@ -130,7 +130,7 @@ export function reconcileManagerContentRoute(
   const item = items?.find(candidate => candidate.id === route.id)
   if (item === undefined) {
     return classifyTransientLocalDevelopmentContentGap(route.id, context) === undefined
-      ? { kind: 'primary', page: 'plugins' }
+      ? { kind: 'primary', page: 'about' }
       : undefined
   }
   if (item.permissionReview === undefined) return undefined

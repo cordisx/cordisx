@@ -109,7 +109,7 @@ export function installStandaloneManager(document: Document, model: ManagerModel
         const payload = event.data as { readonly type?: unknown; readonly address?: unknown } | null
         if (!payload || typeof payload !== 'object' || payload.type !== 'cordisx:manager-navigate') return
         if (typeof payload.address !== 'string' || !isManagerDocumentAddress(payload.address)) return
-        const route: ManagerRoute = readManagerAddress(payload.address) ?? { kind: 'primary', page: 'plugins' }
+        const route: ManagerRoute = readManagerAddress(payload.address) ?? { kind: 'primary', page: 'about' }
         if (route.kind === 'unavailable') return
         try {
           if (view.location.pathname + view.location.search !== payload.address) {
