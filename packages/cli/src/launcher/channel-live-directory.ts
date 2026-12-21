@@ -189,6 +189,43 @@ export class ChannelLiveDirectory {
     if (cached) return cached
     return await this.senders.name(event, this.channels.get(key(event)))
   }
+  cachedSenderAvatar(query: ChannelSenderAvatarQuery): RasterImageSnapshotV1 | undefined {
+    if (this.disposed) return undefined
+    const adapterId = query.adapterId.trim().toLowerCase()
+    const userId = query.userId.trim()
+    if (!adapterId || !userId) return undefined
+    const toEvent = (ref: ChannelTenantRef): ChannelEventRef => ({
+      adapterId: ref.adapterId,
+      accountId: ref.accountId,
+      tenantId: ref.tenantId,
+      conversationId: userId,
+      kind: 'direct',
+      threadId: userId,
+      semantics: 'conversation',
+      eventId: '',
+      messageId: '',
+      actor: { adapterId: ref.adapterId, accountId: ref.accountId, tenantId: ref.tenantId, userId },
+    })
+    if (query.accountId && query.tenantId) {
+      return this.senders.cachedAvatar(toEvent({
+        adapterId: query.adapterId,
+        accountId: query.accountId,
+        tenantId: query.tenantId,
+      }))
+    }
+    const matchedRefs = [...this.channelRefs.values()].filter(ref => {
+      if (ref.adapterId.toLowerCase() !== adapterId) return false
+      if (query.accountId && ref.accountId !== query.accountId) return false
+      if (query.tenantId && ref.tenantId !== query.tenantId) return false
+      return true
+    })
+    if (!query.accountId && matchedRefs.length > 1) return undefined
+    for (const ref of matchedRefs) {
+      const cached = this.senders.cachedAvatar(toEvent(ref))
+      if (cached) return cached
+    }
+    return undefined
+  }
   async senderAvatar(query: ChannelSenderAvatarQuery): Promise<RasterImageSnapshotV1 | undefined> {
     if (this.disposed) return undefined
     const adapterId = query.adapterId.trim().toLowerCase()
@@ -291,29 +328,38 @@ export class ChannelLiveDirectory {
     if (live && reference?.status === 'ok') channelRegisterReferencedAttachments(message, attachments)
     return { ...context, ...(live && reference ? { referencedMessage: reference } : {}) }
   }
-  conversationIdentity(event: ChannelEventRef) {
-    const observedEvent = this.observedEvents.get(conversationKey(event)) ?? event
+  async conversationIdentity(event: ChannelEventRef) {
+    const effectiveEvent = event.actor?.userId
+      ? event
+      : (this.observedEvents.get(conversationKey(event)) ?? event)
     const observedName = conversationDisplayName(this.observed.get(key(event))?.get(event.conversationId)?.name, event)
-      ?? (event.kind === 'direct' ? conversationDisplayName(this.senders.cachedName(observedEvent), event) : undefined)
-    return this.identities.identity(
+      ?? (event.kind === 'direct' ? conversationDisplayName(this.senders.cachedName(effectiveEvent), event) : undefined)
+    const resolved = await this.identities.identity(
       event,
       this.channels.get(key(event)),
       observedName,
-      observedEvent,
+      effectiveEvent,
     )
+    if (!resolved.avatar && event.kind === 'direct' && effectiveEvent.actor?.userId) {
+      const senderAvatar = this.senders.cachedAvatar(effectiveEvent)
+      if (senderAvatar) return { ...resolved, avatar: senderAvatar }
+    }
+    return resolved
   }
   conversationDisplay(ref: import('@cordisx/channel-runtime').ChannelConversationRef) {
     const hint = this.display.get(ref)
     let name = conversationDisplayName(hint?.name, ref)
-    if (!name && ref.kind === 'direct') {
+    let avatar = hint?.avatar
+    if (ref.kind === 'direct' && (!name || !avatar)) {
       const observedEvent = this.observedEvents.get(JSON.stringify([key(ref), ref.conversationId]))
       if (observedEvent?.actor?.userId) {
-        name = conversationDisplayName(this.senders.cachedName(observedEvent), ref)
+        if (!name) name = conversationDisplayName(this.senders.cachedName(observedEvent), ref)
+        if (!avatar) avatar = this.senders.cachedAvatar(observedEvent)
       }
     }
     return {
       ...(name === undefined ? {} : { name }),
-      ...(hint?.avatar === undefined ? {} : { avatar: hint.avatar }),
+      ...(avatar === undefined ? {} : { avatar }),
     }
   }
   /** Only a connected Feishu/Lark adapter declares these supported routes; unknown adapters use main-stream replies. */

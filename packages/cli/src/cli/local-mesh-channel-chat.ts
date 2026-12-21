@@ -122,13 +122,25 @@ export async function listLocalMeshChannelConversations(
 
   const stats = new Map<
     string,
-    { receivedCount: number; sentCount: number; lastActivityAt?: string; lastMessagePreview?: string }
+    {
+      receivedCount: number
+      sentCount: number
+      lastActivityAt?: string
+      lastMessagePreview?: string
+      lastIncomingUserId?: string
+      lastIncomingAt?: string
+    }
   >()
   for (const entry of transport.entries) {
     const cid = entry.conversation.conversationId
     const cur = stats.get(cid) ?? { receivedCount: 0, sentCount: 0 }
-    if (entry.direction === 'incoming') cur.receivedCount += 1
-    else if (entry.state === 'sent') cur.sentCount += 1
+    if (entry.direction === 'incoming') {
+      cur.receivedCount += 1
+      if (entry.actorId && (!cur.lastIncomingAt || entry.occurredAt > cur.lastIncomingAt)) {
+        cur.lastIncomingAt = entry.occurredAt
+        cur.lastIncomingUserId = entry.actorId
+      }
+    } else if (entry.state === 'sent') cur.sentCount += 1
     if (!cur.lastActivityAt || entry.occurredAt > cur.lastActivityAt) {
       cur.lastActivityAt = entry.occurredAt
     }
@@ -150,16 +162,50 @@ export async function listLocalMeshChannelConversations(
   const selected = all.slice(offset, offset + limit)
 
   const items: MeshChannelConversationItem[] = await Promise.all(selected.map(async (ref, index) => {
+    const stat = stats.get(ref.conversationId) ?? { receivedCount: 0, sentCount: 0 }
+    const lastIncomingUserId = ref.kind === 'direct' ? stat.lastIncomingUserId : undefined
     const event: ChannelEventRef = {
       ...ref,
       threadId: ref.conversationId,
       semantics: 'conversation',
       eventId: 'mesh-chat-list',
+      ...(lastIncomingUserId !== undefined
+        ? {
+          actor: {
+            adapterId: ref.adapterId,
+            accountId: ref.accountId,
+            tenantId: ref.tenantId,
+            userId: lastIncomingUserId,
+          },
+        }
+        : {}),
     }
     const cached: ChannelConversationIdentity = access.conversationDisplay?.(ref) ?? {}
-    const identity = index < 8
+    let identity: ChannelConversationIdentity = index < 8
       ? await bounded(access.conversationIdentity?.(event) ?? Promise.resolve(cached), cached, DECORATE_TIMEOUT_MS)
       : cached
+    if (identity.avatar === undefined && ref.kind === 'direct' && lastIncomingUserId !== undefined) {
+      const fallbackAvatar = index < 8
+        ? await bounded(
+          access.senderAvatar?.({
+            adapterId: ref.adapterId,
+            accountId: ref.accountId,
+            tenantId: ref.tenantId,
+            userId: lastIncomingUserId,
+          }) ?? Promise.resolve(undefined),
+          undefined,
+          DECORATE_TIMEOUT_MS,
+        )
+        : access.cachedSenderAvatar?.({
+          adapterId: ref.adapterId,
+          accountId: ref.accountId,
+          tenantId: ref.tenantId,
+          userId: lastIncomingUserId,
+        })
+      if (fallbackAvatar !== undefined) {
+        identity = { ...identity, avatar: fallbackAvatar }
+      }
+    }
     const dirName = directoryNames.get(ref.conversationId)
     const rawName = identity.name && identity.name !== ref.conversationId ? identity.name : dirName
     const title = safeName(
@@ -168,7 +214,6 @@ export async function listLocalMeshChannelConversations(
     )
     const avatar = sanitizeMeshChannelAvatar(identity.avatar)
     const relatedBindings = bindings.filter(binding => binding.channel.conversationId === ref.conversationId)
-    const stat = stats.get(ref.conversationId) ?? { receivedCount: 0, sentCount: 0 }
     return {
       conversationId: ref.conversationId,
       externalConversationId: ref.conversationId,

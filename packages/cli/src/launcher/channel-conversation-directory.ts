@@ -3,6 +3,7 @@ import type { RasterImageSnapshotV1 } from '@cordisx/protocol/raster-image/v1'
 import { loadChannelAccountAvatar } from './channel-account-identity.js'
 import type { FeishuSdkChannel } from './feishu-adapter.js'
 import { ChannelConversationDisplayStore, conversationDisplayName } from './channel-conversation-display-store.js'
+import { extractFeishuUserAvatarUrl } from './channel-sender-directory.js'
 
 export interface ChannelConversationIdentity {
   readonly name?: string
@@ -51,6 +52,7 @@ export class ChannelConversationDirectory {
     }
     const prior = hint()
     if (!channel?.rawClient) return prior
+    if (ref.kind === 'direct' && !event?.actor?.userId) return prior
     const cached = this.cache.get(key)
     if (cached && cached > Date.now()) return prior
     const existing = this.pending.get(key)
@@ -58,6 +60,7 @@ export class ChannelConversationDirectory {
     const operation = new AbortController()
     const signal = AbortSignal.any([operation.signal, this.lifetime.signal])
     let success = false
+    let avatarFailed = false
     let resolveName!: (identity: ChannelConversationIdentity) => void
     const nameReady = new Promise<ChannelConversationIdentity>(resolve => {
       resolveName = resolve
@@ -73,11 +76,13 @@ export class ChannelConversationDirectory {
     })
     const timer = setTimeout(() => operation.abort(), 2_000)
     const task = Promise.race([
-      this.read(ref, channel, cleanName, event, signal, publish).catch(() => fallback),
+      this.read(ref, channel, cleanName, event, signal, publish, () => {
+        avatarFailed = true
+      }).catch(() => fallback),
       stopped,
     ]).then(() => {
       if (!live()) return fallback
-      this.cache.set(key, Date.now() + (success ? 60_000 : 10_000))
+      this.cache.set(key, Date.now() + (success && !avatarFailed ? 60_000 : 10_000))
       if (this.cache.size > 500) this.cache.delete(this.cache.keys().next().value!)
       return hint()
     }).finally(() => {
@@ -97,6 +102,7 @@ export class ChannelConversationDirectory {
     event: ChannelEventRef | undefined,
     signal: AbortSignal,
     publish: (identity: ChannelConversationIdentity) => void,
+    onAvatarFailed: () => void,
   ): Promise<ChannelConversationIdentity> {
     const fallback = { ...(name === undefined ? {} : { name }) }
     if (signal.aborted || !channel?.rawClient) return fallback
@@ -114,12 +120,15 @@ export class ChannelConversationDirectory {
       const data = response.data as {
         name?: unknown
         avatar?: unknown
-        user?: { name?: unknown; avatar?: { avatar_240?: unknown } }
+        user?: { name?: unknown; avatar?: unknown; avatar_url?: unknown }
       } | undefined
       displayName = conversationDisplayName(data?.name ?? data?.user?.name, ref) ?? displayName
-      publish({ ...(displayName === undefined ? {} : { name: displayName }) })
-      const avatar = data?.avatar ?? data?.user?.avatar?.avatar_240
-      if (typeof avatar === 'string' && avatar.length <= 4096) source = avatar
+      if (displayName !== undefined) publish({ name: displayName })
+      const chatAvatar = typeof data?.avatar === 'string' ? data.avatar.trim() : ''
+      const avatar = chatAvatar.length > 0 && chatAvatar.length <= 4_096
+        ? chatAvatar
+        : extractFeishuUserAvatarUrl(data?.user)
+      if (avatar !== undefined && avatar.length <= 4_096) source = avatar
     } catch {
       return fallback
     }
@@ -127,6 +136,7 @@ export class ChannelConversationDirectory {
       ? undefined
       : await loadChannelAccountAvatar(source, signal).catch(() => undefined)
     if (signal.aborted) return fallback
+    if (source !== undefined && avatar === undefined) onAvatarFailed()
     const identity = {
       ...(displayName === undefined ? {} : { name: displayName }),
       ...(avatar === undefined ? {} : { avatar }),

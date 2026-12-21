@@ -74,6 +74,67 @@ describe('Channel account identity', () => {
       .toThrow('source-unavailable')
     await expect(loadChannelAccountAvatar('https://feishucdn.com.evil.test/avatar.jpg', new AbortController().signal))
       .rejects.toThrow('source-unavailable')
+    await expect(loadChannelAccountAvatar('http://p1-bot.byteimg.com/avatar.jpg', new AbortController().signal))
+      .rejects.toThrow('source-unavailable')
+    await expect(
+      loadChannelAccountAvatar('https://user:pass@p1-bot.byteimg.com/avatar.jpg', new AbortController().signal),
+    )
+      .rejects.toThrow('source-unavailable')
+    await expect(loadChannelAccountAvatar('https://p1-bot.byteimg.com:8443/avatar.jpg', new AbortController().signal))
+      .rejects.toThrow('source-unavailable')
+    await expect(loadChannelAccountAvatar('https://evil.example/avatar.jpg', new AbortController().signal))
+      .rejects.toThrow('source-unavailable')
+    fetcher.mockImplementation(async () => new Response(bytes))
+    for (
+      const allowed of [
+        'https://p1-bot.byteimg.com/tos-cn-i-foo/avatar.jpg',
+        'https://lf3-static.byted-static.com/avatar.jpg',
+        'https://internal-api-drive-stream.feishu.cn/avatar.jpg',
+        'https://p1.larkoffice.com/avatar.jpg',
+      ]
+    ) {
+      await expect(loadChannelAccountAvatar(allowed, new AbortController().signal)).resolves.toMatchObject({
+        width: 128,
+        height: 128,
+        mediaType: 'image/png',
+      })
+    }
+  })
+
+  it('retries failed bot avatar downloads only after the cooldown elapses', async () => {
+    vi.useFakeTimers()
+    const load = vi.fn()
+      .mockRejectedValueOnce(new Error('transient timeout'))
+      .mockResolvedValueOnce(image)
+    const store = new ChannelAccountIdentityStore(load)
+    try {
+      store.receive(account, { name: 'Support bot', avatarUrl: 'https://p1-bot.byteimg.com/avatar.png' })
+      await flush()
+      expect(load).toHaveBeenCalledTimes(1)
+      expect(store.snapshot(account)).toEqual({ accountName: 'Support bot' })
+
+      // Within cooldown: must not retry.
+      await vi.advanceTimersByTimeAsync(59_999)
+      store.receive(account, { name: 'Support bot', avatarUrl: 'https://p1-bot.byteimg.com/avatar.png' })
+      await flush()
+      expect(load).toHaveBeenCalledTimes(1)
+
+      // After cooldown: retries and populates accountAvatar.
+      await vi.advanceTimersByTimeAsync(1)
+      store.receive(account, { name: 'Support bot', avatarUrl: 'https://p1-bot.byteimg.com/avatar.png' })
+      await flush()
+      expect(load).toHaveBeenCalledTimes(2)
+      expect(store.snapshot(account)).toEqual({ accountName: 'Support bot', accountAvatar: image })
+
+      // Once loaded, duplicate receive does not re-download.
+      await vi.advanceTimersByTimeAsync(120_000)
+      store.receive(account, { name: 'Support bot', avatarUrl: 'https://p1-bot.byteimg.com/avatar.png' })
+      await flush()
+      expect(load).toHaveBeenCalledTimes(2)
+    } finally {
+      await store.dispose()
+      vi.useRealTimers()
+    }
   })
 
   it('contains unavailable artwork and drops stale account images', async () => {
