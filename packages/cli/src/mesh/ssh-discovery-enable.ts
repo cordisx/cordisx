@@ -44,7 +44,7 @@ const ED25519_PKCS8_PREFIX = Buffer.from('302e020100300506032b657004220420', 'he
  * Static POSIX `sh` script for minting a one-time Mesh invite token on a remote
  * CordisX instance. Arguments are passed strictly via positional parameters `$1..$8`.
  */
-const REMOTE_MINT_INVITE_SCRIPT = [
+export const REMOTE_MINT_INVITE_SCRIPT = [
   'PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.nvm/current/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"',
   'export PATH',
   '_home="$1"; _node="$2"; _cli="$3"; _endpoint="$4"; _zone="$5"; _dir="$6"; _relay="$7"; _scopes="$8"',
@@ -56,10 +56,16 @@ const REMOTE_MINT_INVITE_SCRIPT = [
   '  if [ -n "$_relay" ]; then set -- "$@" --relay-membership "$_relay"; fi',
   '  if [ -n "$_scopes" ]; then set -- "$@" --export-scopes "$_scopes"; fi',
   'fi',
-  'if [ -n "$_cli" ] && [ -f "$_cli" ] && [ -n "$_node" ]; then',
-  '  exec "$_node" "$_cli" "$@"',
-  'elif [ -n "$_node" ] && [ -x "$_node" ]; then',
-  '  exec "$_node" "$@"',
+  '_node_base="$(basename "$_node" 2>/dev/null || true)"',
+  'case "$_node_base" in',
+  '  node|node-*|node[0-9]*|bun|deno)',
+  '    if [ -n "$_cli" ] && [ -f "$_cli" ]; then exec "$_node" "$_cli" "$@"; fi',
+  '    ;;',
+  'esac',
+  'if [ -n "$_node" ] && [ -x "$_node" ]; then exec "$_node" "$@"; fi',
+  'if [ -n "$_cli" ] && [ -f "$_cli" ]; then',
+  '  _sys_node="$(command -v node 2>/dev/null || true)"',
+  '  if [ -n "$_sys_node" ]; then exec "$_sys_node" "$_cli" "$@"; fi',
   'fi',
   '_bin="$(command -v cordisx 2>/dev/null || true)"',
   'if [ -n "$_bin" ]; then exec "$_bin" "$@"; fi',
@@ -146,6 +152,32 @@ function shellSingleQuote(value: string): string {
   return `'${value.replace(/'/gu, "'\\''")}'`
 }
 
+function shellSingleQuoteScript(script: string): string {
+  if (/[\u0000\r]/u.test(script)) {
+    throw new Error('Unsafe control character in remote SSH script')
+  }
+  return `'${script.replace(/'/gu, "'\\''")}'`
+}
+
+export function buildRemoteSshInviteCommand(
+  input: Omit<RemoteSshInviteInput, 'connectTimeoutSec' | 'timeoutMs'>,
+): string {
+  const useExplicitZone = input.zoneId !== undefined && input.zoneId !== MESH_DEFAULT_ZONE_ID
+  const positionalArgs = [
+    input.probe.cordisxHome ?? '',
+    input.probe.runtimeNodePath ?? '',
+    input.probe.runtimeCliPath ?? '',
+    input.endpointUrl,
+    useExplicitZone ? input.zoneId! : '',
+    useExplicitZone && input.controlDirection ? input.controlDirection : '',
+    useExplicitZone && input.relayMembership !== undefined ? String(input.relayMembership) : '',
+    useExplicitZone && input.exportScopes && input.exportScopes.length > 0 ? input.exportScopes.join(',') : '',
+  ]
+  return `sh -c ${shellSingleQuoteScript(REMOTE_MINT_INVITE_SCRIPT)} _ ${
+    positionalArgs.map(shellSingleQuote).join(' ')
+  }`
+}
+
 /**
  * Mint a one-time Mesh invite token on a remote CordisX instance over SSH using
  * its discovered `CORDISX_HOME` and runtime CLI binary (zero shell injection).
@@ -163,20 +195,7 @@ export async function mintRemoteSshMeshInvite(input: RemoteSshInviteInput): Prom
 
   const timeoutSec = Math.max(1, Math.min(30, Math.trunc(input.connectTimeoutSec ?? DEFAULT_CONNECT_TIMEOUT_SEC)))
   const timeoutMs = input.timeoutMs ?? 12_000
-  const useExplicitZone = input.zoneId !== undefined && input.zoneId !== MESH_DEFAULT_ZONE_ID
-  const positionalArgs = [
-    input.probe.cordisxHome ?? '',
-    input.probe.runtimeNodePath ?? '',
-    input.probe.runtimeCliPath ?? '',
-    input.endpointUrl,
-    useExplicitZone ? input.zoneId! : '',
-    useExplicitZone && input.controlDirection ? input.controlDirection : '',
-    useExplicitZone && input.relayMembership !== undefined ? String(input.relayMembership) : '',
-    useExplicitZone && input.exportScopes && input.exportScopes.length > 0 ? input.exportScopes.join(',') : '',
-  ]
-  const remoteCommand = `sh -c ${shellSingleQuote(REMOTE_MINT_INVITE_SCRIPT)} _ ${
-    positionalArgs.map(shellSingleQuote).join(' ')
-  }`
+  const remoteCommand = buildRemoteSshInviteCommand(input)
 
   const execOutput = await spawnSshCommand({
     args: [
