@@ -7,6 +7,7 @@ export interface HomeConfigWebAccess {
   readonly bindHost?: string
   readonly port?: number
   readonly publicOrigin?: string
+  readonly additionalOrigins?: readonly string[]
 }
 
 /** Generic per-provider auth configuration stored under `HomeConfig.auth.providers[providerId]` or `HomeConfig.auth.instances[].config`. */
@@ -61,6 +62,7 @@ export interface HomeConfigAuth {
 }
 
 const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/u
+const MAX_ADDITIONAL_ORIGINS = 32
 const VALID_ONBOARDING_MODES = new Set<HomeConfigAuthOnboardingMode>(['approval', 'auto-approve', 'invite-only'])
 const VALID_APPROVAL_MODES = new Set<HomeConfigAuthOnboardingApprovalMode>(['approval', 'auto-approve'])
 
@@ -93,7 +95,7 @@ function parseOrigin(value: unknown, label: string): string | undefined {
 
 export function parseHomeConfigWebAccess(value: unknown, label = 'config.webAccess'): HomeConfigWebAccess {
   const input = record(value, label)
-  rejectUnknownKeys(input, ['enabled', 'bindHost', 'port', 'publicOrigin'], label)
+  rejectUnknownKeys(input, ['enabled', 'bindHost', 'port', 'publicOrigin', 'additionalOrigins'], label)
   const enabled = parseOptionalBoolean(input.enabled, `${label}.enabled`)
   const bindHost = input.bindHost === undefined ? undefined : nonEmptyString(input.bindHost, `${label}.bindHost`)
   if (bindHost !== undefined && !/^[A-Za-z0-9.:[\]-]{1,255}$/u.test(bindHost)) {
@@ -107,12 +109,107 @@ export function parseHomeConfigWebAccess(value: unknown, label = 'config.webAcce
     port = input.port as number
   }
   const publicOrigin = parseOrigin(input.publicOrigin, `${label}.publicOrigin`)
+  let additionalOrigins: string[] | undefined
+  if (input.additionalOrigins !== undefined) {
+    if (!Array.isArray(input.additionalOrigins)) {
+      throw new Error(`${label}.additionalOrigins must be an array`)
+    }
+    if (input.additionalOrigins.length > MAX_ADDITIONAL_ORIGINS) {
+      throw new Error(`${label}.additionalOrigins must contain at most ${MAX_ADDITIONAL_ORIGINS} origins`)
+    }
+    const seen = new Set<string>(publicOrigin ? [publicOrigin] : [])
+    const deduped: string[] = []
+    for (let index = 0; index < input.additionalOrigins.length; index += 1) {
+      const entry = input.additionalOrigins[index]
+      if (entry === undefined) {
+        throw new Error(`${label}.additionalOrigins[${index}] must be a non-empty string`)
+      }
+      const parsed = parseOrigin(entry, `${label}.additionalOrigins[${index}]`)!
+      if (seen.has(parsed)) continue
+      seen.add(parsed)
+      deduped.push(parsed)
+    }
+    if (deduped.length > 0) additionalOrigins = deduped
+  }
   return {
     ...(enabled === undefined ? {} : { enabled }),
     ...(bindHost === undefined ? {} : { bindHost }),
     ...(port === undefined ? {} : { port }),
     ...(publicOrigin === undefined ? {} : { publicOrigin }),
+    ...(additionalOrigins === undefined ? {} : { additionalOrigins }),
   }
+}
+
+/** Return `[publicOrigin, ...additionalOrigins]` normalized and deduplicated. */
+export function configuredPublicOrigins(webAccess?: HomeConfigWebAccess): readonly string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  const add = (candidate: string | undefined) => {
+    if (!candidate) return
+    const trimmed = candidate.trim()
+    if (!trimmed) return
+    let parsed: URL
+    try {
+      parsed = new URL(trimmed)
+    } catch {
+      return
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return
+    if (!seen.has(parsed.origin)) {
+      seen.add(parsed.origin)
+      result.push(parsed.origin)
+    }
+  }
+  add(webAccess?.publicOrigin)
+  if (webAccess?.additionalOrigins) {
+    for (const origin of webAccess.additionalOrigins) add(origin)
+  }
+  return result
+}
+
+function firstHeaderToken(value: string | string[] | undefined): string | undefined {
+  const raw = Array.isArray(value) ? value[0] : value
+  if (typeof raw !== 'string') return undefined
+  const first = raw.split(',')[0]?.trim().toLowerCase()
+  return first || undefined
+}
+
+/**
+ * Match a request's `X-Forwarded-Host` (first hop) or `Host` strictly against `configuredOrigins`.
+ * Prefers the origin matching `X-Forwarded-Proto` when the same host is listed for both http and https.
+ * Never trusts unconfigured hosts; if `X-Forwarded-Host` is present and unconfigured, returns `undefined`.
+ */
+export function resolveMatchingPublicOrigin(input: {
+  readonly configuredOrigins: readonly string[]
+  readonly requestHost?: string | undefined
+  readonly forwardedHost?: string | string[] | undefined
+  readonly forwardedProto?: string | string[] | undefined
+}): string | undefined {
+  const candidateHost = firstHeaderToken(input.forwardedHost) ?? input.requestHost?.trim().toLowerCase()
+  if (!candidateHost) return undefined
+  const protoHint = firstHeaderToken(input.forwardedProto)
+  const preferredProtocol = protoHint === 'http' || protoHint === 'https' ? `${protoHint}:` : undefined
+
+  const matches: { readonly origin: string; readonly protocol: string }[] = []
+  for (const entry of input.configuredOrigins) {
+    let parsed: URL
+    try {
+      parsed = new URL(entry)
+    } catch {
+      continue
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue
+    if (parsed.host.toLowerCase() === candidateHost) {
+      matches.push({ origin: parsed.origin, protocol: parsed.protocol })
+    }
+  }
+  if (matches.length === 0) return undefined
+  if (matches.length === 1) return matches[0]!.origin
+  if (preferredProtocol) {
+    const exactProto = matches.find(item => item.protocol === preferredProtocol)
+    if (exactProto) return exactProto.origin
+  }
+  return matches[0]!.origin
 }
 
 function isPlainJsonScalarOrArray(value: unknown): boolean {
