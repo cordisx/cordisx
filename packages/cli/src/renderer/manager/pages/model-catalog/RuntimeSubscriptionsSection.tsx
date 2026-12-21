@@ -30,10 +30,12 @@ export function RuntimeSubscriptionsSection({
   locale,
   refreshToken = 0,
   onSelectProfile,
+  onProfilesLoaded,
 }: {
   readonly locale: string
   readonly refreshToken?: number
   readonly onSelectProfile?: (profile: RuntimeProfileSummary) => void
+  readonly onProfilesLoaded?: (profiles: readonly RuntimeProfileSummary[]) => void
 }) {
   const zh = locale.toLowerCase().startsWith('zh')
   const sectionRef = useRef<HTMLElement>(null)
@@ -74,13 +76,14 @@ export function RuntimeSubscriptionsSection({
       const data = await res.json() as { readonly profiles?: readonly RuntimeProfileSummary[] }
       if (Array.isArray(data.profiles)) {
         setProfiles(data.profiles)
+        onProfilesLoaded?.(data.profiles)
       }
     } catch {
       setError(zh ? '运行时账号接口暂不可用' : 'Runtime profiles endpoint unavailable')
     } finally {
       setLoading(false)
     }
-  }, [isGuestReadOnly, zh])
+  }, [isGuestReadOnly, onProfilesLoaded, zh])
 
   // SWR: fetch on mount and when refreshToken bumps (e.g. after registering a profile).
   useEffect(() => {

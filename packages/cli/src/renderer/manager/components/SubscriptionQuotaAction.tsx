@@ -12,6 +12,7 @@ import {
   formatQuotaBalance,
   formatQuotaResetCompact,
   quotaEntryBrand,
+  quotaEntryTargetPath,
   quotaErrorNote,
   quotaStatusLabel,
   quotaStatusTone,
@@ -326,6 +327,20 @@ function SubscriptionQuotaPopover({
   )
 }
 
+/** Default navigation fallback when `SubscriptionQuotaAction` is rendered without `onOpenEntry`. */
+export function navigateToQuotaEntry(
+  entry: QuotaEntry,
+  view: Window | null | undefined,
+  onNavigateManage: () => void,
+): void {
+  const targetPath = quotaEntryTargetPath(entry)
+  if (targetPath && view?.location?.assign) {
+    view.location.assign(targetPath)
+    return
+  }
+  onNavigateManage()
+}
+
 /** App-rail icon button + portal popover showing live runtime subscription quotas and model-service balances. */
 export function SubscriptionQuotaAction({
   compact,
@@ -427,8 +442,13 @@ export function SubscriptionQuotaAction({
             }}
             onOpenEntry={entry => {
               setOpen(false)
-              if (onOpenEntry) onOpenEntry(entry)
-              else onNavigateManage()
+              if (onOpenEntry) {
+                onOpenEntry(entry)
+                return
+              }
+              const view = triggerRef.current?.ownerDocument.defaultView
+                ?? (typeof window !== 'undefined' ? window : null)
+              navigateToQuotaEntry(entry, view, onNavigateManage)
             }}
             onClose={restoreFocus => {
               setOpen(false)

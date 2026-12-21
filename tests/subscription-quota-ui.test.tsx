@@ -3,8 +3,18 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { QuotaEntry, QuotaSnapshot, RuntimeProfileSummary } from '../packages/cli/src/quota/types.js'
-import { computeWindowBurnProjection } from '../packages/cli/src/renderer/manager/components/quota-format.js'
-import { SubscriptionQuotaAction } from '../packages/cli/src/renderer/manager/components/SubscriptionQuotaAction.js'
+import { readManagerAddress } from '../packages/cli/src/independent-manager/manager-document-address.js'
+import {
+  computeWindowBurnProjection,
+  parseSubscriptionDeepLink,
+  quotaEntryTargetPath,
+} from '../packages/cli/src/renderer/manager/components/quota-format.js'
+import {
+  navigateToQuotaEntry,
+  SubscriptionQuotaAction,
+} from '../packages/cli/src/renderer/manager/components/SubscriptionQuotaAction.js'
+import { ModelServicesPage } from '../packages/cli/src/renderer/manager/pages/ModelServicesPage.js'
+import type { ModelProviderRegistry } from '../packages/cli/src/renderer/model-providers.js'
 import { ProviderQuotaCard } from '../packages/cli/src/renderer/manager/pages/model-catalog/ProviderQuotaCard.js'
 import { RegisterRuntimeProfileDialog } from '../packages/cli/src/renderer/manager/pages/model-catalog/RegisterRuntimeProfileDialog.js'
 import { RuntimeSubscriptionDetailPage } from '../packages/cli/src/renderer/manager/pages/model-catalog/RuntimeSubscriptionDetailPage.js'
@@ -445,5 +455,116 @@ describe('RuntimeSubscriptionDetailPage', () => {
     } finally {
       await fixture.dispose()
     }
+  })
+})
+
+describe('Subscription deep-link routing', () => {
+  it('parses valid subscription query params, builds target URLs, and allows query in readManagerAddress', () => {
+    expect(parseSubscriptionDeepLink('?subscription=codex%3Adefault')).toEqual({
+      runtime: 'codex',
+      profileId: 'default',
+    })
+    expect(parseSubscriptionDeepLink('?subscription=claude-code:work-1')).toEqual({
+      runtime: 'claude-code',
+      profileId: 'work-1',
+    })
+    expect(parseSubscriptionDeepLink('?subscription=invalid')).toBeUndefined()
+    expect(parseSubscriptionDeepLink('?subscription=BAD_RT:default')).toBeUndefined()
+    expect(parseSubscriptionDeepLink('')).toBeUndefined()
+
+    expect(quotaEntryTargetPath(sampleSnapshot.entries[1]!)).toBe(
+      '/manager/model-services?subscription=codex%3Adefault',
+    )
+    expect(quotaEntryTargetPath(sampleSnapshot.entries[2]!)).toBe('/manager/model-services/deepseek')
+
+    expect(readManagerAddress('/manager/model-services?subscription=codex%3Adefault')).toEqual({
+      kind: 'primary',
+      page: 'model-services',
+    })
+    expect(readManagerAddress('/manager/model-services?foo=bar')).toEqual({ kind: 'unavailable' })
+    expect(readManagerAddress('/manager/model-services?subscription=invalid')).toEqual({ kind: 'unavailable' })
+  })
+
+  it('auto-opens RuntimeSubscriptionDetailPage from ?subscription=, responds to popstate, and clears query on Back', async () => {
+    const fixture = reactManagerFixture()
+    try {
+      fixture.dom.window.history.replaceState({}, '', '/manager/model-services?subscription=codex%3Adefault')
+      const profiles: RuntimeProfileSummary[] = [{
+        runtime: 'codex',
+        id: 'default',
+        displayName: 'Default',
+        dataMode: 'shared',
+        isDefault: true,
+        authStatus: 'authenticated',
+        accountLabel: 'main@example.com',
+        planLabel: 'promax',
+        quota: sampleSnapshot.entries[1],
+      }]
+      const fetchSpy = vi.fn(async (url: string) => {
+        if (url.includes('/api/quotas/history')) {
+          return new Response(JSON.stringify({ entryId: 'runtime:codex:default', points: [] }), { status: 200 })
+        }
+        return new Response(JSON.stringify({ profiles }), { status: 200 })
+      })
+      Object.defineProperty(fixture.dom.window, 'fetch', { value: fetchSpy, configurable: true })
+
+      const emptyState = { loading: false, entries: [], providers: [] }
+      const registry = {
+        snapshot: () => emptyState,
+        subscribe: () => () => {},
+        refresh: async () => {},
+        hasLiveSource: () => false,
+      } as unknown as ModelProviderRegistry
+      const onSecondaryPageChange = vi.fn()
+
+      await fixture.render(
+        <ModelServicesPage
+          registry={registry}
+          locale="zh-CN"
+          onSecondaryPageChange={onSecondaryPageChange}
+        />,
+      )
+
+      await vi.waitFor(() =>
+        expect(onSecondaryPageChange).toHaveBeenCalledWith(
+          expect.objectContaining({ id: 'runtime-subscription-detail' }),
+        )
+      )
+      expect(fixture.document.body.textContent).toContain('main@example.com')
+
+      const lastPage = [...onSecondaryPageChange.mock.calls]
+        .reverse()
+        .map(call => call[0])
+        .find(page => page?.id === 'runtime-subscription-detail')
+      await act(async () => lastPage.back())
+      expect(fixture.dom.window.location.pathname + fixture.dom.window.location.search).toBe('/manager/model-services')
+
+      await act(async () => {
+        fixture.dom.window.history.replaceState({}, '', '/manager/model-services?subscription=codex%3Adefault')
+        fixture.dom.window.dispatchEvent(new fixture.dom.window.PopStateEvent('popstate'))
+      })
+      await vi.waitFor(() =>
+        expect(onSecondaryPageChange.mock.calls.at(-1)?.[0]).toEqual(
+          expect.objectContaining({ id: 'runtime-subscription-detail' }),
+        )
+      )
+    } finally {
+      await fixture.dispose()
+    }
+  })
+
+  it('navigateToQuotaEntry routes runtime subscriptions and model services directly via location.assign', () => {
+    const assignSpy = vi.fn()
+    const onNavigateManage = vi.fn()
+    const mockWin = { location: { assign: assignSpy } } as unknown as Window
+
+    navigateToQuotaEntry(sampleSnapshot.entries[1]!, mockWin, onNavigateManage)
+    expect(assignSpy).toHaveBeenCalledWith('/manager/model-services?subscription=codex%3Adefault')
+
+    navigateToQuotaEntry(sampleSnapshot.entries[2]!, mockWin, onNavigateManage)
+    expect(assignSpy).toHaveBeenCalledWith('/manager/model-services/deepseek')
+
+    navigateToQuotaEntry(sampleSnapshot.entries[1]!, null, onNavigateManage)
+    expect(onNavigateManage).toHaveBeenCalledTimes(1)
   })
 })

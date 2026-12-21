@@ -81,6 +81,40 @@ export function quotaEntryBrand(entry: Pick<QuotaEntry, 'kind' | 'runtime' | 'pr
   })
 }
 
+const SUBSCRIPTION_RUNTIME_PATTERN = /^[a-z0-9-]+$/u
+const SUBSCRIPTION_PROFILE_PATTERN = /^[\w@.:-]{1,128}$/u
+
+/** Parse and validate `?subscription=<runtime>:<profileId>` from a URL search string. */
+export function parseSubscriptionDeepLink(
+  search: string,
+): { readonly runtime: string; readonly profileId: string } | undefined {
+  const raw = new URLSearchParams(search).get('subscription')?.trim()
+  if (!raw) return undefined
+  const sep = raw.indexOf(':')
+  if (sep <= 0) return undefined
+  const runtime = raw.slice(0, sep)
+  const profileId = raw.slice(sep + 1)
+  if (!SUBSCRIPTION_RUNTIME_PATTERN.test(runtime) || !SUBSCRIPTION_PROFILE_PATTERN.test(profileId)) {
+    return undefined
+  }
+  return { runtime, profileId }
+}
+
+/** Build the Manager Web target path for a quota entry click. */
+export function quotaEntryTargetPath(
+  entry: Pick<QuotaEntry, 'kind' | 'runtime' | 'profileId' | 'providerId'>,
+): string | undefined {
+  if (entry.kind === 'runtime-subscription' && entry.runtime) {
+    return `/manager/model-services?subscription=${
+      encodeURIComponent(`${entry.runtime}:${entry.profileId ?? 'default'}`)
+    }`
+  }
+  if (entry.kind === 'model-service' && entry.providerId) {
+    return `/manager/model-services/${encodeURIComponent(entry.providerId)}`
+  }
+  return undefined
+}
+
 export function formatQuotaBalance(balance: QuotaBalance): string {
   const currency = balance.currency.toUpperCase()
   const symbol = currency === 'USD' ? '$' : currency === 'CNY' ? '¥' : ''
