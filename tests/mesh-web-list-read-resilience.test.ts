@@ -474,6 +474,115 @@ describe('Mesh Web list/read resilience', () => {
     ])
   })
 
+  it('listTasksViaLocalHistory filters offline peers, resolves aliases, and returns empty page when all requested mesh peers are offline', async () => {
+    const healthyPeer = 'mesh:node_111111111111111111111111:fm-aiden'
+    const aliasPeer = 'mesh:node_111111111111111111111111:codex'
+    const offlinePeer = 'mesh:node_222222222222222222222222:openai'
+    const otherOnlinePeer = 'mesh:node_333333333333333333333333:openai'
+    const localHistory = {
+      list: async () => {
+        throw new Error('should not be called for requestedMeshOnly')
+      },
+      enrichSummary: (s: CordisXSessionSummary) => s,
+    } as unknown as LocalMultiRuntimeHistoryCatalog
+
+    // 1) Multi-peer [healthyPeer, offlinePeer] queries only healthyPeer and preserves nextCursor.
+    const multiCalls: CordisXTasksListInput[] = []
+    const multiPage = await listTasksViaLocalHistory({
+      localHistory,
+      query: { providerIds: [healthyPeer, offlinePeer], limit: 25 },
+      externalSummaries: () => [],
+      activeMeshProviderIds: () => [healthyPeer, otherOnlinePeer],
+      warmFleetInBackground: () => {},
+      fallbackList: async q => {
+        multiCalls.push(q)
+        return {
+          ok: true,
+          value: {
+            contract: 'cordisx.platform-session-page/v1',
+            schemaVersion: 1,
+            query: q,
+            snapshotId: 'snap-multi',
+            nextCursor: 'cursor-page-2',
+            sessions: [makeSummary(healthyPeer, 'healthy-1', '2026-12-20T12:00:00Z')],
+          },
+        }
+      },
+    })
+    expect(multiCalls).toEqual([{ providerIds: [healthyPeer], limit: 25 }])
+    expect(multiPage.ok).toBe(true)
+    if (multiPage.ok) {
+      expect(multiPage.value.sessions.map(s => s.ref.remoteSessionId)).toEqual(['healthy-1'])
+      expect(multiPage.value.nextCursor).toBe('cursor-page-2')
+    }
+
+    // 2) Alias mesh:nodeA:codex resolves to active mesh:nodeA:fm-aiden (and deduplicates with canonical id).
+    const aliasCalls: CordisXTasksListInput[] = []
+    const aliasPage = await listTasksViaLocalHistory({
+      localHistory,
+      query: { providerIds: [aliasPeer, healthyPeer] },
+      externalSummaries: () => [],
+      activeMeshProviderIds: () => [healthyPeer],
+      warmFleetInBackground: () => {},
+      fallbackList: async q => {
+        aliasCalls.push(q)
+        return {
+          ok: true,
+          value: {
+            contract: 'cordisx.platform-session-page/v1',
+            schemaVersion: 1,
+            query: q,
+            snapshotId: 'snap-alias',
+            sessions: [makeSummary(healthyPeer, 'alias-1', '2026-12-20T12:30:00Z')],
+          },
+        }
+      },
+    })
+    expect(aliasCalls).toEqual([{ providerIds: [healthyPeer] }])
+    expect(aliasPage.ok).toBe(true)
+    if (aliasPage.ok) {
+      expect(aliasPage.value.sessions.map(s => s.ref.remoteSessionId)).toEqual(['alias-1'])
+    }
+
+    // 3) All requested peers offline while other mesh peers are active -> graceful empty page without calling fallbackList.
+    const emptyCalls: CordisXTasksListInput[] = []
+    const emptyPage = await listTasksViaLocalHistory({
+      localHistory,
+      query: { providerIds: [offlinePeer], cursor: 'stale-cursor', limit: 20 },
+      externalSummaries: () => [],
+      activeMeshProviderIds: () => [otherOnlinePeer],
+      warmFleetInBackground: () => {},
+      fallbackList: async q => {
+        emptyCalls.push(q)
+        return { ok: false, error: { code: 'adapter-unavailable', message: 'should not be called' } }
+      },
+    })
+    expect(emptyCalls).toEqual([])
+    expect(emptyPage.ok).toBe(true)
+    if (emptyPage.ok) {
+      expect(emptyPage.value.sessions).toEqual([])
+      expect(emptyPage.value.nextCursor).toBeUndefined()
+      expect(emptyPage.value.query).toEqual({ providerIds: [offlinePeer], limit: 20 })
+      expect(emptyPage.value.totalCount).toBe(0)
+    }
+
+    // 4) No active mesh providers reported -> preserves existing fallbackList(query) behavior.
+    const passthroughCalls: CordisXTasksListInput[] = []
+    const passthrough = await listTasksViaLocalHistory({
+      localHistory,
+      query: { providerIds: [offlinePeer] },
+      externalSummaries: () => [],
+      activeMeshProviderIds: () => [],
+      warmFleetInBackground: () => {},
+      fallbackList: async q => {
+        passthroughCalls.push(q)
+        return { ok: false, error: { code: 'adapter-unavailable', message: 'offline' } }
+      },
+    })
+    expect(passthroughCalls).toEqual([{ providerIds: [offlinePeer] }])
+    expect(passthrough.ok).toBe(false)
+  })
+
   it('MeshPeerProviderConnection uses 8s default listTimeoutMs and serves cache on transient errors but not 401/403', async () => {
     const auth = {
       zoneId: undefined,
