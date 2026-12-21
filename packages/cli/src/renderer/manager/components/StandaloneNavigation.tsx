@@ -203,6 +203,7 @@ export function StandaloneNavigation({
   const lastSettingsRoute = useRef<ManagerRoute>(
     policy.can('host.models.manage') ? { kind: 'primary', page: 'model-services' } : { kind: 'appearance' },
   )
+  const lastApplicationRoutes = useRef<Map<string, ManagerRoute>>(new Map())
   const menu = useRef<HTMLDivElement>(null)
   const overflowTrigger = useRef<HTMLButtonElement | null>(null)
   const { preferences, layeredMeta, updatePreferences } = useManagerUiPreferences(
@@ -267,6 +268,11 @@ export function StandaloneNavigation({
     lastSettingsRoute.current = rememberableSettingsRoute(snapshot, router.route)
   }, [inSettings, router.route, snapshot])
   useEffect(() => {
+    if (router.route.kind !== 'manager-content') return
+    if (standaloneSettingsItem(snapshot, router.route) !== undefined) return
+    lastApplicationRoutes.current.set(router.route.id, router.route)
+  }, [router.route, snapshot])
+  useEffect(() => {
     const media = rail.current?.ownerDocument.defaultView?.matchMedia?.('(max-width: 760px)')
     if (!media) return
     const update = () => setCompact(media.matches)
@@ -305,11 +311,22 @@ export function StandaloneNavigation({
     setMobileOpen(false)
     setOverflowOpen(false)
     const review = item.permissionReview
-    select(
-      review
-        ? { kind: 'permission', pluginId: item.owner, capability: review.capability, fingerprint: review.fingerprint }
-        : { kind: 'manager-content', id: item.id, reference: item.route },
-    )
+    if (review) {
+      select({
+        kind: 'permission',
+        pluginId: item.owner,
+        capability: review.capability,
+        fingerprint: review.fingerprint,
+      })
+      return
+    }
+    const defaultRoute: ManagerRoute = { kind: 'manager-content', id: item.id, reference: item.route }
+    if (router.route.kind === 'manager-content' && router.route.id === item.id) {
+      lastApplicationRoutes.current.delete(item.id)
+      select(defaultRoute)
+      return
+    }
+    select(lastApplicationRoutes.current.get(item.id) ?? defaultRoute)
   }
   const openSettings = (button: HTMLButtonElement) => {
     drawerTrigger.current = button

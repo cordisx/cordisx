@@ -107,7 +107,7 @@ export function WorkspaceColumns({
   const [headerOffset, setHeaderOffset] = React.useState(0)
   const [headerCollapseSeat, setHeaderCollapseSeat] = React.useState<HTMLElement | null>(null)
   const [uncontrolledView, setUncontrolledView] = React.useState<WorkspaceColumnsPane>(() =>
-    defaultNarrowView ?? (hasMiddle ? 'middle' : 'main')
+    defaultNarrowView ?? 'main'
   )
   const [uncontrolledCollapsed, setUncontrolledCollapsed] = React.useState<boolean>(defaultMiddleCollapsed)
 
