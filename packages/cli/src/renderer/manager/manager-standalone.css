@@ -110,11 +110,11 @@
   transition: background-color 120ms ease, color 120ms ease;
 }
 .cxr-application-brand {
-  margin-block-end: 4px;
+  margin-block-end: calc(var(--cx-rail-brand-inset) + 1px);
 }
 .cxr-application-brand::after {
   position: absolute;
-  inset-block-end: -6.5px;
+  inset-block-end: calc(-1 * (var(--cx-rail-brand-inset) + 1px));
   inset-inline: 0;
   width: 20px;
   height: 1px;
