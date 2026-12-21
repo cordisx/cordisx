@@ -29,6 +29,7 @@ import { modelStartupLabel } from '../../model-startup-status.js'
 import { startupPageActionAvailable } from '../../model-startup-store.js'
 import { useModelTransfer } from './model-catalog/useModelTransfer.js'
 import { ServiceEditorSubPage } from './model-catalog/SharedModelServices.js'
+import { RuntimeSubscriptionsSection } from './model-catalog/RuntimeSubscriptionsSection.js'
 import { useSharedModelServicesController } from './model-catalog/useSharedModelServices.js'
 import { resolveModelPreferencesClient, useModelPreferences } from './model-catalog/useModelPreferences.js'
 import { useManagerModelDefaultPreferences } from '../model/model-default-preferences.js'
@@ -387,6 +388,9 @@ export function ModelServicesPage({
           aria-busy={refreshing}
           data-empty-layout={noConnections && shared.editing === undefined ? 'hero' : undefined}
         >
+          {!transfer.exporting && shared.editing === undefined
+            ? <RuntimeSubscriptionsSection locale={locale} />
+            : null}
           {!transfer.exporting && shared.readUnavailable && shared.available
             ? (
               <div role="status" className="cxms-shared-notice cxms-inline-banner">
