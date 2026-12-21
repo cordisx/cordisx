@@ -577,6 +577,38 @@ it('supports unified middle-column collapse and expand across Settings without l
     expect(compactLeadingSeat.getAttribute('data-leading-group')).toBe('true')
     expect(compactLeadingSeat.querySelector('[data-mobile-nav-toggle="true"]')).not.toBeNull()
     expect(compactLeadingSeat.querySelector('[aria-label="返回"]')).not.toBeNull()
+
+    // Desktop embedded pane surface never renders the mobile drawer toggle even at compact widths.
+    const paneRouter: ManagerRouter = {
+      route: { kind: 'primary', page: 'marketplace' },
+      navigate: () => {},
+      replace: () => {},
+      openDetail: () => {},
+      back: () => {},
+      capture: () => [{ kind: 'primary', page: 'marketplace' }],
+    }
+    const paneRootEl = dom.window.document.createElement('div')
+    const paneRoot = createRoot(paneRootEl)
+    try {
+      await act(async () =>
+        paneRoot.render(
+          <ManagerHeader
+            router={paneRouter}
+            snapshot={snapshot}
+            model={model}
+            surface="pane"
+            standaloneMode={false}
+            workspaceMode={false}
+            mobileNavAvailable
+            mobileNavOpen={false}
+            onToggleMobileNav={() => {}}
+          />,
+        )
+      )
+      expect(paneRootEl.querySelector('[data-mobile-nav-toggle="true"]')).toBeNull()
+    } finally {
+      await act(async () => paneRoot.unmount())
+    }
   } finally {
     await act(async () => root.unmount())
     dom.window.close()

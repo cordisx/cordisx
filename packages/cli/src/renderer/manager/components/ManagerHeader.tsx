@@ -614,7 +614,7 @@ export function ManagerHeader({
     : <BrandMark />
   const expandLabel = managerCopy(snapshot.localization.locale, 'manager.nav.expand')
   const collapseLabel = managerCopy(snapshot.localization.locale, 'manager.nav.collapse')
-  const showMobileNavToggle = mobileNavAvailable && onToggleMobileNav !== undefined
+  const showMobileNavToggle = surface !== 'pane' && mobileNavAvailable && onToggleMobileNav !== undefined
   const showExpandNavigation = showMobileNavToggle || (navigationCollapsed && onExpandNavigation !== undefined)
   const expandButton = showMobileNavToggle
     ? (

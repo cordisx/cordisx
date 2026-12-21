@@ -55,7 +55,7 @@ export function useUnifiedNavigationState({
   }, [triggerSeat])
 
   const activeSection = standaloneNavigationSection(snapshot, route)
-  const mobileNavAvailable = activeSection !== undefined && compact
+  const mobileNavAvailable = surface !== 'pane' && activeSection !== undefined && compact
   const effectiveMobileNavOpen = mobileNavAvailable && mobileNavOpen
 
   useEffect(() => {
