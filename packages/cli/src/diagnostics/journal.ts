@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { appendFile, chmod, link, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { gunzipSync, gzipSync } from 'node:zlib'
+import { publishFileExclusive } from '../launcher/exclusive-file-publish.js'
 import { type DiagnosticEvent, diagnosticRef, type DiagnosticSink } from './context.js'
 
 export const JOURNAL_RETENTION_MS = 72 * 60 * 60 * 1000
@@ -159,7 +160,7 @@ export async function maintainJournal(
       const compressed = gzipSync(raw)
       await writeFile(temporary, compressed, { flag: 'wx', mode: 0o600 })
       // Atomic exclusive publication: concurrent maintainers cannot replace one another's archives.
-      await link(temporary, `${file}.gz`)
+      await publishFileExclusive(temporary, `${file}.gz`, 0o600)
       await rm(file)
       diskBytes += compressed.length - stat.size
     } catch (error) {

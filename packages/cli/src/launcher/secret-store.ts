@@ -92,7 +92,7 @@ export class LauncherSecretStore {
     this.platform = options.platform ?? process.platform
     this.backend = this.platform === 'darwin'
       ? (options.backend ?? createMacOSKeychainBackend())
-      : this.platform === 'linux'
+      : (this.platform === 'linux' || this.platform === 'android')
       ? (options.backend ?? createFileSecretBackend(options.homeDir ?? path.dirname(resolveHomeConfigPath())))
       : undefined
     this.silentReadBackend = options.silentReadBackend ?? (options.backend !== undefined
@@ -150,7 +150,7 @@ export class LauncherSecretStore {
   referenceFor(captureId: string): string | undefined {
     const target = this.lookupCapture(captureId)
     if (target === undefined || this.backend === undefined) return undefined
-    return this.platform === 'linux'
+    return (this.platform === 'linux' || this.platform === 'android')
       ? `host-secret:channel/${target.profileId}/${target.connectionId}`
       : channelKeychainReference(target)
   }
@@ -171,7 +171,7 @@ export class LauncherSecretStore {
     backend: Pick<LauncherKeychainBackend, 'read'> | undefined,
   ): Promise<string> {
     if (!backend || !/^[a-z0-9][a-z0-9._-]{0,63}$/u.test(profileId)) throw new Error('CREDENTIAL_UNAVAILABLE')
-    const prefix = this.platform === 'linux'
+    const prefix = (this.platform === 'linux' || this.platform === 'android')
       ? `host-secret:channel/${profileId}/`
       : `keychain:cordisx/channel/${profileId}/`
     if (!reference.startsWith(prefix)) throw new Error('CREDENTIAL_UNAVAILABLE')
@@ -189,7 +189,7 @@ export class LauncherSecretStore {
   /** Recovery may remove only an exact manager-generated, profile-scoped draft reference. */
   async removeManagerDraftReference(reference: string, profileId: string): Promise<boolean> {
     if (!this.backend || !PROFILE_ID.test(profileId)) return false
-    const prefix = this.platform === 'linux'
+    const prefix = (this.platform === 'linux' || this.platform === 'android')
       ? `host-secret:channel/${profileId}/`
       : this.platform === 'darwin'
       ? `keychain:cordisx/channel/${profileId}/`

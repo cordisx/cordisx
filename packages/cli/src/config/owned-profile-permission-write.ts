@@ -2,7 +2,11 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { acquireKernelOperationLock, KernelOperationBusyError } from '../launcher/kernel-operation-lock.js'
+import {
+  acquireKernelOperationLock,
+  KernelOperationBusyError,
+  kernelOperationLockSupported,
+} from '../launcher/kernel-operation-lock.js'
 import {
   type CordisXPersistedPermissionPolicyRecord,
   isAgentCreatePolicy,
@@ -173,7 +177,7 @@ export class SharedProfilePermissionFence extends SharedProfileFence {
     readonly isCurrent: () => boolean
   }, action: () => Promise<T>): Promise<T> {
     if (
-      process.platform !== 'darwin' && process.platform !== 'linux' || hasOwnedProfileWrite()
+      !kernelOperationLockSupported() || hasOwnedProfileWrite()
       || !/^[a-z0-9][a-z0-9._-]{0,63}$/u.test(this.profileId)
     ) throw new Error('owned permission write is unavailable')
     return await this.runWhileHeld(async held =>

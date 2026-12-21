@@ -4,6 +4,7 @@ import { abortable } from '../launcher/cdp-session.js'
 import { createProductionManagedServiceLifecycle } from './production-managed-services.js'
 import { createDesktopManagerOwnerIfEligible } from './desktop-manager-owner.js'
 import { createCliProxyStartupMarker } from './cli-proxy-startup.js'
+import { kernelOperationLockSupported } from '../launcher/kernel-operation-lock.js'
 import { acquireProfileRuntimeOwner } from '../launcher/profile-runtime-owner.js'
 import { createStartupLifetime } from './startup-lifetime.js'
 import { createStartupHostBridge } from './startup-host-bridge.js'
@@ -183,10 +184,7 @@ async function runPreparedCordisXCli(prepared: PreparedRunCommand, runtime: Cord
   let profileLeaseHandedOff = false
   let prelaunchedHostHandedOff = false
   try {
-    if (
-      runHost === runInjectedHost && !invocation.options.dryRun
-      && (process.platform === 'darwin' || process.platform === 'linux')
-    ) {
+    if (runHost === runInjectedHost && !invocation.options.dryRun && kernelOperationLockSupported()) {
       releaseRuntimeOwner = await acquireProfileRuntimeOwner(rootFromConfigPath(configPath), selection.profileId)
     }
     const logicalFenceRecovery = environment.CORDISX_EXPERIMENTAL_LOGICAL_CONTINUATION === '1'

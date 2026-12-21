@@ -1,6 +1,7 @@
 import path from 'node:path'
 import type { CordisXConfig } from '../launcher/config.js'
 import { loadConfig } from '../launcher/config.js'
+import { kernelOperationLockSupported } from '../launcher/kernel-operation-lock.js'
 import { loadServicePermissionPolicies } from '../launcher/permission-rpc.js'
 import type { CdpPluginLifecycleRuntime, WatchInjectionOptions } from '../launcher/cdp.js'
 import type { PluginActivationStore } from '../launcher/plugin-activation.js'
@@ -32,7 +33,7 @@ export function createOwnerAdapterGraphBootstrap(input: {
       loadConfig(input.configPath, {
         profileId: input.profileId,
         projectRoot: path.dirname(input.configPath),
-        serviceOwnerBundledChannel: process.platform === 'darwin' || process.platform === 'linux',
+        serviceOwnerBundledChannel: kernelOperationLockSupported(),
       }),
       loadPluginComposition(input.store, active),
       loadServicePermissionPolicies(input.configPath, input.profileId),

@@ -221,7 +221,7 @@ function normalizePlatform(raw: unknown): MeshOs | undefined {
   if (typeof raw !== 'string') return undefined
   const lower = raw.trim().toLowerCase()
   if (lower.includes('darwin') || lower.includes('macos')) return 'darwin'
-  if (lower.includes('linux')) return 'linux'
+  if (lower.includes('linux') || lower.includes('android')) return 'linux'
   if (lower.includes('win') || lower.includes('mingw') || lower.includes('msys')) return 'win32'
   return undefined
 }

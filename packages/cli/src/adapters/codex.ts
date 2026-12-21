@@ -24,7 +24,7 @@ export function isolatedCodexEnvironment(
       CODEX_HOME: isolatedCodexHome,
     }
   }
-  if (platform === 'linux') {
+  if (platform === 'linux' || platform === 'android') {
     return {
       HOME: isolatedHome,
       XDG_CONFIG_HOME: pathApi.join(isolatedHome, '.config'),
