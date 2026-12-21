@@ -70,7 +70,7 @@ describe('Manager permission-review navigation', () => {
     expect(reconcileManagerContentRoute(
       { kind: 'manager-content', id: 'missing', reference: { id: 'missing' } },
       [item],
-    )).toEqual({ kind: 'primary', page: 'plugins' })
+    )).toEqual({ kind: 'primary', page: 'about' })
   })
 
   it('preserves manager-content during transient local-dev update or reload gaps', () => {
@@ -129,7 +129,7 @@ describe('Manager permission-review navigation', () => {
     })
   })
 
-  it('falls back to plugins for uninstalled, blocked, failed, expired-grace, or non-dev plugins', () => {
+  it('falls back to about for uninstalled, blocked, failed, expired-grace, or non-dev plugins', () => {
     const route = { kind: 'manager-content', id: item.id, reference: item.route } as const
     const localDevReady = {
       origin: 'local-dev',
@@ -142,7 +142,7 @@ describe('Manager permission-review navigation', () => {
     expect(reconcileManagerContentRoute(route, [], {
       snapshot: { plugins: [createPlugin({ status: 'active' })] },
       allowSettlingGrace: true,
-    })).toEqual({ kind: 'primary', page: 'plugins' })
+    })).toEqual({ kind: 'primary', page: 'about' })
 
     // Packaged plugin actively updating or in standalone dev-reload waits only within bounds
     expect(reconcileManagerContentRoute(route, [], {
@@ -152,7 +152,7 @@ describe('Manager permission-review navigation', () => {
     expect(reconcileManagerContentRoute(route, [], {
       snapshot: { plugins: [createPlugin({ status: 'updating' })] },
       allowTransitionWait: false,
-    })).toEqual({ kind: 'primary', page: 'plugins' })
+    })).toEqual({ kind: 'primary', page: 'about' })
     expect(reconcileManagerContentRoute(route, [], {
       snapshot: { plugins: [createPlugin({ status: 'active' })] },
       recentlyTransitioned: true,
@@ -167,7 +167,7 @@ describe('Manager permission-review navigation', () => {
       snapshot: { plugins: [createPlugin({ status: 'active' })] },
       developmentReloadSessionActive: true,
       allowSettlingGrace: false,
-    })).toEqual({ kind: 'primary', page: 'plugins' })
+    })).toEqual({ kind: 'primary', page: 'about' })
 
     // Packaged plugin in standalone dev-reload still falls back immediately on terminal states or permission block
     for (const status of ['uninstalling', 'permission-blocked', 'blocked', 'configured-disabled', 'failed'] as const) {
@@ -176,7 +176,7 @@ describe('Manager permission-review navigation', () => {
         developmentReloadSessionActive: true,
         recentlyTransitioned: true,
         allowSettlingGrace: true,
-      })).toEqual({ kind: 'primary', page: 'plugins' })
+      })).toEqual({ kind: 'primary', page: 'about' })
     }
 
     // All plugin sources transiently absent during dev-reload or before marker is established wait within bounds
@@ -192,26 +192,26 @@ describe('Manager permission-review navigation', () => {
       standaloneDevProbePending: true,
       allowSettlingGrace: true,
     })).toBeUndefined()
-    // Once settling grace expires (or non-dev mode confirms probe=false), permanent absence falls back to plugins
+    // Once settling grace expires (or non-dev mode confirms probe=false), permanent absence falls back to about
     expect(reconcileManagerContentRoute(route, [], {
       snapshot: { plugins: [], localDevelopment: [] },
       managementSnapshot: { plugins: [] },
       developmentReloadSessionActive: true,
       allowSettlingGrace: false,
-    })).toEqual({ kind: 'primary', page: 'plugins' })
+    })).toEqual({ kind: 'primary', page: 'about' })
     expect(reconcileManagerContentRoute(route, [], {
       snapshot: { plugins: [], localDevelopment: [] },
       managementSnapshot: { plugins: [] },
       standaloneDevProbePending: false,
       allowSettlingGrace: true,
-    })).toEqual({ kind: 'primary', page: 'plugins' })
+    })).toEqual({ kind: 'primary', page: 'about' })
 
     // Local-dev plugin uninstalled / removed from snapshots
     expect(reconcileManagerContentRoute(route, [], {
       snapshot: { plugins: [], localDevelopment: [] },
       knownOwner: 'demo',
       allowSettlingGrace: true,
-    })).toEqual({ kind: 'primary', page: 'plugins' })
+    })).toEqual({ kind: 'primary', page: 'about' })
 
     // Local-dev plugin terminal statuses
     for (const status of ['uninstalling', 'permission-blocked', 'blocked', 'configured-disabled', 'failed'] as const) {
@@ -221,7 +221,7 @@ describe('Manager permission-review navigation', () => {
           localDevelopment: [localDevReady],
         },
         allowSettlingGrace: true,
-      })).toEqual({ kind: 'primary', page: 'plugins' })
+      })).toEqual({ kind: 'primary', page: 'about' })
     }
 
     // Local-dev build failure
@@ -231,7 +231,7 @@ describe('Manager permission-review navigation', () => {
         localDevelopment: [{ ...localDevReady, state: 'failed' }],
       },
       allowSettlingGrace: true,
-    })).toEqual({ kind: 'primary', page: 'plugins' })
+    })).toEqual({ kind: 'primary', page: 'about' })
 
     // Settling grace expired while item remains absent
     expect(reconcileManagerContentRoute(route, [], {
@@ -240,7 +240,7 @@ describe('Manager permission-review navigation', () => {
         localDevelopment: [localDevReady],
       },
       allowSettlingGrace: false,
-    })).toEqual({ kind: 'primary', page: 'plugins' })
+    })).toEqual({ kind: 'primary', page: 'about' })
   })
 
   it('defers transient permissionReview during dev update/reload and redirects on revocation or timeout', () => {

@@ -6,6 +6,7 @@ import { managerModel } from './helpers/react-manager.js'
 import { installNativeManagerShell } from './fixtures/native-manager-shell.js'
 
 vi.mock('../packages/cli/src/renderer/host-ui/BrandMark.js', () => ({
+  AnimatedBrandMark: () => <span />,
   BrandMark: () => <span data-brand-mark="true" />,
   createBrandMarkElement: (document: Document) => document.createElement('span'),
 }))

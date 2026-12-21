@@ -9,6 +9,7 @@ import { installNativeManagerShell } from './fixtures/native-manager-shell.js'
 import { placeNativeWorkspaceTitlebar } from './helpers/native-viewport-titlebar.js'
 
 vi.mock('../packages/cli/src/renderer/host-ui/BrandMark.js', () => ({
+  AnimatedBrandMark: () => null,
   BrandMark: () => null,
   createBrandMarkElement: (document: Document) => document.createElement('span'),
 }))
