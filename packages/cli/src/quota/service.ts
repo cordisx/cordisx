@@ -3,7 +3,18 @@ import os from 'node:os'
 import path from 'node:path'
 import { type HomeConfig, loadHomeConfig } from '../config/home-config.js'
 import { modelServicesOf } from '../launcher/model-service-projection.js'
-import { probeAllModelServiceQuotas, probeProviderQuota, type ProviderQuotaAdapter } from './provider-quota-probes.js'
+import {
+  extractCodexRateLimitHistory,
+  mergeQuotaHistoryPoints,
+  parseOpenCodeUsageCsvHistory,
+  QUOTA_HISTORY_MAX_POINTS,
+} from './codex-session-history.js'
+import {
+  probeAllModelServiceQuotas,
+  probeProviderQuota,
+  type ProviderQuotaAdapter,
+  resolveProviderApiKey,
+} from './provider-quota-probes.js'
 import {
   probeAllRuntimeQuotas,
   type QuotaExecCommandFn,
@@ -13,8 +24,10 @@ import {
 import type { QuotaEntry, QuotaHistoryPoint, QuotaSnapshot } from './types.js'
 
 const DEFAULT_CACHE_TTL_MS = 60_000
-const HISTORY_MAX_POINTS = 120
+const HISTORY_MAX_POINTS = QUOTA_HISTORY_MAX_POINTS
 const HISTORY_MIN_INTERVAL_MS = 5 * 60_000
+const BACKFILL_COOLDOWN_MS = 10 * 60_000
+const BACKFILL_MIN_POINTS = 3
 
 export interface QuotaServiceOptions {
   readonly homeDir: string
@@ -167,6 +180,7 @@ export class QuotaService {
   #aliasToCanonical = new Map<string, string>()
   #historyCache: Record<string, QuotaHistoryPoint[]> | undefined
   #historyWriteChain: Promise<void> = Promise.resolve()
+  #backfillTimestamps = new Map<string, number>()
 
   constructor(options: QuotaServiceOptions) {
     this.#homeDir = path.resolve(options.homeDir)
@@ -242,11 +256,93 @@ export class QuotaService {
 
   async getHistory(entryId: string): Promise<readonly QuotaHistoryPoint[]> {
     const data = await this.#loadHistory()
-    const direct = data[entryId]
-    if (direct && direct.length > 0) return direct
-    const canonical = this.#aliasToCanonical.get(entryId)
-    if (canonical && data[canonical]) return data[canonical]!
-    return []
+    const canonicalId = this.#aliasToCanonical.get(entryId) ?? entryId
+    const existing = data[canonicalId] ?? data[entryId] ?? []
+    const nowMs = this.#now().getTime()
+    const lastBackfill = this.#backfillTimestamps.get(canonicalId) ?? 0
+    const needsBackfill = existing.length < BACKFILL_MIN_POINTS || nowMs - lastBackfill >= BACKFILL_COOLDOWN_MS
+
+    if (needsBackfill) {
+      if (canonicalId.startsWith('runtime:codex:')) {
+        this.#backfillTimestamps.set(canonicalId, nowMs)
+        const profileId = canonicalId.slice('runtime:codex:'.length) || 'default'
+        const config = await this.loadConfigSafe()
+        const dataMode = config?.apps.codex?.profiles[profileId]?.dataMode ?? 'shared'
+        const codexHome = resolveCodexProfileHome(
+          this.#homeDir,
+          profileId,
+          dataMode,
+          this.#env,
+          this.#userHomeDir ?? os.homedir(),
+        )
+        const backfilled = await extractCodexRateLimitHistory(codexHome).catch(() => [])
+        if (backfilled.length > 0) {
+          const merged = mergeQuotaHistoryPoints(existing, backfilled)
+          await this.#replaceHistoryEntry(canonicalId, merged)
+          return merged
+        }
+      } else if (canonicalId === 'provider:opencode-go') {
+        this.#backfillTimestamps.set(canonicalId, nowMs)
+        const config = await this.loadConfigSafe()
+        const provider = config
+          ? modelServicesOf(config.providers).find(item => item.id === 'opencode-go')
+          : undefined
+        const key = provider ? resolveProviderApiKey(config, provider.apiKeyEnv, this.#env) : undefined
+        if (key && key.startsWith('oc_sk_')) {
+          const backfilled = await this.#fetchOpenCodeHistory(key)
+          if (backfilled.length > 0) {
+            const merged = mergeQuotaHistoryPoints(existing, backfilled)
+            await this.#replaceHistoryEntry(canonicalId, merged)
+            return merged
+          }
+        }
+      }
+    }
+    return existing
+  }
+
+  async #fetchOpenCodeHistory(apiKey: string): Promise<readonly QuotaHistoryPoint[]> {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 10_000)
+    timer.unref?.()
+    try {
+      const res = await this.#fetchFn('https://opencode.ai/console/api/v2/usage/export?range=7d', {
+        method: 'GET',
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          accept: 'text/csv,text/plain,*/*',
+        },
+        signal: controller.signal,
+      })
+      if (!res.ok) return []
+      const text = await res.text()
+      return parseOpenCodeUsageCsvHistory(text)
+    } catch {
+      return []
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  async #replaceHistoryEntry(entryId: string, points: QuotaHistoryPoint[]): Promise<void> {
+    this.#historyWriteChain = this.#historyWriteChain.then(async () => {
+      const history = await this.#loadHistory()
+      history[entryId] = points.slice(-HISTORY_MAX_POINTS)
+      await this.#persistHistory(history)
+    })
+    await this.#historyWriteChain
+  }
+
+  async #persistHistory(history: Record<string, QuotaHistoryPoint[]>): Promise<void> {
+    try {
+      await mkdir(path.dirname(this.#historyPath), { recursive: true })
+      const tmpPath = `${this.#historyPath}.tmp.${process.pid}.${Math.random().toString(36).slice(2, 8)}`
+      const payload: QuotaHistoryFile = { version: 1, entries: history }
+      await writeFile(tmpPath, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 })
+      await rename(tmpPath, this.#historyPath)
+    } catch {
+      // History persistence is best-effort and must not break quota reads.
+    }
   }
 
   async #loadHistory(): Promise<Record<string, QuotaHistoryPoint[]>> {
@@ -297,15 +393,7 @@ export class QuotaService {
         dirty = true
       }
       if (!dirty) return
-      try {
-        await mkdir(path.dirname(this.#historyPath), { recursive: true })
-        const tmpPath = `${this.#historyPath}.tmp.${process.pid}.${Math.random().toString(36).slice(2, 8)}`
-        const payload: QuotaHistoryFile = { version: 1, entries: history }
-        await writeFile(tmpPath, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 })
-        await rename(tmpPath, this.#historyPath)
-      } catch {
-        // History persistence is best-effort and must not break quota reads.
-      }
+      await this.#persistHistory(history)
     })
     await this.#historyWriteChain
   }

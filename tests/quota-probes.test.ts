@@ -21,6 +21,11 @@ import {
   probeCodexProfileQuota,
   probeDshQuota,
 } from '../packages/cli/src/quota/runtime-quota-probes.js'
+import {
+  extractCodexRateLimitHistory,
+  parseOpenCodeUsageCsvHistory,
+  readBoundedFileChunk,
+} from '../packages/cli/src/quota/codex-session-history.js'
 import { QuotaService } from '../packages/cli/src/quota/service.js'
 
 const tempDirs: string[] = []
@@ -804,5 +809,69 @@ describe('provider quota probes', () => {
     // Alias profile resolves to canonical history
     const aliasHistory = await service.getHistory('runtime:codex:cold-preview')
     expect(aliasHistory).toHaveLength(1)
+  })
+
+  it('reads bounded JSONL chunks safely and backfills Codex session history + OpenCode CSV', async () => {
+    const homeDir = await makeTempDir('cx-quota-backfill-')
+    const codexHome = path.join(homeDir, '.codex')
+    const sessionsDir = path.join(codexHome, 'sessions', '2026', '12', '22')
+    await mkdir(sessionsDir, { recursive: true })
+    const filePath = path.join(sessionsDir, 'rollout-hist.jsonl')
+    const padding = 'x'.repeat(200)
+    const lines = [
+      JSON.stringify({
+        timestamp: '2026-12-20T10:00:00Z',
+        type: 'event_msg',
+        pad: padding,
+        payload: {
+          rate_limits: {
+            primary: { used_percent: 10, limit_window_seconds: 604800 },
+          },
+        },
+      }),
+      JSON.stringify({
+        timestamp: '2026-12-21T10:00:00Z',
+        type: 'event_msg',
+        payload: {
+          rate_limits: {
+            primary: { used_percent: 32, limit_window_seconds: 604800 },
+          },
+        },
+      }),
+      JSON.stringify({
+        timestamp: '2026-12-21T10:05:00Z',
+        type: 'event_msg',
+        payload: {
+          rate_limits: {
+            primary: { used_percent: 32.2, limit_window_seconds: 604800 },
+          },
+        },
+      }),
+      JSON.stringify({
+        timestamp: '2026-12-22T02:00:00Z',
+        type: 'event_msg',
+        payload: {
+          rate_limits: {
+            primary: { used_percent: 57, limit_window_seconds: 604800 },
+          },
+        },
+      }),
+    ]
+    await writeFile(filePath, lines.join('\n') + '\n')
+
+    const tail = await readBoundedFileChunk(filePath, 10, 20)
+    expect(tail.length).toBe(20)
+
+    const backfilled = await extractCodexRateLimitHistory(codexHome)
+    expect(backfilled).toHaveLength(3)
+    expect(backfilled[0]?.windows[0]?.usedPercent).toBe(10)
+    expect(backfilled[2]?.windows[0]?.usedPercent).toBe(57)
+
+    const csvPoints = parseOpenCodeUsageCsvHistory(
+      'day,cost_usd,requests\n2026-12-20,0.42,12\n2026-12-21,1.15,34\n',
+    )
+    expect(csvPoints).toHaveLength(2)
+    expect(csvPoints[0]?.balanceAmount).toBe(0.42)
+    expect(csvPoints[1]?.balanceAmount).toBe(1.15)
   })
 })

@@ -1,0 +1,117 @@
+import type { QuotaBalance, QuotaWindow } from '../../../quota/types.js'
+import { ModelBrandIcon } from '../../host-ui/ModelBrandIcon.js'
+import { formatQuotaBalanceCompact, formatQuotaReset, groupQuotaWindows, quotaRemainingTone } from './quota-format.js'
+
+/** Crisp 14px circular SVG ring filled by remaining % (green >=30%, amber 15..30%, red <=15%). */
+export function MiniQuotaRing({
+  remainingPercent,
+  size = 14,
+}: {
+  readonly remainingPercent: number
+  readonly size?: number
+}) {
+  const clamped = Math.max(0, Math.min(100, Number.isFinite(remainingPercent) ? remainingPercent : 0))
+  const tone = quotaRemainingTone(clamped)
+  const stroke = 2
+  const r = (size - stroke) / 2
+  const circumference = 2 * Math.PI * r
+  const dashOffset = circumference * (1 - clamped / 100)
+  return (
+    <svg
+      className="cxr-quota-ring"
+      data-tone={tone}
+      width={size}
+      height={size}
+      viewBox={`0 0 ${size} ${size}`}
+      aria-hidden="true"
+    >
+      <circle
+        className="cxr-quota-ring-track"
+        cx={size / 2}
+        cy={size / 2}
+        r={r}
+        fill="none"
+        strokeWidth={stroke}
+      />
+      <circle
+        className="cxr-quota-ring-arc"
+        cx={size / 2}
+        cy={size / 2}
+        r={r}
+        fill="none"
+        strokeWidth={stroke}
+        strokeLinecap="round"
+        strokeDasharray={circumference}
+        strokeDashoffset={dashOffset}
+        transform={`rotate(-90 ${size / 2} ${size / 2})`}
+      />
+    </svg>
+  )
+}
+
+/**
+ * Shared compact quota chip strip showing remaining % with 14px SVG mini rings
+ * and deduplicated model-family brand icons (Gemini, Claude/GPT) for multi-group runtimes.
+ */
+export function QuotaWindowChips({
+  windows,
+  balance,
+  zh,
+  nowMs,
+}: {
+  readonly windows: readonly QuotaWindow[]
+  readonly balance?: QuotaBalance | undefined
+  readonly zh: boolean
+  readonly nowMs?: number | undefined
+}) {
+  const groups = groupQuotaWindows(windows)
+  if (groups.length === 0 && !balance) return null
+
+  return (
+    <div className="cxr-quota-chips" data-quota-chips="true">
+      {balance
+        ? (
+          <span
+            className="cxr-quota-chip cxr-quota-chip--balance"
+            data-quota-balance-chip="true"
+            title={balance.label ?? (zh ? '余额' : 'Balance')}
+          >
+            {formatQuotaBalanceCompact(balance)}
+          </span>
+        )
+        : null}
+      {groups.map(group => (
+        <span key={group.key} className="cxr-quota-chip-group" data-quota-group={group.key}>
+          {group.brands.length > 0
+            ? (
+              <span className="cxr-quota-group-icons" aria-hidden="true">
+                {group.brands.map(brand => <ModelBrandIcon key={brand} brand={brand} kind="model" />)}
+              </span>
+            )
+            : null}
+          {group.items.map(({ window: win, shortLabel }) => {
+            const rem = Math.max(0, Math.min(100, Math.round(win.remainingPercent)))
+            const tone = quotaRemainingTone(win.remainingPercent)
+            const reset = formatQuotaReset(win.resetAt, zh, nowMs)
+            const tooltip = reset
+              ? (zh ? `剩余 ${rem}% · ${reset}` : `${rem}% left · ${reset}`)
+              : (zh ? `剩余 ${rem}%` : `${rem}% left`)
+            return (
+              <span
+                key={win.id}
+                className="cxr-quota-chip"
+                data-quota-window-chip={win.id}
+                data-tone={tone}
+                title={tooltip}
+              >
+                <span className="cxr-quota-chip-label">{shortLabel}</span>
+                <MiniQuotaRing remainingPercent={win.remainingPercent} size={14} />
+                <span className="cxr-quota-chip-pct">{rem}%</span>
+              </span>
+            )
+          })}
+        </span>
+      ))}
+    </div>
+  )
+}

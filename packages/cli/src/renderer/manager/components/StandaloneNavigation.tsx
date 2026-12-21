@@ -18,6 +18,7 @@ import { type ManagerRoute, type ManagerRouter, primaryFor } from '../model/rout
 import { filterNavigationItemsByPolicy, useManagerPermissions } from '../model/rbac-client.js'
 import { type ManagerNavRailPosition, projectAppRailItems, useManagerUiPreferences } from '../model/ui-preferences.js'
 import { AccountMenu } from './AccountMenu.js'
+import { quotaEntryTargetPath } from './quota-format.js'
 import { SubscriptionQuotaAction } from './SubscriptionQuotaAction.js'
 import { PwaUpdateAction } from './PwaUpdateAction.js'
 import { AppRailOverflowPopover } from './AppRailOverflowPopover.js'
@@ -460,6 +461,23 @@ export function StandaloneNavigation({
               setMobileOpen(false)
               setOverflowOpen(false)
               select({ kind: 'primary', page: 'model-services' })
+            }}
+            onOpenEntry={entry => {
+              setMobileOpen(false)
+              setOverflowOpen(false)
+              if (entry.kind === 'model-service' && entry.providerId) {
+                select({ kind: 'model-service-detail', providerId: entry.providerId })
+                return
+              }
+              select({ kind: 'primary', page: 'model-services' })
+              const targetPath = entry.kind === 'runtime-subscription' ? quotaEntryTargetPath(entry) : undefined
+              const view = rail.current?.ownerDocument.defaultView
+                ?? (typeof window !== 'undefined' ? window : null)
+              if (surface === 'standalone' && targetPath && view?.history?.replaceState) {
+                view.history.replaceState(view.history.state, '', targetPath)
+                const PopEvent = view.PopStateEvent ?? view.Event
+                if (PopEvent) view.dispatchEvent(new PopEvent('popstate'))
+              }
             }}
           />
           <PwaUpdateAction

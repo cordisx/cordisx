@@ -8,38 +8,18 @@ import { IconButton } from '../../host-ui/IconButton.js'
 import { ModelBrandIcon } from '../../host-ui/ModelBrandIcon.js'
 import type { ManagerNavRailPosition } from '../model/ui-preferences.js'
 import {
-  clampBarWidth,
-  formatQuotaBalance,
-  formatQuotaResetCompact,
+  formatQuotaEntrySubtitle,
+  formatQuotaEntryTitle,
   quotaEntryBrand,
-  quotaErrorNote,
-  quotaStatusLabel,
+  quotaEntryTargetPath,
+  quotaStatusSortRank,
   quotaStatusTone,
-  quotaWindowTone,
   worstQuotaAlertLevel,
 } from './quota-format.js'
+import { QuotaWindowChips } from './QuotaWindowChips.js'
 
 type PrincipalWindow = Window & {
   readonly __cordisxSessionPrincipalV1?: CordisXSessionPrincipalV1
-}
-
-function ClockMiniIcon() {
-  return (
-    <svg className="cxr-quota-mini-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.4" />
-      <path d="M8 4.8V8l2.2 1.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function WalletMiniIcon() {
-  return (
-    <svg className="cxr-quota-mini-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <rect x="2" y="3.5" width="12" height="9" rx="2" stroke="currentColor" strokeWidth="1.4" />
-      <path d="M10.5 8h3.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-      <circle cx="11" cy="8" r="0.6" fill="currentColor" />
-    </svg>
-  )
 }
 
 function isLiveEntry(entry: QuotaEntry): boolean {
@@ -55,10 +35,11 @@ function QuotaEntryCard({
   readonly zh: boolean
   readonly onSelect: (entry: QuotaEntry) => void
 }) {
-  const note = quotaErrorNote(entry, zh)
   const brand = quotaEntryBrand(entry)
   const compact = !isLiveEntry(entry)
   const tone = quotaStatusTone(entry.status)
+  const title = formatQuotaEntryTitle(entry)
+  const subtitle = formatQuotaEntrySubtitle(entry, zh)
 
   return (
     <div
@@ -78,77 +59,24 @@ function QuotaEntryCard({
       <div className="cxr-quota-item-head">
         <span className="cxr-quota-brand-tile" aria-hidden="true">
           <ModelBrandIcon brand={brand} kind="provider" />
+          <span className="cxr-quota-tile-dot" data-tone={tone} />
         </span>
         <div className="cxr-quota-item-heading">
           <div className="cxr-quota-item-top">
-            <span className="cxr-quota-item-name">{entry.displayName}</span>
+            <span className="cxr-quota-item-name">{title}</span>
             {entry.planLabel ? <span className="cxr-quota-plan-pill">{entry.planLabel}</span> : null}
-            <span className="cxr-quota-status-chip" data-tone={tone}>
-              <span className="cxr-quota-status-dot" data-tone={tone} aria-hidden="true" />
-              {quotaStatusLabel(entry.status, zh)}
-            </span>
           </div>
-          {entry.accountLabel
-            ? <span className="cxr-quota-item-account">{entry.accountLabel}</span>
-            : null}
+          {subtitle ? <span className="cxr-quota-item-account">{subtitle}</span> : null}
         </div>
       </div>
 
-      {entry.balance
+      {!compact
         ? (
-          <div className="cxr-quota-balance-row">
-            <span className="cxr-quota-meta-label">
-              <WalletMiniIcon />
-              <span>{entry.balance.label ?? (zh ? '余额' : 'Balance')}</span>
-            </span>
-            <span className="cxr-quota-balance-amount">{formatQuotaBalance(entry.balance)}</span>
+          <div className="cxr-quota-item-chips">
+            <QuotaWindowChips windows={entry.windows} balance={entry.balance} zh={zh} />
           </div>
         )
         : null}
-
-      {entry.windows.length > 0
-        ? (
-          <div className="cxr-quota-windows">
-            {entry.windows.map(win => {
-              const resetCompact = formatQuotaResetCompact(win.resetAt, zh)
-              return (
-                <div key={win.id} className="cxr-quota-window">
-                  <div className="cxr-quota-window-row">
-                    <span className="cxr-quota-window-label">
-                      <span>{win.label}</span>
-                      {resetCompact
-                        ? (
-                          <span className="cxr-quota-reset-meta">
-                            <ClockMiniIcon />
-                            {resetCompact}
-                          </span>
-                        )
-                        : null}
-                    </span>
-                    <span className="cxr-quota-window-val">{Math.round(win.usedPercent)}%</span>
-                  </div>
-                  <div
-                    className="cxr-quota-bar"
-                    role="progressbar"
-                    aria-label={`${entry.displayName} ${win.label}`}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={Math.round(clampBarWidth(win.usedPercent))}
-                  >
-                    <span
-                      className="cxr-quota-bar-fill"
-                      data-tone={quotaWindowTone(win.usedPercent)}
-                      style={{ width: `${clampBarWidth(win.usedPercent)}%` }}
-                    />
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        )
-        : null}
-
-      {note && compact ? <p className="cxr-quota-note cxr-quota-note-compact">{note}</p> : null}
     </div>
   )
 }
@@ -272,10 +200,13 @@ function SubscriptionQuotaPopover({
   }, [anchor, onClose])
 
   const entries = snapshot?.entries ?? []
-  const sortedEntries = [
-    ...entries.filter(isLiveEntry),
-    ...entries.filter(item => !isLiveEntry(item)),
-  ]
+  const sortedEntries = [...entries].sort((a, b) => {
+    const rankDiff = quotaStatusSortRank(a.status) - quotaStatusSortRank(b.status)
+    if (rankDiff !== 0) return rankDiff
+    const liveA = isLiveEntry(a) ? 0 : 1
+    const liveB = isLiveEntry(b) ? 0 : 1
+    return liveA - liveB
+  })
 
   return createPortal(
     <div
@@ -324,6 +255,20 @@ function SubscriptionQuotaPopover({
     </div>,
     anchor.ownerDocument.body,
   )
+}
+
+/** Default navigation fallback when `SubscriptionQuotaAction` is rendered without `onOpenEntry`. */
+export function navigateToQuotaEntry(
+  entry: QuotaEntry,
+  view: Window | null | undefined,
+  onNavigateManage: () => void,
+): void {
+  const targetPath = quotaEntryTargetPath(entry)
+  if (targetPath && view?.location?.assign) {
+    view.location.assign(targetPath)
+    return
+  }
+  onNavigateManage()
 }
 
 /** App-rail icon button + portal popover showing live runtime subscription quotas and model-service balances. */
@@ -427,8 +372,13 @@ export function SubscriptionQuotaAction({
             }}
             onOpenEntry={entry => {
               setOpen(false)
-              if (onOpenEntry) onOpenEntry(entry)
-              else onNavigateManage()
+              if (onOpenEntry) {
+                onOpenEntry(entry)
+                return
+              }
+              const view = triggerRef.current?.ownerDocument.defaultView
+                ?? (typeof window !== 'undefined' ? window : null)
+              navigateToQuotaEntry(entry, view, onNavigateManage)
             }}
             onClose={restoreFocus => {
               setOpen(false)

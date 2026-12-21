@@ -694,6 +694,13 @@ export function ManagerHeader({
               : { display: 'none' }}
           />
           <div className="cxr-titlebar-actions" data-manager-workspace-collapse="true" />
+          {modelServicesSecondaryPage?.actions
+            ? (
+              <div className="cxr-titlebar-actions" data-secondary-page-actions="true">
+                {modelServicesSecondaryPage.actions}
+              </div>
+            )
+            : null}
           {actionsEnabled && router.route.kind === 'primary' && router.route.page === 'model-services'
               && modelServicesSecondaryPage === undefined
             ? <ChatCreationDefaultsAction router={router} locale={snapshot.localization.locale} />

@@ -84,6 +84,7 @@ try {
     'renderer/manager/manager-nav-rail-position.css',
     'renderer/manager/manager-settings-search.css',
     'renderer/manager/manager-quota-popover.css',
+    'renderer/manager/manager-quota-detail.css',
     'renderer/manager/pages/model-services.css',
     'renderer/manager/pages/model-catalog/model-catalog.css',
     'renderer/manager/pages/model-catalog/model-service-editor.css',

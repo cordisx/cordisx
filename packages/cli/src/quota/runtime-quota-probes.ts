@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process'
-import { access, readdir, readFile, stat } from 'node:fs/promises'
+import { access, readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import type { HomeConfig } from '../config/home-config.js'
+import { parseCodexWindow, readCodexSessionRateLimits } from './codex-session-history.js'
 import { probeDeepSeekBalance } from './provider-quota-probes.js'
 import {
   buildQuotaWindow,
@@ -19,8 +20,6 @@ import {
 const execFileAsync = promisify(execFile)
 const PROBE_TIMEOUT_MS = 10_000
 const AGY_EXEC_TIMEOUT_MS = 8_000
-const MAX_SESSION_SCAN_FILES = 16
-const MAX_SESSION_TAIL_BYTES = 256 * 1024
 
 export type QuotaFetchFn = (input: string | URL, init?: RequestInit) => Promise<Response>
 export type QuotaExecCommandFn = (
@@ -154,17 +153,6 @@ function asNumber(value: unknown): number | undefined {
   return undefined
 }
 
-function deriveCodexWindowLabel(windowSeconds: number | undefined, fallbackLabel: string): string {
-  if (windowSeconds === undefined || !Number.isFinite(windowSeconds) || windowSeconds <= 0) {
-    return fallbackLabel
-  }
-  if (windowSeconds <= 21_600) return `${Math.max(1, Math.round(windowSeconds / 3_600))}h`
-  if (windowSeconds <= 86_400) return `${Math.round(windowSeconds / 3_600)}h`
-  if (windowSeconds >= 518_400 && windowSeconds <= 691_200) return '7d'
-  if (windowSeconds >= 86_400) return `${Math.round(windowSeconds / 86_400)}d`
-  return `${Math.max(1, Math.round(windowSeconds / 3_600))}h`
-}
-
 function asRangeTuple(value: unknown): readonly [number, number] | undefined {
   if (!Array.isArray(value) || value.length < 2) return undefined
   const lo = asNumber(value[0])
@@ -179,96 +167,6 @@ function isAbortError(error: unknown): boolean {
     if (/operation was aborted|aborted/i.test(error.message)) return true
   }
   return /operation was aborted|AbortError/i.test(String(error ?? ''))
-}
-
-function parseCodexWindow(
-  raw: unknown,
-  slot: string,
-  fallbackLabel: string,
-  defaultWindowSeconds?: number,
-): QuotaWindow | undefined {
-  const obj = asRecord(raw)
-  if (!obj) return undefined
-  const used = asNumber(obj.used_percent) ?? asNumber(obj.usedPercent)
-  if (used === undefined) return undefined
-  const windowSeconds = asNumber(obj.limit_window_seconds)
-    ?? asNumber(obj.limitWindowSeconds)
-    ?? defaultWindowSeconds
-  const resetAfterSeconds = asNumber(obj.reset_after_seconds) ?? asNumber(obj.resetAfterSeconds)
-  const label = deriveCodexWindowLabel(windowSeconds, fallbackLabel)
-  const id = `${slot}-${label}`
-  const resetAt = parseIsoTimestamp(obj.reset_at ?? obj.resets_at ?? obj.resetAt)
-  return buildQuotaWindow({
-    id,
-    label,
-    usedPercent: used,
-    ...(windowSeconds !== undefined && windowSeconds > 0 ? { windowSeconds } : {}),
-    ...(resetAfterSeconds !== undefined && resetAfterSeconds >= 0 ? { resetAfterSeconds } : {}),
-    ...(resetAt ? { resetAt } : {}),
-  })
-}
-
-async function collectRecentJsonlFiles(rootDir: string, limit: number): Promise<string[]> {
-  const results: Array<{ path: string; mtimeMs: number }> = []
-  async function walk(dir: string, depth: number): Promise<void> {
-    if (depth > 4) return
-    let entries
-    try {
-      entries = await readdir(dir, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const entry of entries) {
-      const fullPath = path.join(dir, entry.name)
-      if (entry.isDirectory()) {
-        await walk(fullPath, depth + 1)
-      } else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
-        try {
-          const info = await stat(fullPath)
-          results.push({ path: fullPath, mtimeMs: info.mtimeMs })
-        } catch {
-          // Ignore unreadable files.
-        }
-      }
-    }
-  }
-  await walk(rootDir, 0)
-  results.sort((a, b) => b.mtimeMs - a.mtimeMs)
-  return results.slice(0, limit).map(item => item.path)
-}
-
-async function readCodexSessionRateLimits(codexHome: string): Promise<readonly QuotaWindow[] | undefined> {
-  const sessionsDir = path.join(codexHome, 'sessions')
-  const files = await collectRecentJsonlFiles(sessionsDir, MAX_SESSION_SCAN_FILES)
-  for (const filePath of files) {
-    try {
-      const info = await stat(filePath)
-      const raw = await readFile(filePath, 'utf8')
-      const slice = info.size > MAX_SESSION_TAIL_BYTES ? raw.slice(-MAX_SESSION_TAIL_BYTES) : raw
-      const lines = slice.split(/\r?\n/).reverse()
-      for (const line of lines) {
-        if (!line.includes('rate_limits')) continue
-        let parsed: Record<string, unknown>
-        try {
-          parsed = JSON.parse(line) as Record<string, unknown>
-        } catch {
-          continue
-        }
-        const payload = asRecord(parsed.payload)
-        const rateLimits = asRecord(payload?.rate_limits) ?? asRecord(parsed.rate_limits)
-        if (!rateLimits) continue
-        const windows: QuotaWindow[] = []
-        const primary = parseCodexWindow(rateLimits.primary, 'primary', '5h')
-        const secondary = parseCodexWindow(rateLimits.secondary, 'secondary', '7d')
-        if (primary) windows.push(primary)
-        if (secondary) windows.push(secondary)
-        if (windows.length > 0) return windows
-      }
-    } catch {
-      // Try older session file.
-    }
-  }
-  return undefined
 }
 
 export interface CodexAuthMetadata {
