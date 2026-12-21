@@ -11,6 +11,7 @@ import { mergeHomeEnvironment } from '../config/home-config-environment.js'
 import { diagnostic, diagnosticError, diagnosticId, withDiagnostics } from '../diagnostics/context.js'
 import { journalDirectory, SendJournal } from '../diagnostics/send-journal.js'
 import { safeDiagnosticMessage } from '../launcher/diagnostic-redaction.js'
+import { kernelOperationLockSupported } from '../launcher/kernel-operation-lock.js'
 import { acquireProfileRuntimeOwner } from '../launcher/profile-runtime-owner.js'
 import { PluginActivationStore } from '../launcher/plugin-activation.js'
 import { PluginLifecycleCoordinator } from '../launcher/plugin-lifecycle.js'
@@ -171,7 +172,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           throw new Error('invalid CordisX Web setting')
         }
         releaseRuntimeOwner = await acquireProfileRuntimeOwner(homeDir, profileId)
-        const protectProfileInputs = process.platform === 'darwin' || process.platform === 'linux'
+        const protectProfileInputs = kernelOperationLockSupported()
         const serviceOwnerBundledChannel = protectProfileInputs && releaseRuntimeOwner !== undefined
         const loadPolicies = async () => await loadServicePermissionPolicies(configPath, profileId)
         const decisionJournal = new PermissionDecisionJournal({ homeDir, profileId })
@@ -498,7 +499,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
                     { profileId, ownerGeneration: generation, rendererId, signal, admitted: true },
                   ) === true
             },
-            ...(process.platform !== 'darwin' && process.platform !== 'linux' ? {} : {
+            ...(!kernelOperationLockSupported() ? {} : {
               acquirePermissionFence: async () => {
                 if (!rendererBootstrap) throw new Error('adapter-permission-fence-unavailable')
                 return await rendererBootstrap.permissionAccess.acquireAdapterPermissionFence()

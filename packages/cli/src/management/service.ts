@@ -11,6 +11,7 @@ import {
   type CordisXPluginLifecycleOperationV1,
   type CordisXPluginLifecycleResultV1,
 } from '../plugin-lifecycle-contracts.js'
+import { kernelOperationLockSupported } from '../launcher/kernel-operation-lock.js'
 import { PluginActivationStore } from '../launcher/plugin-activation.js'
 import { PluginLifecycleCoordinator } from '../launcher/plugin-lifecycle.js'
 import {
@@ -824,7 +825,7 @@ export async function openPluginManagementService(
   ): Promise<PluginManagementResult> => {
     if (
       options.lifecycle !== undefined || request.kind !== 'plugin-execute-plan'
-      || process.platform !== 'darwin' && process.platform !== 'linux'
+      || !kernelOperationLockSupported()
     ) return await executeUnfenced(request, expectedRevision)
 
     let release: () => Promise<void>

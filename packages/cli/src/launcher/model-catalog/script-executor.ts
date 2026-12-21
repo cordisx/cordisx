@@ -13,7 +13,7 @@ import {
 const sleep = (milliseconds: number) => new Promise<void>(resolve => setTimeout(resolve, milliseconds))
 
 export function scriptExecutionSupported(platform: NodeJS.Platform = process.platform): boolean {
-  return platform === 'darwin' || platform === 'linux'
+  return platform === 'darwin' || platform === 'linux' || platform === 'android'
 }
 
 /** Owns one POSIX process group. This is cleanup, not a sandbox against hostile daemonization. */

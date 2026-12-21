@@ -1,10 +1,11 @@
 import { chooseModelExportValues } from './model-export-choice.js'
 import { randomUUID } from 'node:crypto'
-import { link, lstat, open, rename, rm } from 'node:fs/promises'
+import { lstat, open, rename, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { loadHomeConfig, resolveHomeConfigPath } from '../config/home-config.js'
 import { codexConfigModelProviders } from '../launcher/codex-config-model-providers.js'
+import { publishFileExclusive } from '../launcher/exclusive-file-publish.js'
 import {
   pluginManagementRpcPaths,
   readPluginManagementRpcEndpoint,
@@ -39,7 +40,7 @@ export async function writeModelExport(file: string, text: string, force: boolea
       await handle.close()
     }
     if (force) await rename(temporary, file)
-    else await link(temporary, file)
+    else await publishFileExclusive(temporary, file, 0o600, { sync: true })
   } finally {
     await rm(temporary, { force: true })
   }

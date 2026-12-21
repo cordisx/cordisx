@@ -17,7 +17,13 @@ export async function openManagerBrowser(
   launch: (command: string, args: readonly string[]) => Promise<unknown> = async (command, args) =>
     await execute(command, [...args], { timeout: 10_000, windowsHide: true }),
 ): Promise<void> {
-  const opener = platform === 'darwin' ? 'open' : platform === 'linux' ? 'xdg-open' : undefined
+  const opener = platform === 'darwin'
+    ? 'open'
+    : platform === 'linux'
+    ? 'xdg-open'
+    : platform === 'android'
+    ? 'termux-open-url'
+    : undefined
   if (!opener) throw new Error('BROWSER_OPEN_UNAVAILABLE')
   try {
     await launch(opener, [entry])

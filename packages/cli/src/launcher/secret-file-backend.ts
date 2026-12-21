@@ -1,7 +1,8 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
-import { link, lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises'
+import { lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises'
 import path from 'node:path'
+import { publishFileExclusive } from './exclusive-file-publish.js'
 import { type LauncherKeychainBackend, LauncherKeychainError } from './secret-store.js'
 
 const MAX_BYTES = 64 * 1024 + 29
@@ -54,7 +55,7 @@ export function createFileSecretBackend(homeDir: string): LauncherKeychainBacken
         await rename(temporary, file)
       } else {
         // Publish a complete key once; concurrent writers use the winner's key.
-        await link(temporary, file).catch(error => {
+        await publishFileExclusive(temporary, file, 0o600).catch(error => {
           if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
         })
       }

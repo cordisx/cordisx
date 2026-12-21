@@ -11,6 +11,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { chmod, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { connect, createServer, type Server, type Socket } from 'node:net'
+import os from 'node:os'
 import path from 'node:path'
 import type {
   PluginManagementCatalogLookup,
@@ -196,8 +197,9 @@ export function pluginManagementRpcPaths(homeDir: string, appId: string, profile
     0,
     24,
   )
+  const tempRoot = process.platform === 'android' ? os.tmpdir() : '/tmp'
   const socketDirectory = path.join(
-    '/tmp',
+    tempRoot,
     `cordisx-${typeof process.getuid === 'function' ? process.getuid() : 'user'}`,
   )
   return {

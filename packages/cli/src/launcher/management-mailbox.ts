@@ -1,8 +1,9 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { constants } from 'node:fs'
-import { link, lstat, mkdir, open, readdir, rm, rmdir, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, open, readdir, rm, rmdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { FileHandle } from 'node:fs/promises'
+import { publishFileExclusive } from './exclusive-file-publish.js'
 
 // The local RPC token authenticates and encrypts the request and result. A sandbox can
 // share this directory while AF_UNIX and the Host PID are unavailable to it.
@@ -136,7 +137,7 @@ export async function startManagementMailbox(input: {
             const responseTmp = path.join(anchoredDirectory, `${id}.response-tmp`)
             try {
               await writeFile(responseTmp, response, { flag: 'wx', mode: 0o600 })
-              await link(responseTmp, path.join(anchoredDirectory, `${id}.res`))
+              await publishFileExclusive(responseTmp, path.join(anchoredDirectory, `${id}.res`), 0o600)
             } finally {
               await rm(responseTmp, { force: true })
             }
@@ -206,7 +207,7 @@ export async function requestManagementMailbox(input: {
   // Exclusive creation prevents a peer from redirecting the write through a symlink.
   await writeFile(temporary, data, { flag: 'wx', mode: 0o600 })
   try {
-    await link(temporary, request)
+    await publishFileExclusive(temporary, request, 0o600)
   } finally {
     await rm(temporary, { force: true })
   }

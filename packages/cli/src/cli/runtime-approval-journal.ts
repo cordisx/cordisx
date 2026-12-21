@@ -1,7 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
-import { link, lstat, mkdir, open, readdir, unlink } from 'node:fs/promises'
+import { lstat, mkdir, open, readdir, unlink } from 'node:fs/promises'
 import path from 'node:path'
+import { publishFileExclusive } from '../launcher/exclusive-file-publish.js'
 import type { RuntimeApprovalAudit, RuntimeApprovalAuditInput } from '../launcher/runtime-approval-audit.js'
 
 const idPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u
@@ -103,7 +104,7 @@ export class RuntimeApprovalJournal implements RuntimeApprovalAudit {
       await file.sync()
       await file.close()
       closed = true
-      await link(temporary, path.join(this.directory, name))
+      await publishFileExclusive(temporary, path.join(this.directory, name), 0o600, { sync: true })
     } finally {
       if (!closed) await file.close().catch(() => undefined)
       await unlink(temporary).catch(error => {

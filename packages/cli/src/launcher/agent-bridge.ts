@@ -928,7 +928,8 @@ export async function startAgentBridge(input: {
     })()
   })
 
-  const socketDirectory = await mkdtemp(path.join('/tmp', 'cx-agent-'))
+  const tempRoot = process.platform === 'android' ? os.tmpdir() : '/tmp'
+  const socketDirectory = await mkdtemp(path.join(tempRoot, 'cx-agent-'))
   const socketPath = path.join(socketDirectory, 'bridge.sock')
   try {
     await new Promise<void>((resolve, reject) => {

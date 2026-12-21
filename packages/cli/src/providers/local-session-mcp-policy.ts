@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { link, mkdir, open, readdir, readFile, unlink } from 'node:fs/promises'
+import { mkdir, open, readdir, readFile, unlink } from 'node:fs/promises'
 import path from 'node:path'
+import { publishFileExclusive } from '../launcher/exclusive-file-publish.js'
 import {
   type CordisXCreationSettings,
   type CordisXCreationSettingsV1,
@@ -41,7 +42,7 @@ async function durableCreate(file: string, value: unknown) {
     } finally {
       await fd.close()
     }
-    await link(temp, file)
+    await publishFileExclusive(temp, file, 0o600, { sync: true })
     const parent = await open(directory, 'r')
     try {
       await parent.sync()

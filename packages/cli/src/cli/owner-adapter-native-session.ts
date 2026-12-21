@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { loadValidatedConfigDocument, parseHomeConfig } from '../config/home-config.js'
+import { kernelOperationLockSupported } from '../launcher/kernel-operation-lock.js'
 import { loadServicePermissionPolicies } from '../launcher/permission-rpc.js'
 import { CdpPluginLifecycleRuntime } from '../launcher/cdp.js'
 import type { CertifiedPermissionSnapshotSource } from '../launcher/marketplace-certified-authority.js'
@@ -92,7 +93,7 @@ export async function createOwnerAdapterNativeSession(input: {
       loadConfig(configPath, {
         profileId: selection.profileId,
         projectRoot: homeDir,
-        serviceOwnerBundledChannel: process.platform === 'darwin' || process.platform === 'linux',
+        serviceOwnerBundledChannel: kernelOperationLockSupported(),
       }),
       readNativeOwnerConfig(configPath),
     ])

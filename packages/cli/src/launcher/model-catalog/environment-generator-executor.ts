@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process'
+import { accessSync, constants } from 'node:fs'
+import path from 'node:path'
 
 const MAX_SCRIPT_BYTES = 16_384
 const MAX_STDOUT_BYTES = 16_384
@@ -25,7 +27,25 @@ export class EnvironmentGeneratorError extends Error {
 }
 
 export function environmentGeneratorSupported(platform: NodeJS.Platform = process.platform): boolean {
-  return platform === 'darwin' || platform === 'linux'
+  return platform === 'darwin' || platform === 'linux' || platform === 'android'
+}
+
+function resolveGeneratorShell(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): { readonly shell: string; readonly pathEnv: string } {
+  const prefix = env.PREFIX?.trim()
+  if (platform === 'android' && prefix && path.posix.isAbsolute(prefix)) {
+    const prefixBin = path.posix.join(prefix, 'bin')
+    const prefixShell = path.posix.join(prefixBin, 'sh')
+    try {
+      accessSync(prefixShell, constants.X_OK)
+      return { shell: prefixShell, pathEnv: `${prefixBin}:/usr/bin:/bin:/usr/sbin:/sbin` }
+    } catch {
+      return { shell: '/bin/sh', pathEnv: `${prefixBin}:/usr/bin:/bin:/usr/sbin:/sbin` }
+    }
+  }
+  return { shell: '/bin/sh', pathEnv: '/usr/bin:/bin:/usr/sbin:/sbin' }
 }
 
 /** Runs one local user-approved script. Process-group cleanup is best effort and is not a sandbox. */
@@ -35,11 +55,12 @@ async function executeEnvironmentGenerator(script: string, signal: AbortSignal):
     throw new EnvironmentGeneratorError('invalid')
   }
   if (signal.aborted) throw new EnvironmentGeneratorError('cancelled')
+  const { shell, pathEnv } = resolveGeneratorShell()
   let child: ReturnType<typeof spawn>
   try {
-    child = spawn('/bin/sh', ['-s'], {
+    child = spawn(shell, ['-s'], {
       cwd: '/',
-      env: { LANG: 'C', PATH: '/usr/bin:/bin:/usr/sbin:/sbin' },
+      env: { LANG: 'C', PATH: pathEnv },
       detached: true,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
