@@ -18,6 +18,7 @@ function constrainedSize(value: number, minimum: number, maximum: number): numbe
 export interface ControlledHorizontalSplitPaneProps extends HorizontalSplitPaneProps {
   readonly onLeftSizeChange?: (size: number) => void
   readonly singlePane?: 'left' | 'right'
+  readonly overlayLeft?: boolean
   readonly leftCollapsed?: boolean
   readonly mountLeft?: boolean
   readonly separatorSize?: number
@@ -38,6 +39,7 @@ export function ControlledHorizontalSplitPane({
   style,
   onLeftSizeChange,
   singlePane,
+  overlayLeft = false,
   leftCollapsed = false,
   mountLeft = true,
   separatorSize = SEPARATOR_SIZE,
@@ -71,8 +73,8 @@ export function ControlledHorizontalSplitPane({
     setLeftSizeState(value)
   }, [effectiveMaximum, minLeftSize])
 
-  const single = singlePane !== undefined || !mountLeft
-  const collapsedLeft = !single && leftCollapsed
+  const single = singlePane !== undefined || overlayLeft || !mountLeft
+  const collapsedLeft = overlayLeft ? leftCollapsed : (!single && leftCollapsed)
 
   React.useEffect(() => {
     const pane = leftPaneRef.current as (HTMLDivElement & { inert: boolean }) | null
@@ -143,8 +145,8 @@ export function ControlledHorizontalSplitPane({
     setLeftSize(next)
   }
 
-  const hideLeft = singlePane === 'right'
-  const hideRight = singlePane === 'left'
+  const hideLeft = !overlayLeft && singlePane === 'right'
+  const hideRight = !overlayLeft && singlePane === 'left'
   const rootStyle = {
     ...style,
     '--cxr-split-left-size': `${leftSize}px`,
@@ -161,6 +163,7 @@ export function ControlledHorizontalSplitPane({
       ref={root}
       className={['cxr-ui-horizontal-split-pane', className].filter(Boolean).join(' ')}
       data-left-collapsed={!single ? (collapsedLeft ? 'true' : 'false') : undefined}
+      data-overlay-left={overlayLeft ? 'true' : undefined}
       data-dragging={dragging ? 'true' : undefined}
       style={rootStyle}
     >

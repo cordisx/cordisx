@@ -6,9 +6,8 @@ import { ConfigProvider } from 'tdesign-react/es/config-provider/index.js'
 import type { MarketplaceModel } from '../marketplace.js'
 import type { ManagerModel, ManagerSnapshot } from '../manager.js'
 import { HostThemeProjection } from '../host-theme.js'
-import { BrandMark, createBrandMarkElement } from '../host-ui/BrandMark.js'
+import { BrandMark } from '../host-ui/BrandMark.js'
 import { LoadingState } from '../host-ui/BrandLoader.js'
-import { createSidebarItem, type SidebarItemControl } from '../host-ui/SidebarItem.js'
 import { observeNativeRailActivation } from '../adapter/native-rail-activation.js'
 import { useWorkspacePaneActivation } from './use-workspace-pane-activation.js'
 import { notificationCenterForDocument } from '../notifications/host.js'
@@ -22,6 +21,7 @@ import { GuestShareLoadingSkeleton } from './components/GuestShareLoadingSkeleto
 import { canKeepManagerContentWarm, ManagerContentKeepAlive } from './components/ManagerContentKeepAlive.js'
 import { ManagerHeader } from './components/ManagerHeader.js'
 import { isMeshManagerRoute, MeshRouteContent } from './components/MeshRouteContent.js'
+import { PlaygroundManagerTrigger } from './components/PlaygroundManagerTrigger.js'
 import { SessionReviewSurfaces } from './components/SessionReviewSurfaces.js'
 import { managerAddress } from './model/browser-route.js'
 import { useEmbeddedModelDetail } from './hooks/useEmbeddedModelDetail.js'
@@ -360,44 +360,6 @@ export interface ManagerAppProps {
   /** Host-owned presentation; workspace keeps its mounted route and draft while native navigation is active. */
   readonly presentationMode?: 'overlay' | 'workspace' | 'standalone'
   readonly setWorkspaceVisible?: (visible: boolean) => void
-}
-
-function PlaygroundManagerTrigger({ seat, open, onToggle, locale }: {
-  readonly seat: HTMLElement
-  readonly open: boolean
-  readonly onToggle: () => void
-  readonly locale: string
-}) {
-  const control = useRef<SidebarItemControl | undefined>(undefined)
-  const toggle = useRef(onToggle)
-  toggle.current = onToggle
-  useLayoutEffect(() => {
-    const item = createSidebarItem(seat.ownerDocument, {
-      id: 'host.manager',
-      label: 'CordisX',
-      secondary: 'UI Playground',
-      iconElement: createBrandMarkElement(seat.ownerDocument, 'cxsi-brand-mark'),
-      selected: open,
-      onActivate: () => toggle.current(),
-    })
-    item.primary.dataset.cordisxManagerTrigger = 'true'
-    item.primary.setAttribute('aria-label', managerCopy(locale, 'manager.trigger.manage'))
-    item.primary.setAttribute('aria-haspopup', 'dialog')
-    item.primary.setAttribute('aria-expanded', String(open))
-    control.current = item
-    seat.replaceChildren(item.element)
-    return () => {
-      item.element.remove()
-      control.current = undefined
-    }
-  }, [locale, seat])
-  useLayoutEffect(() => {
-    const item = control.current
-    if (item === undefined) return
-    item.setSelected(open)
-    item.primary.setAttribute('aria-expanded', String(open))
-  }, [open])
-  return null
 }
 
 export function ManagerApp(
@@ -851,6 +813,9 @@ export function ManagerApp(
       onClose={closeManager}
       navigationCollapsed={unifiedNav.navCollapsed}
       {...(unifiedNav.expandNav === undefined ? {} : { onExpandNavigation: unifiedNav.expandNav })}
+      mobileNavAvailable={!guestReadOnly && unifiedNav.mobileNavAvailable}
+      mobileNavOpen={unifiedNav.mobileNavOpen}
+      onToggleMobileNav={unifiedNav.toggleMobileNav}
     />
   )
   return (
@@ -915,6 +880,8 @@ export function ManagerApp(
             standaloneMode={standaloneMode}
             standaloneApplication={guestReadOnly || standaloneRailOnly(snapshot, router.route)}
             standaloneNavigationCollapsed={guestReadOnly || unifiedNav.navCollapsed}
+            mobileNavOpen={!guestReadOnly && unifiedNav.mobileNavOpen}
+            onCloseMobileNav={unifiedNav.closeMobileNav}
             navPosition={uiPreferences.appRailPosition}
             workspaceMode={workspaceMode}
             open={open}
@@ -933,6 +900,9 @@ export function ManagerApp(
                   navigationCollapsed={unifiedNav.navCollapsed}
                   {...(unifiedNav.collapseNav === undefined ? {} : { onCollapseNavigation: unifiedNav.collapseNav })}
                   {...(unifiedNav.expandNav === undefined ? {} : { onExpandNavigation: unifiedNav.expandNav })}
+                  mobileNavOpen={unifiedNav.mobileNavOpen}
+                  onMobileNavOpenChange={unifiedNav.setMobileNavOpen}
+                  mobileNavTriggerRef={unifiedNav.mobileNavTriggerRef}
                 />
               )}
             header={guestReadOnly ? null : header}

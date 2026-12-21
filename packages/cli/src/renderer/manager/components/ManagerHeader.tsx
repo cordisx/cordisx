@@ -489,6 +489,9 @@ export function ManagerHeader({
   unresolvedTitle,
   navigationCollapsed = false,
   onExpandNavigation,
+  mobileNavAvailable = false,
+  mobileNavOpen = false,
+  onToggleMobileNav,
 }: {
   readonly router: ReturnType<typeof useManagerRouter>
   readonly snapshot: ManagerSnapshot
@@ -503,6 +506,9 @@ export function ManagerHeader({
   readonly unresolvedTitle?: string
   readonly navigationCollapsed?: boolean
   readonly onExpandNavigation?: () => void
+  readonly mobileNavAvailable?: boolean
+  readonly mobileNavOpen?: boolean
+  readonly onToggleMobileNav?: (trigger: HTMLButtonElement) => void
 }) {
   const providerRegistry = model.modelProviders
   const providerState = useSyncExternalStore(
@@ -607,8 +613,25 @@ export function ManagerHeader({
     ? null
     : <BrandMark />
   const expandLabel = managerCopy(snapshot.localization.locale, 'manager.nav.expand')
-  const showExpandNavigation = navigationCollapsed && onExpandNavigation !== undefined
-  const expandButton = showExpandNavigation
+  const collapseLabel = managerCopy(snapshot.localization.locale, 'manager.nav.collapse')
+  const showMobileNavToggle = mobileNavAvailable && onToggleMobileNav !== undefined
+  const showExpandNavigation = showMobileNavToggle || (navigationCollapsed && onExpandNavigation !== undefined)
+  const expandButton = showMobileNavToggle
+    ? (
+      <button
+        type="button"
+        className="cxr-ui-icon-action cxr-column-expand"
+        data-mobile-nav-toggle="true"
+        aria-label={mobileNavOpen ? collapseLabel : expandLabel}
+        title={mobileNavOpen ? collapseLabel : expandLabel}
+        aria-expanded={mobileNavOpen}
+        aria-controls="cordisx-standalone-settings"
+        onClick={event => onToggleMobileNav(event.currentTarget)}
+      >
+        <HostIcon token="host:sidebar-expand" surfaceToken="host:sidebar-expand" size={16} />
+      </button>
+    )
+    : showExpandNavigation
     ? (
       <button
         type="button"

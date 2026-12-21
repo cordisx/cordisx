@@ -103,13 +103,39 @@ it('keeps the detail mounted while switching between wide and narrow columns', a
     expect(dom.window.document.querySelector<HTMLElement>('[aria-label="Sessions"]')?.style.paddingTop).toBe('53px')
 
     await act(async () => resize(500))
-    expect(dom.window.document.querySelector('[aria-label="Sessions"]')?.hasAttribute('hidden')).toBe(true)
-    expect(dom.window.document.querySelector('[aria-label="Detail"]')?.hasAttribute('hidden')).toBe(false)
+    const middlePane = dom.window.document.querySelector<HTMLElement>('[aria-label="Sessions"]')!
+    const detailPane = dom.window.document.querySelector<HTMLElement>('[aria-label="Detail"]')!
+    // Narrow mode keeps both panes mounted as a left push-drawer instead of display:none swapping.
+    expect(middlePane.hasAttribute('hidden')).toBe(false)
+    expect(detailPane.hasAttribute('hidden')).toBe(false)
+    expect(middlePane.getAttribute('aria-hidden')).toBe('true')
+    expect((middlePane as HTMLElement & { inert: boolean }).inert).toBe(true)
+    expect(detailPane.querySelector('.cxr-ui-workspace-columns__scrim')).toBeNull()
     expect(dom.window.document.querySelector('button')?.textContent).toBe('Back to sessions')
+
     await act(async () => dom.window.document.querySelector<HTMLButtonElement>('button')!.click())
-    expect(dom.window.document.querySelector('[aria-label="Sessions"]')?.hasAttribute('hidden')).toBe(false)
-    expect(dom.window.document.querySelector<HTMLElement>('[aria-label="Sessions"]')?.style.paddingTop).toBe('')
-    expect(dom.window.document.querySelector('[aria-label="Detail"]')?.hasAttribute('hidden')).toBe(true)
+    expect(middlePane.hasAttribute('hidden')).toBe(false)
+    expect(middlePane.getAttribute('aria-hidden')).toBeNull()
+    expect((middlePane as HTMLElement & { inert: boolean }).inert).toBe(false)
+    expect(middlePane.style.paddingTop).toBe('')
+    expect(detailPane.hasAttribute('hidden')).toBe(false)
+    const scrim = detailPane.querySelector<HTMLElement>('.cxr-ui-workspace-columns__scrim')
+    expect(scrim).not.toBeNull()
+
+    // Clicking scrim closes the drawer back to main.
+    await act(async () => scrim!.click())
+    expect(middlePane.getAttribute('aria-hidden')).toBe('true')
+    expect((middlePane as HTMLElement & { inert: boolean }).inert).toBe(true)
+    expect(detailPane.querySelector('.cxr-ui-workspace-columns__scrim')).toBeNull()
+
+    // Escape closes the drawer back to main.
+    await act(async () => dom.window.document.querySelector<HTMLButtonElement>('button')!.click())
+    expect(detailPane.querySelector('.cxr-ui-workspace-columns__scrim')).not.toBeNull()
+    await act(async () => {
+      dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(middlePane.getAttribute('aria-hidden')).toBe('true')
+    expect(detailPane.querySelector('.cxr-ui-workspace-columns__scrim')).toBeNull()
 
     await act(async () => resize(1000))
     expect(dom.window.document.querySelector('[aria-label="Detail"]')?.hasAttribute('hidden')).toBe(false)
@@ -567,6 +593,18 @@ it('composes with ManagerFrame and ManagerColumnHeader using aligned standalone 
     expect(standaloneCss).not.toContain('calc(var(--cxr-workspace-middle-size, 280px) + 4px)')
     expect(standaloneCss).toContain(':not(:has(.cxr-tabs, .cxr-manager-record-summary))')
     expect(contentCss).toContain('.cxr-titlebar-actions .cxr-ui-workspace-columns__collapse')
+    const runtimeSource = readFileSync(
+      path.join(repoRoot, 'packages/cli/src/renderer/react-runtime.ts'),
+      'utf8',
+    )
+    expect(runtimeSource).toContain(
+      '.cxr-ui-workspace-columns[data-workspace-mode="narrow"]{position:relative;overflow:hidden}',
+    )
+    expect(runtimeSource).toContain('--cxr-workspace-drawer-width,min(300px,84vw)')
+    expect(runtimeSource).toContain('.cxr-ui-workspace-columns__scrim')
+    expect(runtimeSource).not.toContain(
+      '[data-workspace-mode="narrow"][data-workspace-pane="main"] .cxr-ui-workspace-columns__middle{display:none}',
+    )
   } finally {
     await act(async () => root.unmount())
     dom.window.close()

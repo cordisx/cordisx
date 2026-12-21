@@ -95,7 +95,7 @@ async function readMetrics(cdp: CdpClient): Promise<LayoutMetrics> {
     const navStyle = getComputedStyle(nav);
     const listStyle = getComputedStyle(list);
     const buttons = [...nav.querySelectorAll('button.cxr-application-action')];
-    const settingsRect = settings && getComputedStyle(settings).display !== 'none'
+    const settingsRect = settings && getComputedStyle(settings).visibility !== 'hidden'
       ? settings.getBoundingClientRect()
       : null;
     const round = r => ({
@@ -181,7 +181,22 @@ it.skipIf(chrome === undefined)(
           function DemoApp() {
             const [route, setRoute] = useState({ kind: 'manager-content', id: 'conversations:chat', reference: { id: 'page' } });
             const [itemCount, setItemCount] = useState('default');
+            const [mobileNavOpen, setMobileNavOpen] = useState(false);
+            const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 760px)').matches);
+            React.useEffect(() => {
+              const media = window.matchMedia('(max-width: 760px)');
+              const sync = () => setCompact(media.matches);
+              sync();
+              media.addEventListener('change', sync);
+              return () => media.removeEventListener('change', sync);
+            }, []);
             const items = itemCount === 'many' ? manyItems : defaultItems;
+            const inSettings = route.kind !== 'manager-content' && !(route.kind === 'primary' && route.page === 'about');
+            const mobileNavAvailable = inSettings && compact;
+            const effectiveMobileNavOpen = mobileNavAvailable && mobileNavOpen;
+            React.useEffect(() => {
+              if (!mobileNavAvailable && mobileNavOpen) setMobileNavOpen(false);
+            }, [mobileNavAvailable, mobileNavOpen]);
             const snapshot = {
               version: '1.1.1',
               plugins: [],
@@ -221,11 +236,18 @@ it.skipIf(chrome === undefined)(
               {
                 standaloneMode: true,
                 standaloneApplication: standaloneRailOnly(snapshot, route),
+                mobileNavOpen: effectiveMobileNavOpen,
+                onCloseMobileNav: () => setMobileNavOpen(false),
                 workspaceMode: false,
                 open: true,
                 surface: 'modal',
                 locale: 'zh-CN',
-                sidebar: React.createElement(StandaloneNavigation, { snapshot, router }),
+                sidebar: React.createElement(StandaloneNavigation, {
+                  snapshot,
+                  router,
+                  mobileNavOpen: effectiveMobileNavOpen,
+                  onMobileNavOpenChange: setMobileNavOpen,
+                }),
                 header: React.createElement(ManagerHeader, {
                   router,
                   snapshot,
@@ -233,6 +255,9 @@ it.skipIf(chrome === undefined)(
                   surface: 'modal',
                   standaloneMode: true,
                   workspaceMode: false,
+                  mobileNavAvailable,
+                  mobileNavOpen: effectiveMobileNavOpen,
+                  onToggleMobileNav: () => setMobileNavOpen(open => !open),
                 }),
               },
               React.createElement(
@@ -336,38 +361,50 @@ it.skipIf(chrome === undefined)(
         .toBe('light')
       await captureIfRequested(cdp, '02-narrow-430-light-app')
 
-      // 3. Narrow mobile 430x844 (dark) — Settings route with bottom sheet open & closed
+      // 3. Narrow mobile 430x844 (dark) — switching from App to Settings lands with drawer CLOSED
       await cdp.evaluate('globalThis.__setTheme("dark")')
       await expect.poll(() => cdp!.evaluate('document.getElementById("seat").getAttribute("data-cordisx-app-theme")'))
         .toBe('dark')
       await cdp.evaluate('document.querySelector("[data-standalone-settings-trigger=\\"true\\"]").click()')
       await expect.poll(() =>
         cdp!.evaluate('document.querySelector(".cxr-standalone-settings")?.getAttribute("data-mobile-open")')
+      ).toBe('false')
+      expect(await cdp.evaluate('document.querySelector("[data-mobile-nav-toggle=\\"true\\"]") !== null')).toBe(true)
+
+      // Open left push-drawer via left header toggle button
+      await cdp.evaluate('document.querySelector("[data-mobile-nav-toggle=\\"true\\"]").click()')
+      await expect.poll(() =>
+        cdp!.evaluate('document.querySelector(".cxr-standalone-settings")?.getAttribute("data-mobile-open")')
       ).toBe('true')
+      await new Promise(resolve => setTimeout(resolve, 300))
       const narrowSettingsOpen = await readMetrics(cdp)
-      expect(narrowSettingsOpen.navRect.top).toBeGreaterThanOrEqual(narrowSettingsOpen.mainRect.bottom - 1)
+      expect(narrowSettingsOpen.navRect.top).toBeGreaterThanOrEqual(narrowSettingsOpen.viewportHeight - 60)
       expect(narrowSettingsOpen.settingsOpen).toBe(true)
       expect(narrowSettingsOpen.settingsRect).not.toBeNull()
       expect(narrowSettingsOpen.settingsRect!.left).toBe(0)
-      expect(narrowSettingsOpen.settingsRect!.width).toBe(430)
-      // Settings sheet sits cleanly above the bottom bar without covering it!
+      expect(narrowSettingsOpen.settingsRect!.top).toBe(0)
+      expect(narrowSettingsOpen.settingsRect!.width).toBe(272)
+      // Main pane shifts right by drawer width; drawer sits cleanly above the bottom rail.
+      expect(narrowSettingsOpen.mainRect.left).toBe(272)
       expect(narrowSettingsOpen.settingsRect!.bottom).toBeLessThanOrEqual(narrowSettingsOpen.navRect.top + 1)
       expect(narrowSettingsOpen.scrollWidth).toBe(430)
       await captureIfRequested(cdp, '03-narrow-430-dark-settings-open')
 
-      // Switch to light mode with Settings sheet open
+      // Switch to light mode with Settings drawer open
       await cdp.evaluate('globalThis.__setTheme("light")')
       await expect.poll(() => cdp!.evaluate('document.getElementById("seat").getAttribute("data-cordisx-app-theme")'))
         .toBe('light')
       await captureIfRequested(cdp, '04-narrow-430-light-settings-open')
 
-      // Close Settings sheet by tapping Settings button again
-      await cdp.evaluate('document.querySelector("[data-standalone-settings-trigger=\\"true\\"]").click()')
+      // Close Settings drawer by tapping the scrim
+      await cdp.evaluate('document.querySelector(".cxr-mobile-nav-scrim").click()')
       await expect.poll(() =>
         cdp!.evaluate('document.querySelector(".cxr-standalone-settings")?.getAttribute("data-mobile-open")')
       ).toBe('false')
+      await new Promise(resolve => setTimeout(resolve, 300))
       const narrowSettingsClosed = await readMetrics(cdp)
       expect(narrowSettingsClosed.settingsRect).toBeNull()
+      expect(narrowSettingsClosed.mainRect.left).toBe(0)
       expect(narrowSettingsClosed.mainRect.width).toBe(430)
 
       // 4. Narrow 640x800 (dark) — App route with many plugins (horizontal scroll inside list, zero page overflow)
