@@ -9,13 +9,14 @@ import {
 } from './types.js'
 
 const MAX_SESSION_SCAN_FILES = 16
-const MAX_HISTORY_SCAN_FILES = 48
+const MAX_HISTORY_SCAN_FILES = 240
+const MAX_HISTORY_AGE_MS = 45 * 86_400_000
 const MAX_SESSION_TAIL_BYTES = 256 * 1024
 const HISTORY_TAIL_BYTES = 128 * 1024
 const HISTORY_SAMPLE_BYTES = 64 * 1024
 const HISTORY_SAMPLE_THRESHOLD_BYTES = 256 * 1024
 const HISTORY_DEDUP_INTERVAL_MS = 15 * 60_000
-export const QUOTA_HISTORY_MAX_POINTS = 120
+export const QUOTA_HISTORY_MAX_POINTS = 480
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -92,8 +93,13 @@ export async function readBoundedFileChunk(
   }
 }
 
-export async function collectRecentJsonlFiles(rootDir: string, limit: number): Promise<string[]> {
+export async function collectRecentJsonlFiles(
+  rootDir: string,
+  limit: number,
+  maxAgeMs?: number,
+): Promise<string[]> {
   const results: Array<{ path: string; mtimeMs: number }> = []
+  const cutoffMs = maxAgeMs !== undefined && maxAgeMs > 0 ? Date.now() - maxAgeMs : undefined
   async function walk(dir: string, depth: number): Promise<void> {
     if (depth > 4) return
     let entries
@@ -109,6 +115,7 @@ export async function collectRecentJsonlFiles(rootDir: string, limit: number): P
       } else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
         try {
           const info = await stat(fullPath)
+          if (cutoffMs !== undefined && info.mtimeMs < cutoffMs) continue
           results.push({ path: fullPath, mtimeMs: info.mtimeMs })
         } catch {
           // Ignore unreadable files.
@@ -219,8 +226,24 @@ function extractPointsFromLines(lines: readonly string[], out: QuotaHistoryPoint
     const windows: QuotaHistoryWindowPoint[] = []
     const primary = parseCodexWindow(rateLimits.primary, 'primary', '5h')
     const secondary = parseCodexWindow(rateLimits.secondary, 'secondary', '7d')
-    if (primary) windows.push({ id: primary.id, label: primary.label, usedPercent: primary.usedPercent })
-    if (secondary) windows.push({ id: secondary.id, label: secondary.label, usedPercent: secondary.usedPercent })
+    if (primary) {
+      windows.push({
+        id: primary.id,
+        label: primary.label,
+        usedPercent: primary.usedPercent,
+        ...(primary.windowSeconds !== undefined ? { windowSeconds: primary.windowSeconds } : {}),
+        ...(primary.resetAt ? { resetAt: primary.resetAt } : {}),
+      })
+    }
+    if (secondary) {
+      windows.push({
+        id: secondary.id,
+        label: secondary.label,
+        usedPercent: secondary.usedPercent,
+        ...(secondary.windowSeconds !== undefined ? { windowSeconds: secondary.windowSeconds } : {}),
+        ...(secondary.resetAt ? { resetAt: secondary.resetAt } : {}),
+      })
+    }
     if (windows.length > 0) {
       out.push({ fetchedAt, windows })
     }
@@ -236,7 +259,11 @@ export async function extractCodexRateLimitHistory(
   options: { readonly maxFiles?: number } = {},
 ): Promise<readonly QuotaHistoryPoint[]> {
   const sessionsDir = path.join(codexHome, 'sessions')
-  const files = await collectRecentJsonlFiles(sessionsDir, options.maxFiles ?? MAX_HISTORY_SCAN_FILES)
+  const files = await collectRecentJsonlFiles(
+    sessionsDir,
+    options.maxFiles ?? MAX_HISTORY_SCAN_FILES,
+    MAX_HISTORY_AGE_MS,
+  )
   const rawPoints: QuotaHistoryPoint[] = []
   for (const filePath of files) {
     try {

@@ -7,6 +7,8 @@ import {
   parseHomeConfig,
   updateHomeConfigAtomic,
 } from '../config/home-config.js'
+import { parseModelServiceIcon } from '../config/home-config-model-service.js'
+import { isProviderBrandChoice } from '../model-selector-branding.js'
 import {
   type ModelServiceInput,
   modelServiceKeyEnv,
@@ -76,6 +78,8 @@ function view(
     agyModels: [...provider.models?.agy ?? []],
     dshModels: [...provider.models?.dsh ?? []],
     enabled: provider.enabled !== false,
+    ...(provider.selectorBrand === undefined ? {} : { selectorBrand: provider.selectorBrand }),
+    ...(provider.icon === undefined ? {} : { icon: provider.icon }),
     ...modelServiceRuntimeOptionsView(provider.runtimeOptions),
     keyConfigured: keyConfigured(config, provider.apiKeyEnv, environment),
     ...(validationIssues.length === 0 ? {} : { validationIssues }),
@@ -163,6 +167,16 @@ function declaration(
     const { http_headers: _fixed, ...codex } = runtimeOptions?.codex ?? {}
     runtimeOptions = { codex: { ...codex, ...(Object.keys(headers).length === 0 ? {} : { http_headers: headers }) } }
   }
+  const selectorBrand = input.selectorBrand === undefined
+    ? previous?.selectorBrand
+    : input.selectorBrand === null
+    ? undefined
+    : input.selectorBrand
+  const icon = input.icon === undefined
+    ? previous?.icon
+    : input.icon === null
+    ? undefined
+    : input.icon
   return {
     id: input.id,
     kind: 'model-service',
@@ -183,6 +197,8 @@ function declaration(
       : {}),
     ...(previous?.appliesTo === undefined ? {} : { appliesTo: [...previous.appliesTo] }),
     ...(previous?.timeoutMs === undefined ? {} : { timeoutMs: previous.timeoutMs }),
+    ...(selectorBrand === undefined ? {} : { selectorBrand }),
+    ...(icon === undefined ? {} : { icon }),
     ...(input.enabled ? {} : { enabled: false }),
   }
 }
@@ -221,6 +237,8 @@ export function parseModelServicesSaveRequest(value: unknown): ModelServicesSave
           'apiKey',
           'runtimeOptions',
           'httpHeadersPatch',
+          'selectorBrand',
+          'icon',
         ].includes(key)
       )
       || !bounded(service.id, 96) || !bounded(service.displayName, 200) || !bounded(service.baseUrl, 2048)
@@ -252,6 +270,8 @@ export function parseModelServicesSaveRequest(value: unknown): ModelServicesSave
     ) return undefined
     let runtimeOptions: ModelServiceInput['runtimeOptions']
     let httpHeadersPatch: ModelServiceInput['httpHeadersPatch']
+    let selectorBrand: ModelServiceInput['selectorBrand']
+    let icon: ModelServiceInput['icon']
     try {
       if (service.runtimeOptions === null) runtimeOptions = null
       else if (service.runtimeOptions !== undefined) {
@@ -261,6 +281,15 @@ export function parseModelServicesSaveRequest(value: unknown): ModelServicesSave
       }
       if (service.httpHeadersPatch !== undefined) {
         httpHeadersPatch = parseModelServiceHeaders(service.httpHeadersPatch, 'httpHeadersPatch', true)
+      }
+      if (service.selectorBrand === null) selectorBrand = null
+      else if (service.selectorBrand !== undefined) {
+        if (!isProviderBrandChoice(service.selectorBrand)) return undefined
+        selectorBrand = service.selectorBrand
+      }
+      if (service.icon === null) icon = null
+      else if (service.icon !== undefined) {
+        icon = parseModelServiceIcon(service.icon, 'icon')
       }
     } catch {
       return undefined
@@ -279,6 +308,8 @@ export function parseModelServicesSaveRequest(value: unknown): ModelServicesSave
       ...(agyModels === undefined ? {} : { agyModels }),
       ...(dshModels === undefined ? {} : { dshModels }),
       enabled: service.enabled,
+      ...(selectorBrand === undefined ? {} : { selectorBrand }),
+      ...(icon === undefined ? {} : { icon }),
       ...(runtimeOptions === undefined ? {} : { runtimeOptions }),
       ...(httpHeadersPatch === undefined ? {} : { httpHeadersPatch }),
       ...(service.apiKey === undefined ? {} : { apiKey: service.apiKey as string }),

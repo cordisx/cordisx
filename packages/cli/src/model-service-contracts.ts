@@ -1,3 +1,6 @@
+import type { BrandIconV1 } from '@cordisx/protocol/brand-icon/v1'
+import type { ProviderBrandChoice } from './model-selector-branding.js'
+
 /**
  * Manager-page contract for the top-level `model-service` providers in the
  * CordisX home config. Keys are write-only: a read reports only whether the
@@ -45,6 +48,8 @@ export interface ModelServiceView {
   readonly agyModels?: readonly string[]
   readonly dshModels?: readonly string[]
   readonly enabled: boolean
+  readonly selectorBrand?: ProviderBrandChoice
+  readonly icon?: BrandIconV1
   readonly runtimeOptions?: ModelServiceRuntimeOptionsView
   readonly httpHeaderNames?: readonly string[]
   /** Whether CordisX can supply the key: a stored environment entry or the launch environment has it. */
@@ -71,6 +76,10 @@ export interface ModelServiceInput {
   readonly agyModels?: readonly string[]
   readonly dshModels?: readonly string[]
   readonly enabled: boolean
+  /** Omitted preserves the existing brand override; null clears back to auto inference. */
+  readonly selectorBrand?: ProviderBrandChoice | null
+  /** Omitted preserves the existing custom icon; null clears it. */
+  readonly icon?: BrandIconV1 | null
   /** Omitted preserves all options; null clears them; an object replaces non-header options. */
   readonly runtimeOptions?: ModelServiceRuntimeOptionsView | null
   /** Sparse write-only fixed-header edits. null removes one header; omitted preserves all. */

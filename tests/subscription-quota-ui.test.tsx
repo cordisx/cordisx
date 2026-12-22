@@ -13,6 +13,7 @@ import {
   quotaEntryTargetPath,
   quotaRemainingTone,
 } from '../packages/cli/src/renderer/manager/components/quota-format.js'
+import { analyzeQuotaWindowCycles } from '../packages/cli/src/renderer/manager/components/quota-history-cycles.js'
 import {
   navigateToQuotaEntry,
   SubscriptionQuotaAction,
@@ -595,6 +596,10 @@ describe('RuntimeSubscriptionDetailPage', () => {
       )
 
       await vi.waitFor(() => expect(fixture.document.querySelector('[data-quota-history-chart="true"]')).not.toBeNull())
+      expect(fixture.document.querySelector('[data-quota-cycle-bars="true"]')).not.toBeNull()
+      expect(fixture.document.querySelector('[data-quota-cycle-scroll="true"]')).not.toBeNull()
+      expect(fixture.document.querySelector('[data-quota-trend-scroll="true"]')).not.toBeNull()
+      expect(fixture.document.querySelector('[data-quota-forecast-line="true"]')).not.toBeNull()
       expect(fixture.document.body.textContent).toContain('384–1998')
       expect(fixture.document.body.textContent).toContain('61–384')
       expect(fixture.document.body.textContent).toContain('剩余 10%')
@@ -606,6 +611,68 @@ describe('RuntimeSubscriptionDetailPage', () => {
     } finally {
       await fixture.dispose()
     }
+  })
+
+  it('segments multi-cycle 30d history and projects dashed forecast from burn rate', () => {
+    const analysis = analyzeQuotaWindowCycles(
+      [
+        {
+          fetchedAt: '2026-11-28T10:00:00Z',
+          windows: [{
+            id: 'secondary-7d',
+            label: '7d',
+            usedPercent: 25,
+            windowSeconds: 604_800,
+            resetAt: '2026-12-03T10:00:00Z',
+          }],
+        },
+        {
+          fetchedAt: '2026-12-02T10:00:00Z',
+          windows: [{
+            id: 'secondary-7d',
+            label: '7d',
+            usedPercent: 78,
+            windowSeconds: 604_800,
+            resetAt: '2026-12-03T10:00:00Z',
+          }],
+        },
+        {
+          fetchedAt: '2026-12-08T10:00:00Z',
+          windows: [{
+            id: 'secondary-7d',
+            label: '7d',
+            usedPercent: 12,
+            windowSeconds: 604_800,
+            resetAt: '2026-12-10T10:00:00Z',
+          }],
+        },
+        {
+          fetchedAt: '2026-12-20T10:00:00Z',
+          windows: [{
+            id: 'secondary-7d',
+            label: '7d',
+            usedPercent: 40,
+            windowSeconds: 604_800,
+            resetAt: '2026-12-25T10:00:00Z',
+          }],
+        },
+      ],
+      'secondary-7d',
+      {
+        id: 'secondary-7d',
+        label: '7d',
+        usedPercent: 57,
+        remainingPercent: 43,
+        windowSeconds: 604_800,
+        resetAt: '2026-12-25T10:00:00Z',
+      },
+      Date.parse('2026-12-22T10:00:00Z'),
+    )
+    expect(analysis).toBeDefined()
+    expect(analysis!.cycles).toHaveLength(3)
+    expect(analysis!.cycles.at(-1)?.isCurrent).toBe(true)
+    expect(analysis!.forecast).toBeDefined()
+    expect(analysis!.forecast!.exhaustAtMs).toBeDefined()
   })
 })
 

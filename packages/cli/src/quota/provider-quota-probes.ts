@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import type { HomeConfig, HomeConfigModelServiceProvider } from '../config/home-config.js'
 import { modelServicesOf } from '../launcher/model-service-projection.js'
 import {
@@ -9,14 +11,37 @@ import {
   type QuotaEntry,
   type QuotaEntryDetails,
   type QuotaEntryKind,
+  type QuotaHistoryPoint,
   type QuotaRuntimeId,
   type QuotaWindow,
   sanitizeQuotaError,
 } from './types.js'
 
+const execFileAsync = promisify(execFile)
 const PROBE_TIMEOUT_MS = 10_000
+const SSH_HOST_RE = /^[A-Za-z0-9._-]+$/u
 
 export type ProviderFetchFn = (input: string | URL, init?: RequestInit) => Promise<Response>
+export type ProviderExecCommandFn = (
+  cmd: string,
+  args: readonly string[],
+  opts: { readonly timeoutMs: number },
+) => Promise<{ readonly stdout: string; readonly stderr: string }>
+
+async function defaultProviderExecCommand(
+  cmd: string,
+  args: readonly string[],
+  opts: { readonly timeoutMs: number },
+): Promise<{ readonly stdout: string; readonly stderr: string }> {
+  const result = await execFileAsync(cmd, [...args], {
+    timeout: opts.timeoutMs,
+    maxBuffer: 2 * 1024 * 1024,
+  })
+  return {
+    stdout: String(result.stdout ?? ''),
+    stderr: String(result.stderr ?? ''),
+  }
+}
 
 export interface ProviderQuotaAdapterInput {
   readonly id: string
@@ -27,7 +52,9 @@ export interface ProviderQuotaAdapterInput {
   readonly displayName: string
   readonly baseUrl: string
   readonly apiKey: string | undefined
+  readonly sshHost?: string | undefined
   readonly fetchFn: ProviderFetchFn
+  readonly execCommand?: ProviderExecCommandFn | undefined
   readonly now: () => Date
 }
 
@@ -469,7 +496,201 @@ export async function probeSiliconFlowBalance(input: ProviderQuotaAdapterInput):
   }
 }
 
+function portOf(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).port
+  } catch {
+    return ''
+  }
+}
+
+function isLoopbackHost(host: string): boolean {
+  return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]'
+}
+
+function isArkConnectorProvider(provider: Pick<HomeConfigModelServiceProvider, 'id' | 'baseUrl'>): boolean {
+  const id = provider.id.toLowerCase()
+  if (id.includes('agent-plan') || id.includes('ark-connector')) return true
+  const host = hostOf(provider.baseUrl)
+  const port = portOf(provider.baseUrl)
+  return isLoopbackHost(host) && port === '18322'
+}
+
+export function resolveArkConnectorSshHost(
+  config: HomeConfig | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+): string | undefined {
+  const raw = resolveProviderApiKey(config, 'CORDISX_ARK_CONNECTOR_SSH_HOST', env)?.trim()
+  if (!raw || !SSH_HOST_RE.test(raw)) return undefined
+  return raw
+}
+
+export async function runArkConnectorJson(
+  args: readonly string[],
+  options: {
+    readonly sshHost?: string | undefined
+    readonly execCommand?: ProviderExecCommandFn | undefined
+  },
+): Promise<{ readonly ok: boolean; readonly data: unknown; readonly errorMessage?: string }> {
+  const exec = options.execCommand ?? defaultProviderExecCommand
+  const tryExec = async (cmd: string, cmdArgs: readonly string[]) => {
+    const res = await exec(cmd, cmdArgs, { timeoutMs: PROBE_TIMEOUT_MS })
+    const stdout = res.stdout.trim()
+    if (!stdout) throw new Error('Empty ark-connector output')
+    return JSON.parse(stdout) as Record<string, unknown>
+  }
+  try {
+    const parsed = await tryExec('ark-connector', args)
+    if (parsed.ok === false) {
+      const errObj = asRecord(parsed.error)
+      return {
+        ok: false,
+        data: parsed,
+        errorMessage: typeof errObj?.message === 'string' ? errObj.message : 'ark-connector command failed',
+      }
+    }
+    return { ok: true, data: parsed.data ?? parsed }
+  } catch (localError) {
+    if (options.sshHost && SSH_HOST_RE.test(options.sshHost)) {
+      try {
+        const parsed = await tryExec(
+          'ssh',
+          ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', options.sshHost, 'ark-connector', ...args],
+        )
+        if (parsed.ok === false) {
+          const errObj = asRecord(parsed.error)
+          return {
+            ok: false,
+            data: parsed,
+            errorMessage: typeof errObj?.message === 'string' ? errObj.message : 'ark-connector command failed',
+          }
+        }
+        return { ok: true, data: parsed.data ?? parsed }
+      } catch (sshError) {
+        return { ok: false, data: undefined, errorMessage: sanitizeQuotaError(sshError) }
+      }
+    }
+    return { ok: false, data: undefined, errorMessage: sanitizeQuotaError(localError) }
+  }
+}
+
+export function parseArkConnectorUsageHistory(data: unknown): readonly QuotaHistoryPoint[] {
+  const body = asRecord(data)
+  const entries = Array.isArray(body?.entries) ? body.entries : []
+  const points: QuotaHistoryPoint[] = []
+  for (const raw of entries) {
+    const item = asRecord(raw)
+    if (!item) continue
+    const rawDate = typeof item.date === 'string' ? item.date.trim() : ''
+    const amount = asNumber(item.amount)
+    if (!/^\d{4}-\d{2}-\d{2}$/u.test(rawDate) || amount === undefined) continue
+    const fetchedAt = parseIsoTimestamp(`${rawDate}T12:00:00+08:00`)
+    if (!fetchedAt) continue
+    points.push({
+      fetchedAt,
+      windows: [],
+      balanceAmount: Math.round(amount * 10_000) / 10_000,
+    })
+  }
+  return points.sort((a, b) => Date.parse(a.fetchedAt) - Date.parse(b.fetchedAt))
+}
+
+export async function probeArkConnectorQuota(input: ProviderQuotaAdapterInput): Promise<QuotaEntry> {
+  const base = baseEntry(input, 'https://console.volcengine.com/ark')
+  try {
+    const [usageRes, planRes] = await Promise.all([
+      runArkConnectorJson(['usage', '--json'], { sshHost: input.sshHost, execCommand: input.execCommand }),
+      runArkConnectorJson(['plan', '--json'], { sshHost: input.sshHost, execCommand: input.execCommand }).catch(() => ({
+        ok: false,
+        data: undefined,
+        errorMessage: undefined,
+      })),
+    ])
+    if (!usageRes.ok) {
+      const msg = usageRes.errorMessage ?? 'ark-connector unavailable'
+      const unauth = /login|auth|unauthoriz|sign.?in|not logged/iu.test(msg)
+      return {
+        ...base,
+        status: unauth ? 'unauthenticated' : 'error',
+        windows: [],
+        source: 'live-api',
+        errorMessage: sanitizeQuotaError(msg, input.apiKey ? [input.apiKey] : []),
+      }
+    }
+    const usageBody = asRecord(usageRes.data) ?? {}
+    const rawWindows = Array.isArray(usageBody.windows) ? usageBody.windows : []
+    const primary = rawWindows.map(asRecord).find(w => w?.level === 'subscribe_window')
+      ?? rawWindows.map(asRecord).find(Boolean)
+    const quota = asRecord(primary?.quota)
+    const addon = asRecord(usageBody.addon)
+    const addonQuota = asRecord(addon?.quota)
+    const total = asNumber(quota?.total) ?? 0
+    const used = asNumber(quota?.used) ?? 0
+    const remaining = asNumber(quota?.remaining) ?? Math.max(0, total - used)
+    const addonRemaining = asNumber(addonQuota?.remaining)
+    const unit = typeof quota?.unit === 'string' && quota.unit.trim() ? quota.unit.trim().toUpperCase() : 'USD'
+    const resetAt = parseIsoTimestamp(quota?.resetAt)
+    const usedPercent = total > 0 ? (used / total) * 100 : 0
+
+    const balance: QuotaBalance = {
+      amount: Math.round(remaining * 100) / 100,
+      currency: unit,
+      used: Math.round(used * 10_000) / 10_000,
+      ...(total > 0 ? { limit: Math.round(total * 100) / 100 } : {}),
+      limitRemaining: Math.round(remaining * 100) / 100,
+      ...(addonRemaining !== undefined && addonRemaining > 0
+        ? { toppedUp: Math.round(addonRemaining * 100) / 100 }
+        : {}),
+      label: 'Agent Plan',
+    }
+
+    const windows: QuotaWindow[] = total > 0
+      ? [
+        buildQuotaWindow({
+          id: 'subscribe-window',
+          label: '30d',
+          usedPercent,
+          windowSeconds: 2_592_000,
+          ...(resetAt ? { resetAt } : {}),
+          detail: `$${remaining.toFixed(2)} / $${total.toFixed(2)}`,
+        }),
+      ]
+      : []
+
+    const planBody = planRes.ok ? asRecord(planRes.data) : undefined
+    const planType = typeof planBody?.planType === 'string' ? planBody.planType.toLowerCase() : ''
+    const planName = typeof planBody?.name === 'string' && planBody.name.trim() ? planBody.name.trim() : undefined
+    const planLabel = planType.includes('team') ? 'Team' : planName
+    const fetchedAt = parseIsoTimestamp(usageBody.updatedAt) ?? input.now().toISOString()
+
+    return {
+      ...base,
+      fetchedAt,
+      ...(planLabel ? { planLabel } : {}),
+      status: windows.length > 0
+        ? computeQuotaStatusFromWindows(windows)
+        : computeQuotaStatusFromBalance(balance),
+      windows,
+      balance,
+      source: 'live-api',
+    }
+  } catch (error) {
+    return {
+      ...base,
+      status: 'error',
+      windows: [],
+      source: 'live-api',
+      errorMessage: sanitizeQuotaError(error, input.apiKey ? [input.apiKey] : []),
+    }
+  }
+}
+
 export const DEFAULT_PROVIDER_QUOTA_ADAPTERS: readonly ProviderQuotaAdapter[] = [
+  {
+    key: 'ark-connector',
+    matches: isArkConnectorProvider,
+    probe: probeArkConnectorQuota,
+  },
   {
     key: 'deepseek',
     matches: p => p.id.toLowerCase().includes('deepseek') || hostOf(p.baseUrl) === 'api.deepseek.com',
@@ -524,6 +745,7 @@ export async function probeProviderQuota(params: {
   readonly config: HomeConfig | undefined
   readonly env: Readonly<Record<string, string | undefined>>
   readonly fetchFn: ProviderFetchFn
+  readonly execCommand?: ProviderExecCommandFn | undefined
   readonly now: () => Date
   readonly adapters?: readonly ProviderQuotaAdapter[]
 }): Promise<QuotaEntry> {
@@ -542,6 +764,7 @@ export async function probeProviderQuota(params: {
     }
   }
   const apiKey = resolveProviderApiKey(params.config, params.provider.apiKeyEnv, params.env)
+  const sshHost = resolveArkConnectorSshHost(params.config, params.env)
   return await adapter.probe({
     id: `provider:${params.provider.id}`,
     kind: 'model-service',
@@ -549,7 +772,9 @@ export async function probeProviderQuota(params: {
     displayName: params.provider.displayName,
     baseUrl: params.provider.baseUrl,
     apiKey,
+    ...(sshHost ? { sshHost } : {}),
     fetchFn: params.fetchFn,
+    ...(params.execCommand ? { execCommand: params.execCommand } : {}),
     now: params.now,
   })
 }
@@ -558,6 +783,7 @@ export async function probeAllModelServiceQuotas(params: {
   readonly config: HomeConfig | undefined
   readonly env: Readonly<Record<string, string | undefined>>
   readonly fetchFn: ProviderFetchFn
+  readonly execCommand?: ProviderExecCommandFn | undefined
   readonly now: () => Date
   readonly adapters?: readonly ProviderQuotaAdapter[]
 }): Promise<readonly QuotaEntry[]> {

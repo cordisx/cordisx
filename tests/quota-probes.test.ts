@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createDefaultHomeConfig, type HomeConfig } from '../packages/cli/src/config/home-config.js'
 import {
   clearOpenCodeAllowanceTelemetry,
+  parseArkConnectorUsageHistory,
   probeAllModelServiceQuotas,
+  probeArkConnectorQuota,
   probeDeepSeekBalance,
   probeMoonshotBalance,
   probeOpenCodeQuota,
@@ -873,5 +875,124 @@ describe('provider quota probes', () => {
     expect(csvPoints).toHaveLength(2)
     expect(csvPoints[0]?.balanceAmount).toBe(0.42)
     expect(csvPoints[1]?.balanceAmount).toBe(1.15)
+  })
+
+  it('probes Ark Connector live usage & plan with SSH fallback and backfills usage history', async () => {
+    const execCalls: Array<{ cmd: string; args: readonly string[] }> = []
+    const mockExec = vi.fn(async (cmd: string, args: readonly string[]) => {
+      execCalls.push({ cmd, args })
+      if (cmd === 'ark-connector') {
+        throw new Error('ENOENT')
+      }
+      if (args.includes('plan')) {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            command: 'plan.get',
+            data: { name: 'Agent Plan', planType: 'agent-plan-team', status: 'Running' },
+          }),
+          stderr: '',
+        }
+      }
+      if (args.includes('history')) {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            command: 'usage.history',
+            data: {
+              entries: [
+                { date: '2026-12-20', amount: '0', base: '0', extra: '0' },
+                { date: '2026-12-21', amount: '1.25', base: '1.25', extra: '0' },
+                { date: '2026-12-22', amount: '0.0954', base: '0.0954', extra: '0' },
+              ],
+            },
+          }),
+          stderr: '',
+        }
+      }
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          command: 'usage.show',
+          data: {
+            updatedAt: '2026-12-22T06:22:46Z',
+            windows: [{
+              level: 'subscribe_window',
+              quota: {
+                remaining: '483.7755',
+                resetAt: '2026-12-31T16:00:00Z',
+                total: '483.8709',
+                unit: 'USD',
+                used: '0.0954',
+              },
+            }],
+          },
+        }),
+        stderr: '',
+      }
+    })
+
+    const entry = await probeArkConnectorQuota({
+      id: 'provider:agent-plan',
+      kind: 'model-service',
+      providerId: 'agent-plan',
+      displayName: 'Agent Plan',
+      baseUrl: 'http://127.0.0.1:18322/v1',
+      apiKey: 'local-secret-value',
+      sshHost: 'dev',
+      fetchFn: vi.fn(),
+      execCommand: mockExec,
+      now: () => new Date('2026-12-22T06:30:00Z'),
+    })
+    expect(entry.status).toBe('ok')
+    expect(entry.planLabel).toBe('Team')
+    expect(entry.balance).toMatchObject({ amount: 483.78, currency: 'USD', limit: 483.87 })
+    expect(entry.windows[0]).toMatchObject({ id: 'subscribe-window', label: '30d' })
+    expect(execCalls.some(call => call.cmd === 'ssh' && call.args.includes('dev'))).toBe(true)
+    expect(JSON.stringify(entry)).not.toContain('local-secret-value')
+
+    const parsedHistory = parseArkConnectorUsageHistory({
+      entries: [
+        { date: '2026-12-21', amount: '1.25' },
+        { date: '2026-12-22', amount: '0.0954' },
+      ],
+    })
+    expect(parsedHistory).toHaveLength(2)
+    expect(parsedHistory[0]?.balanceAmount).toBe(1.25)
+    expect(parsedHistory[1]?.balanceAmount).toBe(0.0954)
+
+    const root = await makeTempDir('cx-ark-hist-')
+    const configPath = path.join(root, 'config.json')
+    const cfg = createDefaultHomeConfig()
+    await writeFile(
+      configPath,
+      JSON.stringify({
+        ...cfg,
+        providers: [{
+          id: 'agent-plan',
+          kind: 'model-service',
+          displayName: 'Agent Plan',
+          baseUrl: 'http://127.0.0.1:18322/v1',
+          apiKeyEnv: 'CORDISX_MODEL_SERVICE_AGENT_PLAN_KEY',
+          protocols: ['openai-responses'],
+          models: { codex: ['ark-code-latest'] },
+        }],
+        environmentVariables: [{
+          name: 'CORDISX_ARK_CONNECTOR_SSH_HOST',
+          value: 'dev',
+          enabled: true,
+        }],
+      }),
+    )
+    const service = new QuotaService({
+      homeDir: root,
+      configPath,
+      env: {},
+      execCommand: mockExec,
+      now: () => new Date('2026-12-22T06:30:00Z'),
+    })
+    const backfilled = await service.getHistory('provider:agent-plan')
+    expect(backfilled).toHaveLength(3)
+    expect(backfilled[1]?.balanceAmount).toBe(1.25)
   })
 })

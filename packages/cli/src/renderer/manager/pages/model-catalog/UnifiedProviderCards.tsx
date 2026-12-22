@@ -164,6 +164,7 @@ export function ProviderIconBadge({
   readonly modelCount?: number | undefined
   readonly modelCountLabel?: string | undefined
 }) {
+  const hasCustomRaster = icon !== undefined && typeof icon !== 'string'
   const effectiveBrand = selectorBrand
     ?? (icon === undefined || icon === 'host:settings'
       ? inferProviderBrand({
@@ -172,7 +173,9 @@ export function ProviderIconBadge({
         ...(baseUrl === undefined ? {} : { baseUrl }),
       })
       : undefined)
-  const glyph = effectiveBrand !== undefined
+  const glyph = hasCustomRaster
+    ? <HostBrandIcon icon={icon} />
+    : effectiveBrand !== undefined
     ? <ModelBrandIcon brand={effectiveBrand} kind="provider" />
     : <HostBrandIcon icon={icon ?? 'host:settings'} />
   return (
@@ -818,7 +821,7 @@ export function sharedServiceToProviderSnapshot(
   const visibleIds = query === '' || matchesService
     ? allIds
     : allIds.filter(id => id.normalize('NFKC').toLocaleLowerCase().includes(query))
-  const brand = inferProviderBrand({
+  const brand = service.selectorBrand ?? inferProviderBrand({
     providerId: service.id,
     baseUrl: service.baseUrl,
     title: service.displayName,
@@ -828,7 +831,7 @@ export function sharedServiceToProviderSnapshot(
     provider: {
       providerId: service.id,
       title: service.displayName,
-      icon: 'host:settings',
+      icon: service.icon ?? 'host:settings',
       providerFavorite: false,
       ...(brand === undefined ? {} : { selectorBrand: brand }),
       ...(allIds[0] === undefined ? {} : { defaultModelId: allIds[0] }),

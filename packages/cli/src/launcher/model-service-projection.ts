@@ -1,8 +1,17 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import type { HomeConfigApp, HomeConfigModelServiceProvider, HomeConfigProvider } from '../config/home-config.js'
+import {
+  type HomeConfigApp,
+  type HomeConfigModelServiceProvider,
+  type HomeConfigProvider,
+  loadHomeConfig,
+} from '../config/home-config.js'
 import { inferProviderBrand } from '../model-selector-branding.js'
-import type { CodexConfigModelProviderProjection } from './codex-config-model-providers.js'
+import {
+  type CodexConfigModelProviderProjection,
+  codexConfigModelProviders,
+  readCodexModelCatalogModels,
+} from './codex-config-model-providers.js'
 import type { NativeModelProviderCatalogEntry } from './native-model-provider-catalog.js'
 import { projectModelServiceCodexOptions } from './model-service-codex-options-projection.js'
 import { collectSelfModelApiPorts, isSelfLoopingModelServiceEndpoint } from './model-service-validation.js'
@@ -60,8 +69,20 @@ export function declarationCatalogEntry(
     baseUrl: provider.baseUrl,
     title: provider.displayName,
   })
-  const selectorBrand = existing?.selectorBrand
-    ?? (inferredBrand === undefined ? undefined : Object.freeze({ brand: inferredBrand, source: 'inferred' as const }))
+  const selectorBrand = provider.selectorBrand !== undefined
+    ? Object.freeze({ brand: provider.selectorBrand, source: 'override' as const })
+    : existing?.selectorBrand
+      ?? (inferredBrand === undefined
+        ? undefined
+        : Object.freeze({ brand: inferredBrand, source: 'inferred' as const }))
+  const display = provider.icon !== undefined
+    ? Object.freeze({
+      providerId: provider.id,
+      title: provider.displayName,
+      icon: provider.icon,
+      ...(provider.selectorBrand === undefined ? {} : { selectorBrand: provider.selectorBrand }),
+    })
+    : existing?.display
   const defaultModelId = existing?.defaultModelId !== undefined && models.includes(existing.defaultModelId)
     ? existing.defaultModelId
     : models[0]
@@ -70,12 +91,65 @@ export function declarationCatalogEntry(
     pluginId: DECLARED_PLUGIN_ID,
     title: provider.displayName,
     ...(selectorBrand === undefined ? {} : { selectorBrand }),
+    ...(display === undefined ? {} : { display }),
     models: Object.freeze(models.map(id => {
       const prior = existingModels.get(id)
       return prior === undefined ? Object.freeze({ id, label: id, aliases: Object.freeze([]) }) : prior
     })),
     ...(defaultModelId === undefined ? {} : { defaultModelId }),
   })
+}
+
+/**
+ * Enrich declared Codex model-service entries with `reasoningCapabilities`, labels,
+ * aliases, and icons from the profile's `configModelCatalogs` and `selectorIcons`.
+ */
+export async function resolveDeclaredCodexProviders(
+  services: readonly HomeConfigModelServiceProvider[],
+  input: { readonly codexHome: string; readonly configPath: string; readonly profileId: string },
+): Promise<readonly NativeModelProviderCatalogEntry[]> {
+  if (services.length === 0) return []
+  let existingById = new Map<string, NativeModelProviderCatalogEntry>()
+  let configModelCatalogs: Readonly<Record<string, string>> | undefined
+  try {
+    const config = await loadHomeConfig(input.configPath)
+    const profile = config.apps.codex?.profiles[input.profileId]
+    configModelCatalogs = profile?.configModelCatalogs
+    const projection = await codexConfigModelProviders(
+      input.codexHome,
+      configModelCatalogs,
+      profile?.selectorIcons,
+    )
+    existingById = new Map(projection.providers.map(provider => [provider.providerId, provider]))
+  } catch {
+    // Fall back to bare declarations when config or catalog files cannot be read.
+  }
+  const results: NativeModelProviderCatalogEntry[] = []
+  for (const service of services) {
+    let existing = existingById.get(service.id)
+    const hasReasoning = existing?.models.some(m => m.reasoningCapabilities !== undefined) ?? false
+    const catalogFile = configModelCatalogs?.[service.id]
+    if (!hasReasoning && catalogFile !== undefined) {
+      try {
+        const models = await readCodexModelCatalogModels(catalogFile, input.codexHome)
+        if (models.length > 0) {
+          existing = Object.freeze({
+            providerId: service.id,
+            pluginId: existing?.pluginId ?? DECLARED_PLUGIN_ID,
+            ...(existing?.title === undefined ? {} : { title: existing.title }),
+            ...(existing?.display === undefined ? {} : { display: existing.display }),
+            ...(existing?.selectorBrand === undefined ? {} : { selectorBrand: existing.selectorBrand }),
+            ...(existing?.defaultModelId === undefined ? {} : { defaultModelId: existing.defaultModelId }),
+            models,
+          })
+        }
+      } catch {
+        // Ignore unreadable provider catalog files and retain bare declaration.
+      }
+    }
+    results.push(declarationCatalogEntry(service, 'codex', existing))
+  }
+  return results
 }
 
 /**

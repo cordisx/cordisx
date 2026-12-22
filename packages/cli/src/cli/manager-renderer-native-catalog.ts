@@ -79,6 +79,7 @@ export function createManagerRendererNativeCatalogChannel(input: {
               pluginId: provider.pluginId,
               readOnly: true as const,
               ...(provider.title === undefined ? {} : { title: provider.title }),
+              ...(provider.display === undefined ? {} : { display: provider.display }),
               ...(provider.selectorBrand === undefined ? {} : { selectorBrand: provider.selectorBrand }),
               ...(provider.defaultModelId === undefined ? {} : { defaultModelId: provider.defaultModelId }),
               models: provider.models.map(model => ({

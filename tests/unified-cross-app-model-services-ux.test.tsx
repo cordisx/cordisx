@@ -423,9 +423,9 @@ describe('Unified Cross-App Model Services, ByteCloud Ark Projection, ModelHub A
       expect(fixture.document.querySelector('[data-shared-model-services]')).toBeNull()
       expect(fixture.document.body.textContent).not.toContain('还没有跨应用模型服务')
 
-      // 2. Top SearchToolbar has compact IconButton for "添加模型服务"
+      // 2. Top SearchToolbar has compact IconButton for branching "添加" menu
       const addBtn = fixture.element('.cxh-search-toolbar .cxms-add-service-button') as HTMLButtonElement
-      expect(addBtn.getAttribute('aria-label')).toContain('添加模型服务')
+      expect(addBtn.getAttribute('aria-label')).toBe('添加')
 
       // 3. Deduplicated: 3 unified cards total (fm-bytedance-ark, deepseek merged once, anthropic-direct)
       const cards = [...fixture.document.querySelectorAll('.cxms-card')]
@@ -449,8 +449,9 @@ describe('Unified Cross-App Model Services, ByteCloud Ark Projection, ModelHub A
       expect(cards[0]!.textContent).toContain('默认')
       expect(cards[0]!.querySelectorAll('.cxms-model-group')).toHaveLength(0)
 
-      // 5. Clicking top-bar "添加模型服务" opens a dedicated sub-page (hiding the provider list)
+      // 5. Clicking top-bar "添加" -> "添加模型服务" opens a dedicated sub-page (hiding the provider list)
       await act(async () => addBtn.click())
+      await act(async () => (fixture.element('[data-add-menu-service="true"]') as HTMLButtonElement).click())
       expect(fixture.element('section.cxmp-management').hasAttribute('hidden')).toBe(true)
       expect(fixture.element('[data-model-service-editor-page="create"]')).not.toBeNull()
       expect(fixture.element('.cxms-subpage-back').textContent).toContain('返回模型服务')
@@ -857,6 +858,7 @@ describe('Unified Cross-App Model Services, ByteCloud Ark Projection, ModelHub A
 
       // When hosted with ManagerHeader (onSecondaryPageChange provided), omit redundant inner back bar
       await act(async () => (fixture.element('.cxms-add-service-button') as HTMLButtonElement).click())
+      await act(async () => (fixture.element('[data-add-menu-service="true"]') as HTMLButtonElement).click())
       expect(fixture.document.querySelector('[data-model-service-editor-page="create"]')).not.toBeNull()
       expect(fixture.document.querySelector('.cxms-subpage-bar')).toBeNull()
       expect(secondaryChanges.at(-1)?.id).toBe('shared-service-create')
