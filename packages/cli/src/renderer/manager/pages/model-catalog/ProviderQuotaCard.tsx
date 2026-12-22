@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CordisXSessionPrincipalV1 } from '../../../../cli/manager-auth-principal.js'
-import type { QuotaEntry } from '../../../../quota/types.js'
+import type { QuotaEntry, QuotaHistoryPoint } from '../../../../quota/types.js'
 import { HostIcon } from '../../../host-ui/HostIcon.js'
 import { IconButton } from '../../../host-ui/IconButton.js'
+import { QuotaHistoryChart } from '../../components/QuotaHistoryChart.js'
 import {
   clampBarWidth,
   computeWindowBurnProjection,
@@ -31,6 +32,7 @@ export function ProviderQuotaCard({
   const zh = locale.toLowerCase().startsWith('zh')
   const sectionRef = useRef<HTMLElement>(null)
   const [entry, setEntry] = useState<QuotaEntry | undefined>(undefined)
+  const [historyPoints, setHistoryPoints] = useState<readonly QuotaHistoryPoint[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
 
@@ -46,9 +48,14 @@ export function ProviderQuotaCard({
     setError(undefined)
     try {
       const qs = forceRefresh ? '?refresh=1' : ''
-      const res = await fetchFn(`/api/model-services/${encodeURIComponent(providerId)}/quota${qs}`, {
-        credentials: 'same-origin',
-      })
+      const [res, histRes] = await Promise.all([
+        fetchFn(`/api/model-services/${encodeURIComponent(providerId)}/quota${qs}`, {
+          credentials: 'same-origin',
+        }),
+        fetchFn(`/api/quotas/history?entryId=${encodeURIComponent(`provider:${providerId}`)}`, {
+          credentials: 'same-origin',
+        }).catch(() => undefined),
+      ])
       if (!res.ok) {
         setError(zh ? `余额查询失败 (HTTP ${res.status})` : `Failed to load quota (HTTP ${res.status})`)
         return
@@ -56,6 +63,12 @@ export function ProviderQuotaCard({
       const data = await res.json() as QuotaEntry
       if (data && typeof data === 'object' && 'status' in data) {
         setEntry(data)
+      }
+      if (histRes?.ok) {
+        const hist = await histRes.json().catch(() => undefined) as { readonly points?: unknown } | undefined
+        if (Array.isArray(hist?.points)) {
+          setHistoryPoints(hist.points as QuotaHistoryPoint[])
+        }
       }
     } catch {
       setError(zh ? '余额接口暂不可用' : 'Quota endpoint unavailable')
@@ -239,6 +252,21 @@ export function ProviderQuotaCard({
           </div>
         )
       })}
+
+      {historyPoints.length > 0
+        ? (
+          <div className="cxmsd-quota-history">
+            <h4 className="cxq-section-title">{zh ? '历史消耗' : 'Usage History'}</h4>
+            <QuotaHistoryChart
+              points={historyPoints}
+              activeWindows={entry?.windows}
+              balance={entry?.balance}
+              zh={zh}
+              locale={locale}
+            />
+          </div>
+        )
+        : null}
 
       {note ? <p className="cxr-quota-note">{note}</p> : null}
     </section>

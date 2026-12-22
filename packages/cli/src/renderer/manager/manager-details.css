@@ -44,10 +44,11 @@
 }
 .cxr-section {
   min-width: 0;
-  padding: 13px;
-  border: 1px solid var(--cx-border, #353a42);
-  border-radius: 11px;
-  background: var(--cx-surface-raised, #20242b);
+  padding: 12px 0;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--cx-border) 75%, transparent);
+  border-radius: 0;
+  background: transparent;
 }
 .cxr-section h3, .cxr-section h4 {
   margin: 0;

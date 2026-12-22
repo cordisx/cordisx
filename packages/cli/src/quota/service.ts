@@ -10,10 +10,14 @@ import {
   QUOTA_HISTORY_MAX_POINTS,
 } from './codex-session-history.js'
 import {
+  findProviderQuotaAdapter,
+  parseArkConnectorUsageHistory,
   probeAllModelServiceQuotas,
   probeProviderQuota,
   type ProviderQuotaAdapter,
+  resolveArkConnectorSshHost,
   resolveProviderApiKey,
+  runArkConnectorJson,
 } from './provider-quota-probes.js'
 import {
   probeAllRuntimeQuotas,
@@ -27,7 +31,8 @@ const DEFAULT_CACHE_TTL_MS = 60_000
 const HISTORY_MAX_POINTS = QUOTA_HISTORY_MAX_POINTS
 const HISTORY_MIN_INTERVAL_MS = 5 * 60_000
 const BACKFILL_COOLDOWN_MS = 10 * 60_000
-const BACKFILL_MIN_POINTS = 3
+const BACKFILL_MIN_POINTS = 12
+const BACKFILL_MIN_SPAN_MS = 14 * 86_400_000
 
 export interface QuotaServiceOptions {
   readonly homeDir: string
@@ -62,6 +67,8 @@ function toHistoryPoint(entry: QuotaEntry): QuotaHistoryPoint | undefined {
       id: w.id,
       label: w.label,
       usedPercent: w.usedPercent,
+      ...(w.windowSeconds !== undefined ? { windowSeconds: w.windowSeconds } : {}),
+      ...(w.resetAt ? { resetAt: w.resetAt } : {}),
     })),
     ...(hasBalance ? { balanceAmount: entry.balance!.amount } : {}),
   }
@@ -260,7 +267,16 @@ export class QuotaService {
     const existing = data[canonicalId] ?? data[entryId] ?? []
     const nowMs = this.#now().getTime()
     const lastBackfill = this.#backfillTimestamps.get(canonicalId) ?? 0
-    const needsBackfill = existing.length < BACKFILL_MIN_POINTS || nowMs - lastBackfill >= BACKFILL_COOLDOWN_MS
+    const firstMs = existing.length > 0 ? Date.parse(existing[0]!.fetchedAt) : NaN
+    const lastMs = existing.length > 0 ? Date.parse(existing.at(-1)!.fetchedAt) : NaN
+    const spanMs = Number.isFinite(firstMs) && Number.isFinite(lastMs) ? lastMs - firstMs : 0
+    const missingCycleMeta = canonicalId.startsWith('runtime:codex:')
+      && existing.length > 0
+      && existing.every(p => p.windows.every(w => !w.resetAt))
+    const needsBackfill = existing.length < BACKFILL_MIN_POINTS
+      || (canonicalId.startsWith('runtime:codex:') && spanMs < BACKFILL_MIN_SPAN_MS)
+      || missingCycleMeta
+      || nowMs - lastBackfill >= BACKFILL_COOLDOWN_MS
 
     if (needsBackfill) {
       if (canonicalId.startsWith('runtime:codex:')) {
@@ -296,9 +312,45 @@ export class QuotaService {
             return merged
           }
         }
+      } else if (canonicalId.startsWith('provider:')) {
+        const providerId = canonicalId.slice('provider:'.length)
+        const config = await this.loadConfigSafe()
+        const provider = config
+          ? modelServicesOf(config.providers).find(item => item.id === providerId)
+          : undefined
+        const adapter = provider ? findProviderQuotaAdapter(provider, this.#adapters) : undefined
+        if (adapter?.key === 'ark-connector') {
+          this.#backfillTimestamps.set(canonicalId, nowMs)
+          const sshHost = resolveArkConnectorSshHost(config, this.#env)
+          const backfilled = await this.#fetchArkConnectorHistory(sshHost)
+          if (backfilled.length > 0) {
+            const merged = mergeQuotaHistoryPoints(existing, backfilled)
+            await this.#replaceHistoryEntry(canonicalId, merged)
+            return merged
+          }
+        }
       }
     }
     return existing
+  }
+
+  async #fetchArkConnectorHistory(sshHost: string | undefined): Promise<readonly QuotaHistoryPoint[]> {
+    const end = this.#now()
+    const start = new Date(end.getTime() - 29 * 86_400_000)
+    const fmt = (date: Date) => date.toISOString().slice(0, 10)
+    const ranged = await runArkConnectorJson(
+      ['usage', 'history', '--start', fmt(start), '--end', fmt(end), '--json'],
+      { sshHost, execCommand: this.#execCommand },
+    )
+    if (ranged.ok) {
+      const parsed = parseArkConnectorUsageHistory(ranged.data)
+      if (parsed.length > 0) return parsed
+    }
+    const fallback = await runArkConnectorJson(
+      ['usage', 'history', '--json'],
+      { sshHost, execCommand: this.#execCommand },
+    )
+    return fallback.ok ? parseArkConnectorUsageHistory(fallback.data) : []
   }
 
   async #fetchOpenCodeHistory(apiKey: string): Promise<readonly QuotaHistoryPoint[]> {
@@ -415,6 +467,7 @@ export class QuotaService {
         config,
         env: this.#env,
         fetchFn: this.#fetchFn,
+        ...(this.#execCommand ? { execCommand: this.#execCommand } : {}),
         now: this.#now,
         ...(this.#adapters ? { adapters: this.#adapters } : {}),
       }),
@@ -465,6 +518,7 @@ export class QuotaService {
       config,
       env: this.#env,
       fetchFn: this.#fetchFn,
+      ...(this.#execCommand ? { execCommand: this.#execCommand } : {}),
       now: this.#now,
       ...(this.#adapters ? { adapters: this.#adapters } : {}),
     })

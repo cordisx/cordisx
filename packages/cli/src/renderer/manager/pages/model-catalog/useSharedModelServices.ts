@@ -28,6 +28,8 @@ export function inputOf(service: ModelServiceView): ModelServiceInput {
     ...(service.agyModels === undefined ? {} : { agyModels: [...service.agyModels] }),
     ...(service.dshModels === undefined ? {} : { dshModels: [...service.dshModels] }),
     enabled: service.enabled,
+    ...(service.selectorBrand === undefined ? {} : { selectorBrand: service.selectorBrand }),
+    ...(service.icon === undefined ? {} : { icon: service.icon }),
   }
 }
 

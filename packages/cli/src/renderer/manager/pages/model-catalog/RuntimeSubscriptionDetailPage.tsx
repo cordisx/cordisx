@@ -9,6 +9,7 @@ import type {
 import { HostIcon } from '../../../host-ui/HostIcon.js'
 import { IconButton } from '../../../host-ui/IconButton.js'
 import { ModelBrandIcon } from '../../../host-ui/ModelBrandIcon.js'
+import { QuotaHistoryChart } from '../../components/QuotaHistoryChart.js'
 import {
   clampBarWidth,
   computeWindowBurnProjection,
@@ -26,225 +27,6 @@ import {
   quotaStatusTone,
 } from '../../components/quota-format.js'
 import { useManagerPermissions } from '../../model/rbac-client.js'
-
-const SERIES_COLORS = ['#16a34a', '#2563eb', '#d97706', '#7c3aed', '#0891b2'] as const
-
-function QuotaHistoryChart({
-  points,
-  zh,
-  locale,
-}: {
-  readonly points: readonly QuotaHistoryPoint[]
-  readonly zh: boolean
-  readonly locale: string
-}) {
-  const [hoveredIdx, setHoveredIdx] = useState<number | undefined>(undefined)
-
-  const series = useMemo(() => {
-    const map = new Map<string, { readonly id: string; readonly label: string }>()
-    for (const point of points) {
-      for (const win of point.windows) {
-        if (!map.has(win.id)) map.set(win.id, { id: win.id, label: win.label })
-      }
-    }
-    return [...map.values()]
-  }, [points])
-
-  const costPoints = useMemo(
-    () => points.filter(p => p.windows.length === 0 && typeof p.balanceAmount === 'number'),
-    [points],
-  )
-
-  if (series.length === 0 && costPoints.length >= 2) {
-    const maxCost = Math.max(0.01, ...costPoints.map(p => p.balanceAmount ?? 0))
-    const width = 640
-    const height = 148
-    const padL = 42
-    const padR = 14
-    const padT = 14
-    const padB = 24
-    const plotW = width - padL - padR
-    const plotH = height - padT - padB
-    const barW = Math.max(8, Math.min(36, plotW / costPoints.length - 8))
-    return (
-      <div data-quota-history-chart="cost">
-        <svg
-          className="cxq-history-svg"
-          viewBox={`0 0 ${width} ${height}`}
-          role="img"
-          aria-label={zh ? '每日用量趋势' : 'Daily usage trend'}
-        >
-          {costPoints.map((pt, i) => {
-            const val = pt.balanceAmount ?? 0
-            const barH = (val / maxCost) * plotH
-            const x = padL + (i + 0.5) * (plotW / costPoints.length) - barW / 2
-            const y = padT + plotH - barH
-            return (
-              <g key={pt.fetchedAt}>
-                <rect x={x} y={y} width={barW} height={Math.max(2, barH)} rx="4" fill="#16a34a" fillOpacity="0.82">
-                  <title>
-                    {`${formatTimestampCompact(pt.fetchedAt, locale) ?? pt.fetchedAt} · $${val.toFixed(2)}`}
-                  </title>
-                </rect>
-              </g>
-            )
-          })}
-          <text x={padL} y={height - 6} fill="var(--cx-muted)" fontSize="10" textAnchor="start">
-            {formatTimestampCompact(costPoints[0]?.fetchedAt, locale) ?? ''}
-          </text>
-          <text x={width - padR} y={height - 6} fill="var(--cx-muted)" fontSize="10" textAnchor="end">
-            {formatTimestampCompact(costPoints.at(-1)?.fetchedAt, locale) ?? ''}
-          </text>
-        </svg>
-      </div>
-    )
-  }
-
-  if (points.length < 2 || series.length === 0) {
-    return (
-      <p className="cxr-quota-note" data-quota-history-empty="true">
-        {zh
-          ? '已开始记录基线采样（当前采样不足 2 次），后续刷新将自动绘制剩余额度趋势图。'
-          : 'Baseline sampling started (fewer than 2 points). Remaining-quota trend chart will appear after subsequent refreshes.'}
-      </p>
-    )
-  }
-
-  const width = 640
-  const height = 164
-  const padL = 38
-  const padR = 14
-  const padT = 14
-  const padB = 24
-  const plotW = width - padL - padR
-  const plotH = height - padT - padB
-  const windowPoints = points.filter(p => p.windows.length > 0)
-  const times = windowPoints.map(p => Date.parse(p.fetchedAt))
-  const minT = Math.min(...times)
-  const maxT = Math.max(...times)
-  const spanT = Math.max(1, maxT - minT)
-
-  const xOf = (ms: number) => padL + ((ms - minT) / spanT) * plotW
-  const yOf = (remPct: number) => padT + plotH - (Math.max(0, Math.min(100, remPct)) / 100) * plotH
-  const hoveredPoint = hoveredIdx !== undefined ? windowPoints[hoveredIdx] : undefined
-
-  return (
-    <div className="cxq-history-wrap" data-quota-history-chart="true">
-      {hoveredPoint
-        ? (
-          <div className="cxq-history-tooltip" data-quota-history-tooltip="true">
-            {hoveredPoint.windows.map(w => {
-              const used = Math.max(0, Math.min(100, Math.round(w.usedPercent)))
-              const rem = Math.max(0, Math.min(100, Math.round(100 - w.usedPercent)))
-              return (
-                <div key={w.id}>
-                  {w.label} · {zh ? `剩余 ${rem}% / 已用 ${used}%` : `${rem}% left / ${used}% used`}
-                </div>
-              )
-            })}
-          </div>
-        )
-        : null}
-      <svg
-        className="cxq-history-svg"
-        viewBox={`0 0 ${width} ${height}`}
-        preserveAspectRatio="none"
-        role="img"
-        aria-label={zh ? '剩余额度历史趋势图' : 'Remaining quota history chart'}
-        onMouseLeave={() => setHoveredIdx(undefined)}
-      >
-        <defs>
-          {series.map((s, idx) => {
-            const color = SERIES_COLORS[idx % SERIES_COLORS.length]!
-            return (
-              <linearGradient key={s.id} id={`cxq-grad-${idx}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={color} stopOpacity="0.22" />
-                <stop offset="100%" stopColor={color} stopOpacity="0.02" />
-              </linearGradient>
-            )
-          })}
-        </defs>
-        {[0, 50, 100].map(tick => (
-          <g key={tick}>
-            <line
-              x1={padL}
-              y1={yOf(tick)}
-              x2={width - padR}
-              y2={yOf(tick)}
-              stroke="var(--cx-border)"
-              strokeDasharray={tick === 50 ? '3 3' : undefined}
-              strokeWidth="1"
-            />
-            <text x={padL - 6} y={yOf(tick) + 3} fill="var(--cx-muted)" fontSize="10" textAnchor="end">
-              {tick}%
-            </text>
-          </g>
-        ))}
-        {series.map((s, idx) => {
-          const color = SERIES_COLORS[idx % SERIES_COLORS.length]!
-          const coords = windowPoints.flatMap(point => {
-            const found = point.windows.find(w => w.id === s.id)
-            if (!found) return []
-            const rem = Math.max(0, Math.min(100, 100 - found.usedPercent))
-            return [{ x: xOf(Date.parse(point.fetchedAt)), y: yOf(rem) }]
-          })
-          if (coords.length < 2) return null
-          const d = coords.map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ')
-          const areaD = `${d} L ${coords.at(-1)!.x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${
-            coords[0]!.x.toFixed(1)
-          } ${(padT + plotH).toFixed(1)} Z`
-          return (
-            <g key={s.id}>
-              <path d={areaD} fill={`url(#cxq-grad-${idx})`} />
-              <path d={d} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
-            </g>
-          )
-        })}
-        {windowPoints.map((pt, i) => {
-          const x = xOf(Date.parse(pt.fetchedAt))
-          const first = pt.windows[0]
-          const rem = first ? Math.max(0, Math.min(100, Math.round(100 - first.usedPercent))) : 0
-          const used = first ? Math.max(0, Math.min(100, Math.round(first.usedPercent))) : 0
-          return (
-            <g key={`${pt.fetchedAt}-${i}`}>
-              <circle
-                cx={x}
-                cy={yOf(rem)}
-                r={hoveredIdx === i ? 4 : 2.5}
-                fill={SERIES_COLORS[0]}
-                onMouseEnter={() => setHoveredIdx(i)}
-              >
-                <title>
-                  {`${formatTimestampCompact(pt.fetchedAt, locale) ?? pt.fetchedAt} · ${
-                    zh ? `剩余 ${rem}% / 已用 ${used}%` : `${rem}% left / ${used}% used`
-                  }`}
-                </title>
-              </circle>
-            </g>
-          )
-        })}
-        <text x={padL} y={height - 6} fill="var(--cx-muted)" fontSize="10" textAnchor="start">
-          {formatTimestampCompact(windowPoints[0]?.fetchedAt, locale) ?? ''}
-        </text>
-        <text x={width - padR} y={height - 6} fill="var(--cx-muted)" fontSize="10" textAnchor="end">
-          {formatTimestampCompact(windowPoints.at(-1)?.fetchedAt, locale) ?? ''}
-        </text>
-      </svg>
-      <div className="cxq-history-legend">
-        {series.map((s, idx) => (
-          <span key={s.id} className="cxq-history-legend-item">
-            <span
-              className="cxq-history-swatch"
-              style={{ background: SERIES_COLORS[idx % SERIES_COLORS.length] }}
-              aria-hidden="true"
-            />
-            <span>{s.label}</span>
-          </span>
-        ))}
-      </div>
-    </div>
-  )
-}
 
 function WindowProjectionCard({
   win,
@@ -855,7 +637,13 @@ export function RuntimeSubscriptionDetailPage({
 
       <div className="cxq-detail-card">
         <h3 className="cxq-section-title">{zh ? '历史剩余额度趋势' : 'Historical remaining quota'}</h3>
-        <QuotaHistoryChart points={history} zh={zh} locale={locale} />
+        <QuotaHistoryChart
+          points={history}
+          activeWindows={quota?.windows}
+          balance={quota?.balance}
+          zh={zh}
+          locale={locale}
+        />
       </div>
 
       {profile.runtime === 'codex' && groupProfiles.length > 0

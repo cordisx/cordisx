@@ -1,8 +1,10 @@
+import type { BrandIconV1 } from '@cordisx/protocol/brand-icon/v1'
 import type { SchemaFormOptionsV1 } from '@cordisx/protocol/schema-form/v1'
 import Schema from '@deepseek-ai/schemastery'
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
 import type { CordisXConfigFormIcon } from '../../../../contracts.js'
+import type { ProviderBrandChoice } from '../../../../model-selector-branding.js'
 import type {
   ModelServiceInput,
   ModelServiceProtocol,
@@ -14,6 +16,7 @@ import { IconButton } from '../../../host-ui/IconButton.js'
 import { HostSchemaFormPage, schemaFormSnapshot } from '../../../host-ui/SchemaForm.js'
 import type { ManagerIconToken } from '../../../icons.js'
 import { managerCopy } from '../../../ui-copy.js'
+import { ServiceIconField } from './ServiceIconField.js'
 import {
   SharedServiceAdvanced,
   sharedServiceAdvancedDraft,
@@ -45,6 +48,8 @@ interface Draft extends Record<string, unknown> {
   dshModels: string
   apiKey: string
   enabled: boolean
+  selectorBrand: ProviderBrandChoice | ''
+  icon: BrandIconV1 | undefined
 }
 
 const SERVICE_ID = /^[a-z0-9][a-z0-9._-]{0,95}$/u
@@ -68,6 +73,8 @@ function draftOf(service: ModelServiceView | undefined): Draft {
     dshModels: service?.dshModels?.join(', ') ?? '',
     apiKey: '',
     enabled: service?.enabled ?? true,
+    selectorBrand: service?.selectorBrand ?? '',
+    icon: service?.icon,
   }
 }
 
@@ -101,17 +108,21 @@ function inputFromDraft(draft: Draft): ModelServiceInput {
     agyModels: draft.forGemini || draft.forOpenAIChat ? ids(draft.agyModels) : [],
     dshModels: ids(draft.dshModels),
     enabled: draft.enabled,
+    selectorBrand: draft.selectorBrand === '' ? null : draft.selectorBrand,
+    icon: draft.icon ?? null,
     ...(draft.apiKey.trim() === '' ? {} : { apiKey: draft.apiKey.trim() }),
   }
 }
 
 function validDraft(draft: Draft): boolean {
-  let https = false
+  let validUrl = false
   try {
     const url = new URL(draft.baseUrl.trim())
-    https = url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash
+    const loopback = url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]'
+    validUrl = (url.protocol === 'https:' || url.protocol === 'http:' && loopback)
+      && !url.username && !url.password && !url.search && !url.hash
   } catch { /* An incomplete URL is ordinary form state. */ }
-  return SERVICE_ID.test(draft.id.trim()) && VISIBLE_TEXT.test(draft.displayName) && https
+  return SERVICE_ID.test(draft.id.trim()) && VISIBLE_TEXT.test(draft.displayName) && validUrl
     && (draft.forCodex || draft.forClaude || draft.forOpenAIChat || draft.forGemini)
 }
 
@@ -143,6 +154,16 @@ function serviceSchema(locale: string, draft: Draft, creating: boolean) {
       : {}),
     displayName: Schema.string().required().min(1).max(200).pattern(VISIBLE_TEXT)
       .extra('extra', field(t('catalog.title'), 'host:tags')),
+    icon: Schema.any().extra(
+      'extra',
+      field(
+        locale.toLowerCase().startsWith('zh') ? '服务图标' : 'Service icon',
+        'host:palette',
+        locale.toLowerCase().startsWith('zh')
+          ? '选择内置品牌图标或上传自定义图片（自动裁剪为 64×64 PNG）。'
+          : 'Choose a built-in brand mark or upload a custom image (cropped to 64x64 PNG).',
+      ),
+    ),
     baseUrl: Schema.string().required().min(1).max(2048).role('url')
       .extra('extra', field(t('catalog.endpoint'), 'host:info')),
     apiKey: Schema.string().max(16_384).default('').role('password')
@@ -273,7 +294,7 @@ export function ServiceEditor({ service, locale, save, close, canSave, showHeadi
       label: zh ? '基础配置' : 'General',
       icon: 'settings',
       configured: false,
-      fields: [...(creating ? ['id'] : []), 'displayName', 'baseUrl', 'apiKey', 'sharedModels', 'enabled'],
+      fields: [...(creating ? ['id'] : []), 'displayName', 'icon', 'baseUrl', 'apiKey', 'sharedModels', 'enabled'],
     },
     {
       id: 'codex',
@@ -440,6 +461,25 @@ export function ServiceEditor({ service, locale, save, close, canSave, showHeadi
       })}
     </div>
   )
+  const renderFieldControls = useMemo(() => ({
+    icon: ({ disabled }: { readonly value: unknown; readonly disabled: boolean }) => (
+      <ServiceIconField
+        providerId={draft.id}
+        displayName={draft.displayName}
+        baseUrl={draft.baseUrl}
+        selectorBrand={draft.selectorBrand}
+        icon={draft.icon}
+        disabled={disabled}
+        locale={locale}
+        onChange={next =>
+          setDraft(current => ({
+            ...current,
+            selectorBrand: next.selectorBrand,
+            icon: next.icon,
+          }))}
+      />
+    ),
+  }), [draft.baseUrl, draft.displayName, draft.icon, draft.id, draft.selectorBrand, locale])
   return (
     <section
       ref={editor}
@@ -477,6 +517,7 @@ export function ServiceEditor({ service, locale, save, close, canSave, showHeadi
             locale,
             disabled: busy,
             fieldPaths: activeTabSpec.fields,
+            renderFieldControls,
             onChange: ({ value }) => setDraft(value as Draft),
           }}
           footer={undefined}

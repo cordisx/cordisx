@@ -50,6 +50,8 @@ export interface QuotaHistoryWindowPoint {
   readonly id: string
   readonly label: string
   readonly usedPercent: number
+  readonly windowSeconds?: number
+  readonly resetAt?: string
 }
 
 export interface QuotaHistoryPoint {

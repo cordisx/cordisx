@@ -1,7 +1,12 @@
 import { cloneBrandIconV1 } from '@cordisx/protocol/brand-icon/v1'
 import type { BrandIconV1 } from '@cordisx/protocol/brand-icon/v1'
 import type { BrandIconProps } from '../../ui.js'
-import { inferModelBrand, type ModelBrandChoice, type ProviderBrandChoice } from '../../model-selector-branding.js'
+import {
+  inferModelBrand,
+  inferProviderBrand,
+  type ModelBrandChoice,
+  type ProviderBrandChoice,
+} from '../../model-selector-branding.js'
 import { CodexBrandIcon } from './CodexBrandIcon.js'
 import { HostBrandIcon } from './HostBrandIcon.js'
 import { HostIcon } from './HostIcon.js'
@@ -21,17 +26,20 @@ const RUNTIME_ASSET_BRANDS: Readonly<Record<string, BrandChoice>> = Object.freez
 })
 
 const PROVIDER_ASSET_BRANDS: Readonly<Record<string, BrandChoice>> = Object.freeze({
+  'agent-plan': 'ark',
   agy: 'google',
   'agy-local': 'google',
   'agy-native': 'google',
   anthropic: 'claude',
   antigravity: 'antigravity',
-  ark: 'doubao',
+  ark: 'ark',
+  'ark-connector': 'ark',
   'aws-bedrock': 'aws-bedrock',
   'azure-foundry': 'azure-foundry',
   'azure-openai': 'azure-openai',
   bedrock: 'aws-bedrock',
   bigmodel: 'zai',
+  'bytedance-ark': 'ark',
   cerebras: 'cerebras',
   claude: 'claude',
   dashscope: 'dashscope',
@@ -49,10 +57,13 @@ const PROVIDER_ASSET_BRANDS: Readonly<Record<string, BrandChoice>> = Object.free
   'native:agy': 'google',
   openai: 'openai',
   opencode: 'opencode',
+  'opencode-go': 'opencode',
+  'opencode-zen': 'opencode',
   openrouter: 'openrouter',
   siliconflow: 'siliconflow',
   together: 'together',
   vertex: 'google-vertex',
+  'volcengine-ark': 'ark',
   xai: 'xai',
   'x-ai': 'xai',
   zai: 'zai',
@@ -112,6 +123,13 @@ function resolveBrandGlyph(
     }
     if (key !== undefined && Object.hasOwn(PROVIDER_ASSET_BRANDS, key)) {
       return <ModelBrandIcon brand={PROVIDER_ASSET_BRANDS[key]} kind="provider" />
+    }
+    const inferred = inferProviderBrand({
+      ...(id === undefined ? {} : { providerId: id }),
+      ...(label === undefined ? {} : { title: label }),
+    })
+    if (inferred !== undefined) {
+      return <ModelBrandIcon brand={inferred} kind="provider" />
     }
     if (validatedIcon !== undefined) {
       return <HostBrandIcon icon={validatedIcon} />

@@ -355,8 +355,8 @@ function DefaultModelServiceDetail({
                 providerId={providerId}
                 title={displayTitle}
                 baseUrl={sharedService?.baseUrl}
-                selectorBrand={effectiveProvider?.selectorBrand}
-                icon={effectiveProvider?.icon}
+                selectorBrand={sharedService?.selectorBrand ?? effectiveProvider?.selectorBrand}
+                icon={sharedService?.icon ?? effectiveProvider?.icon}
                 startup={effectiveProvider?.startup}
                 startupState={state.startup}
                 locale={locale}
