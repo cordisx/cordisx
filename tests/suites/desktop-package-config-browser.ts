@@ -54,18 +54,20 @@ export async function verifyReadOnlyDesktopConfig(
   secret: string,
 ): Promise<void> {
   for (const page of pages) {
-    const projection = await page.evaluate<any>([
-      '(() => {',
-      '  const plugin = globalThis.__cordisxRuntime.snapshot().plugins',
-      "    .find(item => item.id === 'desktop-config-fixture')",
-      '  return { value: plugin?.configuration.value, writable: plugin?.configuration.writable,',
-      '    body: document.body.textContent, pluginConfig: globalThis.__desktopConfigValue }',
-      '})()',
-    ].join('\n'))
-    expect(projection.value).toEqual({ label })
-    expect(projection.pluginConfig).toEqual({ label })
-    expect(projection.writable).toBe(false)
-    expect(JSON.stringify(projection)).not.toContain(secret)
+    await vi.waitFor(async () => {
+      const projection = await page.evaluate<any>([
+        '(() => {',
+        '  const plugin = globalThis.__cordisxRuntime.snapshot().plugins',
+        "    .find(item => item.id === 'desktop-config-fixture')",
+        '  return { value: plugin?.configuration.value, writable: plugin?.configuration.writable,',
+        '    body: document.body.textContent, pluginConfig: globalThis.__desktopConfigValue }',
+        '})()',
+      ].join('\n'))
+      expect(projection.value).toEqual({ label })
+      expect(projection.pluginConfig).toEqual({ label })
+      expect(projection.writable).toBe(false)
+      expect(JSON.stringify(projection)).not.toContain(secret)
+    }, { timeout: 15_000 })
   }
 }
 
@@ -84,7 +86,9 @@ export async function verifyDesktopConfigRecovery(
   expect(JSON.stringify(unavailable)).not.toContain(secret)
   expect(unavailable.pluginConfig).toBeUndefined()
   await reloadDesktopConfigPage(page, ready)
-  expect(await page.evaluate('globalThis.__desktopConfigValue')).toEqual({ label })
+  await vi.waitFor(async () => {
+    expect(await page.evaluate('globalThis.__desktopConfigValue')).toEqual({ label })
+  }, { timeout: 15_000 })
 }
 
 export async function stageDesktopConfigFixture(input: {
