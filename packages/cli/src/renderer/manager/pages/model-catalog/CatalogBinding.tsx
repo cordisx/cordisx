@@ -9,6 +9,7 @@ import type {
   CatalogManagementView,
 } from '../../../../model-catalog-management.js'
 import type { ModelServiceView } from '../../../../model-service-contracts.js'
+import type { QuotaEntry } from '../../../../quota/types.js'
 import { inferModelBrand } from '../../../../model-selector-branding.js'
 import type { ModelCatalogClient } from '../../../model-catalog-client.js'
 import { modelProviderCopy } from '../../../model-provider-copy.js'
@@ -24,11 +25,12 @@ import { useProgressiveModelRows } from './model-service-list.js'
 import type { ModelStartupState } from '../../../model-startup-store.js'
 import {
   formatModelCountBadge,
+  hasLiveProviderQuota,
   HiddenModelsToggle,
   ModelRowActions,
   ModelRowStateBadges,
-  ProviderCapabilityPills,
   ProviderIconBadge,
+  ProviderMetaRow,
   SharedServiceIconActions,
 } from './UnifiedProviderCards.js'
 import {
@@ -78,6 +80,7 @@ export function CatalogBinding(
     onShare,
     onShareProvider,
     modelPreferences,
+    quota,
   }: {
     readonly view: CatalogManagementView
     readonly client: ModelCatalogClient
@@ -103,6 +106,7 @@ export function CatalogBinding(
     readonly onShare?: (id: string) => void | Promise<void>
     readonly onShareProvider?: () => void
     readonly modelPreferences?: ProviderModelPreferencesHandle | undefined
+    readonly quota?: QuotaEntry | undefined
   },
 ) {
   const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key)
@@ -286,6 +290,7 @@ export function CatalogBinding(
   const displayTitle = sharedService?.displayName ?? provider?.title ?? view.title
   const idLabel = view.scopeLabel ?? view.providerId
   const showCountBadge = view.credentialState !== 'unset' && rows.length > 0 && view.sourceCount > 0
+  const showPlanPill = hasLiveProviderQuota(quota) && Boolean(quota?.planLabel?.trim())
   const detailLabel = locale.startsWith('zh') ? `查看 ${displayTitle} 详情` : `Open ${displayTitle} details`
   const bindingIcon = (
     <ProviderIconBadge
@@ -327,10 +332,12 @@ export function CatalogBinding(
         <span className="cxms-provider-identity">
           <strong>{displayTitle}</strong>
           {displayTitle.toLocaleLowerCase() === idLabel.toLocaleLowerCase() ? null : <code>{idLabel}</code>}
+          {showPlanPill ? <span className="cxr-quota-plan-pill">{quota!.planLabel!.trim()}</span> : null}
         </span>
-        <ProviderCapabilityPills
+        <ProviderMetaRow
           providerId={view.providerId}
           sharedService={sharedService}
+          quota={quota}
           locale={locale}
         />
       </span>
@@ -404,10 +411,12 @@ export function CatalogBinding(
                       <strong>{displayTitle}</strong>
                     </button>
                     {displayTitle.toLocaleLowerCase() === idLabel.toLocaleLowerCase() ? null : <code>{idLabel}</code>}
+                    {showPlanPill ? <span className="cxr-quota-plan-pill">{quota!.planLabel!.trim()}</span> : null}
                   </span>
-                  <ProviderCapabilityPills
+                  <ProviderMetaRow
                     providerId={view.providerId}
                     sharedService={sharedService}
+                    quota={quota}
                     locale={locale}
                   />
                 </span>

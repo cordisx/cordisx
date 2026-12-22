@@ -499,6 +499,26 @@
   color: var(--cx-muted);
 }
 
+/* Inline quota chips on Model Service cards alongside runtime capability badges */
+.cxms-provider-meta-row {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 10px;
+}
+
+.cxms-provider-quota-inline {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+}
+
+.cxms-provider-quota-inline .cxr-quota-chips {
+  gap: 4px 10px;
+}
+
 .cxms-sub-row-actions {
   display: inline-flex;
   flex: none;
