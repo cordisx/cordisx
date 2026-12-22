@@ -319,6 +319,62 @@ describe('manager-web quota HTTP routes & RBAC', () => {
     expect(okHistory.status).toBe(200)
     expect(okHistory.json).toMatchObject({ entryId: 'runtime:codex:default', points: [] })
 
+    const fastProfiles = await invokeRoute({
+      method: 'GET',
+      urlPath: '/api/runtime-profiles?includeQuotas=0',
+      principal: member,
+      canManageModels: false,
+      quotaServices,
+    })
+    expect(fastProfiles.status).toBe(200)
+    expect(fastProfiles.json).toMatchObject({ cached: false, stale: false })
+    expect(Array.isArray((fastProfiles.json as { profiles?: unknown[] }).profiles)).toBe(true)
+    expect((getProfiles.json as { cached?: boolean; stale?: boolean }).cached).toBeDefined()
+    expect((getProfiles.json as { cached?: boolean; stale?: boolean }).stale).toBeDefined()
+
     quotaServices.close()
+  })
+
+  it('persists quota snapshot to disk and serves stale cache immediately on cold restart with allowStale', async () => {
+    const homeDir = await makeHomeDir()
+    const firstService = new QuotaService({
+      homeDir,
+      userHomeDir: homeDir,
+      env: {},
+      fetchFn: vi.fn(async () => new Response('{}', { status: 200 })),
+      readKeychain: async () => undefined,
+      execCommand: async () => {
+        throw Object.assign(new Error('not found'), { code: 'ENOENT' })
+      },
+      now: () => new Date('2026-12-22T06:00:00Z'),
+    })
+    const initial = await firstService.getSnapshot()
+    expect(initial.cached).toBe(false)
+    expect(initial.entries.length).toBeGreaterThan(0)
+
+    let releaseRefresh!: () => void
+    const refreshGate = new Promise<void>(resolve => {
+      releaseRefresh = resolve
+    })
+    const secondService = new QuotaService({
+      homeDir,
+      userHomeDir: homeDir,
+      env: {},
+      fetchFn: vi.fn(async () => {
+        await refreshGate
+        return new Response('{}', { status: 200 })
+      }),
+      readKeychain: async () => undefined,
+      execCommand: async () => {
+        throw Object.assign(new Error('not found'), { code: 'ENOENT' })
+      },
+      now: () => new Date('2026-12-22T06:30:00Z'),
+    })
+    const stale = await secondService.getSnapshot({ allowStale: true })
+    expect(stale.cached).toBe(true)
+    expect(stale.stale).toBe(true)
+    expect(stale.entries.length).toBe(initial.entries.length)
+    releaseRefresh()
+    await secondService.getSnapshot()
   })
 })

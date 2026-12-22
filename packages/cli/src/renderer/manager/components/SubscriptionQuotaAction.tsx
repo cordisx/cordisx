@@ -7,6 +7,7 @@ import { HostIcon } from '../../host-ui/HostIcon.js'
 import { IconButton } from '../../host-ui/IconButton.js'
 import { ModelBrandIcon } from '../../host-ui/ModelBrandIcon.js'
 import type { ManagerNavRailPosition } from '../model/ui-preferences.js'
+import { readCachedQuotaSnapshot, writeCachedQuotaSnapshot } from './quota-client-cache.js'
 import {
   formatQuotaEntrySubtitle,
   formatQuotaEntryTitle,
@@ -291,13 +292,14 @@ export function SubscriptionQuotaAction({
 }) {
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const [open, setOpen] = useState(false)
-  const [snapshot, setSnapshot] = useState<QuotaSnapshot | undefined>(undefined)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | undefined>(undefined)
-
   const win = (triggerRef.current?.ownerDocument.defaultView
     ?? (typeof window !== 'undefined' ? window : null)) as PrincipalWindow | null
   const isGuestReadOnly = win?.__cordisxSessionPrincipalV1?.mode === 'guest-readonly'
+  const [snapshot, setSnapshot] = useState<QuotaSnapshot | undefined>(() =>
+    isGuestReadOnly ? undefined : readCachedQuotaSnapshot(win)
+  )
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | undefined>(undefined)
 
   const loadQuotas = useCallback(async (forceRefresh = false) => {
     const view = (triggerRef.current?.ownerDocument.defaultView
@@ -317,6 +319,19 @@ export function SubscriptionQuotaAction({
       const data = await res.json() as QuotaSnapshot
       if (data && Array.isArray(data.entries)) {
         setSnapshot(data)
+        writeCachedQuotaSnapshot(view, data)
+        if (data.stale === true && !forceRefresh) {
+          void fetchFn('/api/quotas?refresh=1', { credentials: 'same-origin' })
+            .then(async freshRes => {
+              if (!freshRes.ok) return
+              const freshData = await freshRes.json() as QuotaSnapshot
+              if (freshData && Array.isArray(freshData.entries)) {
+                setSnapshot(freshData)
+                writeCachedQuotaSnapshot(view, freshData)
+              }
+            })
+            .catch(() => undefined)
+        }
       }
     } catch {
       setError(zh ? '额度接口暂不可用' : 'Quota endpoint unavailable')

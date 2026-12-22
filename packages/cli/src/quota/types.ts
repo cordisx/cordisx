@@ -84,6 +84,7 @@ export interface QuotaSnapshot {
   readonly entries: readonly QuotaEntry[]
   readonly fetchedAt: string
   readonly cached: boolean
+  readonly stale?: boolean
 }
 
 export type RuntimeProfileDataMode = 'shared' | 'host-isolated'

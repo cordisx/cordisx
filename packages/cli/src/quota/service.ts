@@ -57,6 +57,11 @@ interface QuotaHistoryFile {
   readonly entries: Record<string, QuotaHistoryPoint[]>
 }
 
+interface QuotaSnapshotFile {
+  readonly version: 1
+  readonly snapshot: QuotaSnapshot
+}
+
 function toHistoryPoint(entry: QuotaEntry): QuotaHistoryPoint | undefined {
   const hasWindows = entry.windows.length > 0
   const hasBalance = entry.balance !== undefined && Number.isFinite(entry.balance.amount)
@@ -172,6 +177,7 @@ export class QuotaService {
   readonly #userHomeDir: string | undefined
   readonly #configPath: string
   readonly #historyPath: string
+  readonly #snapshotPath: string
   readonly #env: Readonly<Record<string, string | undefined>>
   readonly #fetchFn: QuotaFetchFn
   readonly #execCommand: QuotaExecCommandFn | undefined
@@ -181,6 +187,8 @@ export class QuotaService {
   readonly #readKeychain: ((service: string) => Promise<string | undefined>) | undefined
 
   #snapshotCache: CacheSlot<QuotaSnapshot> | undefined
+  #snapshotLoadedFromDisk = false
+  #snapshotWriteChain: Promise<void> = Promise.resolve()
   #snapshotInflight: Promise<QuotaSnapshot> | undefined
   #providerCaches = new Map<string, CacheSlot<QuotaEntry>>()
   #providerInflight = new Map<string, Promise<QuotaEntry>>()
@@ -194,6 +202,7 @@ export class QuotaService {
     this.#userHomeDir = options.userHomeDir
     this.#configPath = path.resolve(options.configPath ?? path.join(this.#homeDir, 'config.json'))
     this.#historyPath = path.join(this.#homeDir, 'cache', 'quota-history.json')
+    this.#snapshotPath = path.join(this.#homeDir, 'cache', 'quota-snapshot.json')
     this.#env = options.env ?? process.env
     this.#fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init))
     this.#execCommand = options.execCommand
@@ -213,6 +222,7 @@ export class QuotaService {
 
   invalidate(): void {
     this.#snapshotCache = undefined
+    this.#snapshotLoadedFromDisk = true
     this.#providerCaches.clear()
   }
 
@@ -224,11 +234,71 @@ export class QuotaService {
     }
   }
 
-  async getSnapshot(options: { readonly forceRefresh?: boolean } = {}): Promise<QuotaSnapshot> {
+  #startSnapshotRefresh(): Promise<QuotaSnapshot> {
+    if (this.#snapshotInflight) return this.#snapshotInflight
+    const task = this.#computeSnapshot().finally(() => {
+      if (this.#snapshotInflight === task) this.#snapshotInflight = undefined
+    })
+    this.#snapshotInflight = task
+    return task
+  }
+
+  async #loadPersistedSnapshot(): Promise<QuotaSnapshot | undefined> {
+    try {
+      const raw = await readFile(this.#snapshotPath, 'utf8')
+      const parsed = JSON.parse(raw) as Partial<QuotaSnapshotFile>
+      if (
+        parsed
+        && typeof parsed === 'object'
+        && parsed.version === 1
+        && parsed.snapshot
+        && typeof parsed.snapshot === 'object'
+        && Array.isArray(parsed.snapshot.entries)
+        && typeof parsed.snapshot.fetchedAt === 'string'
+      ) {
+        return parsed.snapshot
+      }
+    } catch {
+      // Missing or corrupted snapshot cache starts empty.
+    }
+    return undefined
+  }
+
+  async #persistSnapshot(snapshot: QuotaSnapshot): Promise<void> {
+    this.#snapshotWriteChain = this.#snapshotWriteChain.then(async () => {
+      try {
+        await mkdir(path.dirname(this.#snapshotPath), { recursive: true })
+        const tmpPath = `${this.#snapshotPath}.tmp.${process.pid}.${Math.random().toString(36).slice(2, 8)}`
+        const payload: QuotaSnapshotFile = { version: 1, snapshot }
+        await writeFile(tmpPath, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 })
+        await rename(tmpPath, this.#snapshotPath)
+      } catch {
+        // Snapshot persistence is best-effort and must not break quota reads.
+      }
+    })
+    await this.#snapshotWriteChain
+  }
+
+  async getSnapshot(
+    options: { readonly forceRefresh?: boolean; readonly allowStale?: boolean } = {},
+  ): Promise<QuotaSnapshot> {
     const force = options.forceRefresh === true
     const nowMs = this.#now().getTime()
     if (!force && this.#snapshotCache && this.#snapshotCache.expiresAt > nowMs) {
       return { ...this.#snapshotCache.value, cached: true }
+    }
+    if (!force && options.allowStale === true) {
+      if (!this.#snapshotCache && !this.#snapshotLoadedFromDisk) {
+        this.#snapshotLoadedFromDisk = true
+        const disk = await this.#loadPersistedSnapshot()
+        if (disk && !this.#snapshotCache) {
+          this.#snapshotCache = { value: disk, expiresAt: 0 }
+        }
+      }
+      if (this.#snapshotCache) {
+        void this.#startSnapshotRefresh().catch(() => undefined)
+        return { ...this.#snapshotCache.value, cached: true, stale: true }
+      }
     }
     if (!force && this.#snapshotInflight) {
       return await this.#snapshotInflight
@@ -486,13 +556,17 @@ export class QuotaService {
       cached: false,
     }
     const expiresAt = this.#now().getTime() + this.#cacheTtlMs
+    this.#snapshotLoadedFromDisk = true
     this.#snapshotCache = { value: snapshot, expiresAt }
     for (const entry of providerEntries) {
       if (entry.providerId) {
         this.#providerCaches.set(entry.providerId, { value: entry, expiresAt })
       }
     }
-    await this.#recordHistory(snapshot.entries)
+    await Promise.all([
+      this.#recordHistory(snapshot.entries),
+      this.#persistSnapshot(snapshot),
+    ])
     return snapshot
   }
 

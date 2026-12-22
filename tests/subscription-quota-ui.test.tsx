@@ -786,3 +786,176 @@ describe('Subscription deep-link routing', () => {
     expect(onNavigateManage).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('Progressive loading, localStorage cache, and bottom-of-list unauthenticated placement', () => {
+  it('renders cold-start runtime placeholders immediately before fetch resolves, then updates optimistically', async () => {
+    const fixture = reactManagerFixture()
+    try {
+      fixture.dom.window.localStorage.clear()
+      let resolveFull!: () => void
+      const fullGate = new Promise<void>(resolve => {
+        resolveFull = resolve
+      })
+      const liveProfiles: RuntimeProfileSummary[] = [{
+        runtime: 'codex',
+        id: 'default',
+        displayName: 'Default',
+        dataMode: 'shared',
+        isDefault: true,
+        authStatus: 'authenticated',
+        accountLabel: 'live@example.com',
+        quota: sampleSnapshot.entries[2],
+      }]
+      const fetchSpy = vi.fn(async (url: string) => {
+        if (url.includes('includeQuotas=0')) {
+          return await new Promise<Response>(() => {})
+        }
+        await fullGate
+        return new Response(JSON.stringify({ profiles: liveProfiles, cached: false, stale: false }), { status: 200 })
+      })
+      Object.defineProperty(fixture.dom.window, 'fetch', { value: fetchSpy, configurable: true })
+
+      await fixture.render(<RuntimeSubscriptionsSection locale="zh-CN" />)
+      expect(fixture.document.querySelectorAll('[data-runtime-placeholder="true"]').length).toBe(4)
+      expect(fixture.document.body.textContent).toContain('Codex')
+      expect(fixture.document.body.textContent).toContain('AGY')
+      expect(fixture.document.body.textContent).not.toContain('正在读取订阅与账号')
+
+      await act(async () => {
+        resolveFull()
+      })
+      await vi.waitFor(() => expect(fixture.document.body.textContent).toContain('live@example.com'))
+      expect(fixture.document.querySelectorAll('[data-runtime-placeholder="true"]').length).toBe(0)
+      expect(fixture.dom.window.localStorage.getItem('cordisx.runtime-profiles.v1')).toContain('live@example.com')
+    } finally {
+      await fixture.dispose()
+    }
+  })
+
+  it('hydrates immediately from localStorage cache and silently revalidates when server reports stale', async () => {
+    const fixture = reactManagerFixture()
+    try {
+      const cachedProfiles: RuntimeProfileSummary[] = [{
+        runtime: 'codex',
+        id: 'default',
+        displayName: 'Default',
+        dataMode: 'shared',
+        isDefault: true,
+        authStatus: 'authenticated',
+        accountLabel: 'cached@example.com',
+        quota: sampleSnapshot.entries[2],
+      }]
+      fixture.dom.window.localStorage.setItem(
+        'cordisx.runtime-profiles.v1',
+        JSON.stringify({ savedAt: Date.now(), data: cachedProfiles }),
+      )
+      const freshProfiles: RuntimeProfileSummary[] = [{
+        ...cachedProfiles[0]!,
+        accountLabel: 'fresh@example.com',
+      }]
+      let releaseRefresh!: () => void
+      const refreshGate = new Promise<void>(resolve => {
+        releaseRefresh = resolve
+      })
+      const fetchSpy = vi.fn(async (url: string) => {
+        if (url === '/api/runtime-profiles?refresh=1') {
+          await refreshGate
+          return new Response(JSON.stringify({ profiles: freshProfiles, cached: false, stale: false }), { status: 200 })
+        }
+        return new Response(JSON.stringify({ profiles: cachedProfiles, cached: true, stale: true }), { status: 200 })
+      })
+      Object.defineProperty(fixture.dom.window, 'fetch', { value: fetchSpy, configurable: true })
+
+      await fixture.render(<RuntimeSubscriptionsSection locale="zh-CN" />)
+      expect(fixture.document.body.textContent).toContain('cached@example.com')
+      await act(async () => {
+        releaseRefresh()
+      })
+      await vi.waitFor(() => expect(fixture.document.body.textContent).toContain('fresh@example.com'))
+      expect(fetchSpy).toHaveBeenCalledWith('/api/runtime-profiles?refresh=1', { credentials: 'same-origin' })
+    } finally {
+      await fixture.dispose()
+    }
+  })
+
+  it('places authenticated runtimes before model services and unauthenticated runtimes at the very bottom', async () => {
+    const fixture = reactManagerFixture()
+    try {
+      const profiles: RuntimeProfileSummary[] = [
+        {
+          runtime: 'claude-code',
+          id: 'default',
+          displayName: 'Claude Code',
+          dataMode: 'shared',
+          isDefault: true,
+          authStatus: 'unauthenticated',
+        },
+        {
+          runtime: 'codex',
+          id: 'default',
+          displayName: 'Default',
+          dataMode: 'shared',
+          isDefault: true,
+          authStatus: 'authenticated',
+          accountLabel: 'me@example.com',
+          quota: sampleSnapshot.entries[2],
+        },
+        {
+          runtime: 'dsh',
+          id: 'default',
+          displayName: 'DSH',
+          dataMode: 'shared',
+          isDefault: true,
+          authStatus: 'unauthenticated',
+        },
+      ]
+      Object.defineProperty(fixture.dom.window, 'fetch', {
+        value: vi.fn(async () =>
+          new Response(JSON.stringify({ profiles, cached: false, stale: false }), { status: 200 })
+        ),
+        configurable: true,
+      })
+
+      const providerState = {
+        loading: false,
+        entries: [],
+        providers: [{
+          providerId: 'deepseek',
+          title: 'DeepSeek',
+          models: [{ id: 'deepseek-chat', label: 'DeepSeek Chat' }],
+          enabled: true,
+        }],
+      }
+      const registry = {
+        snapshot: () => providerState,
+        subscribe: () => () => {},
+        refresh: async () => {},
+        hasLiveSource: () => true,
+      } as unknown as ModelProviderRegistry
+
+      await fixture.render(<ModelServicesPage registry={registry} locale="zh-CN" />)
+      await vi.waitFor(() => {
+        const bottom = fixture.document.querySelector('[data-runtime-section-placement="unauthenticated"]')
+        expect(bottom?.textContent).toContain('Claude Code')
+        expect(bottom?.textContent).toContain('DSH')
+      })
+
+      const results = fixture.document.querySelector('.cxmp-results')!
+      const children = [...results.children]
+      const activeIdx = children.findIndex(el => el.getAttribute('data-runtime-section-placement') === 'active')
+      const serviceIdx = children.findIndex(el => el.textContent?.includes('DeepSeek'))
+      const unauthIdx = children.findIndex(el =>
+        el.getAttribute('data-runtime-section-placement') === 'unauthenticated'
+      )
+
+      expect(activeIdx).toBeGreaterThanOrEqual(0)
+      expect(serviceIdx).toBeGreaterThan(activeIdx)
+      expect(unauthIdx).toBeGreaterThan(serviceIdx)
+      expect(children[unauthIdx]?.getAttribute('data-runtime-section-placement')).toBe('unauthenticated')
+      expect(children[activeIdx]?.textContent).toContain('Codex')
+      expect(children[activeIdx]?.textContent).not.toContain('Claude Code')
+    } finally {
+      await fixture.dispose()
+    }
+  })
+})

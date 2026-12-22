@@ -410,6 +410,10 @@
   opacity: 0.72;
 }
 
+.cxms-sub-row[data-runtime-placeholder="true"] .cxms-sub-meta-row {
+  opacity: 0.72;
+}
+
 .cxms-sub-row-main {
   display: flex;
   align-items: center;
