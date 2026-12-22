@@ -22,7 +22,16 @@ const single = [
   'marketplace-sources',
   'about-acknowledgements',
 ] as const
-const pluginPages = ['readme', 'config', 'permissions', 'runtime', 'logs', 'extension-points', 'routes'] as const
+const pluginPages = [
+  'readme',
+  'skills',
+  'config',
+  'permissions',
+  'runtime',
+  'logs',
+  'extension-points',
+  'routes',
+] as const
 const bundlePages = ['readme', 'members', 'permissions', 'relations', 'records'] as const
 const includes = <T extends string>(list: readonly T[], value: string | undefined): value is T =>
   list.some(item => item === value)

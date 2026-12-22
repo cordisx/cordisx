@@ -170,12 +170,13 @@ function primaryIcon(route: ManagerRoute) {
 }
 
 function pluginFacetLabel(
-  page: 'readme' | 'config' | 'permissions' | 'runtime' | 'logs' | 'extension-points' | 'routes',
+  page: 'readme' | 'skills' | 'config' | 'permissions' | 'runtime' | 'logs' | 'extension-points' | 'routes',
   locale: string,
 ): string {
   const labels = productLocale(locale) === 'zh-CN'
     ? {
       readme: 'README',
+      skills: 'Skills',
       config: '配置管理',
       permissions: '权限',
       runtime: '运行状态',
@@ -185,6 +186,7 @@ function pluginFacetLabel(
     }
     : {
       readme: 'README',
+      skills: 'Skills',
       config: 'Configuration',
       permissions: 'Permissions',
       runtime: 'Runtime',

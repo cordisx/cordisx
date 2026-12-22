@@ -1,0 +1,205 @@
+/* Host Manager Plugin Conversation Skills panel (scoped `.cxps-*`). */
+
+.cxps-section {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+
+.cxps-embedded {
+  margin-bottom: 16px;
+}
+
+.cxps-header {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+  padding: 0 2px;
+}
+
+.cxps-title-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.cxps-title-row :is(.cordisx-host-icon, svg) {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--cx-muted, #9ca5b5);
+}
+
+.cxps-title-row h2,
+.cxps-title-row h3 {
+  margin: 0;
+  color: var(--cx-text, #edf0f4);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.cxps-subtitle {
+  margin: 0;
+  color: var(--cx-muted, #9ca5b5);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.cxps-error {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid
+    color-mix(
+      in srgb,
+      var(--cx-danger, #dc2626) 36%,
+      var(--cx-border, #353a42)
+    );
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--cx-danger, #dc2626) 8%, transparent);
+  color: var(--cx-danger, #dc2626);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.cxps-list {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  border: 1px solid var(--cx-border, #353a42);
+  border-radius: 12px;
+  background: var(--cx-surface-raised, var(--cx-surface, #20242b));
+  overflow: hidden;
+}
+
+.cxps-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  transition: background-color 120ms ease;
+}
+
+.cxps-row + .cxps-row {
+  border-top: 1px solid
+    color-mix(in srgb, var(--cx-border, #353a42) 78%, transparent);
+}
+
+.cxps-row:hover {
+  background: color-mix(in srgb, var(--cx-text, #edf0f4) 2.5%, transparent);
+}
+
+.cxps-row-main {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cxps-row-top {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cxps-skill-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, #353a42) 85%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--cx-text, #edf0f4) 5%, transparent);
+  color: var(--cx-text, #edf0f4);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.cxps-plugin-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, #353a42) 72%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cx-text, #edf0f4) 3.5%, transparent);
+  color: var(--cx-muted, #9ca5b5);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.cxps-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: var(--cx-muted, #9ca5b5);
+  background: color-mix(in srgb, var(--cx-text, #edf0f4) 6%, transparent);
+}
+
+.cxps-status-pill[data-status="installed"] {
+  color: #15803d;
+  background: color-mix(in srgb, #16a34a 13%, transparent);
+}
+
+.cxps-status-pill[data-status="conflict-user-owned"] {
+  color: #b45309;
+  background: color-mix(in srgb, #d97706 14%, transparent);
+}
+
+.cxps-description {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--cx-muted, #9ca5b5);
+  font-size: 12px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.cxps-target-path {
+  overflow: hidden;
+  color: color-mix(in srgb, var(--cx-muted, #9ca5b5) 82%, transparent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cxps-row-control {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
+@media (max-width: 560px) {
+  .cxps-row {
+    align-items: flex-start;
+    padding: 11px 12px;
+    gap: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cxps-row {
+    transition: none;
+  }
+}

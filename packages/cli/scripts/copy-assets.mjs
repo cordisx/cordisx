@@ -67,6 +67,7 @@ const preservedRendererStyles = [
   'renderer/manager/pages/model-catalog/model-service-editor.css',
   'renderer/manager/pages/model-catalog/layered-model-preferences.css',
   'renderer/manager/pages/pane-observability.css',
+  'renderer/manager/pages/plugin-skills-panel.css',
   'pane-effects/ui/pane-action-overlay.css',
 ]
 

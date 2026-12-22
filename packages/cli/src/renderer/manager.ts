@@ -429,7 +429,15 @@ export interface ManagerModel {
 }
 
 export type ManagerTab = 'about' | 'extension-points' | 'routes' | 'plugins' | 'marketplace' | 'settings'
-export type PluginDetailTab = 'readme' | 'config' | 'permissions' | 'runtime' | 'logs' | 'extension-points' | 'routes'
+export type PluginDetailTab =
+  | 'readme'
+  | 'skills'
+  | 'config'
+  | 'permissions'
+  | 'runtime'
+  | 'logs'
+  | 'extension-points'
+  | 'routes'
 export type ExtensionPointDetailTab = 'usage' | 'information' | 'diagnostics'
 export type MarketplaceDetailTab = 'overview' | 'authors-source'
 export type MarketplaceSourcePage = 'index' | 'create' | 'edit'
