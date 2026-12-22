@@ -4,6 +4,7 @@ import type { CatalogManagementView } from '../packages/cli/src/model-catalog-ma
 import type { QuotaSnapshot } from '../packages/cli/src/quota/types.js'
 import type { ModelCatalogClient } from '../packages/cli/src/renderer/model-catalog-client.js'
 import type { ModelProviderRegistry } from '../packages/cli/src/renderer/model-providers.js'
+import { QuotaWindowChips } from '../packages/cli/src/renderer/manager/components/QuotaWindowChips.js'
 import { CatalogBinding } from '../packages/cli/src/renderer/manager/pages/model-catalog/CatalogBinding.js'
 import { ModelServicesPage } from '../packages/cli/src/renderer/manager/pages/ModelServicesPage.js'
 import { reactManagerFixture } from './helpers/react-manager.js'
@@ -125,10 +126,16 @@ describe('Model Service inline quota chips and plan pills', () => {
       const opencodeInline = fixture.document.querySelector('[data-provider-quota-inline="opencode-go"]')
       const agentPlanInline = fixture.document.querySelector('[data-provider-quota-inline="agent-plan"]')
       expect(opencodeInline).not.toBeNull()
-      expect(opencodeInline?.querySelector('[data-quota-window-chip="rolling-5h"]')?.textContent).toContain('82%')
+      const opencode5h = opencodeInline?.querySelector('[data-quota-window-chip="rolling-5h"]')
+      expect(opencode5h?.textContent).toBe('5h')
+      expect(opencode5h?.getAttribute('data-remaining-percent')).toBe('82')
+      expect(opencode5h?.getAttribute('title')).toContain('82%')
+      expect(opencode5h?.getAttribute('aria-label')).toContain('82%')
       expect(agentPlanInline).not.toBeNull()
       expect(agentPlanInline?.querySelector('[data-quota-balance-chip="true"]')?.textContent).toContain('$12.50')
-      expect(agentPlanInline?.querySelector('[data-quota-window-chip="monthly-30d"]')?.textContent).toContain('25%')
+      const agent30d = agentPlanInline?.querySelector('[data-quota-window-chip="monthly-30d"]')
+      expect(agent30d?.textContent).toBe('30d')
+      expect(agent30d?.getAttribute('data-remaining-percent')).toBe('25')
       expect(fixture.document.querySelector('[data-provider-quota-inline="custom-no-quota"]')).toBeNull()
 
       const planPills = [...fixture.document.querySelectorAll('.cxr-quota-plan-pill')].map(el => el.textContent)
@@ -141,7 +148,7 @@ describe('Model Service inline quota chips and plan pills', () => {
         const chip = fixture.document.querySelector(
           '[data-provider-quota-inline="opencode-go"] [data-quota-window-chip="rolling-5h"]',
         )
-        expect(chip?.textContent).toContain('75%')
+        expect(chip?.getAttribute('data-remaining-percent')).toBe('75')
       })
       expect(fetchSpy).toHaveBeenCalledWith('/api/quotas', { credentials: 'same-origin' })
       expect(fetchSpy).toHaveBeenCalledWith('/api/quotas?refresh=1', { credentials: 'same-origin' })
@@ -220,7 +227,10 @@ describe('Model Service inline quota chips and plan pills', () => {
 
       const inline = fixture.document.querySelector('[data-provider-quota-inline="opencode-go"]')
       expect(inline).not.toBeNull()
-      expect(inline?.querySelector('[data-quota-window-chip="rolling-5h"]')?.textContent).toContain('90%')
+      const chip5h = inline?.querySelector('[data-quota-window-chip="rolling-5h"]')
+      expect(chip5h?.textContent).toBe('5h')
+      expect(chip5h?.getAttribute('data-remaining-percent')).toBe('90')
+      expect(chip5h?.getAttribute('aria-label')).toContain('90%')
       expect(fixture.document.querySelectorAll('.cxr-quota-plan-pill')).toHaveLength(1)
       expect(fixture.document.querySelector('.cxr-quota-plan-pill')?.textContent).toBe('Go')
     } finally {
@@ -249,6 +259,39 @@ describe('Model Service inline quota chips and plan pills', () => {
         await Promise.resolve()
       })
       expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      await fixture.dispose()
+    }
+  })
+
+  it('renders diagonal split composite icon for 2-brand groups like Claude/GPT without numeric % text', async () => {
+    const fixture = reactManagerFixture()
+    try {
+      await fixture.render(
+        <QuotaWindowChips
+          zh={true}
+          windows={[
+            { id: 'gemini-5h', label: 'Gemini · 5h', usedPercent: 10, remainingPercent: 90, windowSeconds: 18_000 },
+            { id: '3p-5h', label: 'Claude/GPT · 5h', usedPercent: 20, remainingPercent: 80, windowSeconds: 18_000 },
+          ]}
+        />,
+      )
+
+      const geminiGroup = fixture.document.querySelector('[data-quota-group="gemini"]')
+      expect(geminiGroup?.querySelector('[data-quota-split-brand="true"]')).toBeNull()
+      expect(geminiGroup?.querySelector('.cxr-quota-group-icons')).not.toBeNull()
+
+      const splitGroup = fixture.document.querySelector('[data-quota-group="claude-gpt"]')
+      const splitBadge = splitGroup?.querySelector('[data-quota-split-brand="true"]')
+      expect(splitBadge).not.toBeNull()
+      expect(splitBadge?.querySelector('.cxr-quota-split-brand-a [data-selector-brand="claude"]')).not.toBeNull()
+      expect(splitBadge?.querySelector('.cxr-quota-split-brand-b [data-selector-brand="openai"]')).not.toBeNull()
+
+      const chip = splitGroup?.querySelector('[data-quota-window-chip="3p-5h"]')
+      expect(chip?.textContent).toBe('5h')
+      expect(chip?.getAttribute('data-remaining-percent')).toBe('80')
+      expect(chip?.getAttribute('title')).toContain('80%')
+      expect(chip?.getAttribute('aria-label')).toContain('80%')
     } finally {
       await fixture.dispose()
     }

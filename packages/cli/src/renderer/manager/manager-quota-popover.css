@@ -61,6 +61,9 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 5px 10px;
+  padding-block: 1px;
+  overflow: visible;
+  line-height: 1.2;
 }
 
 .cxr-quota-chip-group {
@@ -68,6 +71,9 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+  padding-block: 1px;
+  overflow: visible;
+  line-height: 1.2;
 }
 
 .cxr-quota-group-icons {
@@ -75,9 +81,13 @@
   align-items: center;
   gap: 2px;
   flex: none;
+  overflow: visible;
+  line-height: 0;
 }
 
 .cxr-quota-group-icons :is(.cordisx-host-icon, .cxmp-brand-icon) {
+  display: block;
+  flex: none;
   width: 14px;
   height: 14px;
 }
@@ -88,10 +98,59 @@
   object-fit: contain;
 }
 
+.cxr-quota-split-brand {
+  position: relative;
+  display: block;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  overflow: visible;
+  border: 1px solid color-mix(in srgb, var(--cx-border) 82%, transparent);
+  border-radius: 5px;
+  background:
+    linear-gradient(
+      135deg,
+      transparent calc(50% - 0.5px),
+      color-mix(in srgb, var(--cx-border) 90%, var(--cx-muted) 25%) 50%,
+      transparent calc(50% + 0.5px)
+    ),
+    color-mix(in srgb, var(--cx-text) 3.5%, var(--cx-surface));
+}
+
+.cxr-quota-split-brand-a,
+.cxr-quota-split-brand-b {
+  position: absolute;
+  display: grid;
+  width: 9px;
+  height: 9px;
+  place-items: center;
+  overflow: visible;
+  line-height: 0;
+}
+
+.cxr-quota-split-brand-a {
+  top: 0;
+  left: 0;
+}
+
+.cxr-quota-split-brand-b {
+  right: 0;
+  bottom: 0;
+}
+
+.cxr-quota-split-brand :is(.cordisx-host-icon, .cxmp-brand-icon, svg, img) {
+  display: block;
+  width: 9px;
+  height: 9px;
+  object-fit: contain;
+}
+
 .cxr-quota-chip {
   display: inline-flex;
   align-items: center;
   gap: 3.5px;
+  padding-block: 1px;
+  overflow: visible;
   font-size: 11px;
   line-height: 1.2;
   color: var(--cx-muted);
@@ -112,14 +171,10 @@
   color: var(--cx-muted);
 }
 
-.cxr-quota-chip-pct {
-  font-weight: 600;
-  color: var(--cx-text);
-}
-
 .cxr-quota-ring {
   flex: none;
   display: block;
+  overflow: visible;
 }
 
 .cxr-quota-ring-track {
@@ -495,7 +550,10 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 12px;
+  padding-block: 1px;
+  overflow: visible;
   font-size: 11.5px;
+  line-height: 1.2;
   color: var(--cx-muted);
 }
 
@@ -506,6 +564,9 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 5px 10px;
+  padding-block: 1px;
+  overflow: visible;
+  line-height: 1.2;
 }
 
 .cxms-provider-quota-inline {
@@ -513,6 +574,8 @@
   min-width: 0;
   max-width: 100%;
   align-items: center;
+  padding-block: 1px;
+  overflow: visible;
 }
 
 .cxms-provider-quota-inline .cxr-quota-chips {
