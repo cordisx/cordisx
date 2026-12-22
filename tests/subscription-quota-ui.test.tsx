@@ -566,31 +566,22 @@ describe('RuntimeSubscriptionDetailPage', () => {
       Object.defineProperty(fixture.dom.window, 'fetch', { value: fetchSpy, configurable: true })
 
       const onHeaderActionsChange = vi.fn()
+      const defaultProfile = {
+        runtime: 'codex' as const,
+        id: 'default',
+        displayName: 'Default',
+        dataMode: 'shared' as const,
+        isDefault: true,
+        authStatus: 'authenticated' as const,
+        accountLabel: 'dev@example.com',
+        planLabel: 'promax',
+        quota: sampleSnapshot.entries[2],
+      }
       await fixture.render(
         <RuntimeSubscriptionDetailPage
-          profile={{
-            runtime: 'codex',
-            id: 'default',
-            displayName: 'Default',
-            dataMode: 'shared',
-            isDefault: true,
-            authStatus: 'authenticated',
-            accountLabel: 'dev@example.com',
-            planLabel: 'promax',
-            quota: sampleSnapshot.entries[2],
-          }}
+          profile={defaultProfile}
           groupedProfiles={[
-            {
-              runtime: 'codex',
-              id: 'default',
-              displayName: 'Default',
-              dataMode: 'shared',
-              isDefault: true,
-              authStatus: 'authenticated',
-              accountLabel: 'dev@example.com',
-              planLabel: 'promax',
-              quota: sampleSnapshot.entries[2],
-            },
+            defaultProfile,
             {
               runtime: 'codex',
               id: 'cold-preview',
@@ -619,9 +610,16 @@ describe('RuntimeSubscriptionDetailPage', () => {
       expect(fixture.document.body.textContent).toContain('61–384')
       expect(fixture.document.body.textContent).toContain('剩余 10%')
       expect(fixture.document.body.textContent).toContain('已用 90%')
+      await act(async () => {
+        fixture.document.querySelector<HTMLButtonElement>('[data-detail-tab="profiles"]')!.click()
+      })
       expect(fixture.document.querySelector('[data-associated-profiles="true"]')).not.toBeNull()
       expect(fixture.document.querySelector('[data-associated-profile-id="cold-preview"]')).not.toBeNull()
+      expect(fixture.document.querySelector('[data-detail-tab="models"]')).not.toBeNull()
       expect(onHeaderActionsChange).toHaveBeenCalled()
+      await act(async () => {
+        fixture.document.querySelector<HTMLButtonElement>('[data-detail-tab="usage"]')!.click()
+      })
       expect(fixture.document.querySelector('.cxr-quota-pace-marker')).not.toBeNull()
     } finally {
       await fixture.dispose()
