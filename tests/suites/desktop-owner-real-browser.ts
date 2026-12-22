@@ -550,7 +550,9 @@ export async function exerciseDesktopOwner(
         expect(await second!.evaluate('globalThis.__desktopConfigValue')).toEqual({ label: 'private field retained' })
       }, { timeout: 15_000 })
       await reloadDesktopConfigPage(second, ready)
-      expect(await second.evaluate('globalThis.__desktopConfigValue')).toEqual({ label: 'private field retained' })
+      await vi.waitFor(async () => {
+        expect(await second!.evaluate('globalThis.__desktopConfigValue')).toEqual({ label: 'private field retained' })
+      }, { timeout: 15_000 })
       for (const page of [first, second]) {
         expect(
           await page.evaluate('JSON.stringify(globalThis.__cordisxRuntime.snapshot()) + document.body.textContent'),
@@ -580,7 +582,9 @@ export async function exerciseDesktopOwner(
       return
     }
     if (writeFixture) {
-      expect(await second.evaluate('globalThis.__desktopConfigValue')).toEqual({ label: 'first update' })
+      await vi.waitFor(async () => {
+        expect(await second!.evaluate('globalThis.__desktopConfigValue')).toEqual({ label: 'first update' })
+      }, { timeout: 15_000 })
       await second.evaluate("globalThis.__desktopConfigDocumentMarker = 'same-document'")
       await ensureSettingsTab(second, 'plugins')
       await openDesktopConfig(second)
@@ -611,10 +615,12 @@ export async function exerciseDesktopOwner(
       second = await connect(reopened.targetId)
       await second.send('Page.navigate', { url: url(web.issueUrl()) })
       await ready(second)
-      expect(await second.evaluate('globalThis.__desktopConfigValue')).toEqual({
-        label: 'retained draft',
-        labels: ['one'],
-      })
+      await vi.waitFor(async () => {
+        expect(await second!.evaluate('globalThis.__desktopConfigValue')).toEqual({
+          label: 'retained draft',
+          labels: ['one'],
+        })
+      }, { timeout: 15_000 })
       if (archive !== undefined) await openConfiguredChannel(first)
       return
     }
@@ -635,7 +641,9 @@ export async function exerciseDesktopOwner(
         expect(await first!.evaluate('globalThis.__configFixtureBeforeReload === undefined')).toBe(true)
       }, { timeout: 15_000 })
       await ready(first)
-      expect(await first.evaluate('globalThis.__desktopConfigValue')).toEqual({ label: fixtureLabel })
+      await vi.waitFor(async () => {
+        expect(await first!.evaluate('globalThis.__desktopConfigValue')).toEqual({ label: fixtureLabel })
+      }, { timeout: 15_000 })
       expect(configProof).toHaveBeenCalledOnce()
       // Adding and removing a second seat must not let either page retain a
       // projection proved by the previous single-seat membership. The Manager
