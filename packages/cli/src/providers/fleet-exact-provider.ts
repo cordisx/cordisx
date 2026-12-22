@@ -1,6 +1,17 @@
+import type { CordisXTaskReadInput } from '../contracts.js'
 import type { CordisXExactProviderAdapter } from '../renderer/platform.js'
 import type { ProviderAdapterRegistry } from '../renderer/provider-registry.js'
 import type { ProviderConnection } from './contracts.js'
+
+export function extractReadSessionOptions(
+  input: Pick<CordisXTaskReadInput, 'limit' | 'beforeCursor'>,
+): { readonly limit?: number; readonly beforeCursor?: string } | undefined {
+  if (input.limit === undefined && input.beforeCursor === undefined) return undefined
+  return {
+    ...(input.limit !== undefined ? { limit: input.limit } : {}),
+    ...(input.beforeCursor !== undefined ? { beforeCursor: input.beforeCursor } : {}),
+  }
+}
 
 export async function dispatchProviderTurn(
   connection: ProviderConnection,
@@ -54,7 +65,7 @@ export function exactProviderAdapter(
         }
         : result
     },
-    readTask: async input => await connection.readSession(input.session),
+    readTask: async input => await connection.readSession(input.session, extractReadSessionOptions(input)),
     createTask: async (input, fence) => await connection.createSession(input, fence?.isCurrent),
     controlTask: async (input, fence) =>
       input.action === 'configure-model-v1'

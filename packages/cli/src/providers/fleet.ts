@@ -31,7 +31,12 @@ import {
   type AgentLoopTaskLocator,
 } from '../launcher/agent-loop-authority.js'
 import type { CordisXExactProviderAdapter, CordisXPlatformAdapter } from '../renderer/platform.js'
-import { dispatchProviderControl, dispatchProviderTurn, withExactProviderGeneration } from './fleet-exact-provider.js'
+import {
+  dispatchProviderControl,
+  dispatchProviderTurn,
+  extractReadSessionOptions,
+  withExactProviderGeneration,
+} from './fleet-exact-provider.js'
 import { ProviderAdapterRegistry } from '../renderer/provider-registry.js'
 import { openNativeProviders } from './fleet-native-providers.js'
 import { type CodexAppServerOptions, type CodexAppServerRpc, startLocalCodexAppServer } from './codex-app-server.js'
@@ -180,7 +185,10 @@ export class ProviderFleet implements CordisXPlatformAdapter {
   }
 
   async readTask(input: CordisXTaskReadInput): Promise<CordisXPlatformResult<CordisXSessionProjection>> {
-    return await this.withSession(input.session, async adapter => await adapter.readSession(input.session))
+    return await this.withSession(
+      input.session,
+      async a => await a.readSession(input.session, extractReadSessionOptions(input)),
+    )
   }
 
   async createTask(
@@ -496,7 +504,7 @@ export class ProviderFleet implements CordisXPlatformAdapter {
         locator.providerGeneration,
       )
       if (!cancelled.ok) return { status: 'unavailable', code: 'introduction-unavailable' }
-      this.appendLifecycle({
+      appendFleetLifecycle(this.lifecycle, this.lifecycleListeners, {
         providerGeneration: locator.providerGeneration,
         session: { providerId: locator.providerId, remoteSessionId: locator.remoteSessionId },
         turnId: cancelled.value.turnId,
@@ -670,7 +678,7 @@ export class ProviderFleet implements CordisXPlatformAdapter {
         observedAt: new Date(this.now()).toISOString(),
       })
     }
-    this.appendLifecycle({
+    appendFleetLifecycle(this.lifecycle, this.lifecycleListeners, {
       providerGeneration: this.generationFor(session.providerId),
       session,
       turnId: turn.value.turnId,
@@ -716,7 +724,7 @@ export class ProviderFleet implements CordisXPlatformAdapter {
         observedAt,
       })
     }
-    this.appendLifecycle({
+    appendFleetLifecycle(this.lifecycle, this.lifecycleListeners, {
       providerGeneration: this.generationFor(input.session.providerId),
       session: input.session,
       turnId: turn.value.turnId,
@@ -967,7 +975,7 @@ export class ProviderFleet implements CordisXPlatformAdapter {
       provider === undefined || provider.inFlight === 0
         && (provider.state === 'draining' || source !== this.registry)
     ) return
-    const appended = this.appendLifecycle({
+    const appended = appendFleetLifecycle(this.lifecycle, this.lifecycleListeners, {
       providerGeneration: generation,
       session: event.session,
       turnId: event.turnId,
@@ -988,11 +996,5 @@ export class ProviderFleet implements CordisXPlatformAdapter {
         )
       )
     }
-  }
-
-  private appendLifecycle(
-    input: Omit<ChannelTaskLifecycleEvent, 'contract' | 'schemaVersion' | 'eventId' | 'sequence'>,
-  ): boolean {
-    return appendFleetLifecycle(this.lifecycle, this.lifecycleListeners, input)
   }
 }

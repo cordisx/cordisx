@@ -428,6 +428,8 @@ export interface MeshTaskReadRequest {
   readonly providerId: string
   readonly remoteSessionId: string
   readonly includeEvents?: boolean
+  readonly limit?: number
+  readonly beforeCursor?: string
   readonly zoneId?: MeshZoneId
   readonly targetNodeId?: string
   readonly delegatedRoute?: readonly MeshDelegatedRouteHop[]

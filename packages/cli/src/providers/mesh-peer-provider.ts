@@ -30,7 +30,6 @@ import {
   type MeshTaskCreateRequest,
   type MeshTaskCreateResponse,
   type MeshTaskListRequest,
-  type MeshTaskListResponse,
   type MeshTaskReadRequest,
   type MeshTaskReadResponse,
   type MeshTaskSummary,
@@ -45,6 +44,12 @@ import type {
   ProviderConnectionStatus,
   ProviderLifecycleSignal,
 } from './contracts.js'
+import {
+  formatMeshModelsCacheKey,
+  formatMeshSessionsCacheKey,
+  type MeshPeerListWireResponse,
+  type MeshPeerReadCache,
+} from './mesh-peer-read-cache.js'
 
 export interface MeshRemoteProviderCatalogEntry {
   readonly providerId: string
@@ -79,6 +84,7 @@ export interface MeshPeerProviderConnectionOptions {
   readonly getAuth: () => MeshAuth | undefined
   readonly httpClient: MeshPeerHttpClient
   readonly realtimeHub?: SessionRealtimeHub
+  readonly peerCache?: MeshPeerReadCache
 }
 
 function mapHttpFailureToDiagnostic(
@@ -147,7 +153,7 @@ export class MeshPeerProviderConnection implements ProviderConnection {
     const remoteName = options.remoteDisplayName ?? options.remoteProviderId
     this.displayNameValue = `${options.peer.displayName} · ${remoteName}`
     this.state = options.peer.health === 'offline' ? 'unavailable' : 'ready'
-    this.listTimeoutMs = options.listTimeoutMs ?? 8_000
+    this.listTimeoutMs = options.listTimeoutMs ?? 4_000
     this.requestTimeoutMs = options.requestTimeoutMs ?? 15_000
   }
 
@@ -359,16 +365,33 @@ export class MeshPeerProviderConnection implements ProviderConnection {
     const authz = this.prepareAuthorizedAssertion(resolved.auth, 'mesh.view')
     if (!authz.ok) return authz
 
+    const principal = currentMeshPrincipal()
+    const peerCache = this.options.peerCache
     const zoneQuery = authz.assertion.zoneId ? `&zoneId=${encodeURIComponent(authz.assertion.zoneId)}` : ''
-    const query = `/mesh/v1/tasks/models?providerId=${encodeURIComponent(this.remoteProviderId)}${zoneQuery}`
-    const res = await this.options.httpClient.requestPeerJson<MeshTasksModelsWireResponse>({
-      peer: resolved.peer,
-      method: 'GET',
-      pathAndQuery: query,
-      principalAssertion: authz.assertion,
-      authOverride: resolved.auth,
-      timeoutMs: this.listTimeoutMs,
-    })
+    const res = peerCache && principal.kind !== 'guest'
+      ? await peerCache.getModels(
+        formatMeshModelsCacheKey(authz.assertion.zoneId, `${principal.kind}:${principal.accountId}:${principal.role}`),
+        resolved.peer.nodeId,
+        async () =>
+          await this.options.httpClient.requestPeerJson<MeshTasksModelsWireResponse>({
+            peer: resolved.peer,
+            method: 'GET',
+            pathAndQuery: `/mesh/v1/tasks/models${
+              authz.assertion.zoneId ? `?zoneId=${encodeURIComponent(authz.assertion.zoneId)}` : ''
+            }`,
+            principalAssertion: authz.assertion,
+            authOverride: resolved.auth,
+            timeoutMs: this.listTimeoutMs,
+          }),
+      )
+      : await this.options.httpClient.requestPeerJson<MeshTasksModelsWireResponse>({
+        peer: resolved.peer,
+        method: 'GET',
+        pathAndQuery: `/mesh/v1/tasks/models?providerId=${encodeURIComponent(this.remoteProviderId)}${zoneQuery}`,
+        principalAssertion: authz.assertion,
+        authOverride: resolved.auth,
+        timeoutMs: this.listTimeoutMs,
+      })
     if (!res.ok || !res.data || !Array.isArray(res.data.models)) {
       if (this.cachedModels.length > 0 && res.status >= 500) {
         return {
@@ -417,29 +440,51 @@ export class MeshPeerProviderConnection implements ProviderConnection {
     const authz = this.prepareAuthorizedAssertion(resolved.auth, 'session.list')
     if (!authz.ok) return authz
 
+    const peerCache = this.options.peerCache
+    const usePeerCache = Boolean(peerCache && !input.cursor)
+    const effectiveLimit = usePeerCache ? Math.max(input.limit ?? 30, 100) : input.limit
     const body: MeshTaskListRequest = {
       schemaVersion: MESH_SCHEMA_VERSION,
       assertion: authz.assertion,
-      providerId: this.remoteProviderId,
+      ...(usePeerCache ? {} : { providerId: this.remoteProviderId }),
       ...(authz.assertion.zoneId ? { zoneId: authz.assertion.zoneId } : {}),
       ...(input.cursor ? { cursor: input.cursor } : {}),
-      ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      ...(effectiveLimit !== undefined ? { limit: effectiveLimit } : {}),
       ...(input.cwd ? { cwd: input.cwd } : {}),
       ...(input.searchTerm ? { searchTerm: input.searchTerm } : {}),
       ...(input.includeArchived !== undefined ? { includeArchived: input.includeArchived } : {}),
     }
 
-    const res = await this.options.httpClient.requestPeerJson<
-      MeshTaskListResponse & { readonly fullSessions?: readonly CordisXSessionSummary[] }
-    >({
-      peer: resolved.peer,
-      method: 'POST',
-      pathAndQuery: '/mesh/v1/tasks/list',
-      body,
-      principalAssertion: authz.assertion,
-      authOverride: resolved.auth,
-      timeoutMs: this.listTimeoutMs,
-    })
+    const res = usePeerCache && peerCache
+      ? await peerCache.listPeerSessions(
+        formatMeshSessionsCacheKey({
+          zoneId: authz.assertion.zoneId,
+          principalKey: `${principal.kind}:${principal.accountId}:${principal.role}`,
+          cwd: input.cwd,
+          searchTerm: input.searchTerm,
+          includeArchived: input.includeArchived,
+          limit: effectiveLimit!,
+        }),
+        async () =>
+          await this.options.httpClient.requestPeerJson<MeshPeerListWireResponse>({
+            peer: resolved.peer,
+            method: 'POST',
+            pathAndQuery: '/mesh/v1/tasks/list',
+            body,
+            principalAssertion: authz.assertion,
+            authOverride: resolved.auth,
+            timeoutMs: this.listTimeoutMs,
+          }),
+      )
+      : await this.options.httpClient.requestPeerJson<MeshPeerListWireResponse>({
+        peer: resolved.peer,
+        method: 'POST',
+        pathAndQuery: '/mesh/v1/tasks/list',
+        body,
+        principalAssertion: authz.assertion,
+        authOverride: resolved.auth,
+        timeoutMs: this.listTimeoutMs,
+      })
 
     if (!res.ok || !res.data) {
       if (!res.ok && res.status !== 401 && res.status !== 403 && this.cachedSessions.size > 0) {
@@ -451,9 +496,16 @@ export class MeshPeerProviderConnection implements ProviderConnection {
       }
     }
 
-    const rawItems: readonly (CordisXSessionSummary | MeshTaskSummary)[] = Array.isArray(res.data.fullSessions)
+    const allRawItems: readonly (CordisXSessionSummary | MeshTaskSummary)[] = Array.isArray(res.data.fullSessions)
       ? res.data.fullSessions
       : (res.data.sessions ?? [])
+    const rawItems = usePeerCache
+      ? allRawItems.filter(item => {
+        const itemProviderId = (item as Partial<CordisXSessionSummary>).ref?.providerId
+          ?? (item as Partial<MeshTaskSummary>).providerId
+        return itemProviderId === this.remoteProviderId
+      })
+      : allRawItems
     const sessions = rawItems.map(item => this.projectRemoteSummary(item as Partial<CordisXSessionSummary>))
     if (!input.cursor && !input.searchTerm && !input.cwd) {
       const nextCache = new Map<string, CordisXSessionSummary>()
@@ -472,12 +524,15 @@ export class MeshPeerProviderConnection implements ProviderConnection {
       ok: true,
       value: {
         sessions,
-        ...(res.data.nextCursor ? { nextCursor: res.data.nextCursor } : {}),
+        ...(!usePeerCache && res.data.nextCursor ? { nextCursor: res.data.nextCursor } : {}),
       },
     }
   }
 
-  async readSession(ref: CordisXPlatformSessionRef): Promise<CordisXPlatformResult<CordisXSessionProjection>> {
+  async readSession(
+    ref: CordisXPlatformSessionRef,
+    options?: { readonly limit?: number; readonly beforeCursor?: string },
+  ): Promise<CordisXPlatformResult<CordisXSessionProjection>> {
     const resolved = this.resolveActivePeer()
     if (!resolved.ok) return resolved
     const authz = this.prepareAuthorizedAssertion(resolved.auth, 'session.read', ref.remoteSessionId)
@@ -488,6 +543,8 @@ export class MeshPeerProviderConnection implements ProviderConnection {
       assertion: authz.assertion,
       providerId: this.remoteProviderId,
       remoteSessionId: ref.remoteSessionId,
+      ...(options?.limit !== undefined ? { limit: options.limit } : {}),
+      ...(options?.beforeCursor !== undefined ? { beforeCursor: options.beforeCursor } : {}),
       ...(authz.assertion.zoneId ? { zoneId: authz.assertion.zoneId } : {}),
     }
     const res = await this.options.httpClient.requestPeerJson<MeshTaskReadResponse>({
@@ -575,6 +632,7 @@ export class MeshPeerProviderConnection implements ProviderConnection {
         updatedAt: new Date().toISOString(),
       })
 
+    this.options.peerCache?.invalidateSessions()
     this.ensureBackgroundSessionStream(summary.ref.remoteSessionId)
     return { ok: true, value: summary }
   }
@@ -626,6 +684,7 @@ export class MeshPeerProviderConnection implements ProviderConnection {
         error: mapHttpFailureToDiagnostic(res.status, res.errorMessage ?? '', resolved.peer.displayName),
       }
     }
+    this.options.peerCache?.invalidateSessions()
     return {
       ok: true,
       value: {
@@ -715,6 +774,7 @@ export class MeshPeerProviderConnection implements ProviderConnection {
     if (input.action === 'continue') {
       const read = await this.readSession(input.session)
       if (!read.ok) return read
+      this.options.peerCache?.invalidateSessions()
       const { turns: _turns, ...summary } = read.value
       return { ok: true, value: { action: 'continue', session: summary } }
     }
@@ -845,6 +905,7 @@ export class MeshPeerProviderConnection implements ProviderConnection {
         ? 'approval.required'
         : undefined
       if (lifecycleType) {
+        this.options.peerCache?.invalidateSessions()
         this.emitLifecycle({
           session: { providerId: this.providerId, remoteSessionId },
           turnId,
@@ -857,6 +918,7 @@ export class MeshPeerProviderConnection implements ProviderConnection {
         || rewritten.type === 'turn.completed'
         || rewritten.type === 'turn.failed'
       ) {
+        this.options.peerCache?.invalidateSessions()
         this.emitLifecycle({
           session: { providerId: this.providerId, remoteSessionId },
           turnId,

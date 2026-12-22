@@ -583,7 +583,7 @@ describe('Mesh Web list/read resilience', () => {
     expect(passthrough.ok).toBe(false)
   })
 
-  it('MeshPeerProviderConnection uses 8s default listTimeoutMs and serves cache on transient errors but not 401/403', async () => {
+  it('MeshPeerProviderConnection uses 4s default listTimeoutMs and serves cache on transient errors but not 401/403', async () => {
     const auth = {
       zoneId: undefined,
       signPrincipalAssertion: () => ({
@@ -622,10 +622,10 @@ describe('Mesh Web list/read resilience', () => {
       httpClient,
     })
 
-    // First call succeeds and populates cache with 8s timeout.
+    // First call succeeds and populates cache with 4s timeout.
     const first = await conn.listSessions({})
     expect(first.ok).toBe(true)
-    expect(timeouts).toEqual([8_000])
+    expect(timeouts).toEqual([4_000])
     if (first.ok) {
       expect(first.value.sessions.map(s => s.ref.remoteSessionId)).toEqual(['cached-s1'])
     }
@@ -738,7 +738,7 @@ describe('Mesh Web list/read resilience', () => {
         ],
       }
 
-      // 1) requestPeerJson: hanging endpoint 1 consumes entire 8s budget; endpoint 2 is skipped.
+      // 1) requestPeerJson: hanging endpoint 1 is capped so endpoint 2 is tried within the total 8s budget.
       const seenPeerUrls: string[] = []
       const hangingPeerClient = new MeshPeerHttpClient(() => auth, {
         fetch: async (url, init) => {
@@ -760,7 +760,10 @@ describe('Mesh Web list/read resilience', () => {
       await vi.advanceTimersByTimeAsync(8_000)
       const peerRes = await peerPromise
       expect(peerRes).toMatchObject({ ok: false, status: 503, errorCode: 'PEER_UNREACHABLE' })
-      expect(seenPeerUrls).toEqual(['http://10.37.51.228:9999/mesh/v1/tasks/list'])
+      expect(seenPeerUrls).toEqual([
+        'http://10.37.51.228:9999/mesh/v1/tasks/list',
+        'http://127.0.0.1:9999/mesh/v1/tasks/list',
+      ])
       hangingPeerClient.close()
 
       // 2) requestPeerJson: fast ECONNREFUSED on endpoint 1 fails over to endpoint 2 within budget.

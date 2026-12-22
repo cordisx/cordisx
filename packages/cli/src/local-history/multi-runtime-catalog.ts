@@ -714,17 +714,26 @@ export class LocalMultiRuntimeHistoryCatalog {
    * Unconditionally loads a local conversation's raw transcript from disk with bounded
    * EOF-backwards chunked tail pagination (< 30 MB memory, < 100ms latency even on 1 GB JSONL).
    */
-  async read(input: CordisXTaskReadInput): Promise<CordisXPlatformResult<CordisXSessionProjection> | undefined> {
-    await this.ensureFresh()
+  async read(
+    input: CordisXTaskReadInput,
+    options?: { readonly skipEnsureFresh?: boolean },
+  ): Promise<CordisXPlatformResult<CordisXSessionProjection> | undefined> {
     const { providerId, remoteSessionId } = input.session
-
-    let entry = this.byCompositeKey.get(`${providerId}\0${remoteSessionId}`)
-    if (!entry) {
+    const lookupEntry = (): LocalIndexedSession | undefined => {
+      const exact = this.byCompositeKey.get(`${providerId}\0${remoteSessionId}`)
+      if (exact) return exact
       const candidates = this.bySessionId.get(remoteSessionId)
       if (candidates && candidates.length > 0) {
-        entry = candidates.find(c => providerMatchesFilter(c.providerId, c.runtime, new Set([providerId])))
+        return candidates.find(c => providerMatchesFilter(c.providerId, c.runtime, new Set([providerId])))
           ?? candidates[0]
       }
+      return undefined
+    }
+
+    let entry = options?.skipEnsureFresh ? lookupEntry() : undefined
+    if (!options?.skipEnsureFresh || !entry || (entry.transcriptPath && !existsSync(entry.transcriptPath))) {
+      await this.ensureFresh()
+      entry = lookupEntry()
     }
 
     let transcriptFormat = entry?.transcriptFormat

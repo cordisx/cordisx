@@ -26,6 +26,7 @@ import { resolveMeshReadProviderId } from './service-runtime-model-catalog.js'
 const LARGE_TRANSCRIPT_THRESHOLD_BYTES = 512 * 1024
 const SAFE_RPC_PROJECTION_BYTES = 360 * 1024
 const LIVE_CONNECTION_PROBE_TIMEOUT_MS = 600
+const MESH_LIST_FIRST_PAINT_BUDGET_MS = 1_500
 
 export type LiveConnectionState = 'ready' | 'resume-required'
 
@@ -177,17 +178,27 @@ export async function listTasksViaLocalHistory(input: {
       else byPeer.set(peerNodeId, [providerId])
     }
     const settled = await Promise.allSettled(
-      [...byPeer.values()].map(providerIds =>
-        input.fallbackList({
+      [...byPeer.values()].map(providerIds => {
+        const peerListPromise = input.fallbackList({
           ...input.query,
           providerIds,
         })
-      ),
+        let timer: ReturnType<typeof setTimeout> | undefined
+        return Promise.race([
+          peerListPromise.finally(() => {
+            if (timer !== undefined) clearTimeout(timer)
+          }),
+          new Promise<undefined>(resolve => {
+            timer = setTimeout(() => resolve(undefined), MESH_LIST_FIRST_PAINT_BUDGET_MS)
+            timer.unref?.()
+          }),
+        ])
+      }),
     )
     const seen = new Set<string>()
     const deduped: CordisXSessionSummary[] = []
     for (const result of settled) {
-      if (result.status !== 'fulfilled' || !result.value.ok) continue
+      if (result.status !== 'fulfilled' || !result.value?.ok) continue
       for (const session of result.value.value.sessions) {
         const key = `${session.ref.providerId}\0${session.ref.remoteSessionId}`
         if (seen.has(key)) continue
@@ -328,8 +339,13 @@ export async function readTaskWithLocalHistoryFallback(input: {
     })
   }
 
-  await localHistory.ensureFresh()
-  const indexed = localHistory.findSummary(request.session)
+  let indexed = localHistory.findSummary(request.session)
+  if (!indexed) {
+    await localHistory.ensureFresh()
+    indexed = localHistory.findSummary(request.session)
+  }
+  const skipEnsureFresh = indexed !== undefined
+  const skipLiveConnectionState = request.beforeCursor !== undefined
   const isAcpProvider = request.session.providerId === 'agy-local'
     || request.session.providerId === 'claude-code-local'
     || request.session.providerId === 'acp-aiden'
@@ -341,12 +357,12 @@ export async function readTaskWithLocalHistoryFallback(input: {
     || (!isAcpProvider && localHistory.shouldPreferRawRead(request.session, LARGE_TRANSCRIPT_THRESHOLD_BYTES))
 
   if (preferDirectRaw) {
-    const direct = await localHistory.read(request)
+    const direct = await localHistory.read(request, skipEnsureFresh ? { skipEnsureFresh: true } : undefined)
     if (direct) {
       return await withDefaultExecutionPolicy(
         await withLiveConnectionState(
           withPreservedControlActions(direct, liveControlActions),
-          isAcpProvider ? undefined : liveConnectionState,
+          isAcpProvider || skipLiveConnectionState ? undefined : liveConnectionState,
         ),
       )
     }
@@ -384,7 +400,7 @@ export async function readTaskWithLocalHistoryFallback(input: {
       }
     }
 
-    const fallbackRaw = await localHistory.read(request)
+    const fallbackRaw = await localHistory.read(request, skipEnsureFresh ? { skipEnsureFresh: true } : undefined)
     if (fallbackRaw) {
       return await withDefaultExecutionPolicy(
         await withLiveConnectionState(
@@ -393,7 +409,7 @@ export async function readTaskWithLocalHistoryFallback(input: {
             liveControlActions,
             liveResult?.ok ? liveResult.value.supportedControlActions : undefined,
           ),
-          isAcpProvider ? undefined : liveConnectionState,
+          isAcpProvider || skipLiveConnectionState ? undefined : liveConnectionState,
           liveResult?.ok ? liveResult.value.connectionState : undefined,
         ),
       )
@@ -401,7 +417,7 @@ export async function readTaskWithLocalHistoryFallback(input: {
     if (liveResult) return await withDefaultExecutionPolicy(liveResult)
   }
 
-  const fallback = await localHistory.read(request)
+  const fallback = await localHistory.read(request, skipEnsureFresh ? { skipEnsureFresh: true } : undefined)
   return fallback
     ? await withDefaultExecutionPolicy(withPreservedControlActions(fallback, liveControlActions))
     : failure('task-not-found', `Session ${request.session.remoteSessionId} was not found`)
@@ -422,7 +438,7 @@ export function wrapExactAdapterWithLocalHistory(
         localHistory,
         request: value,
         fleetWarm: isFleetWarm(),
-        liveRead: req => base.readTask({ session: req.session }),
+        liveRead: req => base.readTask(req),
         ...(liveControlActions ? { liveControlActions } : {}),
         ...(liveConnectionState ? { liveConnectionState } : {}),
       }),

@@ -7,7 +7,7 @@ import {
   type SshWorkspacesSnapshot,
 } from './service-ssh-workspaces.js'
 import {
-  listTasksWithMeshAliases,
+  listServiceFallbackTasks,
   readFleetTaskWithMeshAlias,
   serviceRuntimeModelCatalog,
   withMeshExactProviderGeneration as withMeshExact,
@@ -561,6 +561,9 @@ export function createServiceCodexPlatform(input: {
     },
     listBase: async value => await (await ensure()).listTasks(value),
   })
+  const getWarmFleet = () => (closed ? undefined : fleet)
+  const fallbackList = async (query: Parameters<typeof listServiceFallbackTasks>[0]['query']) =>
+    await listServiceFallbackTasks({ getWarmFleet, ensureFleet: ensure, external, query })
   const externalWriteUnavailable = () =>
     failure('adapter-read-only', 'This Channel runtime task cannot be changed here')
   const submitExternal = async (
@@ -815,7 +818,7 @@ export function createServiceCodexPlatform(input: {
           fleet?.providerStatuses().filter(s => s.state === 'ready' && s.providerId.startsWith('mesh:'))
             .map(s => s.providerId) ?? [],
         warmFleetInBackground: () => void (!fleet && !closed && ensure().catch(() => undefined)),
-        fallbackList: async q => await listTasksWithMeshAliases(await ensure(), external, q),
+        fallbackList,
         projections: input.externalTasks?.()?.coordinatorTaskProjections?.(),
       }),
     readTask: async value => {
@@ -828,7 +831,7 @@ export function createServiceCodexPlatform(input: {
           localHistory,
           request: value,
           fleetWarm: fleet !== undefined,
-          liveRead: async req => await readFleetTaskWithMeshAlias(await ensure(), req.session),
+          liveRead: async req => await readFleetTaskWithMeshAlias(await ensure(), req),
           liveControlActions: liveControlActionsFor,
           liveConnectionState: liveConnectionStateFor,
         })
