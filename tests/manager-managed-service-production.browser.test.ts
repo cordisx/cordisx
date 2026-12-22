@@ -114,7 +114,10 @@ it.skipIf(chrome === undefined).each([false, true])(
             ready: document.documentElement.dataset.cordisxManagerReady === 'true',
             status: globalThis.__cordisxRuntime?.snapshot?.().plugins?.find(p => p.id === 'fixture-service')?.status,
           })`), { timeout: 45_000 }).toEqual({ ready: true, status: 'failed' })
-          expect(await client.evaluate('Boolean(document.querySelector("[data-tab=plugins]"))')).toBe(true)
+          expect(
+            await client.evaluate('Boolean(document.querySelector("[data-standalone-settings-trigger=\\"true\\"]"))'),
+          )
+            .toBe(true)
           expect(await client.evaluate('globalThis.__fixtureManagedStatus')).toBeUndefined()
           expect(
             await client.evaluate('JSON.stringify(globalThis.__cordisxRuntime.snapshot()) + document.body.textContent'),

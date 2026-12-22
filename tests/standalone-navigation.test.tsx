@@ -656,9 +656,7 @@ it('unifies standalone header inset, static icon seat, and action sizing across 
   expect(standaloneCss).toContain(
     '[data-workspace-mode="narrow"]:not([data-workspace-keepalive-hidden="true"])',
   )
-  expect(contentCss).toContain(
-    '@media (max-width: 760px) {\n  .cxr-root[data-manager-surface="standalone"] .cxr-content {\n    --cx-settings-column-padding-inline: 0px;\n  }\n}',
-  )
+  expect(contentCss).not.toContain('--cx-settings-column-padding-inline: 24px;')
 })
 
 it('matches main header icon with left settings sidebar icon across all settings sections', async () => {

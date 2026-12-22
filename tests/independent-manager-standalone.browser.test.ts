@@ -230,6 +230,16 @@ it.skipIf(chrome === undefined)(
       }).toBe(true)
       await expect.poll(() => releaseFirstEntry !== undefined).toBe(true)
       expect(await first.evaluate("document.body.textContent.includes('正在连接 CordisX')")).toBe(false)
+      expect(
+        await first.evaluate(
+          'Boolean(document.querySelector(\'[data-cordisx-manager-startup] [data-standalone-settings-trigger="true"]\'))',
+        ),
+      ).toBe(true)
+      await first.evaluate(`
+        document
+          .querySelector('[data-cordisx-manager-startup] [data-standalone-settings-trigger="true"]')
+          .click()
+      `)
       const readStartupState = () =>
         first.evaluate(`(() => {
           const root = document.querySelector('[data-cordisx-manager-startup]')
@@ -244,24 +254,24 @@ it.skipIf(chrome === undefined)(
             starting: Boolean(root?.querySelector('[data-manager-starting]')),
           }
         })()`)
-      expect(await readStartupState()).toEqual({
-        sidebarHeading: '设置',
-        mainHeading: '插件',
-        activeTab: 'plugins',
-        startingPage: 'plugins',
-        searchDisabled: true,
-        starting: true,
-      })
-      await first.evaluate(`
-        document
-          .querySelector('[data-cordisx-manager-startup] nav[aria-label="设置"] [data-tab="model-services"]')
-          .click()
-      `)
       await expect.poll(readStartupState).toEqual({
         sidebarHeading: '设置',
         mainHeading: '模型服务',
         activeTab: 'model-services',
         startingPage: 'model-services',
+        searchDisabled: true,
+        starting: true,
+      })
+      await first.evaluate(`
+        document
+          .querySelector('[data-cordisx-manager-startup] nav[aria-label="设置"] [data-tab="plugins"]')
+          .click()
+      `)
+      await expect.poll(readStartupState).toEqual({
+        sidebarHeading: '设置',
+        mainHeading: '插件',
+        activeTab: 'plugins',
+        startingPage: 'plugins',
         searchDisabled: true,
         starting: true,
       })
@@ -274,7 +284,7 @@ it.skipIf(chrome === undefined)(
         },
       ).toBe('ready')
       expect(await first.evaluate('document.documentElement.dataset.cordisxManagerReady')).toBe('true')
-      expect(await first.evaluate('globalThis.__fixtureActivatedRoute.page')).toBe('model-services')
+      expect(await first.evaluate('globalThis.__fixtureActivatedRoute.page')).toBe('plugins')
       const debugOrigin = `http://${new URL(socketUrl).host}`
       const secondUrl = `${origin}/?host=1#${'b'.repeat(64)}`
       const tabResponse = await fetch(`${debugOrigin}/json/new?${encodeURIComponent(secondUrl)}`, { method: 'PUT' })
@@ -315,7 +325,9 @@ it.skipIf(chrome === undefined)(
       expect(await second.evaluate('globalThis.__fixtureRegistryDisposed === true')).toBe(true)
       expect(await second.evaluate('document.documentElement.dataset.cordisxManagerReady')).toBeUndefined()
       expect(
-        await second.evaluate("Boolean(document.querySelector('[data-cordisx-manager-startup] [data-tab=plugins]'))"),
+        await second.evaluate(
+          'Boolean(document.querySelector(\'[data-cordisx-manager-startup] [data-standalone-settings-trigger="true"]\'))',
+        ),
       )
         .toBe(true)
       expect(

@@ -80,7 +80,7 @@ function resolveTheme(input: HTMLTextAreaElement): 'github-dark' | 'github-light
     ?? input.ownerDocument.documentElement.dataset.theme
   if (hostTheme === 'dark') return 'github-dark'
   if (hostTheme === 'light') return 'github-light'
-  return input.ownerDocument.defaultView?.matchMedia('(prefers-color-scheme: dark)').matches === true
+  return input.ownerDocument.defaultView?.matchMedia?.('(prefers-color-scheme: dark)')?.matches === true
     ? 'github-dark'
     : 'github-light'
 }

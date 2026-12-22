@@ -316,6 +316,7 @@ export function ModelServicesPage({
   const noConnections = state.providers.length === 0 && catalog.views.length === 0 && shared.services.length === 0
   const showCatalogState = shared.editing === undefined
     && (registry?.standaloneModelServices === undefined || !sharedAvailable || !noConnections)
+  const hidePlaceholderRuntimes = noConnections && showCatalogState && runtimeState.isPlaceholder
   const filtering = filters.size !== 1 || !filters.has('selectable')
   const noMatches = normalized.length > 0
     && !providers.some(({ provider }) =>
@@ -595,8 +596,8 @@ export function ModelServicesPage({
             )
             : null}
           {(() => {
-            const unified = !transfer.exporting && shared.editing === undefined
-            const canReorder = unified && !normalized
+            const unified = !transfer.exporting
+            const canReorder = unified && !normalized && shared.editing === undefined
             const renderView = (view: CatalogClientState['views'][number]) => {
               const sharedService = sharedById.get(view.providerId)
               return (
@@ -723,7 +724,7 @@ export function ModelServicesPage({
               ? (window as { __cordisxSessionPrincipalV1?: { mode?: string } }).__cordisxSessionPrincipalV1?.mode
               : undefined) === 'guest-readonly'
             const items: Array<{ readonly orderKey: string; readonly node: ReactNode }> = [
-              ...(!isGuestReadOnly
+              ...(!isGuestReadOnly && !hidePlaceholderRuntimes
                 ? activeRuntimeGroups.map(group => ({
                   orderKey: `runtime:${group.key}`,
                   node: (
@@ -752,18 +753,20 @@ export function ModelServicesPage({
                 node: renderShared(entry),
               })),
             ]
-            return (
-              <SortableModelServicesList
-                items={items}
-                savedOrder={savedOrder}
-                enabled={canReorder}
-                zh={zh}
-                onCommitOrder={next => {
-                  setSavedOrder(next)
-                  writeSavedModelServicesOrder(typeof window !== 'undefined' ? window : null, next)
-                }}
-              />
-            )
+            return items.length > 0
+              ? (
+                <SortableModelServicesList
+                  items={items}
+                  savedOrder={savedOrder}
+                  enabled={canReorder}
+                  zh={zh}
+                  onCommitOrder={next => {
+                    setSavedOrder(next)
+                    writeSavedModelServicesOrder(typeof window !== 'undefined' ? window : null, next)
+                  }}
+                />
+              )
+              : null
           })()}
           {transfer.exporting && views.length === 0
             ? <p className="cxr-empty">{zh ? '没有可导出的连接' : 'No exportable connections'}</p>
@@ -815,7 +818,8 @@ export function ModelServicesPage({
               />
             )
             : null}
-          {!transfer.exporting && shared.editing === undefined && unauthenticatedRuntimeGroups.length > 0
+          {!transfer.exporting && shared.editing === undefined && !hidePlaceholderRuntimes
+              && unauthenticatedRuntimeGroups.length > 0
             ? (
               <RuntimeSubscriptionsSection
                 locale={locale}

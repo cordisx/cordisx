@@ -395,6 +395,22 @@ it.skipIf(chrome === undefined)(
       const beforeLostPoll = await first.evaluate<string>(
         "sessionStorage.getItem('cordisx-manager-resume-id')",
       )
+      const openSettingsTab = async (page: CdpClient, tab: 'plugins' | 'model-services') => {
+        await page.evaluate(`(() => {
+          if (!document.querySelector('[data-tab="${tab}"]')) {
+            document.querySelector('[data-standalone-settings-trigger="true"]')?.click()
+          }
+        })()`)
+        await expect.poll(() => page.evaluate(`Boolean(document.querySelector('[data-tab="${tab}"]'))`), {
+          timeout: 10_000,
+        }).toBe(true)
+        await page.evaluate(`document.querySelector('[data-tab="${tab}"]').click()`)
+      }
+      await openSettingsTab(first, 'plugins')
+      await expect.poll(
+        () => first!.evaluate("Boolean(document.querySelector('[data-unified-plugins-page] input[type=search]'))"),
+        { timeout: 10_000 },
+      ).toBe(true)
       await first.evaluate("document.querySelector('[data-unified-plugins-page] input[type=search]').focus()")
       await first.send('Input.insertText', { text: 'fixture-search-draft' })
       expect(await first.evaluate("document.querySelector('[data-unified-plugins-page] input[type=search]').value"))
@@ -477,7 +493,7 @@ it.skipIf(chrome === undefined)(
         }
       })()`)
       for (const page of [first, second]) {
-        await page.evaluate('document.querySelector("[data-tab=model-services]").click()')
+        await openSettingsTab(page, 'model-services')
         await vi.waitFor(async () => {
           expect(await page.evaluate("document.querySelector('.cxms-provider-identity')?.textContent"))
             .toContain('Fixture provider')
@@ -498,7 +514,7 @@ it.skipIf(chrome === undefined)(
         expect(await first!.evaluate('globalThis.__fixtureBeforeCatalogReload')).toBeUndefined()
       }, { timeout: 15_000 })
       await ready(first)
-      await first.evaluate('document.querySelector("[data-tab=model-services]").click()')
+      await openSettingsTab(first, 'model-services')
       await vi.waitFor(async () => {
         expect(await first!.evaluate("document.querySelector('.cxms-provider-identity')?.textContent"))
           .toContain('Fixture provider')

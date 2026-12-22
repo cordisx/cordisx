@@ -189,7 +189,7 @@ function AnimatedMarkSvg({ asset, className }: { readonly asset: AnimatedAsset; 
       renderOfficial()
       return
     }
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true) {
       renderOfficial()
       return
     }
