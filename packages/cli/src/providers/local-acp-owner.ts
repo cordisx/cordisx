@@ -42,7 +42,9 @@ export interface AcpContinuationHistoryBridge {
 /** Host-owned, provider-scoped authority for managed model services. */
 export interface AcpManagedServiceBridge {
   owns(providerId: string): boolean
-  models(providerId: string): Promise<readonly { readonly id: string; readonly label: string }[]>
+  models(providerId: string): Promise<
+    readonly { readonly id: string; readonly label: string; readonly reasoningCapabilities?: unknown }[]
+  >
   connect: ChannelMemoryModelConnection
 }
 

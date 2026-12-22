@@ -120,6 +120,7 @@ export async function listTasksViaLocalHistory(input: {
   readonly localHistory: LocalMultiRuntimeHistoryCatalog
   readonly query: CordisXTasksListInput
   readonly externalSummaries: () => readonly CordisXSessionSummary[]
+  readonly shadowedAgyNativeIds?: ReadonlySet<string>
   readonly activeMeshProviderIds?: () => readonly string[]
   readonly warmFleetInBackground: () => void
   readonly fallbackList: (query: CordisXTasksListInput) => Promise<CordisXPlatformResult<CordisXSessionPage>>
@@ -195,7 +196,11 @@ export async function listTasksViaLocalHistory(input: {
     }
     meshSummaries = deduped
   }
-  const page = await input.localHistory.list(input.query, [...input.externalSummaries(), ...meshSummaries])
+  const page = await input.localHistory.list(
+    input.query,
+    [...input.externalSummaries(), ...meshSummaries],
+    input.shadowedAgyNativeIds,
+  )
   if (
     page.ok
     && (page.value.totalCount ?? page.value.sessions.length) === 0
@@ -481,6 +486,7 @@ export async function listServicePlatformTasks(input: {
   readonly localHistory: LocalMultiRuntimeHistoryCatalog | undefined
   readonly query: CordisXTasksListInput
   readonly externalSummaries: () => readonly CordisXSessionSummary[]
+  readonly shadowedAgyNativeIds?: ReadonlySet<string>
   readonly activeMeshProviderIds: () => readonly string[]
   readonly warmFleetInBackground: () => void
   readonly fallbackList: (query: CordisXTasksListInput) => Promise<CordisXPlatformResult<CordisXSessionPage>>
@@ -491,6 +497,7 @@ export async function listServicePlatformTasks(input: {
       localHistory: input.localHistory,
       query: input.query,
       externalSummaries: input.externalSummaries,
+      ...(input.shadowedAgyNativeIds ? { shadowedAgyNativeIds: input.shadowedAgyNativeIds } : {}),
       activeMeshProviderIds: input.activeMeshProviderIds,
       warmFleetInBackground: input.warmFleetInBackground,
       fallbackList: input.fallbackList,

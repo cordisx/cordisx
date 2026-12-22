@@ -16,7 +16,7 @@ import { channelAcpEnvironment } from './channel-acp-environment.js'
 import { startAgyAcpGatewayRelay } from './agy-acp-gateway-relay.js'
 import { startChannelClaudeRoute } from './channel-claude-route.js'
 import type { ChannelExternalRuntime } from './channel-external-records.js'
-import { applyChannelAcpEffort, type ChannelClaudeEffort } from './channel-acp-effort.js'
+import { applyChannelAcpEffort, type ChannelAcpEffort } from './channel-acp-effort.js'
 import type { McpServer } from '@agentclientprotocol/sdk'
 import { AGY_NATIVE_PROVIDER, agyNativeEnvironment } from './channel-agy-native.js'
 
@@ -49,12 +49,13 @@ export class ChannelAcpWorker {
     readonly transport: AcpTransport,
     private readonly route: string | undefined,
     private readonly model: string,
-    private readonly effort: ChannelClaudeEffort | undefined,
+    private readonly effort: ChannelAcpEffort | undefined,
     private readonly capabilities: Record<string, unknown>,
     private readonly mcpServers: Awaited<ReturnType<typeof channelAcpMcp>>,
     private readonly cleanup: () => Promise<void>,
     private readonly isolatedPlatform = false,
     private readonly historyOnly = false,
+    private readonly nativeAgy = false,
   ) {}
 
   static async start(input: {
@@ -62,7 +63,7 @@ export class ChannelAcpWorker {
     readonly config: HomeConfig
     readonly providerId: string
     readonly model: string
-    readonly effort?: ChannelClaudeEffort
+    readonly effort?: ChannelAcpEffort
     readonly cwd: string
     readonly env: NodeJS.ProcessEnv
     readonly handlers: AcpTransportHandlers
@@ -233,12 +234,13 @@ export class ChannelAcpWorker {
             allowedModels.push(input.previousSelection.model)
           }
         }
-        if (selected.agyAcp.needsRelay) {
+        if (selected.agyAcp.needsRelay || (input.effort !== undefined && input.effort !== 'inherit')) {
           agyRelay = await startAgyAcpGatewayRelay({
             protocol: selected.agyAcp.protocol,
             baseUrl: selected.agyAcp.baseUrl,
             apiKey: selected.agyAcp.apiKey,
             ...(selected.agyAcp.headers ? { headers: selected.agyAcp.headers } : {}),
+            ...(input.effort && input.effort !== 'inherit' ? { reasoningEffort: input.effort } : {}),
             allowedModels,
           })
           env.AGY_LLM_GATEWAY_URL = agyRelay.baseUrl
@@ -333,6 +335,7 @@ export class ChannelAcpWorker {
           cleanup,
           input.isolatedPlatform === true,
           historyOnly,
+          nativeAgy,
         )
       } catch (error) {
         await transport.close()
@@ -367,9 +370,13 @@ export class ChannelAcpWorker {
         runtime: this.runtime,
         effort: this.effort,
         options,
-        set: async () => {
-          throw new Error('ACP_EFFORT_UNAVAILABLE')
-        },
+        dshReasoningEffort: this.isolatedPlatform,
+        set: value =>
+          this.transport.request('session/set_config_option', {
+            sessionId,
+            configId: 'reasoning_effort',
+            value,
+          }, 15_000),
       })
       return
     }
@@ -393,18 +400,24 @@ export class ChannelAcpWorker {
       options = object(changed).configOptions
       current = mode(options)
     }
-    options = await applyChannelAcpEffort({
-      platformThoughtLevel: this.isolatedPlatform && this.runtime === 'agy',
-      runtime: this.runtime,
-      effort: this.effort,
-      options,
-      set: value =>
-        this.transport.request('session/set_config_option', {
-          sessionId,
-          configId: this.isolatedPlatform && this.runtime === 'agy' ? 'thought_level' : 'effort',
-          value,
-        }, 15_000),
-    })
+    const agyAdvertisesThoughtLevel = Array.isArray(options)
+      && options.map(object).some(option => option.id === 'thought_level' && option.type === 'select')
+    if (
+      this.runtime !== 'agy' || this.nativeAgy || !this.isolatedPlatform || agyAdvertisesThoughtLevel
+    ) {
+      options = await applyChannelAcpEffort({
+        platformThoughtLevel: this.isolatedPlatform && this.runtime === 'agy',
+        runtime: this.runtime,
+        effort: this.effort,
+        options,
+        set: value =>
+          this.transport.request('session/set_config_option', {
+            sessionId,
+            configId: this.isolatedPlatform && this.runtime === 'agy' ? 'thought_level' : 'effort',
+            value,
+          }, 15_000),
+      })
+    }
     current = mode(options)
     if (
       current?.currentValue !== 'default'

@@ -1,7 +1,12 @@
 import { assertAgyGatewayPolicy } from '../cli/terminal-agy-policy.js'
 import { createHash, randomUUID } from 'node:crypto'
-import { channelClaudeEffort } from '../launcher/channel-acp-effort.js'
-import { CHANNEL_CLAUDE_EFFORTS } from '../launcher/channel-acp-effort.js'
+import {
+  CHANNEL_ACP_EFFORTS,
+  CHANNEL_CLAUDE_EFFORTS,
+  CHANNEL_DSH_EFFORTS,
+  channelAcpEffort,
+} from '../launcher/channel-acp-effort.js'
+import { parseModelReasoningCapabilities } from '../model-reasoning-capabilities.js'
 import { loadHomeConfig } from '../config/home-config.js'
 import { channelExternalServices } from '../launcher/channel-external-catalog.js'
 import { checkTerminalClient } from '../cli/terminal-client-check.js'
@@ -78,7 +83,9 @@ export class LocalAcpProvider implements ProviderConnection {
     private readonly config: LocalPlatformRuntimeConfig,
     private readonly managedModels: (
       id: string,
-    ) => Promise<readonly { readonly id: string; readonly label: string }[] | undefined>,
+    ) => Promise<
+      readonly { readonly id: string; readonly label: string; readonly reasoningCapabilities?: unknown }[] | undefined
+    >,
   ) {
     this.providerId = config.id
   }
@@ -163,24 +170,42 @@ export class LocalAcpProvider implements ProviderConnection {
           })
         return {
           ok: true,
-          value: models.map((model, index) => ({
-            contract: 'cordisx.platform-model/v1' as const,
-            schemaVersion: 1 as const,
-            ref: { providerId: this.providerId, modelId: model.id },
-            hostId: this.providerId,
-            label: model.label,
-            isDefault: index === 0,
-            features: [
-              'text',
-              'turn-input-files/v1',
-              'turn-input-images-attempt/v1',
-              'configure-idle-model/v1',
-              'interrupt-only/v1',
-              ...(runtime === 'claude-code'
-                ? ['creation-settings/v1', ...CHANNEL_CLAUDE_EFFORTS.map(e => 'reasoning-effort/' + e)]
-                : []),
-            ],
-          })),
+          value: models.map((model, index) => {
+            const caps = runtime === 'agy' || runtime === 'dsh'
+              ? parseModelReasoningCapabilities(
+                'reasoningCapabilities' in model ? model.reasoningCapabilities : undefined,
+              )
+              : undefined
+            const allowedEfforts: readonly string[] = runtime === 'dsh' ? CHANNEL_DSH_EFFORTS : CHANNEL_ACP_EFFORTS
+            const modelEfforts = caps ? caps.efforts.filter(e => allowedEfforts.includes(e)) : []
+            const defaultEffort = caps?.defaultEffort && modelEfforts.includes(caps.defaultEffort)
+              ? caps.defaultEffort
+              : undefined
+            return {
+              contract: 'cordisx.platform-model/v1' as const,
+              schemaVersion: 1 as const,
+              ref: { providerId: this.providerId, modelId: model.id },
+              hostId: this.providerId,
+              label: model.label,
+              isDefault: index === 0,
+              features: [
+                'text',
+                'turn-input-files/v1',
+                'turn-input-images-attempt/v1',
+                'configure-idle-model/v1',
+                'interrupt-only/v1',
+                ...(runtime === 'claude-code'
+                  ? ['creation-settings/v1', ...CHANNEL_CLAUDE_EFFORTS.map(e => 'reasoning-effort/' + e)]
+                  : modelEfforts.length > 0
+                  ? [
+                    'creation-settings/v1',
+                    ...modelEfforts.map(e => 'reasoning-effort/' + e),
+                    ...(defaultEffort ? ['default-reasoning-effort/' + defaultEffort] : []),
+                  ]
+                  : []),
+              ],
+            }
+          }),
         }
       }
       const catalog = await this.catalog()
@@ -296,7 +321,7 @@ export class LocalAcpProvider implements ProviderConnection {
     const effort = input.settings?.reasoningEffort
     if (
       effort
-      && (!channelClaudeEffort(effort)
+      && (!channelAcpEffort(effort)
         || !catalog.value.find(m => m.ref.modelId === input.model.modelId)?.features?.includes(
           'reasoning-effort/' + effort,
         ))
@@ -307,7 +332,7 @@ export class LocalAcpProvider implements ProviderConnection {
       runtime: this.config.runtime ?? 'agy',
       providerId: this.config.serviceId ?? AGY_NATIVE_PROVIDER,
       model: input.model.modelId,
-      ...(channelClaudeEffort(effort) ? { effort } : {}),
+      ...(channelAcpEffort(effort) ? { effort } : {}),
       cwd: input.cwd,
       operationId: randomUUID(),
       allowed: async () => current(),
@@ -337,7 +362,7 @@ export class LocalAcpProvider implements ProviderConnection {
     const c = await this.readSession(input.session)
     if (!c.ok) return c
     if (
-      input.effort && !channelClaudeEffort(input.effort) || c.value.model.modelId !== input.expectedModelId
+      input.effort && !channelAcpEffort(input.effort) || c.value.model.modelId !== input.expectedModelId
       || c.value.state !== 'active'
     ) {
       return fail('invalid-request', 'The runtime cannot apply the requested settings')
@@ -347,7 +372,7 @@ export class LocalAcpProvider implements ProviderConnection {
       {
         providerId: this.config.serviceId ?? AGY_NATIVE_PROVIDER,
         model: input.modelId,
-        ...(channelClaudeEffort(input.effort) ? { effort: input.effort } : {}),
+        ...(channelAcpEffort(input.effort) ? { effort: input.effort } : {}),
       },
       async () => this.current(before),
       () => this.current(before),

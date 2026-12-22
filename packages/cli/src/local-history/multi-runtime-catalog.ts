@@ -459,6 +459,7 @@ export class LocalMultiRuntimeHistoryCatalog {
   async list(
     input: CordisXTasksListInput = {},
     extraLiveSummaries: readonly CordisXSessionSummary[] = [],
+    shadowedAgyNativeIds?: ReadonlySet<string>,
   ): Promise<CordisXPlatformResult<CordisXSessionPage>> {
     if (input.limit !== undefined && (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 500)) {
       return { ok: false, error: { code: 'invalid-request', message: 'Task page limit is invalid' } }
@@ -562,6 +563,9 @@ export class LocalMultiRuntimeHistoryCatalog {
     const regularMatches: LocalIndexedSession[] = []
 
     for (const item of this.sessions) {
+      if (item.providerId === 'agy-local' && shadowedAgyNativeIds?.has(item.remoteSessionId)) {
+        continue
+      }
       // Subagent child transcripts stay hidden from default browsing, but appear when searched by exact ID/URI!
       if (!item.topLevel && (!exactIdHint || !item.remoteSessionId.toLocaleLowerCase().includes(exactIdHint))) {
         continue

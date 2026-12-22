@@ -10,7 +10,7 @@ import { ChannelAcpWorker } from './channel-acp-worker.js'
 import { type ChannelExternalAuthority, channelExternalAuthorityCurrent } from './channel-external-authority.js'
 import type { ChannelConversationStore } from './channel-conversation-store.js'
 import type { ChannelExternalRuntime, ChannelExternalSession } from './channel-external-records.js'
-import { type ChannelClaudeEffort, channelClaudeEffort } from './channel-acp-effort.js'
+import { type ChannelAcpEffort, channelAcpEffort, channelClaudeEffort } from './channel-acp-effort.js'
 import type { ChannelNativeTurnResult } from './channel-native-result.js'
 import { channelManagedExternalServices } from './channel-managed-external-service.js'
 import type { ChannelMemoryModelConnection } from './channel-user-memory-model.js'
@@ -167,7 +167,7 @@ export class ChannelAcpSessions {
         readonly runtime: ChannelExternalRuntime
         readonly providerId: string
         readonly model: string
-        readonly effort?: ChannelClaudeEffort
+        readonly effort?: ChannelAcpEffort
         readonly cwd: string
         readonly allowed: () => Promise<boolean>
         readonly current: (state: import('./channel-conversation-store.js').ChannelConversationState) => boolean
@@ -318,7 +318,7 @@ export class ChannelAcpSessions {
 
   async select(
     id: string,
-    target: { readonly providerId: string; readonly model: string; readonly effort?: ChannelClaudeEffort },
+    target: { readonly providerId: string; readonly model: string; readonly effort?: ChannelAcpEffort },
     beforeEffect?: () => Promise<boolean>,
     beforeCommit?: (state: import('./channel-conversation-store.js').ChannelConversationState) => boolean,
   ) {
@@ -335,8 +335,10 @@ export class ChannelAcpSessions {
     }
     if (
       effort !== undefined
-      && ((session.runtime !== 'claude-code' && !(session.runtime === 'agy' && this.input.platformToolPolicy))
-        || !channelClaudeEffort(effort))
+      && (session.runtime === 'claude-code'
+        ? !channelClaudeEffort(effort)
+        : !((session.runtime === 'agy' || session.runtime === 'dsh') && this.input.platformToolPolicy
+          && channelAcpEffort(effort)))
     ) {
       return { status: 'rejected' as const, reason: 'external-settings-unavailable' }
     }
@@ -659,7 +661,7 @@ export class ChannelAcpSessions {
     readonly runtime?: ChannelExternalRuntime
     readonly providerId?: string
     readonly model?: string
-    readonly effort?: ChannelClaudeEffort
+    readonly effort?: ChannelAcpEffort
     readonly cwd: string
     readonly projectId?: string
     readonly prompt: string

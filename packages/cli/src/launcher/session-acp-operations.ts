@@ -274,7 +274,7 @@ export class SessionAcpOperations {
           providerId: session.providerId,
           model: session.model,
           projectId: session.projectId,
-          ...(session.effort ? { effort: session.effort } : {}),
+          ...(channelClaudeEffort(session.effort) ? { effort: session.effort } : {}),
         })
     const selected = runtime(args.runtime)
     if (!selected) return { status: 'rejected', reason: 'invalid-runtime' }
