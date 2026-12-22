@@ -9,6 +9,7 @@ import {
 } from './manager-web-renderer-open.js'
 import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import os from 'node:os'
 import { extractApiKeyFromRequest } from '../auth/api-keys.js'
 import { createApiKeySession } from './manager-web-api-key-routes.js'
 import type { PluginManagementRpcOperation } from '../launcher/management-rpc.js'
@@ -25,10 +26,11 @@ import { createManagerWebPaneControlBridge } from '../pane-control/http-routes.j
 import { handlePaneEffectsHttpRequest } from '../pane-effects/http-routes.js'
 import { createManagerWebAuthController } from './manager-web-auth-controller.js'
 import { handlePublicBrandingRoutes } from './manager-web-branding-routes.js'
+import { handleManagerWebExtensionRoutes, handlePublicAgentPlanRoutes } from './manager-web-plugin-skills-routes.js'
 import type { StartManagerWebOptions } from './manager-web-options.js'
 import { handleManagerWebServiceRoutes } from './manager-web-service-routes.js'
 import { handleManagerWebUsageRoutes } from './manager-web-usage-routes.js'
-import { UsageOverviewService } from '../local-history/index.js'
+import { createManagerWebTelemetryServices } from './manager-web-quota-routes.js'
 import type { ManagerOwner } from './manager-owner.js'
 import type { ManagerRendererGatewayProof } from './manager-renderer-gateway.js'
 import { createManagerRendererGraphSession } from './manager-renderer-graph-session.js'
@@ -42,9 +44,10 @@ import * as managerResume from './manager-session-resume.js'
 import type { ManagerRecoveryStore } from './manager-recovery-store.js'
 import {
   buildPublicOriginAllowlist,
+  closeManagerWebResources,
   createListenerOriginResolver,
-  listenManagerWeb,
-  listenManagerWebPublic,
+  type ManagerWebStreamController,
+  startManagerWebServers,
 } from './manager-web-listener.js'
 import { makeManagerSessionRoom } from './manager-web-session-capacity.js'
 import { ManagerBootstrapEntries } from './manager-bootstrap-entries.js'
@@ -56,11 +59,7 @@ import type { ManagerLifecyclePolls } from './manager-lifecycle-polls.js'
 import { handleManagerRendererLifecycleHttp } from './manager-renderer-lifecycle-http.js'
 import { handleManagerWebAttachmentHttp } from './manager-web-attachments.js'
 import { handleManagerWebChannelAvatarHttp } from './manager-web-channel-avatars.js'
-import {
-  attachManagerWebStream,
-  type ManagerSessionTerminationReason,
-  type ManagerWebStreamAuthorizer,
-} from './manager-web-stream.js'
+import { type ManagerSessionTerminationReason, type ManagerWebStreamAuthorizer } from './manager-web-stream.js'
 import { createManagerWebSessionRetirer } from './manager-web-session-retire.js'
 import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import { canonicalManagedConsoleBrowserOrigins } from '../launcher/managed-console-browser-gateway.js'
@@ -124,14 +123,8 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
   const staticCache = new ManagerWebStaticAssetCache()
   const compressionCache = new ManagerWebCompressionCache()
   const shellHomeDir = options.homeDir ?? owner.homeDir
-  const ownedUsageOverview = options.usageOverview
-    ? undefined
-    : new UsageOverviewService({
-      ...(options.localHistory ? { localHistory: options.localHistory } : {}),
-      ...(options.env ? { env: options.env } : {}),
-      ...(shellHomeDir ? { homeDir: shellHomeDir } : {}),
-    })
-  const usageOverview = options.usageOverview ?? ownedUsageOverview
+  const telemetry = createManagerWebTelemetryServices({ ...options, homeDir: shellHomeDir })
+  const { usageOverview, quotaServices } = telemetry
   const sessions = new Map<string, BrowserSession>()
   const browserSessionId = createManagerBrowserSessionIdIssuer(options.rendererGateway)
   const resumes = new managerResume.ManagerSessionResumeGrants(
@@ -150,8 +143,8 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
     getPublicListenerAuthority: () => publicListenerAuthority,
   })
   let publicServer: Server | undefined
-  let streamController: ReturnType<typeof attachManagerWebStream> | undefined
-  let publicStreamController: ReturnType<typeof attachManagerWebStream> | undefined
+  let streamController: ManagerWebStreamController | undefined
+  let publicStreamController: ManagerWebStreamController | undefined
   const ownerConsoleOrigins = owner.managerConsoleOrigins === undefined
     ? undefined
     : canonicalManagedConsoleBrowserOrigins(owner.managerConsoleOrigins)
@@ -380,14 +373,15 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
         resolvePolicy: authController.resolvePolicy,
       })
     ) return
+    if (
+      await handlePublicAgentPlanRoutes({ request, response, url, homeDir: options.homeDir ?? shellHomeDir })
+    ) return
     if (await devChannel.read(request, response, url, publicOrigin, sessions)) return
     if (
       (request.method === 'GET' || request.method === 'HEAD')
       && (url.pathname === '/manager' || url.pathname === '/manager/')
     ) {
-      if (isPublicListener && authController.redirectUnauthenticatedPublicDocument(request, response)) {
-        return
-      }
+      if (isPublicListener && authController.redirectUnauthenticatedPublicDocument(request, response)) return
       response.writeHead(303, {
         location: `/${url.search}`,
         'cache-control': 'no-store',
@@ -611,9 +605,21 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
           principal: session.principal,
           canManageModels: policy.can('host.models.manage'),
           usageOverview,
+          quotaServices,
           meshService: options.meshService,
           activeSession,
           revoked,
+        })
+      ) return
+      if (
+        await handleManagerWebExtensionRoutes({
+          request,
+          response,
+          url,
+          homeDir: options.homeDir ?? shellHomeDir,
+          profileId: owner.profileId,
+          userHomeDir: options.env?.HOME || os.homedir(),
+          principal: session.principal,
         })
       ) return
       const paneCtx = { request, response, url, principal: session.principal, policy }
@@ -919,50 +925,38 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
   const getPrincipalBySessionId = (id: string): ManagerPrincipal | undefined =>
     [...sessions.values()].find(s => s.id === id)?.principal
   const principalStreamAuthorizer = authController.wrapStreamAuthorizer(getPrincipalBySessionId)
-  if (options.onUnavailable) server.on('error', options.onUnavailable)
-  const attachStream = (
-    targetServer: Server,
-    getAuthority: (req?: IncomingMessage) => string,
-    getManagerOrigin: (req?: IncomingMessage) => string,
-    trustForwardedHost = false,
-  ) =>
-    options.realtimeHub && attachManagerWebStream({
-      server: targetServer,
-      owner,
-      hub: options.realtimeHub,
-      getAuthority,
-      getManagerOrigin,
-      getSession: token => sessions.get(token),
-      ...(options.rendererGateway === undefined ? {} : { rendererGateway: options.rendererGateway }),
-      ...(options.authorizeStreamSubscription === undefined
-        ? {}
-        : { authorizeSubscription: options.authorizeStreamSubscription }),
-      authorizePrincipal: principalStreamAuthorizer,
-      ...(browserCdp.ignoreStreamPathnames ? { ignorePathnames: browserCdp.ignoreStreamPathnames } : {}),
-      ...(trustForwardedHost ? { trustForwardedHost: true } : {}),
-    })
-  streamController = attachStream(server, () => authority, () => managerOrigin)
-  browserCdp.attachServer(server, () => managerOrigin)
-  const localOrigin = await listenManagerWeb(server, publicOrigin === undefined ? options.recovery : undefined)
-  managerOrigin = publicOrigin ?? localOrigin
-  authority = new URL(managerOrigin).host
-  if (options.webAccess?.enabled) {
-    const bindHost = options.webAccess.bindHost ?? '0.0.0.0'
-    publicServer = createServer((request, response) => void handleHttpRequest(request, response, true))
-    if (options.onUnavailable) publicServer.on('error', options.onUnavailable)
-    const bound = await listenManagerWebPublic(publicServer, bindHost, options.webAccess.port ?? 19646)
-    const primary = options.webAccess.publicOrigin ?? publicAllowlist[0]
-    publicListenerOrigin = primary ?? `http://${bindHost === '0.0.0.0' ? '127.0.0.1' : bindHost}:${bound.port}`
-    publicListenerAuthority = primary ? new URL(primary).host : undefined
-    const resolvePublicOrigin = (req?: IncomingMessage) => resolveRequestOrigin(req, true).effectiveOrigin
-    publicStreamController = attachStream(
-      publicServer,
-      req => resolveRequestOrigin(req, true).effectiveAuthority,
-      resolvePublicOrigin,
-      publicAllowlist.length > 0,
-    )
-    browserCdp.attachServer(publicServer, resolvePublicOrigin)
-  }
+  const started = await startManagerWebServers({
+    server,
+    publicOrigin,
+    recovery: options.recovery,
+    webAccess: options.webAccess,
+    publicAllowlist,
+    handleHttpRequest,
+    onUnavailable: options.onUnavailable,
+    resolveRequestOrigin,
+    stream: options.realtimeHub
+      ? {
+        owner,
+        hub: options.realtimeHub,
+        getSession: token => sessions.get(token),
+        rendererGateway: options.rendererGateway,
+        authorizeSubscription: options.authorizeStreamSubscription,
+        authorizePrincipal: principalStreamAuthorizer,
+        ignorePathnames: browserCdp.ignoreStreamPathnames,
+      }
+      : undefined,
+    attachCdpServer: (srv, getOrigin) => browserCdp.attachServer(srv, getOrigin),
+    onLocalOrigin: (origin, host) => {
+      managerOrigin = origin
+      authority = host
+    },
+  })
+  const { localOrigin } = started
+  streamController = started.streamController
+  publicServer = started.publicServer
+  publicListenerOrigin = started.publicListenerOrigin
+  publicListenerAuthority = started.publicListenerAuthority
+  publicStreamController = started.publicStreamController
   return {
     url: issueUrl(),
     origin: managerOrigin,
@@ -974,26 +968,31 @@ export async function startManagerWeb(owner: ManagerOwner, options: StartManager
     revokeUrl,
     bootstrapCacheStats: () => bootstrapCache.stats(),
     async close(input: { readonly preserveResume?: boolean } = {}) {
-      ownedUsageOverview?.close()
-      devChannel.close()
-      bootstrapCache.clear()
-      compressionCache.clear()
-      authController.clearAuthGrants()
-      publicConsoles?.close()
-      await bootstraps.close()
-      directAttempts.close()
       const preserve = input.preserveResume === true && options.recovery !== undefined
-      await Promise.allSettled([...sessions.keys()].map(token => retireSession(token, preserve)))
-      await streamController?.close()
-      await publicStreamController?.close()
-      await Promise.all([browserCdp.close(), paneControl.close()])
-      resumes.close(preserve)
-      server.closeAllConnections()
-      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
-      if (publicServer) {
-        publicServer.closeAllConnections()
-        await new Promise<void>((resolve, reject) => publicServer!.close(error => error ? reject(error) : resolve()))
-      }
+      await closeManagerWebResources({
+        preserveResume: preserve,
+        syncClose: () => {
+          telemetry.close()
+          devChannel.close()
+          bootstrapCache.clear()
+          compressionCache.clear()
+          authController.clearAuthGrants()
+          publicConsoles?.close()
+        },
+        closeBootstraps: () => bootstraps.close(),
+        closeDirectAttempts: () => directAttempts.close(),
+        retireSessions: async p => {
+          await Promise.allSettled([...sessions.keys()].map(t => retireSession(t, p)))
+        },
+        closeStreamsAndBridges: async () => {
+          await streamController?.close()
+          await publicStreamController?.close()
+          await Promise.all([browserCdp.close(), paneControl.close()])
+        },
+        closeResumes: p => resumes.close(p),
+        server,
+        publicServer,
+      })
     },
   }
 }

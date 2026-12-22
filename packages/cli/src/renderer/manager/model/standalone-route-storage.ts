@@ -10,7 +10,16 @@ const primaryPages = new Set([
   'about',
   'model-services',
 ])
-const pluginPages = new Set(['readme', 'config', 'permissions', 'runtime', 'logs', 'extension-points', 'routes'])
+const pluginPages = new Set([
+  'readme',
+  'skills',
+  'config',
+  'permissions',
+  'runtime',
+  'logs',
+  'extension-points',
+  'routes',
+])
 const identifier = (value: unknown): value is string =>
   typeof value === 'string' && /^[A-Za-z0-9@][A-Za-z0-9@._:/-]{0,255}$/u.test(value)
 const object = (value: unknown): Record<string, unknown> | undefined =>

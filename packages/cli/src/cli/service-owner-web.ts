@@ -291,6 +291,13 @@ export function ownerWebStatus(enabled: boolean, unavailable: boolean, manager: 
     : 'ready' as const
 }
 
+export async function closeRendererBootstrapStrict(
+  bootstrap: { close(): Promise<boolean> } | undefined,
+): Promise<void> {
+  if (!bootstrap) return
+  if (!await bootstrap.close()) throw new Error('renderer-bootstrap-retirement-unconfirmed')
+}
+
 export async function runOwnerCloseSteps(
   steps: readonly (() => unknown)[],
   initialFailure: unknown,
@@ -303,5 +310,32 @@ export async function runOwnerCloseSteps(
       failure ??= error ?? new Error('service cleanup failed')
     }
   }
+  return failure
+}
+
+export async function finalizeOwnerCleanup(input: {
+  readonly supervisor: Awaited<ReturnType<typeof createSupervisorRuntime>>
+  readonly serviceReady: boolean
+  readonly failure: unknown
+  readonly formatFailure: (error: unknown) => string
+  readonly onFailure: (error: unknown) => void
+}): Promise<unknown> {
+  let { failure } = input
+  let cleanupRecorded = false
+  if (input.serviceReady) {
+    try {
+      cleanupRecorded = await input.supervisor.markServiceCleanup(
+        failure === undefined ? { ok: true } : { ok: false, failure: input.formatFailure(failure) },
+      )
+    } catch (error) {
+      failure ??= error ?? new Error('service cleanup receipt unavailable')
+    }
+    if (!cleanupRecorded) failure ??= new Error('service cleanup receipt unavailable')
+  }
+  if (failure !== undefined) {
+    input.onFailure(failure)
+    if (!cleanupRecorded) await input.supervisor.markFailed(input.formatFailure(failure)).catch(() => undefined)
+  }
+  await input.supervisor.close()
   return failure
 }

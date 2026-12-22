@@ -6,6 +6,7 @@ import type { NativeRouteSnapshot } from '../packages/cli/src/renderer/manager/n
 import { managerModel, managerSnapshot, reactManagerFixture } from './helpers/react-manager.js'
 
 vi.mock('../packages/cli/src/renderer/host-ui/BrandMark.js', () => ({
+  AnimatedBrandMark: () => <span />,
   BrandMark: () => <span data-brand-mark="true" />,
   createBrandMarkElement: (document: Document) => document.createElement('span'),
 }))
@@ -224,6 +225,8 @@ describe('Host Manager workspace presentation', () => {
       expect(document.querySelector('[data-cordisx-manager-workspace="true"]')).not.toBeNull()
       expect(titlebarSeat.querySelector('[aria-label="Close"]')).toBeNull()
       expect(document.getElementById('root')!.hidden).toBe(false)
+      await fixture.click('[data-standalone-settings-trigger="true"]')
+      await fixture.click('[data-tab="plugins"]')
       await fixture.click('[data-plugin-id="gateway"]')
       await fixture.click('[data-plugin-detail-tab="config"]')
       const draft = fixture.element('[aria-label="Draft configuration"]') as HTMLInputElement

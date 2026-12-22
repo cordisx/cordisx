@@ -117,6 +117,7 @@ export const PLUGIN_SHARING_DEMO_COPY = {
 
 export const PLUGIN_TAB_COPY = {
   'plugin-tab.readme': { en: 'README', 'zh-CN': 'README' },
+  'plugin-tab.skills': { en: 'Skills', 'zh-CN': 'Skills' },
   'plugin-tab.configuration': { en: 'Configuration', 'zh-CN': '配置管理' },
   'plugin-tab.permissions': { en: 'Permissions', 'zh-CN': '权限' },
   'plugin-tab.runtime': { en: 'Runtime status', 'zh-CN': '运行状态' },

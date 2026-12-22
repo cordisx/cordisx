@@ -44,11 +44,11 @@ export class BrowserDesktopWebManagerBinding implements DesktopWebManagerBinding
     this.view[DESKTOP_WEB_MANAGER_RECEIVER] = payload => this.receive(payload)
   }
 
-  resolve(path = '/manager/plugins'): Promise<DesktopWebManagerResolution> {
+  resolve(path = '/manager/about'): Promise<DesktopWebManagerResolution> {
     return this.send({ kind: 'resolve', path })
   }
 
-  openExternal(path = '/manager/plugins'): Promise<{ readonly opened: boolean; readonly url: string }> {
+  openExternal(path = '/manager/about'): Promise<{ readonly opened: boolean; readonly url: string }> {
     return this.send({ kind: 'open-external', path })
   }
 

@@ -105,7 +105,7 @@ describe('Desktop bottom-left rail entry & in-app Web Manager modal', () => {
     const { document } = dom.window
     const model = managerModel(managerSnapshot({ localization: { locale: 'zh-CN', direction: 'ltr', version: 1 } }))
     const webManager: DesktopWebManagerBinding = {
-      resolve: vi.fn(async (path = '/manager/plugins') => ({
+      resolve: vi.fn(async (path = '/manager/about') => ({
         status: 'ready',
         webOrigin: 'http://127.0.0.1:43110',
         url: `http://127.0.0.1:43110${path}`,
@@ -164,13 +164,13 @@ describe('Desktop bottom-left rail entry & in-app Web Manager modal', () => {
     const controller = new HostManagerNavigationController()
 
     let currentPort = 43110
-    const resolveMock = vi.fn(async (path = '/manager/plugins'): Promise<DesktopWebManagerResolution> => ({
+    const resolveMock = vi.fn(async (path = '/manager/about'): Promise<DesktopWebManagerResolution> => ({
       status: 'ready',
       webOrigin: `http://127.0.0.1:${currentPort}`,
       url: `http://127.0.0.1:${currentPort}${path}`,
       path,
     }))
-    const openExternalMock = vi.fn(async (path = '/manager/plugins') => ({
+    const openExternalMock = vi.fn(async (path = '/manager/about') => ({
       opened: true,
       url: `http://127.0.0.1:${currentPort}${path}`,
     }))
@@ -201,7 +201,7 @@ describe('Desktop bottom-left rail entry & in-app Web Manager modal', () => {
 
       const firstIframe = document.querySelector<HTMLIFrameElement>('[data-cordisx-web-manager-iframe="true"]')!
       expect(firstIframe).not.toBeNull()
-      expect(firstIframe.getAttribute('src')).toBe('http://127.0.0.1:43110/manager/plugins')
+      expect(firstIframe.getAttribute('src')).toBe('http://127.0.0.1:43110/manager/about')
       expect(firstIframe.getAttribute('allow')).toBe('clipboard-read; clipboard-write')
       await act(async () => {
         firstIframe.dispatchEvent(new dom.window.Event('load'))
@@ -286,7 +286,7 @@ describe('Desktop bottom-left rail entry & in-app Web Manager modal', () => {
 
     let reachable = false
     const webManager: DesktopWebManagerBinding = {
-      resolve: vi.fn(async (path = '/manager/plugins'): Promise<DesktopWebManagerResolution> =>
+      resolve: vi.fn(async (path = '/manager/about'): Promise<DesktopWebManagerResolution> =>
         reachable
           ? {
             status: 'ready',
@@ -301,7 +301,7 @@ describe('Desktop bottom-left rail entry & in-app Web Manager modal', () => {
             webOrigin: 'http://127.0.0.1:43110',
           }
       ),
-      openExternal: vi.fn(async (path = '/manager/plugins') => ({
+      openExternal: vi.fn(async (path = '/manager/about') => ({
         opened: true,
         url: `http://127.0.0.1:43110${path}`,
       })),
@@ -321,7 +321,7 @@ describe('Desktop bottom-left rail entry & in-app Web Manager modal', () => {
 
       const fallback = document.querySelector<HTMLElement>('[data-cordisx-web-modal-fallback="true"]')!
       expect(fallback).not.toBeNull()
-      expect(fallback.textContent).toContain('http://127.0.0.1:43110/manager/plugins')
+      expect(fallback.textContent).toContain('http://127.0.0.1:43110/manager/about')
       expect(fallback.textContent).toContain('cordisx status')
 
       reachable = true
@@ -333,7 +333,7 @@ describe('Desktop bottom-left rail entry & in-app Web Manager modal', () => {
       expect(document.querySelector('[data-cordisx-web-modal-fallback="true"]')).toBeNull()
       expect(
         document.querySelector<HTMLIFrameElement>('[data-cordisx-web-manager-iframe="true"]')?.getAttribute('src'),
-      ).toBe('http://127.0.0.1:43110/manager/plugins')
+      ).toBe('http://127.0.0.1:43110/manager/about')
     } finally {
       await act(async () => dispose?.())
       dom.window.close()

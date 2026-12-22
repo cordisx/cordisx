@@ -1,9 +1,10 @@
-import { link, lstat, mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises'
+import { lstat, mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { processIdentityStatus, processStartIdentity } from '../cli/supervisor-state.js'
 import { lockChatExecutionThread } from './chat-execution-store-lock.js'
 import type { ChatExecutionRecord } from './chat-execution-preferences.js'
+import { publishFileExclusive } from './exclusive-file-publish.js'
 
 interface DispatchIntent {
   schema: 'cordisx.chat-execution-dispatch/v1'
@@ -24,19 +25,7 @@ interface CreationIntent {
 
 /** Publish without replacing another intent, even on filesystems without hard links. */
 async function publishIntent(temporary: string, filename: string) {
-  try {
-    await link(temporary, filename)
-  } catch (error) {
-    if (!['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
-    const contents = await readFile(temporary)
-    const handle = await open(filename, 'wx', 0o600)
-    try {
-      await handle.writeFile(contents)
-      await handle.sync()
-    } finally {
-      await handle.close()
-    }
-  }
+  await publishFileExclusive(temporary, filename, 0o600, { sync: true })
 }
 
 /** Preserve all saved choices while recording that a native effect may have happened. */

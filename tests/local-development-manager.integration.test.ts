@@ -88,6 +88,12 @@ describe('local development Manager projection', () => {
     expect(publicJson).not.toContain('ancestor-ownership')
     dom.window.document.querySelector<HTMLButtonElement>('[data-cordisx-manager-trigger]')!.click()
     await new Promise(resolve => setTimeout(resolve, 0))
+    if (dom.window.document.querySelector('[data-tab="plugins"]') === null) {
+      dom.window.document.querySelector<HTMLButtonElement>('[data-standalone-settings-trigger="true"]')?.click()
+      await new Promise(resolve => setTimeout(resolve, 0))
+    }
+    dom.window.document.querySelector<HTMLButtonElement>('[data-tab="plugins"]')?.click()
+    await new Promise(resolve => setTimeout(resolve, 0))
     const pluginsPage = dom.window.document.querySelector<HTMLElement>('[data-unified-plugins-page]')
     expect(pluginsPage).not.toBeNull()
     expect(pluginsPage?.querySelector('[data-installed-plugin-results]')).not.toBeNull()

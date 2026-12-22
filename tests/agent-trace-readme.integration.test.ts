@@ -182,9 +182,15 @@ describe('Agent Trace built README projection', () => {
     trigger?.click()
     for (
       let attempt = 0;
-      attempt < 200 && dom.window.document.querySelector('[data-plugin-id="agent-trace-showcase"]') === null;
+      attempt < 200
+      && dom.window.document.querySelector('[data-plugin-id="agent-trace-showcase"]') === null;
       attempt += 1
     ) {
+      if (dom.window.document.querySelector('[data-tab="plugins"]') === null) {
+        dom.window.document.querySelector<HTMLButtonElement>('[data-standalone-settings-trigger="true"]')?.click()
+      } else {
+        dom.window.document.querySelector<HTMLButtonElement>('[data-tab="plugins"]')?.click()
+      }
       await new Promise(resolve => setTimeout(resolve, 10))
     }
     dom.window.document.querySelector<HTMLButtonElement>('[data-plugin-id="agent-trace-showcase"]')!.click()

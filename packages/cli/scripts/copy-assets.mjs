@@ -56,6 +56,8 @@ const preservedRendererStyles = [
   'renderer/manager/manager-nav-rail-position.css',
   'renderer/manager/manager-settings-search.css',
   'renderer/manager/manager-account-menu.css',
+  'renderer/manager/manager-quota-popover.css',
+  'renderer/manager/manager-quota-detail.css',
   'renderer/manager/manager-browse.css',
   'renderer/manager/manager-session-review.css',
   'renderer/manager/desktop-web-manager-modal.css',
@@ -65,6 +67,7 @@ const preservedRendererStyles = [
   'renderer/manager/pages/model-catalog/model-service-editor.css',
   'renderer/manager/pages/model-catalog/layered-model-preferences.css',
   'renderer/manager/pages/pane-observability.css',
+  'renderer/manager/pages/plugin-skills-panel.css',
   'pane-effects/ui/pane-action-overlay.css',
 ]
 

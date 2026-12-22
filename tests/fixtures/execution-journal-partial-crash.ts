@@ -1,3 +1,4 @@
+import { constants } from 'node:fs'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import path from 'node:path'
 
@@ -7,9 +8,13 @@ const actualOpen = fs.open
 ;(fs as any).link = async () => {
   throw Object.assign(new Error('synthetic unsupported link'), { code: 'ENOTSUP' })
 }
-;(fs as any).open = async (name: string, flags: string, mode?: number) => {
+;(fs as any).open = async (name: string, flags: string | number, mode?: number) => {
   const handle = await actualOpen(name, flags, mode)
-  if (flags !== 'wx' || name.includes('.pending-') || !name.includes('.dispatch-intents/')) return handle
+  const isExclusiveCreate = flags === 'wx'
+    || (typeof flags === 'number'
+      && (flags & (constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL))
+        === (constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL))
+  if (!isExclusiveCreate || name.includes('.pending-') || !name.includes('.dispatch-intents/')) return handle
   return new Proxy(handle, {
     get(target, property) {
       if (property === 'writeFile') {

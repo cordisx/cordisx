@@ -426,7 +426,7 @@ export function ManagerApp(
     windowTarget: triggerSeat.ownerDocument.defaultView,
     locale: snapshot.localization.locale,
     routeKey: JSON.stringify(router.route),
-    onNavigateHome: () => router.restore([{ kind: 'primary', page: 'plugins' }]),
+    onNavigateHome: () => router.restore([{ kind: 'primary', page: 'about' }]),
   })
   const { preferences: uiPreferences } = useManagerUiPreferences(triggerSeat.ownerDocument.defaultView)
   const brandingWindow = standaloneMode ? triggerSeat.ownerDocument.defaultView : null

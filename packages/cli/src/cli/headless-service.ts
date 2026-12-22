@@ -45,7 +45,7 @@ import {
   channelCredentialReferences,
   prepareHeadlessModelServices,
 } from '../launcher/headless-model-services.js'
-import { declarationCatalogEntry, projectModelServicesToCodex } from '../launcher/model-service-projection.js'
+import { projectModelServicesToCodex, resolveDeclaredCodexProviders } from '../launcher/model-service-projection.js'
 import { buildCodexRouteEvidence, modelServiceRuntimeEnvironment } from '../launcher/model-service-runtime.js'
 import { nativeOpenAiRecoveryEnabled, startResponsesRecovery } from '../launcher/responses-recovery-composition.js'
 import { prepareResponsesRecoveryRequest } from '../../assets/launcher/native-responses-recovery.mjs'
@@ -218,7 +218,7 @@ export async function startHeadlessService(input: {
                 environment,
                 nativePlatformCatalog: input.managedRuntime?.nativeCodexCatalog,
                 managedCodexRuntime: input.managedRuntime,
-                declaredProviders: available.map(service => declarationCatalogEntry(service, 'codex')),
+                declaredProviders: await resolveDeclaredCodexProviders(available, input),
                 onRequest: async (method, params, id) =>
                   (method === 'item/tool/call' ? await platform.nativeContinuationToolCall?.(params) : undefined)
                     ?? await authority.authority.request(method, params, id),
@@ -582,7 +582,7 @@ export async function startHeadlessService(input: {
             channelSessionMcpBinding: sessionMcp.bindingPath,
             nativePlatformCatalog: input.managedRuntime?.nativeCodexCatalog,
             managedCodexRuntime: input.managedRuntime,
-            declaredProviders: availableServices.map(service => declarationCatalogEntry(service, 'codex')),
+            declaredProviders: await resolveDeclaredCodexProviders(availableServices, input),
             ...(catalog ? { modelCatalogPath: catalog.path } : {}),
             ...(reviewCatalog ? { modelCatalogPath: reviewCatalog.path, modelCatalogPreserveProvider: true } : {}),
             ...(forceNativeOpenAiForRecovery ? { forceNativeOpenAiForRecovery, nativeRecoveryReady } : {}),

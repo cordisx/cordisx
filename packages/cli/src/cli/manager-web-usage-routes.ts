@@ -10,6 +10,7 @@ import {
 } from '../usage-overview-contracts.js'
 import { isAdminPrincipal, isGuestPrincipal, type ManagerPrincipal } from './manager-auth-principal.js'
 import { managerWebBody as readBody, managerWebJson as json } from './manager-web-http.js'
+import { handleManagerWebQuotaRoutes, type ManagerWebQuotaServices } from './manager-web-quota-routes.js'
 
 /** Handle `/api/usage/overview` (read-only) and `/api/usage/pricing` (read + admin write) requests. */
 export async function handleManagerWebUsageRoutes(params: {
@@ -19,12 +20,26 @@ export async function handleManagerWebUsageRoutes(params: {
   readonly principal: ManagerPrincipal
   readonly canManageModels?: boolean
   readonly usageOverview: UsageOverviewService | undefined
+  readonly quotaServices?: ManagerWebQuotaServices | undefined
   readonly meshService?: MeshNodeService | undefined
   readonly activeSession: () => boolean
   readonly revoked: () => void
 }): Promise<boolean> {
-  const { request, response, url, principal, usageOverview, meshService, activeSession, revoked } = params
+  const { request, response, url, principal, usageOverview, quotaServices, meshService, activeSession, revoked } =
+    params
   const canManageModels = params.canManageModels ?? isAdminPrincipal(principal)
+  if (
+    await handleManagerWebQuotaRoutes({
+      request,
+      response,
+      url,
+      principal,
+      canManageModels,
+      quotaServices,
+      activeSession,
+      revoked,
+    })
+  ) return true
   if (url.pathname === '/api/usage/pricing') {
     if (request.method !== 'GET' && request.method !== 'PUT') {
       json(response, 405, { error: 'METHOD_NOT_ALLOWED' })

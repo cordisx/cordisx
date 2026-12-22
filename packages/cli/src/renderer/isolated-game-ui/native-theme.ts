@@ -10,7 +10,7 @@ export function gameUiTheme(document: Document) {
       }
       observer.observe(document.documentElement, options)
       if (document.body) observer.observe(document.body, options)
-      const media = document.defaultView?.matchMedia('(prefers-color-scheme: dark)')
+      const media = document.defaultView?.matchMedia?.('(prefers-color-scheme: dark)')
       media?.addEventListener('change', update)
       return () => {
         observer.disconnect()

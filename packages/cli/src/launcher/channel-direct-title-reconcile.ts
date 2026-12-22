@@ -3,7 +3,11 @@ import type { ChannelConversationAccess } from './channel-conversation-access.js
 import { isThread } from './channel-conversation-consumer-contract.js'
 import { conversationDisplayName } from './channel-conversation-display-store.js'
 import { sameConversation } from './channel-conversation-refs.js'
-import type { ChannelConversationInput, ChannelConversationState } from './channel-conversation-store.js'
+import type {
+  ChannelConversationInput,
+  ChannelConversationState,
+  ChannelConversationStore,
+} from './channel-conversation-store.js'
 import type { ChannelNativeSessions } from './channel-native-sessions.js'
 
 const MAX_PER_PASS = 8
@@ -54,4 +58,21 @@ export async function reconcileDirectBindingTitles(
       // Native backend may still be starting; retry on a later pump.
     }
   }
+}
+
+export async function reconcileDirectBindingTitlesIfNeeded(
+  store: ChannelConversationStore,
+  access: ChannelConversationAccess | undefined,
+  native: Pick<ChannelNativeSessions, 'refineDirectSessionTitle'> | undefined,
+  reconciled: Set<string>,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (!native || signal?.aborted) return
+  const hasCandidate = store.read(state =>
+    Object.values(state.bindings).some(binding =>
+      binding.channel.kind === 'direct' && isThread(binding.sessionId) && !reconciled.has(binding.sessionId)
+    )
+  )
+  if (!hasCandidate) return
+  await reconcileDirectBindingTitles(store.snapshot(), access, native, reconciled, signal)
 }

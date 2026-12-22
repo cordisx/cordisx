@@ -389,6 +389,15 @@ it.skipIf(chrome === undefined)(
       const openDetail = async (page: CdpClient, id: string) => {
         const item = JSON.stringify(`[data-plugin-id="${id}"]`)
         const detail = JSON.stringify(`[data-plugin-detail="${id}"]`)
+        await page.evaluate(`(() => {
+          if (!document.querySelector('[data-tab="plugins"]')) {
+            document.querySelector('[data-standalone-settings-trigger="true"]')?.click()
+          }
+        })()`)
+        await expect.poll(() => page.evaluate('Boolean(document.querySelector(\'[data-tab="plugins"]\'))'), {
+          timeout: 10_000,
+        }).toBe(true)
+        await page.evaluate('document.querySelector(\'[data-tab="plugins"]\').click()')
         await expect.poll(() => page.evaluate(`Boolean(document.querySelector(${item}))`), { timeout: 20_000 })
           .toBe(true)
         await page.evaluate(`document.querySelector(${item}).click()`)

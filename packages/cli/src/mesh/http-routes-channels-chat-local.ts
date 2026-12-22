@@ -24,6 +24,7 @@ import {
 } from './channel-settings-types.js'
 import { isValidMeshChannelToken } from './channel-proxy-types.js'
 import { parseOptionalZone, resolvePeerTarget } from './http-routes-capabilities-helpers.js'
+import { effectivePeerDescriptor } from './peer-registry.js'
 import {
   mapChatErrorStatus,
   safeDecodeChatSegment,
@@ -479,7 +480,7 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
       ? `/mesh/v1/channels/connections/${encodedToken}/conversations?${query.toString()}`
       : `/mesh/v1/channels/connections/${encodedToken}/conversations`
     const res = await service.httpClient.requestPeerJson<MeshChannelConversationsResponse>({
-      peer: resolved.transportPeer.descriptor,
+      peer: effectivePeerDescriptor(resolved.transportPeer),
       method: 'GET',
       pathAndQuery,
       principalAssertion: assertion,
@@ -509,7 +510,7 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
     const pathAndQuery =
       `/mesh/v1/channels/connections/${encodedToken}/conversations/${encodedConv}/bindings?${query.toString()}`
     const res = await service.httpClient.requestPeerJson<MeshChannelBindingsResponse>({
-      peer: resolved.transportPeer.descriptor,
+      peer: effectivePeerDescriptor(resolved.transportPeer),
       method: 'GET',
       pathAndQuery,
       principalAssertion: assertion,
@@ -539,7 +540,7 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
     const pathAndQuery =
       `/mesh/v1/channels/connections/${encodedToken}/conversations/${encodedConv}/messages?${query.toString()}`
     const res = await service.httpClient.requestPeerJson<MeshChannelMessagesResponse>({
-      peer: resolved.transportPeer.descriptor,
+      peer: effectivePeerDescriptor(resolved.transportPeer),
       method: 'GET',
       pathAndQuery,
       principalAssertion: assertion,
@@ -574,7 +575,7 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
     if (effectiveZone) forwardPayload.zoneId = effectiveZone
     if (resolved.delegated) forwardPayload.targetNodeId = nodeId
     const res = await service.httpClient.requestPeerJson<MeshChannelSendMessageResponse>({
-      peer: resolved.transportPeer.descriptor,
+      peer: effectivePeerDescriptor(resolved.transportPeer),
       method: 'POST',
       pathAndQuery: peerPath,
       body: forwardPayload,
@@ -601,7 +602,7 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
     if (effectiveZone) forwardPayload.zoneId = effectiveZone
     if (resolved.delegated) forwardPayload.targetNodeId = nodeId
     const res = await service.httpClient.requestPeerJson<MeshChannelMessageReactionResponse>({
-      peer: resolved.transportPeer.descriptor,
+      peer: effectivePeerDescriptor(resolved.transportPeer),
       method: 'POST',
       pathAndQuery: peerPath,
       body: forwardPayload,
@@ -627,7 +628,7 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
       ? `/mesh/v1/channels/connections/${encodedToken}/conversations/${encodedConv}/settings?${query.toString()}`
       : `/mesh/v1/channels/connections/${encodedToken}/conversations/${encodedConv}/settings`
     const res = await service.httpClient.requestPeerJson<MeshChannelConversationSettingsResponse>({
-      peer: resolved.transportPeer.descriptor,
+      peer: effectivePeerDescriptor(resolved.transportPeer),
       method: 'GET',
       pathAndQuery,
       principalAssertion: assertion,
@@ -656,7 +657,7 @@ export async function handleMeshChannelChatLocalManagerRoutes(input: {
     if (effectiveZone) forwardPayload.zoneId = effectiveZone
     if (resolved.delegated) forwardPayload.targetNodeId = nodeId
     const res = await service.httpClient.requestPeerJson<MeshChannelConversationSettingsResponse>({
-      peer: resolved.transportPeer.descriptor,
+      peer: effectivePeerDescriptor(resolved.transportPeer),
       method: 'PATCH',
       pathAndQuery: peerPath,
       body: forwardPayload,

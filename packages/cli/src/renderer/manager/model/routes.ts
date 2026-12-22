@@ -9,7 +9,15 @@ export type ManagerPrimaryPage =
   | 'marketplace'
   | 'about'
   | 'model-services'
-export type PluginDetailPage = 'readme' | 'config' | 'permissions' | 'runtime' | 'logs' | 'extension-points' | 'routes'
+export type PluginDetailPage =
+  | 'readme'
+  | 'skills'
+  | 'config'
+  | 'permissions'
+  | 'runtime'
+  | 'logs'
+  | 'extension-points'
+  | 'routes'
 export type PluginBundleDetailPage = 'readme' | 'members' | 'permissions' | 'relations' | 'records'
 
 export type ManagerRoute =
@@ -64,7 +72,7 @@ export type ManagerRoute =
     readonly kind: 'mesh-node'
     readonly nodeId: string
     readonly displayName?: string
-    readonly tab?: 'overview' | 'sync'
+    readonly tab?: 'overview' | 'capabilities' | 'models' | 'sync'
     readonly from?: 'mesh' | 'mesh-topology'
   }
   | {
@@ -99,7 +107,7 @@ export function normalizeManagerHistory(history: readonly ManagerRoute[]): reado
   const normalized = history.map(normalizeManagerRoute).filter((route, index, routes) => (
     index === 0 || JSON.stringify(routes[index - 1]) !== JSON.stringify(route)
   ))
-  return normalized.length > 0 ? normalized : [{ kind: 'primary', page: 'plugins' }]
+  return normalized.length > 0 ? normalized : [{ kind: 'primary', page: 'about' }]
 }
 
 export function primaryFor(route: ManagerRoute): ManagerPrimaryPage {

@@ -2,7 +2,11 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { mkdir, readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { acquireKernelOperationLock, KernelOperationBusyError } from '../launcher/kernel-operation-lock.js'
+import {
+  acquireKernelOperationLock,
+  KernelOperationBusyError,
+  kernelOperationLockSupported,
+} from '../launcher/kernel-operation-lock.js'
 import type { HomeConfig, HomeConfigPlugin, JsonValue } from './home-config.js'
 import { SharedProfileFence } from './shared-profile-fence.js'
 import { createOwnedPackageWrite, type OwnedPackageWrite } from './owned-profile-package-write.js'
@@ -223,7 +227,7 @@ export async function fencePackageProfileWrite(
   // A different owner scope (for example a permission-policy write) must not
   // acquire an unrelated package fence and mutate another profile.
   if (hasOwnedProfileWrite()) throw new ProfilePluginConfigFenceBusyError()
-  if (process.platform !== 'darwin' && process.platform !== 'linux') {
+  if (!kernelOperationLockSupported()) {
     return async () => {}
   }
   return await admit(path.join(homeDir, 'config.json'), profileId)
@@ -239,7 +243,7 @@ export async function fencePackageServiceFile(
   if (!PROFILE.test(profileId) || !LOCAL_ID.test(pluginId) || !LOCAL_ID.test(serviceId)) {
     throw new Error('invalid package service configuration identity')
   }
-  if (process.platform !== 'darwin' && process.platform !== 'linux') return async () => {}
+  if (!kernelOperationLockSupported()) return async () => {}
   const root = path.join(await directory(path.join(homeDir, 'config.json')), 'package-services', profileId, pluginId)
   await mkdir(root, { recursive: true, mode: 0o700 })
   return await lock(path.join(root, `${serviceId}.lock`))
@@ -298,7 +302,7 @@ export async function fenceChangedConfiguredPlugins(
     throw new ProfilePluginConfigFenceBusyError()
   }
   if (
-    process.platform !== 'darwin' && process.platform !== 'linux'
+    !kernelOperationLockSupported()
     || equalJson([previous, previousStartup], [candidate, candidateStartup])
   ) {
     return async () => {}
@@ -351,7 +355,7 @@ export class SharedProfilePluginConfigFence extends SharedProfileFence {
     readonly isCurrent: () => boolean
   }, action: () => Promise<T>): Promise<T> {
     if (
-      process.platform !== 'darwin' && process.platform !== 'linux' || hasOwnedProfileWrite()
+      !kernelOperationLockSupported() || hasOwnedProfileWrite()
       || !PROFILE.test(this.profileId)
       || !LOCAL_ID.test(input.pluginId) || !LOCAL_ID.test(input.serviceId)
     ) throw new Error('owned service write is unavailable')
@@ -372,7 +376,7 @@ export class SharedProfilePluginConfigFence extends SharedProfileFence {
     readonly isCurrent: () => boolean
   }, action: () => Promise<T>): Promise<T> {
     if (
-      process.platform !== 'darwin' && process.platform !== 'linux' || hasOwnedProfileWrite()
+      !kernelOperationLockSupported() || hasOwnedProfileWrite()
       || !PROFILE.test(this.profileId)
       || !LOCAL_ID.test(input.pluginId) || ownedServiceWrites.getStore() !== undefined
     ) throw new Error('owned package write is unavailable')
@@ -392,7 +396,7 @@ export class SharedProfilePluginConfigFence extends SharedProfileFence {
     readonly isCurrent: () => boolean
   }, action: () => Promise<T>): Promise<T> {
     if (
-      process.platform !== 'darwin' && process.platform !== 'linux' || hasOwnedProfileWrite()
+      !kernelOperationLockSupported() || hasOwnedProfileWrite()
       || !PROFILE.test(this.profileId) || !LOCAL_ID.test(input.pluginId)
       || ownedServiceWrites.getStore() !== undefined || currentOwnedPackageWrite()
     ) throw new Error('owned configured plugin write is unavailable')

@@ -192,6 +192,18 @@ it.skipIf(chrome === undefined)(
         { id: 'needs-config', status: 'failed' },
       ]))
       expect(await page.evaluate("document.body.textContent.includes('fixture-private')")).toBe(false)
+      await page.evaluate(`(() => {
+        if (!document.querySelector('[data-tab="plugins"]')) {
+          document.querySelector('[data-standalone-settings-trigger="true"]')?.click()
+        }
+      })()`)
+      await vi.waitFor(async () => {
+        expect(await page!.evaluate('Boolean(document.querySelector(\'[data-tab="plugins"]\'))')).toBe(true)
+      }, { timeout: 10_000 })
+      await page.evaluate('document.querySelector(\'[data-tab="plugins"]\').click()')
+      await vi.waitFor(async () => {
+        expect(await page!.evaluate('Boolean(document.querySelector("[data-plugin-id=needs-config]"))')).toBe(true)
+      }, { timeout: 10_000 })
       await page.evaluate('document.querySelector("[data-plugin-id=needs-config]").click()')
       await vi.waitFor(async () => {
         const state = await page!.evaluate<{ locale: string; error?: string; notice?: string }>(`(() => {

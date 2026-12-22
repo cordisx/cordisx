@@ -205,7 +205,7 @@ describe('settings navigation demo bundle', () => {
     await waitFor(() =>
       item() === null && dom.window.document.querySelector('[data-settings-navigation-demo-content]') === null
     )
-    expect(dom.window.document.querySelector('[data-tab="plugins"]')?.getAttribute('aria-current')).toBe('page')
+    expect(dom.window.document.querySelector('[data-tab="about"]')?.getAttribute('aria-current')).toBe('page')
     expect(runtime.snapshot().navigation.outlets.find(outlet => outlet.id === 'manager.content')?.mounted).toBe(false)
     await runtime.setExtensionPointPolicy(
       initial.plugins[0]!.source,
@@ -214,7 +214,7 @@ describe('settings navigation demo bundle', () => {
       'allow',
     )
     await waitFor(() => item() !== null)
-    expect(dom.window.document.querySelector('[data-tab="plugins"]')?.getAttribute('aria-current')).toBe('page')
+    expect(dom.window.document.querySelector('[data-tab="about"]')?.getAttribute('aria-current')).toBe('page')
 
     item()!.click()
     await waitFor(() => dom.window.document.querySelector('[data-settings-navigation-demo-content]') !== null)
@@ -222,7 +222,7 @@ describe('settings navigation demo bundle', () => {
     await waitFor(() =>
       item() === null && dom.window.document.querySelector('[data-settings-navigation-demo-content]') === null
     )
-    expect(dom.window.document.querySelector('[data-tab="plugins"]')?.getAttribute('aria-current')).toBe('page')
+    expect(dom.window.document.querySelector('[data-tab="about"]')?.getAttribute('aria-current')).toBe('page')
     await runtime.setPluginBlocked('settings-tab-demo', false)
     await waitFor(() => item() !== null)
 

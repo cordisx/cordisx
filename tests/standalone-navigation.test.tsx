@@ -101,13 +101,14 @@ it('consolidates bottom rail utilities into one Settings entry while preserving 
       expect(dom.window.document.querySelector('[data-application-id="first:page"]')).not.toBeNull()
     )
 
-    // Bottom rail utility area has the Account Avatar trigger right above the Settings trigger.
+    // Bottom rail utility area has Quota, Account Avatar, and Settings triggers.
     const utilityButtons = [...dom.window.document.querySelectorAll<HTMLButtonElement>(
       '.cxr-application-utilities button',
     )]
-    expect(utilityButtons).toHaveLength(2)
-    expect(utilityButtons[0]!.getAttribute('data-standalone-account-trigger')).toBe('true')
-    const settingsBtn = utilityButtons[1]!
+    expect(utilityButtons).toHaveLength(3)
+    expect(utilityButtons[0]!.getAttribute('data-standalone-quota-trigger')).toBe('true')
+    expect(utilityButtons[1]!.getAttribute('data-standalone-account-trigger')).toBe('true')
+    const settingsBtn = utilityButtons[2]!
     expect(settingsBtn.getAttribute('data-standalone-settings-trigger')).toBe('true')
     expect(settingsBtn.getAttribute('aria-label')).toBe('设置')
     expect(settingsBtn.getAttribute('aria-current')).toBe('page')
@@ -655,9 +656,7 @@ it('unifies standalone header inset, static icon seat, and action sizing across 
   expect(standaloneCss).toContain(
     '[data-workspace-mode="narrow"]:not([data-workspace-keepalive-hidden="true"])',
   )
-  expect(contentCss).toContain(
-    '@media (max-width: 760px) {\n  .cxr-root[data-manager-surface="standalone"] .cxr-content {\n    --cx-settings-column-padding-inline: 0px;\n  }\n}',
-  )
+  expect(contentCss).not.toContain('--cx-settings-column-padding-inline: 24px;')
 })
 
 it('matches main header icon with left settings sidebar icon across all settings sections', async () => {
@@ -737,7 +736,9 @@ it('defines unified 1000px Settings column width, resizable sidebar, and adaptiv
   expect(contentCss).toContain('--cx-settings-max-width: 1000px;')
   expect(contentCss).toContain('--cx-settings-max-width-form: var(--cx-settings-max-width);')
   expect(contentCss).toContain('--cx-settings-max-width-browse: var(--cx-settings-max-width);')
-  expect(contentCss).toContain('--cx-settings-column-padding-inline: 24px;')
+  expect(contentCss).toContain('--cx-settings-column-padding-inline: 0px;')
+  expect(contentCss).not.toContain('--cx-settings-column-padding-inline: 24px;')
+  expect(contentCss).not.toContain('--cx-settings-column-padding-inline: 12px;')
   expect(contentCss).toContain('container-type: inline-size;')
   expect(contentCss).toContain('container-name: cxr-settings-column;')
   expect(contentCss).toContain('.cxr-settings-column--form')
@@ -852,4 +853,93 @@ it('round-trips /manager/auth-providers/:id secondary detail routes with parent 
     ),
   ).toBe('/manager/auth-providers/policy')
   expect(managerHeaderBackRoute({ kind: 'auth-global-policy' })).toEqual({ kind: 'auth-providers' })
+})
+
+it('remembers each application tab sub-route across switches and resets to root when re-tapping the active tab', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+    url: 'https://example.test/',
+  })
+  Object.defineProperty(dom.window, 'matchMedia', {
+    value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
+  })
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    Element: dom.window.Element,
+    Node: dom.window.Node,
+    MutationObserver: dom.window.MutationObserver,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })
+  const third = item('third:page', 'third')
+  const appSnapshot = {
+    localization: { locale: 'zh-CN' },
+    settingsNavigationItems: [one, third, two],
+  } as unknown as ManagerSnapshot
+  const navigate = vi.fn()
+  const renderAt = (route: ManagerRoute) => (
+    <StandaloneNavigation
+      snapshot={appSnapshot}
+      router={{ route, navigate, replace: vi.fn(), openDetail: vi.fn(), back: vi.fn() }}
+    />
+  )
+  const firstDefaultRoute: ManagerRoute = { kind: 'manager-content', id: one.id, reference: one.route }
+  const firstSubRoute: ManagerRoute = {
+    kind: 'manager-content',
+    id: one.id,
+    reference: { id: 'sub-a', params: { item: '1' } },
+  }
+  const thirdDefaultRoute: ManagerRoute = { kind: 'manager-content', id: third.id, reference: third.route }
+  const thirdSubRoute: ManagerRoute = {
+    kind: 'manager-content',
+    id: third.id,
+    reference: { id: 'sub-b', params: { item: '2' } },
+  }
+  const root = createRoot(dom.window.document.getElementById('root')!)
+  try {
+    await act(async () => root.render(renderAt(firstSubRoute)))
+    const firstBtn = () => dom.window.document.querySelector<HTMLButtonElement>('[data-application-id="first:page"]')!
+    const thirdBtn = () => dom.window.document.querySelector<HTMLButtonElement>('[data-application-id="third:page"]')!
+    const secondBtn = () => dom.window.document.querySelector<HTMLButtonElement>('[data-application-id="second:page"]')!
+
+    // Switching to an unvisited tab navigates to its default root route.
+    await act(async () => thirdBtn().click())
+    expect(navigate).toHaveBeenLastCalledWith(thirdDefaultRoute)
+
+    // Navigate into a sub-route on the third tab, then switch back to the first tab: restores first's remembered sub-route.
+    await act(async () => root.render(renderAt(thirdSubRoute)))
+    await act(async () => firstBtn().click())
+    expect(navigate).toHaveBeenLastCalledWith(firstSubRoute)
+
+    // Switch through Settings and back to the third tab: restores third's remembered sub-route.
+    await act(async () => root.render(renderAt({ kind: 'primary', page: 'plugins' })))
+    await act(async () => thirdBtn().click())
+    expect(navigate).toHaveBeenLastCalledWith(thirdSubRoute)
+
+    // Re-tapping the already-active tab navigates back to its default root route and clears its remembered sub-route.
+    await act(async () => root.render(renderAt(thirdSubRoute)))
+    await act(async () => thirdBtn().click())
+    expect(navigate).toHaveBeenLastCalledWith(thirdDefaultRoute)
+
+    // Switching away before a route update and returning uses the cleared default root route.
+    await act(async () => root.render(renderAt(firstSubRoute)))
+    await act(async () => thirdBtn().click())
+    expect(navigate).toHaveBeenLastCalledWith(thirdDefaultRoute)
+
+    // Re-tapping active first tab resets it to its default root route too.
+    await act(async () => firstBtn().click())
+    expect(navigate).toHaveBeenLastCalledWith(firstDefaultRoute)
+
+    // Permission-review tabs continue to route to their permission review screen.
+    await act(async () => secondBtn().click())
+    expect(navigate).toHaveBeenLastCalledWith({
+      kind: 'permission',
+      pluginId: 'second',
+      capability: 'ui.extension-points.render',
+      fingerprint: 'review-2',
+    })
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
 })

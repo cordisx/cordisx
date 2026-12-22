@@ -99,6 +99,15 @@ function catalogModels(value: unknown, strict = false): NativeModelProviderCatal
   }))
 }
 
+/** Read and strictly validate a single local Codex model catalog JSON file. */
+export async function readCodexModelCatalogModels(
+  catalogPath: string,
+  codexHome: string,
+): Promise<NativeModelProviderCatalogEntry['models']> {
+  const resolved = path.isAbsolute(catalogPath) ? catalogPath : path.resolve(codexHome, catalogPath)
+  return catalogModels(JSON.parse(await boundedText(resolved, MAX_CATALOG_BYTES)), true)
+}
+
 export interface CodexConfigModelProviderProjection {
   readonly providers: readonly NativeModelProviderCatalogEntry[]
   readonly providerIds: ReadonlySet<string>

@@ -471,6 +471,17 @@ export async function exerciseDesktopOwner(
         throw new Error('Manager did not start: ' + JSON.stringify(resources), { cause: error })
       }
     }
+    const ensureSettingsTab = async (page: CdpClient, tab: 'plugins' | 'model-services') => {
+      await page.evaluate(`(() => {
+        if (!document.querySelector('[data-tab="${tab}"]')) {
+          document.querySelector('[data-standalone-settings-trigger="true"]')?.click()
+        }
+      })()`)
+      await vi.waitFor(async () => {
+        expect(await page.evaluate(`Boolean(document.querySelector('[data-tab="${tab}"]'))`)).toBe(true)
+      }, { timeout: 10_000 })
+      await page.evaluate(`document.querySelector('[data-tab="${tab}"]').click()`)
+    }
     first = await connect(firstTarget.targetId)
     await first.send('Page.navigate', { url: url(web.url) })
     await ready(first)
@@ -480,6 +491,7 @@ export async function exerciseDesktopOwner(
         .find(item => item.id === 'desktop-config-fixture')?.configuration.writable`),
       ).toBe(true)
       await first.evaluate("globalThis.__desktopConfigDocumentMarker = 'same-document'")
+      await ensureSettingsTab(first, 'plugins')
       await openDesktopConfig(first)
       await editDesktopConfig(first, 'first update')
       try {
@@ -522,6 +534,7 @@ export async function exerciseDesktopOwner(
           .not.toContain(fixtureSecret)
       }
       await first.evaluate("globalThis.__desktopConfigDocumentMarker = 'same-document'")
+      await ensureSettingsTab(first, 'plugins')
       await openDesktopConfig(first)
       await editDesktopConfig(first, 'private field retained')
       await expectDesktopConfigApplied(
@@ -547,6 +560,7 @@ export async function exerciseDesktopOwner(
       return
     }
     if (lifecycleFixture) {
+      for (const page of [first, second]) await ensureSettingsTab(page, 'plugins')
       second = await verifyDesktopConfigLifecycle(configStore, desktop, first, second, async () => {
         await desktop!.send('Target.closeTarget', { targetId: secondTarget.targetId })
         await second?.close().catch(() => {})
@@ -555,17 +569,20 @@ export async function exerciseDesktopOwner(
         second = await connect(reopened.targetId)
         await second.send('Page.navigate', { url: url(web!.issueUrl()) })
         await ready(second)
+        await ensureSettingsTab(second, 'plugins')
         return second
       })
       return
     }
     if (configuredWriteFixture) {
+      for (const page of [first, second]) await ensureSettingsTab(page, 'plugins')
       await verifyDesktopConfiguredWrite(first, second, desktop, configPath, ready)
       return
     }
     if (writeFixture) {
       expect(await second.evaluate('globalThis.__desktopConfigValue')).toEqual({ label: 'first update' })
       await second.evaluate("globalThis.__desktopConfigDocumentMarker = 'same-document'")
+      await ensureSettingsTab(second, 'plugins')
       await openDesktopConfig(second)
       await holdDesktopConfigReply(second)
       let stageStarted = false
@@ -602,8 +619,12 @@ export async function exerciseDesktopOwner(
       return
     }
     await verifyDesktopActivationViews([first, second, desktop], extras !== undefined)
-    if (extras) await verifyDesktopConfiguredPlugins([first, second], extras)
+    if (extras) {
+      for (const page of [first, second]) await ensureSettingsTab(page, 'plugins')
+      await verifyDesktopConfiguredPlugins([first, second], extras)
+    }
     if (configFixture) {
+      for (const page of [first, second]) await ensureSettingsTab(page, 'plugins')
       await verifyReadOnlyDesktopConfig([first, second], fixtureLabel, fixtureSecret)
       expect(configProof).toHaveBeenCalledOnce()
       await expect(configStore.stage('desktop-config-fixture', 1, { label: 'other' }, 'other-owner'))
@@ -645,6 +666,7 @@ export async function exerciseDesktopOwner(
       first = await connect(reopened.targetId)
       await first.send('Page.navigate', { url: url(web.issueUrl()) })
       await ready(first)
+      await ensureSettingsTab(first, 'plugins')
       await verifyDesktopConfigRecovery(first, fixtureSecret, fixtureLabel, ready)
       expect(configProof.mock.calls.length).toBeGreaterThanOrEqual(proofBeforeUnavailable + 2)
       return
@@ -801,6 +823,7 @@ export async function exerciseDesktopOwner(
     }, { timeout: 15_000 })
     await ready(first)
     if (extras) await verifyDesktopConfiguredNavigation(first)
+    await ensureSettingsTab(first, 'model-services')
     await vi.waitFor(async () => {
       expect(await first!.evaluate('Boolean(document.querySelector("[data-shared-model-service=desktop-fixture]"))'))
         .toBe(true)

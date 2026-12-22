@@ -3,6 +3,7 @@ import { JSDOM } from 'jsdom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../packages/cli/src/renderer/host-ui/BrandMark.js', () => ({
+  AnimatedBrandMark: () => <span />,
   BrandMark: () => <span data-brand-mark="true" />,
   createBrandMarkElement: (document: Document, className?: string) => {
     const node = document.createElement('span')
@@ -291,6 +292,12 @@ describe('programmatic Manager identity detail navigation', () => {
 
       const modal = document.querySelector<HTMLElement>('[data-cordisx-manager-modal="true"]')!
       expect(document.querySelector('[data-cordisx-react-manager]')?.parentElement).toBe(document.body)
+      await act(async () => {
+        modal.querySelector<HTMLButtonElement>('[data-standalone-settings-trigger="true"]')?.click()
+      })
+      await act(async () => {
+        modal.querySelector<HTMLButtonElement>('[data-tab="plugins"]')?.click()
+      })
       expect(modal.querySelector('.cxr-sidebar .cxr-nav')).not.toBeNull()
       expect(modal.querySelector('.cxr-header .cxr-heading')?.textContent).toContain('Plugins')
       expect(document.querySelector('[data-cordisx-manager-sidebar-resizer]')).toBeNull()

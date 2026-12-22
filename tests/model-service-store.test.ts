@@ -317,4 +317,52 @@ describe('model service store', () => {
     })).toBeUndefined()
     expect(parseModelServicesSaveRequest({ services: [] })).toBeUndefined()
   })
+
+  it('persists, clears, and validates custom selectorBrand and raster icon overrides', async () => {
+    const configPath = await home()
+    const initial = await readModelServices(configPath, {})
+    if (initial.status !== 'ok') throw new Error('fixture read failed')
+    const validIcon = {
+      kind: 'raster-image' as const,
+      image: {
+        $schema:
+          'https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/raster-image-snapshot.v1.schema.json',
+        contract: 'cordisx.raster-image-snapshot/v1' as const,
+        schemaVersion: 1 as const,
+        mediaType: 'image/png' as const,
+        encoding: 'base64' as const,
+        data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgaPj/HwAEggJ/59habAAAAABJRU5ErkJggg==',
+        width: 1,
+        height: 1,
+      },
+    }
+    const saved = await saveModelServices(configPath, {
+      expectedRevision: initial.revision,
+      services: [{ ...input, selectorBrand: 'ark', icon: validIcon }],
+    })
+    expect(saved.status).toBe('applied')
+    const afterSave = await readModelServices(configPath, {})
+    expect(afterSave.status === 'ok' && afterSave.services[0]?.selectorBrand).toBe('ark')
+    expect(afterSave.status === 'ok' && afterSave.services[0]?.icon).toEqual(validIcon)
+
+    const cleared = await saveModelServices(configPath, {
+      expectedRevision: (afterSave as { revision: string }).revision,
+      services: [{ ...input, selectorBrand: null, icon: null }],
+    })
+    expect(cleared.status).toBe('applied')
+    const afterClear = await readModelServices(configPath, {})
+    expect(afterClear.status === 'ok' && afterClear.services[0]?.selectorBrand).toBeUndefined()
+    expect(afterClear.status === 'ok' && afterClear.services[0]?.icon).toBeUndefined()
+
+    expect(parseModelServicesSaveRequest({
+      expectedRevision: 'r',
+      services: [{
+        ...input,
+        icon: {
+          ...validIcon,
+          image: { ...validIcon.image, width: 512, height: 512 },
+        },
+      }],
+    })).toBeUndefined()
+  })
 })

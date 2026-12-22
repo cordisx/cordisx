@@ -1,6 +1,7 @@
 import type { ManagerPrincipal } from '../cli/manager-auth-principal.js'
 import { resolvePeerTarget } from '../mesh/http-routes-capabilities-helpers.js'
 import type { MeshNodeService } from '../mesh/node-service.js'
+import { effectivePeerDescriptor } from '../mesh/peer-registry.js'
 import { canMeshEdgeControl } from '../mesh/protocol-v1.js'
 import {
   normalizeUsageFilterList,
@@ -206,7 +207,7 @@ export async function getAggregatedUsageOverview(input: {
       })
 
       const res = await meshService.httpClient.requestPeerJson<UsageOverviewResponse>({
-        peer: resolved.transportPeer.descriptor,
+        peer: effectivePeerDescriptor(resolved.transportPeer),
         method: 'GET',
         pathAndQuery,
         principalAssertion: assertion,

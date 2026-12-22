@@ -334,15 +334,6 @@
   scrollbar-gutter: stable;
   padding: 16px var(--cx-content-inset) 22px;
 }
-/* Standalone uses compact column insets; settings columns add ONE symmetric outer breathing room. */
-.cxr-root[data-manager-surface="standalone"] .cxr-content {
-  --cx-settings-column-padding-inline: 24px;
-}
-@media (max-width: 760px) {
-  .cxr-root[data-manager-surface="standalone"] .cxr-content {
-    --cx-settings-column-padding-inline: 0px;
-  }
-}
 /* Native pane gutters follow the titlebar; browse results own any scrollbar. */
 .cxr-root[data-manager-surface="pane"] .cxr-content {
   scrollbar-gutter: auto;
@@ -359,6 +350,19 @@
 }
 .cxr-content[data-content-layout="form"]:has(.cxf-form-page[data-form-page-layout="fill"], .cxms-service-editor-page)
   > .cxr-page {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+.cxr-content:has(> .cxm-detail-page) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+  padding-bottom: 0;
+}
+.cxr-content:has(> .cxm-detail-page) > .cxm-detail-page {
   display: flex;
   min-height: 0;
   flex: 1;

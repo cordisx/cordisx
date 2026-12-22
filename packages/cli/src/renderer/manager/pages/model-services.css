@@ -24,9 +24,65 @@
 }
 
 .cxms-toolbar-add {
+  position: relative;
   display: flex;
   flex: 0 0 auto;
   align-items: center;
+}
+
+/* Uniform 32x32 8px-radius boxed toolbar actions scoped strictly to ModelServicesPage. */
+.cxmp-management > .cxh-search-toolbar {
+  gap: 6px;
+  padding-inline-end: 0;
+}
+
+.cxmp-management > .cxh-search-toolbar .cxh-search-toolbar-actions {
+  --cx-action-size: 32px;
+  --cx-action-radius: 8px;
+  gap: 6px;
+  padding: 0;
+}
+
+.cxmp-management > .cxh-search-toolbar .cxh-action-slot::after {
+  display: none;
+  content: none;
+}
+
+.cxmp-management > .cxh-search-toolbar .cxh-action-group .cxr-ui-icon-action,
+.cxmp-management > .cxh-search-toolbar .cxms-toolbar-add .cxr-ui-icon-action {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  border: 1px solid var(--cx-border);
+  border-radius: 8px;
+  background: var(--cx-surface);
+  color: var(--cx-muted);
+}
+
+.cxmp-management
+  > .cxh-search-toolbar
+  .cxh-action-group
+  .cxr-ui-icon-action:hover:not(:disabled),
+.cxmp-management
+  > .cxh-search-toolbar
+  .cxh-action-group
+  .cxr-ui-icon-action[aria-expanded="true"]:not(:disabled),
+.cxmp-management
+  > .cxh-search-toolbar
+  .cxh-action-group
+  .cxr-ui-icon-action[data-state="open"]:not(:disabled),
+.cxmp-management
+  > .cxh-search-toolbar
+  .cxms-toolbar-add
+  .cxr-ui-icon-action:hover:not(:disabled),
+.cxmp-management
+  > .cxh-search-toolbar
+  .cxms-toolbar-add
+  .cxr-ui-icon-action[aria-expanded="true"]:not(:disabled) {
+  border-color: color-mix(in srgb, var(--cx-text) 24%, var(--cx-border));
+  background: var(--cx-hover);
+  color: var(--cx-text);
 }
 
 .cxms-inline-banner {
@@ -383,9 +439,16 @@
 .cxms-provider-trailing {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 10px;
   flex-shrink: 0;
   transition: opacity 0.12s ease;
+}
+
+.cxms-provider-trailing .cxms-provider-pills {
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
 }
 
 .cxms-model-count {
@@ -696,6 +759,10 @@
   .cxms-provider-toggle {
     grid-template-columns: 34px minmax(0, 1fr) auto;
     padding: 10px 12px;
+  }
+
+  .cxms-provider-trailing .cxms-provider-pills {
+    flex-wrap: wrap;
   }
 
   .cxms-provider-header > .cxms-shared-actions {

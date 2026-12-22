@@ -1,5 +1,5 @@
 import { EmptyStateIllustrationStyles } from '../../host-ui/EmptyStateIllustration.js'
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
 import { Checkbox } from 'tdesign-react/es/checkbox/index.js'
 import type { ModelProviderRegistry, ModelProviderSnapshot } from '../../model-providers.js'
@@ -29,6 +29,28 @@ import { modelStartupLabel } from '../../model-startup-status.js'
 import { startupPageActionAvailable } from '../../model-startup-store.js'
 import { useModelTransfer } from './model-catalog/useModelTransfer.js'
 import { ServiceEditorSubPage } from './model-catalog/SharedModelServices.js'
+import {
+  RuntimeSubscriptionRow,
+  RuntimeSubscriptionsSection,
+  useProviderQuotas,
+  useRuntimeProfiles,
+} from './model-catalog/RuntimeSubscriptionsSection.js'
+import {
+  clearSavedModelServicesOrder,
+  readSavedModelServicesOrder,
+  writeSavedModelServicesOrder,
+} from './model-catalog/model-services-order.js'
+import { SortableModelServicesList } from './model-catalog/SortableModelServiceItem.js'
+import { isUnauthenticatedRuntimeGroup } from '../components/quota-client-cache.js'
+import { RegisterRuntimeProfileDialog } from './model-catalog/RegisterRuntimeProfileDialog.js'
+import { RuntimeSubscriptionDetailPage } from './model-catalog/RuntimeSubscriptionDetailPage.js'
+import {
+  aggregateRuntimeProfiles,
+  formatRuntimeCardTitle,
+  parseSubscriptionDeepLink,
+} from '../components/quota-format.js'
+import { useManagerPermissions } from '../model/rbac-client.js'
+import type { RuntimeProfileSummary } from '../../../quota/types.js'
 import { useSharedModelServicesController } from './model-catalog/useSharedModelServices.js'
 import { resolveModelPreferencesClient, useModelPreferences } from './model-catalog/useModelPreferences.js'
 import { useManagerModelDefaultPreferences } from '../model/model-default-preferences.js'
@@ -66,6 +88,62 @@ export function ModelServicesPage({
   const [filters, setFilters] = useState<ReadonlySet<CatalogFilter>>(() => new Set(['selectable']))
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [sharedAvailable, setSharedAvailable] = useState(false)
+  const [addMenuOpen, setAddMenuOpen] = useState(false)
+  const [registerDialogOpen, setRegisterDialogOpen] = useState(false)
+  const [runtimeRefreshToken, setRuntimeRefreshToken] = useState(0)
+  const [runtimeProfiles, setRuntimeProfiles] = useState<readonly RuntimeProfileSummary[]>([])
+  const [savedOrder, setSavedOrder] = useState<readonly string[]>(() =>
+    typeof window !== 'undefined' ? readSavedModelServicesOrder(window) : []
+  )
+  const [selectedRuntimeProfile, setSelectedRuntimeProfile] = useState<RuntimeProfileSummary | undefined>(undefined)
+  const [selectedGroupedProfiles, setSelectedGroupedProfiles] = useState<readonly RuntimeProfileSummary[]>([])
+  const [detailHeaderActions, setDetailHeaderActions] = useState<ReactNode>(undefined)
+  const [deepLinkKey, setDeepLinkKey] = useState<string | undefined>(() => {
+    if (typeof window === 'undefined') return undefined
+    const parsed = parseSubscriptionDeepLink(window.location.search)
+    return parsed ? `${parsed.runtime}:${parsed.profileId}` : undefined
+  })
+  const closeRuntimeProfile = () => {
+    setSelectedRuntimeProfile(undefined)
+    setSelectedGroupedProfiles([])
+    setDetailHeaderActions(undefined)
+    setDeepLinkKey(undefined)
+    if (typeof window === 'undefined' || !window.location.search) return
+    const params = new URLSearchParams(window.location.search)
+    if (!params.has('subscription')) return
+    params.delete('subscription')
+    const qs = params.toString()
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`,
+    )
+  }
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const syncFromLocation = () => {
+      const parsed = parseSubscriptionDeepLink(window.location.search)
+      const nextKey = parsed ? `${parsed.runtime}:${parsed.profileId}` : undefined
+      setDeepLinkKey(nextKey)
+      if (!nextKey) setSelectedRuntimeProfile(undefined)
+    }
+    window.addEventListener('popstate', syncFromLocation)
+    return () => window.removeEventListener('popstate', syncFromLocation)
+  }, [])
+  useEffect(() => {
+    if (!deepLinkKey || runtimeProfiles.length === 0) return
+    const matched = runtimeProfiles.find(profile => `${profile.runtime}:${profile.id}` === deepLinkKey)
+    if (!matched) return
+    setSelectedRuntimeProfile(matched)
+    const group = aggregateRuntimeProfiles(runtimeProfiles).find(g =>
+      g.profiles.some(p => p.id === matched.id && p.runtime === matched.runtime)
+    )
+    setSelectedGroupedProfiles(group?.profiles ?? [matched])
+  }, [deepLinkKey, runtimeProfiles])
+  const addAnchorRef = useRef<HTMLSpanElement>(null)
+  const addTriggerRef = useRef<HTMLElement>(null)
+  const policy = useManagerPermissions(typeof window !== 'undefined' ? window : null)
+  const canManageRuntimeProfiles = policy.can('host.models.manage')
   const shared = useSharedModelServicesController({
     client: sharedClient,
     locale,
@@ -116,7 +194,30 @@ export function ModelServicesPage({
   })
   const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key)
   const zh = locale.startsWith('zh')
+  const runtimeState = useRuntimeProfiles({
+    view: typeof window !== 'undefined' ? window : null,
+    refreshToken: runtimeRefreshToken,
+    onProfilesLoaded: setRuntimeProfiles,
+    zh,
+  })
+  const providerQuotas = useProviderQuotas({
+    view: typeof window !== 'undefined' ? window : null,
+    refreshToken: runtimeRefreshToken,
+  })
+  const aggregatedRuntimeGroups = useMemo(
+    () => aggregateRuntimeProfiles(runtimeState.displayProfiles),
+    [runtimeState.displayProfiles],
+  )
+  const activeRuntimeGroups = useMemo(
+    () => aggregatedRuntimeGroups.filter(group => !isUnauthenticatedRuntimeGroup(group)),
+    [aggregatedRuntimeGroups],
+  )
+  const unauthenticatedRuntimeGroups = useMemo(
+    () => aggregatedRuntimeGroups.filter(isUnauthenticatedRuntimeGroup),
+    [aggregatedRuntimeGroups],
+  )
   const editingSubPage = !transfer.exporting && shared.editing !== undefined
+  const detailRuntimeSubPage = !transfer.exporting && !editingSubPage && selectedRuntimeProfile !== undefined
   const secondaryPage: ModelServicesSecondaryPage | undefined = modelServicesSecondaryPage(transfer, locale)
     ?? (editingSubPage
       ? {
@@ -128,13 +229,20 @@ export function ModelServicesPage({
           : `Edit service · ${shared.editingService?.displayName ?? shared.editing!.id}`,
         back: () => shared.changeEditing(undefined),
       }
+      : detailRuntimeSubPage
+      ? {
+        id: 'runtime-subscription-detail',
+        title: formatRuntimeCardTitle(selectedRuntimeProfile!),
+        back: closeRuntimeProfile,
+        ...(detailHeaderActions ? { actions: detailHeaderActions } : {}),
+      }
       : undefined)
   const secondaryPageRef = useRef(secondaryPage)
   secondaryPageRef.current = secondaryPage
   useEffect(() => {
     onSecondaryPageChange?.(secondaryPageRef.current)
     return () => onSecondaryPageChange?.(undefined)
-  }, [onSecondaryPageChange, secondaryPage?.id, secondaryPage?.title])
+  }, [onSecondaryPageChange, secondaryPage?.id, secondaryPage?.title, detailHeaderActions])
   const copy = modelProviderCopy(locale)
   useEffect(() => {
     void registry?.refresh()
@@ -203,10 +311,12 @@ export function ModelServicesPage({
     void client?.refresh()
     void shared.reload()
     void modelPreferences.reload()
+    setRuntimeRefreshToken(v => v + 1)
   }
   const noConnections = state.providers.length === 0 && catalog.views.length === 0 && shared.services.length === 0
   const showCatalogState = shared.editing === undefined
     && (registry?.standaloneModelServices === undefined || !sharedAvailable || !noConnections)
+  const hidePlaceholderRuntimes = noConnections && showCatalogState && runtimeState.isPlaceholder
   const filtering = filters.size !== 1 || !filters.has('selectable')
   const noMatches = normalized.length > 0
     && !providers.some(({ provider }) =>
@@ -325,22 +435,79 @@ export function ModelServicesPage({
                       || exportableViews.length === 0,
                     onSelect: transfer.begin,
                   },
+                  {
+                    id: 'reset-order',
+                    label: zh ? '重置排序' : 'Reset order',
+                    icon: 'reload-plugin',
+                    disabled: savedOrder.length === 0,
+                    onSelect: () => {
+                      setSavedOrder([])
+                      clearSavedModelServicesOrder(typeof window !== 'undefined' ? window : null)
+                    },
+                  },
                 ]}
               />
             </>
           }
-          trailing={shared.available && sharedClient?.modelServicesWritable !== false && !transfer.exporting
+          trailing={!transfer.exporting
+              && ((shared.available && sharedClient?.modelServicesWritable !== false) || canCreate
+                || canManageRuntimeProfiles)
             ? (
-              <div className="cxms-shared-header cxms-toolbar-add">
+              <span ref={addAnchorRef} className="cxms-shared-header cxms-toolbar-add">
                 <IconButton
+                  ref={addTriggerRef}
                   tag="button"
                   className="cxms-add-service-button"
                   icon="add"
-                  label={addServiceLabel}
-                  disabled={!canAddSharedService || shared.editing !== undefined}
-                  onClick={openAddService}
+                  label={zh ? '添加' : 'Add'}
+                  data-model-services-add-trigger="true"
+                  aria-haspopup="menu"
+                  aria-expanded={addMenuOpen}
+                  onClick={() => setAddMenuOpen(open => !open)}
                 />
-              </div>
+                <HostMenuSurface
+                  open={addMenuOpen}
+                  label={zh ? '添加' : 'Add'}
+                  anchorRef={addAnchorRef}
+                  returnFocusRef={addTriggerRef}
+                  align="end"
+                  className="cxmp-filter-menu"
+                  onClose={() => setAddMenuOpen(false)}
+                >
+                  <button
+                    type="button"
+                    className="cxmp-filter-menu-item"
+                    role="menuitem"
+                    data-menu-initial="true"
+                    data-add-menu-service="true"
+                    disabled={(!canAddSharedService && !canCreate) || shared.editing !== undefined}
+                    onClick={() => {
+                      setAddMenuOpen(false)
+                      openAddService()
+                    }}
+                  >
+                    <HostIcon token="models-read" />
+                    <span>{addServiceLabel}</span>
+                  </button>
+                  {canManageRuntimeProfiles
+                    ? (
+                      <button
+                        type="button"
+                        className="cxmp-filter-menu-item"
+                        role="menuitem"
+                        data-add-menu-runtime-account="true"
+                        onClick={() => {
+                          setAddMenuOpen(false)
+                          setRegisterDialogOpen(true)
+                        }}
+                      >
+                        <HostIcon token="runtime" />
+                        <span>{zh ? '注册运行时账号' : 'Register runtime account'}</span>
+                      </button>
+                    )
+                    : null}
+                </HostMenuSurface>
+              </span>
             )
             : null}
         />
@@ -428,14 +595,16 @@ export function ModelServicesPage({
               />
             )
             : null}
-          {client
-            ? views.map(view => {
+          {(() => {
+            const unified = !transfer.exporting
+            const canReorder = unified && !normalized && shared.editing === undefined
+            const renderView = (view: CatalogClientState['views'][number]) => {
               const sharedService = sharedById.get(view.providerId)
               return (
                 <CatalogBinding
                   key={view.bindingRef}
                   view={view}
-                  client={client}
+                  client={client!}
                   provider={state.providers.find(provider => provider.providerId === view.providerId)}
                   sharedService={sharedService}
                   canMutateShared={shared.canMutate}
@@ -455,6 +624,7 @@ export function ModelServicesPage({
                     if (!normalized) setProviderExpanded(view.bindingRef, open)
                   }}
                   modelPreferences={providerModelPreferencesFor(view.providerId)}
+                  quota={providerQuotas.get(view.providerId)}
                   {...(transfer.exporting
                     ? {
                       exportSelection: {
@@ -469,11 +639,8 @@ export function ModelServicesPage({
                     })}
                 />
               )
-            })
-            : null}
-          {transfer.exporting
-            ? null
-            : providers.map(({ provider, sourceModelCount }) => {
+            }
+            const renderProvider = ({ provider, sourceModelCount }: (typeof providers)[number]) => {
               const sharedService = sharedById.get(provider.providerId)
               return (
                 <UnifiedProviderCard
@@ -512,12 +679,11 @@ export function ModelServicesPage({
                   resetKey={`${normalized}:${[...filters].sort().join(',')}`}
                   modelPreferences={providerModelPreferencesFor(provider.providerId)}
                   searching={normalized.length > 0}
+                  quota={providerQuotas.get(provider.providerId)}
                 />
               )
-            })}
-          {transfer.exporting
-            ? null
-            : standaloneSharedCards.map(({ service, provider, sourceModelCount }) => (
+            }
+            const renderShared = ({ service, provider, sourceModelCount }: (typeof standaloneSharedCards)[number]) => (
               <UnifiedProviderCard
                 key={`shared:${service.id}`}
                 provider={provider}
@@ -542,8 +708,66 @@ export function ModelServicesPage({
                 resetKey={`${normalized}:${[...filters].sort().join(',')}`}
                 modelPreferences={providerModelPreferencesFor(service.id)}
                 searching={normalized.length > 0}
+                quota={providerQuotas.get(service.id)}
               />
-            ))}
+            )
+            if (!unified) {
+              return (
+                <>
+                  {client ? views.map(renderView) : null}
+                  {transfer.exporting ? null : providers.map(renderProvider)}
+                  {transfer.exporting ? null : standaloneSharedCards.map(renderShared)}
+                </>
+              )
+            }
+            const isGuestReadOnly = (typeof window !== 'undefined'
+              ? (window as { __cordisxSessionPrincipalV1?: { mode?: string } }).__cordisxSessionPrincipalV1?.mode
+              : undefined) === 'guest-readonly'
+            const items: Array<{ readonly orderKey: string; readonly node: ReactNode }> = [
+              ...(!isGuestReadOnly && !hidePlaceholderRuntimes
+                ? activeRuntimeGroups.map(group => ({
+                  orderKey: `runtime:${group.key}`,
+                  node: (
+                    <RuntimeSubscriptionRow
+                      group={group}
+                      isPlaceholder={runtimeState.isPlaceholder}
+                      canManage={canManageRuntimeProfiles}
+                      zh={zh}
+                      onSelectProfile={(profile, grouped) => {
+                        setSelectedRuntimeProfile(profile)
+                        setSelectedGroupedProfiles(grouped)
+                      }}
+                    />
+                  ),
+                }))
+                : []),
+              ...(client
+                ? views.map(view => ({ orderKey: `provider:${view.providerId}`, node: renderView(view) }))
+                : []),
+              ...providers.map(entry => ({
+                orderKey: `provider:${entry.provider.providerId}`,
+                node: renderProvider(entry),
+              })),
+              ...standaloneSharedCards.map(entry => ({
+                orderKey: `provider:${entry.service.id}`,
+                node: renderShared(entry),
+              })),
+            ]
+            return items.length > 0
+              ? (
+                <SortableModelServicesList
+                  items={items}
+                  savedOrder={savedOrder}
+                  enabled={canReorder}
+                  zh={zh}
+                  onCommitOrder={next => {
+                    setSavedOrder(next)
+                    writeSavedModelServicesOrder(typeof window !== 'undefined' ? window : null, next)
+                  }}
+                />
+              )
+              : null
+          })()}
           {transfer.exporting && views.length === 0
             ? <p className="cxr-empty">{zh ? '没有可导出的连接' : 'No exportable connections'}</p>
             : null}
@@ -594,6 +818,23 @@ export function ModelServicesPage({
               />
             )
             : null}
+          {!transfer.exporting && shared.editing === undefined && !hidePlaceholderRuntimes
+              && unauthenticatedRuntimeGroups.length > 0
+            ? (
+              <RuntimeSubscriptionsSection
+                locale={locale}
+                placement="unauthenticated"
+                ariaLabel={zh ? '未登录运行时' : 'Signed-out runtimes'}
+                groups={unauthenticatedRuntimeGroups}
+                loading={runtimeState.loading}
+                isPlaceholder={false}
+                onSelectProfile={(profile, grouped) => {
+                  setSelectedRuntimeProfile(profile)
+                  setSelectedGroupedProfiles(grouped)
+                }}
+              />
+            )
+            : null}
         </div>
       </section>
       {secondaryPage === undefined
@@ -610,7 +851,29 @@ export function ModelServicesPage({
             showHeaderBar={onSecondaryPageChange === undefined}
           />
         )
+        : secondaryPage.id === 'runtime-subscription-detail' && selectedRuntimeProfile
+        ? (
+          <RuntimeSubscriptionDetailPage
+            profile={selectedRuntimeProfile}
+            groupedProfiles={selectedGroupedProfiles}
+            locale={locale}
+            showHeaderBar={onSecondaryPageChange === undefined}
+            onHeaderActionsChange={onSecondaryPageChange ? setDetailHeaderActions : undefined}
+            onBack={closeRuntimeProfile}
+            onDeleted={() => {
+              closeRuntimeProfile()
+              setRuntimeRefreshToken(t => t + 1)
+            }}
+            onMutated={() => setRuntimeRefreshToken(t => t + 1)}
+          />
+        )
         : <ModelTransferPage transfer={transfer} locale={locale} />}
+      <RegisterRuntimeProfileDialog
+        open={registerDialogOpen}
+        locale={locale}
+        onClose={() => setRegisterDialogOpen(false)}
+        onCreated={() => setRuntimeRefreshToken(t => t + 1)}
+      />
       {modelPreferences.error !== undefined
         ? (
           <div className="cxms-preferences-toast" role="alert" data-model-preferences-error="true">

@@ -1,5 +1,5 @@
 import type { SchemaFormSnapshotV1 } from '@cordisx/protocol/schema-form/v1'
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
 import type {
   CatalogTransferEnvironmentVariable,
@@ -17,9 +17,16 @@ import {
 type ModelTransfer = ReturnType<typeof useModelTransfer>
 
 export interface ModelServicesSecondaryPage {
-  readonly id: 'export' | 'import' | 'environment' | 'shared-service-create' | 'shared-service-edit'
+  readonly id:
+    | 'export'
+    | 'import'
+    | 'environment'
+    | 'shared-service-create'
+    | 'shared-service-edit'
+    | 'runtime-subscription-detail'
   readonly title: string
   readonly back: () => void
+  readonly actions?: ReactNode
 }
 
 interface ExportFormValue extends Readonly<Record<string, unknown>> {

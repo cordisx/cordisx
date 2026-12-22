@@ -13,8 +13,8 @@ import { type ManagerRoute, normalizeManagerRoute } from './model/routes.js'
 import { useManagerSnapshot } from './model/store.js'
 import type { HostManagerNavigationController, HostManagerNavigationRequest } from './navigation-controller.js'
 
-const DEFAULT_ROUTE: ManagerRoute = { kind: 'primary', page: 'plugins' }
-const DEFAULT_MANAGER_PATH = '/manager/plugins'
+const DEFAULT_ROUTE: ManagerRoute = { kind: 'primary', page: 'about' }
+const DEFAULT_MANAGER_PATH = '/manager/about'
 
 export interface DesktopWebManagerModalProps {
   readonly model: ManagerModel

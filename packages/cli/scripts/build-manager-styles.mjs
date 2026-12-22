@@ -46,6 +46,8 @@ export { PERMISSION_AUTHORIZATION_STYLES } from './src/renderer/permission-autho
   const navRailPosition = await readFile(path.join(root, 'src/renderer/manager/manager-nav-rail-position.css'), 'utf8')
   const settingsSearch = await readFile(path.join(root, 'src/renderer/manager/manager-settings-search.css'), 'utf8')
   const accountMenu = await readFile(path.join(root, 'src/renderer/manager/manager-account-menu.css'), 'utf8')
+  const quotaPopover = await readFile(path.join(root, 'src/renderer/manager/manager-quota-popover.css'), 'utf8')
+  const quotaDetail = await readFile(path.join(root, 'src/renderer/manager/manager-quota-detail.css'), 'utf8')
   const notifications = await readFile(path.join(root, 'src/renderer/notifications/styles.css'), 'utf8')
   const paneActionOverlay = await readFile(path.join(root, 'src/pane-effects/ui/pane-action-overlay.css'), 'utf8')
   // ModelServicesPage normally inserts these after the Manager shell. Keep
@@ -71,6 +73,8 @@ export { PERMISSION_AUTHORIZATION_STYLES } from './src/renderer/permission-autho
       navRailPosition,
       settingsSearch,
       accountMenu,
+      quotaPopover,
+      quotaDetail,
       ...modelStyles,
       notifications,
       paneActionOverlay,

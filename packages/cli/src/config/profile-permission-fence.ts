@@ -1,3 +1,4 @@
+import { kernelOperationLockSupported } from '../launcher/kernel-operation-lock.js'
 import type { CordisXPersistedPermissionPolicyRecord } from '../permission-persistence.js'
 import { acquirePermissionFence, borrowOwnedPermissionWrite } from './owned-profile-permission-write.js'
 export { ProfilePermissionFenceBusyError, SharedProfilePermissionFence } from './owned-profile-permission-write.js'
@@ -9,7 +10,7 @@ export async function fenceChangedPermissionProfiles(
   candidate: readonly CordisXPersistedPermissionPolicyRecord[],
 ): Promise<() => Promise<void>> {
   // Renderer admission does not enable this fence on unsupported platforms.
-  if (process.platform !== 'darwin' && process.platform !== 'linux') return async () => {}
+  if (!kernelOperationLockSupported()) return async () => {}
   const owned = borrowOwnedPermissionWrite(configPath, previous, candidate)
   if (owned) return owned
   const grouped = (records: readonly CordisXPersistedPermissionPolicyRecord[]) => {

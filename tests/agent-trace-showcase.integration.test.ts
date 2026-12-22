@@ -313,6 +313,19 @@ describe('Agent Trace Showcase renderer integration', () => {
     dom.window.document.querySelector<HTMLButtonElement>('[data-cordisx-manager-trigger]')!.click()
     for (
       let attempt = 0;
+      attempt < 20
+      && dom.window.document.querySelector('[data-standalone-settings-trigger="true"], [data-tab="plugins"]') === null;
+      attempt += 1
+    ) await settle(1)
+    dom.window.document.querySelector<HTMLButtonElement>('[data-standalone-settings-trigger="true"]')?.click()
+    for (
+      let attempt = 0;
+      attempt < 20 && dom.window.document.querySelector('[data-tab="plugins"]') === null;
+      attempt += 1
+    ) await settle(1)
+    dom.window.document.querySelector<HTMLButtonElement>('[data-tab="plugins"]')?.click()
+    for (
+      let attempt = 0;
       attempt < 20 && dom.window.document.querySelector('[data-plugin-id="agent-trace-showcase"]') === null;
       attempt += 1
     ) await settle(1)

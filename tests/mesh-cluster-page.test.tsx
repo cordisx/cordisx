@@ -763,10 +763,28 @@ describe('MeshClusterPage, MeshTopologyPage & MeshNodeDetailPage UI, routing & l
       )
       // Real-time auto-save SchemaForm: NO Save/Reset footer buttons
       expect(container.querySelector('.cxh-schema-form-footer')).toBeNull()
-      // Exposed zero-secret proxied models for Devbox Linux B
-      expect(container.querySelector('[data-mesh-proxy-card="devbox-openai"]')?.textContent).toContain('零密钥代理')
 
-      // Device capabilities & remote access section (设备能力与远端授权)
+      // Toggle relayMembership switch in SchemaForm -> triggers immediate PUT /api/mesh/topology/link
+      const relaySwitch = container.querySelector<HTMLElement>('[data-schema-field-key="relayMembership"] .t-switch')
+        ?? container.querySelector<HTMLElement>('.t-switch')
+      expect(relaySwitch).not.toBeNull()
+      await act(async () => {
+        relaySwitch!.click()
+        await Promise.resolve()
+      })
+      expect(
+        fetchMock.mock.calls.some(([u, init]) => u === '/api/mesh/topology/link' && init?.method === 'PUT'),
+      ).toBe(true)
+
+      // Switch to 设备能力 tab (设备能力与远端授权)
+      const capTabBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+        el => el.textContent?.includes('设备能力'),
+      )!
+      expect(capTabBtn).not.toBeNull()
+      await act(async () => {
+        capTabBtn.click()
+        await Promise.resolve()
+      })
       const capSection = container.querySelector('[data-mesh-detail-capabilities="true"]')
       expect(capSection).not.toBeNull()
       expect(capSection?.textContent).toContain('设备能力与远端授权')
@@ -799,17 +817,16 @@ describe('MeshClusterPage, MeshTopologyPage & MeshNodeDetailPage UI, routing & l
         ),
       ).toBe(true)
 
-      // Toggle relayMembership switch in SchemaForm -> triggers immediate PUT /api/mesh/topology/link
-      const relaySwitch = container.querySelector<HTMLElement>('[data-schema-field-key="relayMembership"] .t-switch')
-        ?? container.querySelector<HTMLElement>('.t-switch')
-      expect(relaySwitch).not.toBeNull()
+      // Switch to 共享模型 tab -> exposed zero-secret proxied models for Devbox Linux B
+      const modelsTabBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+        el => el.textContent?.includes('共享模型'),
+      )!
+      expect(modelsTabBtn).not.toBeNull()
       await act(async () => {
-        relaySwitch!.click()
+        modelsTabBtn.click()
         await Promise.resolve()
       })
-      expect(
-        fetchMock.mock.calls.some(([u, init]) => u === '/api/mesh/topology/link' && init?.method === 'PUT'),
-      ).toBe(true)
+      expect(container.querySelector('[data-mesh-proxy-card="devbox-openai"]')?.textContent).toContain('零密钥代理')
 
       // Switch to 同步与策略 tab and run Desired-State Sync Plan & Apply
       const syncTabBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
@@ -840,9 +857,9 @@ describe('MeshClusterPage, MeshTopologyPage & MeshNodeDetailPage UI, routing & l
         fetchMock.mock.calls.some(([u, init]) => u === '/api/mesh/sync/apply' && init?.method === 'POST'),
       ).toBe(true)
 
-      // Switch back to 概览与连接 tab and revoke peer via Danger Zone confirmation dialog
+      // Switch back to 概览 tab and revoke peer via Danger Zone confirmation dialog
       const overviewTabBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
-        el => el.textContent?.includes('概览与连接'),
+        el => el.textContent?.includes('概览'),
       )!
       await act(async () => {
         overviewTabBtn.click()

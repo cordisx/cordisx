@@ -10,7 +10,7 @@ import { enableViteLoopbackPermission, restoreViteLoopbackPermission } from './l
 export const DESKTOP_WEB_MANAGER_BINDING = '__cordisxDesktopWebManagerRequestV1'
 export const DESKTOP_WEB_MANAGER_RECEIVER = '__cordisxDesktopWebManagerReceiveV1'
 const MAX_REQUEST_BYTES = 16 * 1024
-const DEFAULT_MANAGER_PATH = '/manager/plugins'
+const DEFAULT_MANAGER_PATH = '/manager/about'
 
 export type DesktopWebManagerResolveResult =
   | {

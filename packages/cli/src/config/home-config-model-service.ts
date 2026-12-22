@@ -1,3 +1,5 @@
+import { type BrandIconV1, cloneBrandIconV1 } from '@cordisx/protocol/brand-icon/v1'
+import { isProviderBrandChoice, type ProviderBrandChoice } from '../model-selector-branding.js'
 import type { ModelServiceRuntimeOptions } from '../model-service-contracts.js'
 import { MODEL_SERVICE_HEADER_ENV_PREFIX, parseModelServiceRuntimeOptions } from './model-service-runtime-options.js'
 
@@ -28,6 +30,8 @@ export interface HomeConfigModelServiceProvider {
   readonly enabled?: boolean
   readonly runtimeOptions?: ModelServiceRuntimeOptions | null
   readonly timeoutMs?: number
+  readonly selectorBrand?: ProviderBrandChoice
+  readonly icon?: BrandIconV1
 }
 
 const PROVIDER_PROTOCOLS = [
@@ -128,6 +132,26 @@ function parseResponseModelAliases(
   return Object.freeze(result)
 }
 
+const MAX_CUSTOM_ICON_BASE64_CHARS = 96 * 1024
+const MAX_CUSTOM_ICON_DIMENSION = 256
+
+/** Validate an optional custom raster icon declared on a model service. */
+export function parseModelServiceIcon(value: unknown, label: string): BrandIconV1 {
+  const cloned = cloneBrandIconV1(value)
+  if (typeof cloned === 'string' || cloned.kind !== 'raster-image') {
+    throw new Error(`${label} must be a raster-image BrandIconV1`)
+  }
+  const { data, width, height } = cloned.image
+  if (
+    data.length > MAX_CUSTOM_ICON_BASE64_CHARS
+    || width > MAX_CUSTOM_ICON_DIMENSION
+    || height > MAX_CUSTOM_ICON_DIMENSION
+  ) {
+    throw new Error(`${label} exceeds the maximum size (256x256, 96 KB base64)`)
+  }
+  return cloned
+}
+
 export function parseModelServiceProvider(
   value: unknown,
   label: string,
@@ -148,6 +172,8 @@ export function parseModelServiceProvider(
     'enabled',
     'timeoutMs',
     'runtimeOptions',
+    'selectorBrand',
+    'icon',
   ], label)
   const { nonEmptyString } = context
   const id = nonEmptyString(provider.id, `${label}.id`)
@@ -199,6 +225,14 @@ export function parseModelServiceProvider(
   const runtimeOptions = provider.runtimeOptions == null
     ? provider.runtimeOptions
     : parseModelServiceRuntimeOptions(provider.runtimeOptions, `${label}.runtimeOptions`)
+  let selectorBrand: ProviderBrandChoice | undefined
+  if (provider.selectorBrand !== undefined) {
+    if (!isProviderBrandChoice(provider.selectorBrand)) {
+      throw new Error(`${label}.selectorBrand is unsupported`)
+    }
+    selectorBrand = provider.selectorBrand
+  }
+  const icon = provider.icon === undefined ? undefined : parseModelServiceIcon(provider.icon, `${label}.icon`)
   return Object.freeze({
     id,
     kind: 'model-service',
@@ -213,5 +247,7 @@ export function parseModelServiceProvider(
     ...(appliesTo === undefined ? {} : { appliesTo }),
     ...(provider.enabled === undefined ? {} : { enabled: provider.enabled }),
     ...(provider.timeoutMs === undefined ? {} : { timeoutMs: provider.timeoutMs as number }),
+    ...(selectorBrand === undefined ? {} : { selectorBrand }),
+    ...(icon === undefined ? {} : { icon }),
   })
 }

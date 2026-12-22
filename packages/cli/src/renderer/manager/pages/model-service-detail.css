@@ -179,7 +179,7 @@
 .cxmsd-page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 0;
   padding-bottom: 24px;
 }
 
@@ -187,10 +187,12 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-  border: 1px solid var(--cx-border);
-  border-radius: 10px;
-  padding: 16px 18px;
-  background: var(--cx-surface);
+  border: 0;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--cx-border) 75%, transparent);
+  border-radius: 0;
+  padding: 4px 0 16px;
+  background: transparent;
 }
 
 .cxmsd-hero-top {
@@ -269,10 +271,14 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  border: 1px solid var(--cx-border);
-  border-radius: 10px;
-  padding: 14px 16px;
-  background: var(--cx-surface);
+  border: 0;
+  border-radius: 0;
+  padding: 16px 0;
+  background: transparent;
+}
+
+.cxmsd-section + .cxmsd-section {
+  border-top: 1px solid color-mix(in srgb, var(--cx-border) 75%, transparent);
 }
 
 .cxmsd-section-header {
@@ -330,4 +336,80 @@
   border-top: 0;
   padding: 0;
   background: transparent;
+}
+
+.cxmsd-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--cx-border) 75%, transparent);
+  margin-top: 4px;
+}
+
+.cxmsd-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 10px 12px;
+  background: transparent;
+  color: var(--cx-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+.cxmsd-tab:hover {
+  color: var(--cx-text);
+}
+
+.cxmsd-tab:focus-visible {
+  border-radius: 6px;
+  outline: 2px solid var(--cx-focus);
+  outline-offset: -2px;
+}
+
+.cxmsd-tab[aria-selected="true"] {
+  border-bottom-color: var(--cx-text);
+  color: var(--cx-text);
+  font-weight: 600;
+}
+
+.cxmsd-tab-count {
+  display: inline-flex;
+  min-width: 18px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  padding: 1px 6px;
+  background: color-mix(in srgb, var(--cx-text) 7%, transparent);
+  color: var(--cx-muted);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+.cxmsd-tab[aria-selected="true"] .cxmsd-tab-count {
+  background: color-mix(in srgb, var(--cx-text) 11%, transparent);
+  color: var(--cx-text);
+}
+
+.cxmsd-quota-card--embedded {
+  border-top: 0;
+  padding-top: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cxmsd-tab {
+    transition: none;
+  }
 }

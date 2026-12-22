@@ -1,4 +1,9 @@
-import { catchupChannelInputs, storeChannelInput } from './channel-conversation-input.js'
+import {
+  catchupChannelInputs,
+  readUnroutedChannelInputs,
+  selectActiveChannelJobsBatch,
+  storeChannelInput,
+} from './channel-conversation-input.js'
 import { recordChannelDispatchFailure } from './channel-dispatch-diagnostic.js'
 import { channelConsumerReplies } from './channel-command-reply.js'
 import { channelExternalTaskAuthority, channelExternalTaskView } from './channel-external-platform.js'
@@ -101,7 +106,7 @@ import { ChannelRuntimeSwitch } from './channel-runtime-switch.js'
 import { parseChannelRuntimeSwitchCommand } from './channel-runtime-switch-command.js'
 import { channelRuntimeSwitchBlocksJob } from './channel-runtime-switch-authority.js'
 import { requestAgentRuntimeSwitch } from './channel-runtime-switch-agent.js'
-import { reconcileDirectBindingTitles } from './channel-direct-title-reconcile.js'
+import { reconcileDirectBindingTitlesIfNeeded } from './channel-direct-title-reconcile.js'
 
 export class ChannelConversationConsumer {
   private readonly deliveryClaims = new Set<string>()
@@ -438,21 +443,11 @@ export class ChannelConversationConsumer {
       await this.approvals.expire()
       void this.taskSettings.pump().catch(() => this.input.report?.('CHANNEL_TASK_SETTINGS_UNAVAILABLE'))
       await this.catchup()
-      for (
-        const record of Object.values(this.store.snapshot().inputs).filter(record => record.persisted && !record.routed)
-          .slice(0, 100)
-      ) {
-        await this.route(record)
-      }
+      for (const record of readUnroutedChannelInputs(this.store)) await this.route(record)
       await this.runtimeSwitch.pump()
       await this.coordinatorTasks.pump()
-      const jobs = Object.values(this.store.snapshot().jobs).filter(job =>
-        ['queued', 'running', 'replying', 'reconciliation-required'].includes(job.state)
-        || job.state === 'failed' && job.failureNotice === 'pending'
-      )
-      const offset = jobs.length ? this.jobOffset % jobs.length : 0
-      const selected = [...jobs.slice(offset), ...jobs.slice(0, offset)].slice(0, 8)
-      this.jobOffset = offset + selected.length
+      const { selected, nextOffset } = selectActiveChannelJobsBatch(this.store, this.jobOffset)
+      this.jobOffset = nextOffset
       await Promise.all(selected.map(async job => {
         try {
           await this.advance(job)
@@ -470,13 +465,17 @@ export class ChannelConversationConsumer {
       await this.continuation.pumpIdle(this.lifetime.signal)
       await this.feedback.catchup()
       await this.continuation.pumpLive()
-      const s = this.store.snapshot(), a = this.input.access(), n = this.extraNative?.()
-      void reconcileDirectBindingTitles(s, a, n, this.reconciledDirectTitles, this.lifetime.signal)
+      const { input, extraNative, store, reconciledDirectTitles, lifetime } = this
+      void reconcileDirectBindingTitlesIfNeeded(
+        store,
+        input.access(),
+        extraNative?.(),
+        reconciledDirectTitles,
+        lifetime.signal,
+      )
     })().catch(error =>
       this.input.report?.(
-        error instanceof Error && /^[A-Z_]+$/u.test(error.message)
-          ? error.message
-          : 'CHANNEL_CONSUMER_FAILED',
+        error instanceof Error && /^[A-Z_]+$/u.test(error.message) ? error.message : 'CHANNEL_CONSUMER_FAILED',
       )
     ).finally(() => {
       this.pumping = undefined

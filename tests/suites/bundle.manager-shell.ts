@@ -30,6 +30,8 @@ export async function verifyManagerShell(context: Awaited<ReturnType<typeof veri
   await settle()
   managerTrigger?.click()
   await settle()
+  dom.window.document.querySelector<HTMLButtonElement>('[data-standalone-settings-trigger="true"]')?.click()
+  await settle()
   const managerCard = dom.window.document.querySelector<HTMLElement>('[data-cordisx-manager-modal="true"]')
   const managerNavigation = managerCard?.querySelector<HTMLElement>('.cxr-sidebar')
   expect(dom.window.document.querySelector('[data-cordisx-manager-pane]')).toBeNull()

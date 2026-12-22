@@ -565,11 +565,33 @@ async function scanScopeSkills(input: {
                 const key = name.toLowerCase()
                 if (!input.seenNames.has(key) && input.output.length < MAX_SKILLS) {
                   input.seenNames.add(key)
+                  let sourceDir = root.sourceDir
+                  if (root.sourceDir === '.agents') {
+                    const markerPath = path.join(currentDir, '.cordisx-managed.json')
+                    try {
+                      const markerStat = await lstat(markerPath)
+                      if (markerStat.isFile() && !markerStat.isSymbolicLink() && markerStat.size <= 16_384) {
+                        const markerRaw = await readBoundedUtf8(markerPath, 16_384)
+                        if (markerRaw) {
+                          const marker = JSON.parse(markerRaw) as { managedBy?: unknown; pluginId?: unknown }
+                          if (
+                            marker?.managedBy === 'cordisx-plugin'
+                            && typeof marker.pluginId === 'string'
+                            && marker.pluginId.trim()
+                          ) {
+                            sourceDir = `plugin:${marker.pluginId.trim()}`
+                          }
+                        }
+                      }
+                    } catch {
+                      // Missing or invalid marker leaves default sourceDir intact.
+                    }
+                  }
                   input.output.push({
                     name,
                     ...(frontmatter.description === undefined ? {} : { description: frontmatter.description }),
                     scope: input.scope,
-                    sourceDir: root.sourceDir,
+                    sourceDir,
                     relativePath: [root.displayPrefix, ...relSegments, 'SKILL.md'].join('/'),
                   })
                 }

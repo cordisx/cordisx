@@ -32,7 +32,8 @@ export function MeshRouteContent({
   } = MANAGER_LAZY_PAGES
   const notifProps = notifications === undefined ? {} : { notifications }
   const openMeshNode =
-    (from: 'mesh' | 'mesh-topology') => (nodeId: string, displayName?: string, tab?: 'overview' | 'sync') =>
+    (from: 'mesh' | 'mesh-topology') =>
+    (nodeId: string, displayName?: string, tab?: 'overview' | 'capabilities' | 'models' | 'sync') =>
       router.navigate({
         kind: 'mesh-node',
         nodeId,

@@ -152,6 +152,16 @@ it(
       await vi.waitFor(() => expect(status).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'ready' })))
       consoleError.mockRestore()
       window.document.querySelector('[data-cordisx-manager-trigger]').click()
+      await vi.waitFor(() =>
+        expect(
+          window.document.querySelector('[data-tab="plugins"], [data-standalone-settings-trigger="true"]'),
+        ).not.toBeNull()
+      )
+      if (!window.document.querySelector('[data-tab="plugins"]')) {
+        window.document.querySelector('[data-standalone-settings-trigger="true"]')?.click()
+      }
+      await vi.waitFor(() => expect(window.document.querySelector('[data-tab="plugins"]')).not.toBeNull())
+      window.document.querySelector('[data-tab="plugins"]').click()
       await vi.waitFor(() => expect(window.document.querySelector('[data-unified-plugins-page]')).not.toBeNull())
       const reload = window.document.querySelector('[data-unified-plugins-page] button[aria-label="Reload plugin"]')
       expect(reload).not.toBeNull()

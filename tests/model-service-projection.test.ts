@@ -10,6 +10,7 @@ import {
   modelsForApp,
   projectModelServicesBeforeLaunch,
   projectModelServicesToCodex,
+  resolveDeclaredCodexProviders,
   servicesForApp,
 } from '../packages/cli/src/launcher/model-service-projection.js'
 
@@ -217,5 +218,66 @@ describe('model-service provider declarations', () => {
 
   it('rejects a wire API override, since Codex only loads responses', () => {
     expect(() => configWith([{ ...dualProtocol, wireApi: 'chat' }])).toThrow(/wireApi is not supported/)
+  })
+
+  it('preserves reasoningCapabilities from configModelCatalogs even before config.toml projection', async () => {
+    const root = await codexHome()
+    const catalogPath = path.join(root, 'agent-plan.json')
+    await writeFile(
+      catalogPath,
+      JSON.stringify({
+        models: [{
+          slug: 'ark-code-latest',
+          display_name: 'Auto',
+          aliases: [],
+          supported_reasoning_levels: [
+            { effort: 'low' },
+            { effort: 'medium' },
+            { effort: 'high' },
+            { effort: 'xhigh' },
+            { effort: 'max' },
+          ],
+          default_reasoning_level: 'medium',
+        }],
+      }),
+    )
+    const configPath = path.join(root, 'config.json')
+    const cfg = {
+      version: 1,
+      defaultApp: 'codex',
+      providers: [{
+        id: 'agent-plan',
+        kind: 'model-service',
+        displayName: 'Agent Plan',
+        baseUrl: 'http://127.0.0.1:18322/v1',
+        apiKeyEnv: 'CORDISX_MODEL_SERVICE_AGENT_PLAN_KEY',
+        protocols: ['openai-responses'],
+        models: { codex: ['ark-code-latest'] },
+      }],
+      plugins: [],
+      apps: {
+        codex: {
+          defaultProfile: 'default',
+          profiles: {
+            default: {
+              displayName: 'Default',
+              dataMode: 'shared',
+              configModelCatalogs: { 'agent-plan': catalogPath },
+            },
+          },
+        },
+      },
+    }
+    await writeFile(configPath, JSON.stringify(cfg))
+    const parsed = parseHomeConfig(cfg)
+    const resolved = await resolveDeclaredCodexProviders(
+      servicesForApp(parsed.providers, 'codex'),
+      { codexHome: root, configPath, profileId: 'default' },
+    )
+    expect(resolved).toHaveLength(1)
+    expect(resolved[0]?.models[0]?.reasoningCapabilities).toEqual({
+      efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      defaultEffort: 'medium',
+    })
   })
 })

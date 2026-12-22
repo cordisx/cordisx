@@ -22,7 +22,16 @@ const single = [
   'marketplace-sources',
   'about-acknowledgements',
 ] as const
-const pluginPages = ['readme', 'config', 'permissions', 'runtime', 'logs', 'extension-points', 'routes'] as const
+const pluginPages = [
+  'readme',
+  'skills',
+  'config',
+  'permissions',
+  'runtime',
+  'logs',
+  'extension-points',
+  'routes',
+] as const
 const bundlePages = ['readme', 'members', 'permissions', 'relations', 'records'] as const
 const includes = <T extends string>(list: readonly T[], value: string | undefined): value is T =>
   list.some(item => item === value)
@@ -69,6 +78,14 @@ export function readManagerAddress(address: string): ManagerRoute | undefined {
       return sourceKey === undefined
         ? { kind: 'manager-content', id, reference }
         : { kind: 'manager-content', id, sourceKey, reference }
+    }
+    if (parts.length === 1 && kind === 'model-services' && mark >= 0) {
+      const values = new URLSearchParams(rest.slice(mark + 1))
+      const subValues = values.getAll('subscription')
+      if (values.size === 1 && subValues.length === 1 && /^[a-z0-9-]+:[\w@.:-]{1,128}$/u.test(subValues[0]!)) {
+        return { kind: 'primary', page: 'model-services' }
+      }
+      return unavailable
     }
     if (mark >= 0) return unavailable
     if (parts.length === 1) {

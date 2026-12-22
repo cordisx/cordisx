@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { access, chmod, link, lstat, mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
+import { access, chmod, lstat, mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { publishFileExclusive } from '../launcher/exclusive-file-publish.js'
 import { resolveClient } from './terminal-client-check.js'
 
 const MAX_SHELL_OUTPUT = 1024 * 1024
@@ -125,7 +126,7 @@ async function stageShellShim(home: string): Promise<string> {
     await writeFile(temporary, bytes, { flag: 'wx', mode: 0o700 })
     await chmod(temporary, 0o700)
     try {
-      await link(temporary, target)
+      await publishFileExclusive(temporary, target, 0o700)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
     }

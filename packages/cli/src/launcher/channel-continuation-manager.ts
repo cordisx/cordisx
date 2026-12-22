@@ -70,7 +70,10 @@ export class ChannelContinuationManager {
 
   async pumpLive() {
     this.liveThreshold?.sync()
-    for (const intent of Object.values(this.store.snapshot().liveTakeovers)) {
+    const takeovers = this.store.read(state =>
+      Object.values(state.liveTakeovers).map(intent => structuredClone(intent))
+    )
+    for (const intent of takeovers) {
       if (['preparing', 'ready'].includes(intent.state) && Date.now() - intent.createdAt >= 90_000) {
         await this.store.mutate(state => {
           const current = state.liveTakeovers[intent.source]
@@ -79,7 +82,7 @@ export class ChannelContinuationManager {
           }
         })
       }
-      if (this.store.snapshot().liveTakeovers[intent.source]?.state === 'abandoned') {
+      if (this.store.read(state => state.liveTakeovers[intent.source]?.state) === 'abandoned') {
         await this.native()?.stopPreparation(intent.operationId)
         continue
       }
@@ -170,11 +173,15 @@ export class ChannelContinuationManager {
 
   /** Continue an opted-in task after its last Channel turn, even without another input. */
   async pumpIdle(signal: AbortSignal): Promise<void> {
-    const snapshot = this.store.snapshot()
-    if (!snapshot.policy.enabled || signal.aborted) return
-    const candidates = Object.entries(snapshot.continuations)
-      .filter(([, entry]) => entry.policy?.enabled && entry.checkpoint?.continueAtIdle && !entry.intent)
-      .map(([source]) => source)
+    if (signal.aborted) return
+    const candidates = this.store.read(state =>
+      !state.policy.enabled
+        ? []
+        : Object.entries(state.continuations)
+          .filter(([, entry]) => entry.policy?.enabled && entry.checkpoint?.continueAtIdle && !entry.intent)
+          .map(([source]) => source)
+    )
+    if (!candidates.length) return
     const offset = candidates.length ? this.idleOffset % candidates.length : 0
     const sources = [...candidates.slice(offset), ...candidates.slice(0, offset)].slice(0, 8)
     this.idleOffset = offset + sources.length

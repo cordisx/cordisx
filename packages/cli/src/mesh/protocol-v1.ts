@@ -502,6 +502,7 @@ export interface MeshStatusResponse {
   readonly zoneId?: MeshZoneId
   readonly zones?: readonly MeshZoneSummary[]
   readonly peerLinkPolicies?: Readonly<Record<string, MeshPeerLinkPolicy>>
+  readonly peerEndpointOverrides?: Readonly<Record<string, readonly MeshEndpoint[]>>
 }
 
 export type MeshRbacAction =
@@ -868,6 +869,16 @@ export function parseMeshProviderId(providerId: unknown): ParsedMeshProviderId |
   return { nodeId, remoteProviderId }
 }
 
+export function isValidMeshEndpoint(value: unknown): value is MeshEndpoint {
+  return isRecord(value)
+    && typeof value.transport === 'string'
+    && TRANSPORTS.has(value.transport)
+    && typeof value.url === 'string'
+    && ENDPOINT_URL_RE.test(value.url)
+    && isNonNegInt(value.priority)
+    && value.priority <= 65535
+}
+
 export function isValidMeshNodeDescriptor(value: unknown): value is MeshNodeDescriptor {
   if (!isRecord(value) || hasForbiddenKeys(value)) return false
   if (value.schemaVersion !== MESH_SCHEMA_VERSION) return false
@@ -923,19 +934,7 @@ export function isValidMeshNodeDescriptor(value: unknown): value is MeshNodeDesc
   if (caps.deviceEndpoints !== undefined && !isValidMeshAdvertisedDeviceEndpoints(caps.deviceEndpoints)) {
     return false
   }
-  if (
-    !Array.isArray(value.endpoints)
-    || !value.endpoints.every(
-      ep =>
-        isRecord(ep)
-        && typeof ep.transport === 'string'
-        && TRANSPORTS.has(ep.transport)
-        && typeof ep.url === 'string'
-        && ENDPOINT_URL_RE.test(ep.url)
-        && isNonNegInt(ep.priority)
-        && ep.priority <= 65535,
-    )
-  ) {
+  if (!Array.isArray(value.endpoints) || !value.endpoints.every(isValidMeshEndpoint)) {
     return false
   }
   if (!isNonNegInt(value.activeSessionCount)) return false

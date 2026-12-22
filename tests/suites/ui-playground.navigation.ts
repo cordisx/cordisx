@@ -341,7 +341,7 @@ export function registerNavigationTests() {
   it('renders the official Manager BrandMark through the same Host SidebarItem primitive', async () => {
     const [app, manager, styles] = await Promise.all([
       readFile(path.resolve('packages/cli/src/playground/client/App.tsx'), 'utf8'),
-      readFile(path.resolve('packages/cli/src/renderer/manager/ManagerApp.tsx'), 'utf8'),
+      readFile(path.resolve('packages/cli/src/renderer/manager/components/PlaygroundManagerTrigger.tsx'), 'utf8'),
       readFile(path.resolve('packages/cli/src/playground/client/styles.css'), 'utf8'),
     ])
 

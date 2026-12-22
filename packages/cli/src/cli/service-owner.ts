@@ -11,6 +11,7 @@ import { mergeHomeEnvironment } from '../config/home-config-environment.js'
 import { diagnostic, diagnosticError, diagnosticId, withDiagnostics } from '../diagnostics/context.js'
 import { journalDirectory, SendJournal } from '../diagnostics/send-journal.js'
 import { safeDiagnosticMessage } from '../launcher/diagnostic-redaction.js'
+import { kernelOperationLockSupported } from '../launcher/kernel-operation-lock.js'
 import { acquireProfileRuntimeOwner } from '../launcher/profile-runtime-owner.js'
 import { PluginActivationStore } from '../launcher/plugin-activation.js'
 import { PluginLifecycleCoordinator } from '../launcher/plugin-lifecycle.js'
@@ -28,6 +29,7 @@ import {
   parsePluginLifecycleBindingRequest,
 } from '../launcher/plugin-lifecycle-rpc.js'
 import { handlePluginManagementRpcRequest, parsePluginManagementRpcRequest } from '../launcher/management-rpc.js'
+import { createPluginSkillReconcileHook } from '../launcher/plugin-skills.js'
 import { ServiceRendererParticipants } from './service-renderer-participant.js'
 import { createServiceRendererProjector } from './service-renderer-projection.js'
 import { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
@@ -171,7 +173,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           throw new Error('invalid CordisX Web setting')
         }
         releaseRuntimeOwner = await acquireProfileRuntimeOwner(homeDir, profileId)
-        const protectProfileInputs = process.platform === 'darwin' || process.platform === 'linux'
+        const protectProfileInputs = kernelOperationLockSupported()
         const serviceOwnerBundledChannel = protectProfileInputs && releaseRuntimeOwner !== undefined
         const loadPolicies = async () => await loadServicePermissionPolicies(configPath, profileId)
         const decisionJournal = new PermissionDecisionJournal({ homeDir, profileId })
@@ -359,6 +361,12 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
             return withAdapters()
           },
         })
+        const schedulePluginSkillReconcile = createPluginSkillReconcileHook(
+          homeDir,
+          profileId,
+          environment.HOME || os.homedir(),
+          coordinatorRuntime,
+        )
         const coordinator = new PluginLifecycleCoordinator({
           homeDir,
           profileId,
@@ -498,7 +506,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
                     { profileId, ownerGeneration: generation, rendererId, signal, admitted: true },
                   ) === true
             },
-            ...(process.platform !== 'darwin' && process.platform !== 'linux' ? {} : {
+            ...(!kernelOperationLockSupported() ? {} : {
               acquirePermissionFence: async () => {
                 if (!rendererBootstrap) throw new Error('adapter-permission-fence-unavailable')
                 return await rendererBootstrap.permissionAccess.acquireAdapterPermissionFence()
@@ -562,13 +570,16 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
                 ...scope,
                 operation,
               }, scope)
-              return await handlePluginManagementRpcRequest(management.handler.service, request)
+              const result = await handlePluginManagementRpcRequest(management.handler.service, request)
+              if (operation.kind === 'execute') schedulePluginSkillReconcile()
+              return result
             },
             ownerCurrent: () => ownerOpen && management !== undefined && !lifetime.signal.aborted,
           })
         }
         const startup = await services.initialize(active)
         await startup.coreReady
+        schedulePluginSkillReconcile()
         terminalProvider = createServiceTerminalProvider({
           activation: services.nativeActivation(),
           ...(managed === undefined ? {} : { managed }),
@@ -949,10 +960,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           () => controlPlane?.close(),
           () => api?.close(),
           () => nativeAdapters?.close(),
-          () =>
-            rendererBootstrap?.close().then(closed => {
-              if (!closed) throw new Error('renderer-bootstrap-retirement-unconfirmed')
-            }),
+          () => ownerWeb.closeRendererBootstrapStrict(rendererBootstrap),
           () => rendererReadonlyChannel?.close(),
           () => webDevelopmentOwner?.close(),
           () => rendererManagedServiceUI?.dispose(),
@@ -973,22 +981,13 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           () => stopEsbuildIfActive(),
         ], failure)
         if (webRetirementFailure !== undefined) failure ??= webRetirementFailure
-        let cleanupRecorded = false
-        if (serviceReady) {
-          try {
-            cleanupRecorded = await supervisor.markServiceCleanup(
-              failure === undefined ? { ok: true } : { ok: false, failure: safeDiagnosticMessage(failure) },
-            )
-          } catch (error) {
-            failure ??= error ?? new Error('service cleanup receipt unavailable')
-          }
-          if (!cleanupRecorded) failure ??= new Error('service cleanup receipt unavailable')
-        }
-        if (failure !== undefined) {
-          diagnostic({ event: 'service-failed', ...diagnosticError(failure) })
-          if (!cleanupRecorded) await supervisor.markFailed(safeDiagnosticMessage(failure)).catch(() => undefined)
-        }
-        await supervisor.close()
+        failure = await ownerWeb.finalizeOwnerCleanup({
+          supervisor,
+          serviceReady,
+          failure,
+          formatFailure: safeDiagnosticMessage,
+          onFailure: error => diagnostic({ event: 'service-failed', ...diagnosticError(error) }),
+        })
       }
       if (failure !== undefined) throw failure
     })

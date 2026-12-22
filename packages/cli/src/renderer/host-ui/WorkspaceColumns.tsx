@@ -107,7 +107,7 @@ export function WorkspaceColumns({
   const [headerOffset, setHeaderOffset] = React.useState(0)
   const [headerCollapseSeat, setHeaderCollapseSeat] = React.useState<HTMLElement | null>(null)
   const [uncontrolledView, setUncontrolledView] = React.useState<WorkspaceColumnsPane>(() =>
-    defaultNarrowView ?? (hasMiddle ? 'middle' : 'main')
+    defaultNarrowView ?? 'main'
   )
   const [uncontrolledCollapsed, setUncontrolledCollapsed] = React.useState<boolean>(defaultMiddleCollapsed)
 
@@ -165,6 +165,9 @@ export function WorkspaceColumns({
   const activePane: WorkspaceColumnsPane = !hasMiddle ? 'main' : narrowView ?? uncontrolledView
   const isMiddleCollapsed = hasMiddle && middleCollapsible && !narrow && (middleCollapsed ?? uncontrolledCollapsed)
   const wideMiddleVisible = hasMiddle && !narrow && !isMiddleCollapsed
+  const narrowDrawerOpen = hasMiddle && narrow && activePane === 'middle'
+  const narrowDrawerClosed = hasMiddle && narrow && activePane === 'main'
+  const middleHeaderVisible = wideMiddleVisible || narrowDrawerOpen
 
   const setMiddleCollapsed = React.useCallback((next: boolean) => {
     if (middleCollapsed === undefined) setUncontrolledCollapsed(next)
@@ -188,7 +191,7 @@ export function WorkspaceColumns({
     const mainElement = element.closest('.cxr-main') as HTMLElement | null
     if (
       keepAliveHidden || isInsideHiddenKeepAlive(element) || !canShareStandaloneHeader(mainElement)
-      || !wideMiddleVisible
+      || !hasMiddle || (!wideMiddleVisible && !narrow)
     ) {
       setHeaderOverlayActive(false)
       setHeaderOffset(0)
@@ -207,10 +210,16 @@ export function WorkspaceColumns({
       mainElement.style.removeProperty('--cxr-workspace-middle-size')
       return
     }
-    const collapseSeat = headerElement.querySelector<HTMLElement>('[data-manager-workspace-collapse="true"]')
-      ?? headerElement.querySelector<HTMLElement>('[data-manager-page-header-actions="true"]')
+    const collapseSeat = middleHeaderVisible
+      ? headerElement.querySelector<HTMLElement>('[data-manager-workspace-collapse="true"]')
+        ?? headerElement.querySelector<HTMLElement>('[data-manager-page-header-actions="true"]')
+      : null
     setHeaderCollapseSeat(collapseSeat)
-    mainElement.style.setProperty('--cxr-workspace-middle-size', `${persistedMiddleSizeRef.current}px`)
+    if (wideMiddleVisible) {
+      mainElement.style.setProperty('--cxr-workspace-middle-size', `${persistedMiddleSizeRef.current}px`)
+    } else {
+      mainElement.style.removeProperty('--cxr-workspace-middle-size')
+    }
     setHeaderOverlayActive(true)
     const measureHeader = () => {
       const height = Math.round(headerElement.getBoundingClientRect().height)
@@ -229,7 +238,7 @@ export function WorkspaceColumns({
       setHeaderCollapseSeat(null)
       mainElement.style.removeProperty('--cxr-workspace-middle-size')
     }
-  }, [keepAliveHidden, wideMiddleVisible])
+  }, [hasMiddle, keepAliveHidden, middleHeaderVisible, narrow, wideMiddleVisible])
 
   const handleCollapseMiddle = (): void => {
     setMiddleCollapsed(true)
@@ -257,10 +266,13 @@ export function WorkspaceColumns({
   const closeNarrowDrawer = React.useCallback((): void => {
     if (narrowView === undefined) setUncontrolledView('main')
     onNarrowViewChange?.('main')
+    queueMicrotask(() => {
+      const expandControl = mainRef.current?.querySelector<HTMLElement>(
+        '.cxr-ui-workspace-columns__expand, button[aria-expanded="false"]',
+      )
+      expandControl?.focus({ preventScroll: true })
+    })
   }, [narrowView, onNarrowViewChange])
-
-  const narrowDrawerOpen = hasMiddle && narrow && activePane === 'middle'
-  const narrowDrawerClosed = hasMiddle && narrow && activePane === 'main'
 
   React.useEffect(() => {
     const middleElement = middleRef.current as (HTMLDivElement & { inert: boolean }) | null
@@ -287,7 +299,7 @@ export function WorkspaceColumns({
   }
 
   const layoutMode = hasMiddle && narrow ? 'narrow' : 'wide'
-  const showCollapseButton = middleCollapsible && wideMiddleVisible && !keepAliveHidden
+  const showCollapseButton = ((middleCollapsible && wideMiddleVisible) || narrowDrawerOpen) && !keepAliveHidden
   const portalCollapseActive = showCollapseButton && headerCollapseSeat !== null
   const renderLocalCollapseBar = showCollapseButton && !headerOverlayActive && headerCollapseSeat === null
 
@@ -299,7 +311,7 @@ export function WorkspaceColumns({
         aria-label={collapseMiddleLabel}
         title={collapseMiddleLabel}
         aria-expanded="true"
-        onClick={handleCollapseMiddle}
+        onClick={narrowDrawerOpen ? closeNarrowDrawer : handleCollapseMiddle}
       >
         <HostIcon token="host:sidebar-collapse" surfaceToken="host:sidebar-collapse" size={16} />
       </button>
@@ -324,7 +336,7 @@ export function WorkspaceColumns({
       data-collapsed={collapsed ? 'true' : undefined}
       aria-hidden={ariaHidden || collapsed ? true : undefined}
       tabIndex={ariaHidden || collapsed ? undefined : -1}
-      style={!ariaHidden && !narrow && effectiveMiddleTopPadding !== undefined
+      style={!ariaHidden && effectiveMiddleTopPadding !== undefined
         ? { paddingTop: effectiveMiddleTopPadding }
         : undefined}
     >
@@ -372,7 +384,7 @@ export function WorkspaceColumns({
               data-variant="ghost"
               onClick={handleNarrowBack}
             >
-              <HostIcon token="action.back" surfaceToken="host:back" />
+              <HostIcon token="host:sidebar-expand" surfaceToken="host:sidebar-expand" size={16} />
               <span>{narrowBackLabel}</span>
             </button>
           </div>

@@ -6,6 +6,7 @@ import type { ManagerModel, ManagerSnapshot } from '../packages/cli/src/renderer
 import type { MarketplaceModel } from '../packages/cli/src/renderer/marketplace.js'
 
 vi.mock('../packages/cli/src/renderer/host-ui/BrandMark.js', () => ({
+  AnimatedBrandMark: () => <span />,
   BrandMark: () => <span data-brand-mark="true" />,
   createBrandMarkElement: (document: Document) => document.createElement('span'),
 }))
@@ -155,6 +156,8 @@ describe('React Manager localization', () => {
       const dialog = dom.window.document.querySelector<HTMLElement>('[data-cordisx-manager-modal] [role="dialog"]')!
       expect(dialog.getAttribute('aria-label')).toBe('CordisX Plugin Manager')
       expect(dialog.querySelector('.cxr-header [aria-label="Close CordisX Manager"]')).not.toBeNull()
+      await click(dom.window.document, '[data-standalone-settings-trigger="true"]')
+      await click(dom.window.document, '[data-tab="plugins"]')
       expect(dialog.querySelector('[data-tab="plugins"]')?.textContent).toBe('Installed')
       expect(dialog.querySelector('[data-tab="plugin-bundles"]')).toBeNull()
       expect(dialog.querySelector('[data-tab="marketplace"]')?.textContent).toBe('Store')

@@ -2,6 +2,9 @@ import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import type { BrandIconV1 } from '@cordisx/protocol/brand-icon/v1'
 import { inferModelBrand, inferProviderBrand, type ProviderBrandChoice } from '../../../../model-selector-branding.js'
 import type { ModelServiceView } from '../../../../model-service-contracts.js'
+import type { QuotaEntry } from '../../../../quota/types.js'
+import { QuotaWindowChips } from '../../components/QuotaWindowChips.js'
+import { quotaEntryBrand } from '../../components/quota-format.js'
 import { CodexBrandIcon } from '../../../host-ui/CodexBrandIcon.js'
 import { EmptyStateIllustration } from '../../../host-ui/EmptyStateIllustration.js'
 import { HostBrandIcon } from '../../../host-ui/HostBrandIcon.js'
@@ -164,6 +167,7 @@ export function ProviderIconBadge({
   readonly modelCount?: number | undefined
   readonly modelCountLabel?: string | undefined
 }) {
+  const hasCustomRaster = icon !== undefined && typeof icon !== 'string'
   const effectiveBrand = selectorBrand
     ?? (icon === undefined || icon === 'host:settings'
       ? inferProviderBrand({
@@ -172,7 +176,9 @@ export function ProviderIconBadge({
         ...(baseUrl === undefined ? {} : { baseUrl }),
       })
       : undefined)
-  const glyph = effectiveBrand !== undefined
+  const glyph = hasCustomRaster
+    ? <HostBrandIcon icon={icon} />
+    : effectiveBrand !== undefined
     ? <ModelBrandIcon brand={effectiveBrand} kind="provider" />
     : <HostBrandIcon icon={icon ?? 'host:settings'} />
   return (
@@ -224,6 +230,37 @@ export function ProviderCapabilityPills({
           <ProviderCapabilityIcon badgeId={badge.id} />
         </span>
       ))}
+    </span>
+  )
+}
+
+export function hasLiveProviderQuota(quota: QuotaEntry | undefined): boolean {
+  return Boolean(quota && (quota.windows.length > 0 || quota.balance !== undefined))
+}
+
+export function ProviderMetaRow({
+  providerId,
+  quota,
+  locale,
+}: {
+  readonly providerId: string
+  readonly sharedService?: ModelServiceView | undefined
+  readonly quota?: QuotaEntry | undefined
+  readonly locale: string
+}) {
+  const showQuota = hasLiveProviderQuota(quota)
+  if (!showQuota || !quota) return null
+  const zh = locale.startsWith('zh')
+  return (
+    <span className="cxms-provider-meta-row">
+      <span className="cxms-provider-quota-inline" data-provider-quota-inline={providerId}>
+        <QuotaWindowChips
+          windows={quota.windows}
+          balance={quota.balance}
+          ownerBrand={quotaEntryBrand(quota)}
+          zh={zh}
+        />
+      </span>
     </span>
   )
 }
@@ -545,6 +582,7 @@ export function UnifiedProviderCard({
   onOpenDetail,
   modelPreferences,
   searching = false,
+  quota,
 }: {
   readonly provider: ModelProviderSnapshot['providers'][number]
   readonly sharedService?: ModelServiceView | undefined
@@ -564,6 +602,7 @@ export function UnifiedProviderCard({
   readonly onOpenDetail?: (() => void) | undefined
   readonly modelPreferences?: ProviderModelPreferencesHandle | undefined
   readonly searching?: boolean | undefined
+  readonly quota?: QuotaEntry | undefined
 }) {
   const [showHidden, setShowHidden] = useState(false)
   const copy = modelProviderCopy(locale)
@@ -649,6 +688,7 @@ export function UnifiedProviderCard({
     )
   }
 
+  const showPlanPill = hasLiveProviderQuota(quota) && Boolean(quota?.planLabel?.trim())
   const detailLabel = locale.startsWith('zh') ? `查看 ${title} 详情` : `Open ${title} details`
   const iconBadge = (
     <ProviderIconBadge
@@ -676,6 +716,11 @@ export function UnifiedProviderCard({
           </span>
         )
         : null}
+      <ProviderCapabilityPills
+        providerId={provider.providerId}
+        sharedService={sharedService}
+        locale={locale}
+      />
       <span className="cxms-disclosure-mark" aria-hidden="true" />
     </span>
   )
@@ -732,10 +777,12 @@ export function UnifiedProviderCard({
                     {title.toLocaleLowerCase() === provider.providerId.toLocaleLowerCase()
                       ? null
                       : <code>{provider.providerId}</code>}
+                    {showPlanPill ? <span className="cxr-quota-plan-pill">{quota!.planLabel!.trim()}</span> : null}
                   </span>
-                  <ProviderCapabilityPills
+                  <ProviderMetaRow
                     providerId={provider.providerId}
                     sharedService={sharedService}
+                    quota={quota}
                     locale={locale}
                   />
                 </span>
@@ -759,10 +806,12 @@ export function UnifiedProviderCard({
                   {title.toLocaleLowerCase() === provider.providerId.toLocaleLowerCase()
                     ? null
                     : <code>{provider.providerId}</code>}
+                  {showPlanPill ? <span className="cxr-quota-plan-pill">{quota!.planLabel!.trim()}</span> : null}
                 </span>
-                <ProviderCapabilityPills
+                <ProviderMetaRow
                   providerId={provider.providerId}
                   sharedService={sharedService}
+                  quota={quota}
                   locale={locale}
                 />
               </span>
@@ -818,7 +867,7 @@ export function sharedServiceToProviderSnapshot(
   const visibleIds = query === '' || matchesService
     ? allIds
     : allIds.filter(id => id.normalize('NFKC').toLocaleLowerCase().includes(query))
-  const brand = inferProviderBrand({
+  const brand = service.selectorBrand ?? inferProviderBrand({
     providerId: service.id,
     baseUrl: service.baseUrl,
     title: service.displayName,
@@ -828,7 +877,7 @@ export function sharedServiceToProviderSnapshot(
     provider: {
       providerId: service.id,
       title: service.displayName,
-      icon: 'host:settings',
+      icon: service.icon ?? 'host:settings',
       providerFavorite: false,
       ...(brand === undefined ? {} : { selectorBrand: brand }),
       ...(allIds[0] === undefined ? {} : { defaultModelId: allIds[0] }),

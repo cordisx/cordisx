@@ -1,3 +1,4 @@
+import { constants } from 'node:fs'
 import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { fork } from 'node:child_process'
 import { once } from 'node:events'
@@ -24,8 +25,12 @@ vi.mock('node:fs/promises', async importOriginal => {
       if (hooks.error) throw Object.assign(new Error('synthetic link error'), { code: hooks.error })
       return await actual.link(source, target)
     },
-    async open(name: string, flags: string, mode?: number) {
+    async open(name: string, flags: string | number, mode?: number) {
       const handle = await actual.open(name, flags, mode)
+      const isExclusiveCreate = flags === 'wx'
+        || (typeof flags === 'number'
+          && (flags & (constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL))
+            === (constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL))
       if (hooks.failDirectorySync && flags === 'r' && name.endsWith('.dispatch-intents')) {
         return new Proxy(handle, {
           get(target, property) {
@@ -40,7 +45,7 @@ vi.mock('node:fs/promises', async importOriginal => {
         })
       }
       if (
-        !hooks.pause && !hooks.failWrite || flags !== 'wx' || name.includes('.pending-')
+        !hooks.pause && !hooks.failWrite || !isExclusiveCreate || name.includes('.pending-')
         || !name.includes('.dispatch-intents/')
       ) return handle
       return new Proxy(handle, {

@@ -16,6 +16,7 @@ import { parseShellNavigationItem } from '../packages/cli/src/independent-manage
 import { validateItem } from '../packages/cli/src/renderer/surface-validation.js'
 
 vi.mock('../packages/cli/src/renderer/host-ui/BrandMark.js', () => ({
+  AnimatedBrandMark: () => <span />,
   BrandMark: () => <span data-mock-brand="true" />,
   createBrandMarkElement: (doc: Document) => doc.createElement('span'),
 }))

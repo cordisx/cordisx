@@ -14,10 +14,12 @@ import { PluginIdentityIcon } from '../components/PluginIdentityIcon.js'
 import type { ManagerRouter, PluginDetailPage as PluginDetailTab } from '../model/routes.js'
 import { usePluginLifecycleActions } from '../model/use-plugin-lifecycle-actions.js'
 import { PluginAuthorizationHistory } from './PluginAuthorizationHistory.js'
+import { PluginSkillsPanel } from './PluginSkillsPanel.js'
 
 function tabs(locale: string): readonly ManagerTab<PluginDetailTab>[] {
   return [
     { id: 'readme', label: 'README', icon: 'document' },
+    { id: 'skills', label: managerCopy(locale, 'plugin-tab.skills'), icon: 'plugins' },
     { id: 'config', label: managerCopy(locale, 'plugin-tab.configuration'), icon: 'configuration' },
     { id: 'permissions', label: managerCopy(locale, 'plugin-tab.permissions'), icon: 'permissions' },
     { id: 'runtime', label: managerCopy(locale, 'plugin-tab.runtime'), icon: 'runtime' },
@@ -284,6 +286,11 @@ export function PluginDetailPage(
                 title={managerCopy(snapshot.localization.locale, 'plugins.no-readme')}
               />
             )}
+        </div>
+      )}
+      {route.page === 'skills' && (
+        <div role="tabpanel" aria-label={managerCopy(snapshot.localization.locale, 'plugin-tab.skills')}>
+          <PluginSkillsPanel locale={snapshot.localization.locale} pluginId={plugin.id} showEmpty />
         </div>
       )}
       {route.page === 'config' && (

@@ -530,7 +530,7 @@ describe('Model service detail route, mounting, and UI', () => {
         />,
       )
       expect(fixture.document.querySelector('[data-model-service-detail-error="true"]')).not.toBeNull()
-      await fixture.click('[data-model-service-detail-error="true"] button')
+      await fixture.click('[data-model-service-detail-error="true"] button:last-of-type')
       expect(fixture.document.querySelector('[data-model-service-detail-mode="default"]')).not.toBeNull()
       expect(fixture.document.body.textContent).toContain('Aiden Pro')
 

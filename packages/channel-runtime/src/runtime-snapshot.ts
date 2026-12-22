@@ -50,7 +50,7 @@ export function runtimeSnapshot(
       const inbox = Object.values(state.inbox).filter(record => record.accountKey === key)
       const outbox = Object.values(state.outbox).filter(record => record.accountKey === key)
       return {
-        ref: adapter.ref,
+        ref: structuredClone(adapter.ref),
         adapterKind: adapter.kind,
         implementationStatus: adapter.implementationStatus,
         // Persisted readiness is not evidence of current ownership or transport health.

@@ -147,6 +147,16 @@ it('opens Web and synchronizes the installed Channel policy through the service'
         expect(runtime.snapshot().permissions).toEqual(expect.arrayContaining([
           expect.objectContaining({ identity: { id: 'channel', source: alias }, capability: 'channel.events.receive' }),
         ]))
+        await vi.waitFor(() =>
+          expect(
+            dom.window.document.querySelector('[data-tab="plugins"], [data-standalone-settings-trigger="true"]'),
+          ).not.toBeNull()
+        )
+        if (!dom.window.document.querySelector('[data-tab="plugins"]')) {
+          dom.window.document.querySelector<HTMLButtonElement>('[data-standalone-settings-trigger="true"]')?.click()
+        }
+        await vi.waitFor(() => expect(dom.window.document.querySelector('[data-tab="plugins"]')).not.toBeNull())
+        dom.window.document.querySelector<HTMLButtonElement>('[data-tab="plugins"]')!.click()
         await vi.waitFor(() => expect(dom.window.document.querySelector('[data-plugin-id="channel"]')).not.toBeNull())
         dom.window.document.querySelector<HTMLButtonElement>('[data-plugin-id="channel"]')!.click()
         await vi.waitFor(() =>

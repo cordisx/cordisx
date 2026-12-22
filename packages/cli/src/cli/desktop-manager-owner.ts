@@ -7,6 +7,7 @@ import type { CordisXConfigPlugin } from '../launcher/config.js'
 import type { LocalChannelService } from '../launcher/channel-service.js'
 import type { ManagedServicePluginLifecycleRuntime } from '../launcher/managed-service-plugin-lifecycle.js'
 import type { PluginLifecycleRuntime } from '../launcher/plugin-lifecycle-model.js'
+import { kernelOperationLockSupported } from '../launcher/kernel-operation-lock.js'
 import { attachmentEqual, attachmentHomeDigest } from '../launcher/renderer-lifecycle-peer.js'
 import { DesktopOwnerRendererLifecycle } from './desktop-owner-renderer-lifecycle.js'
 import { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
@@ -140,7 +141,7 @@ export function createDesktopManagerOwner(input: {
       ? {}
       : { selectedConfiguredPlugins: input.selectedConfiguredPlugins }),
     // Empty profiles also project permission and plugin-configuration snapshots.
-    protectProfileInputs: process.platform === 'darwin' || process.platform === 'linux',
+    protectProfileInputs: kernelOperationLockSupported(),
     projectPluginConfig: configProjection,
     reserveDesktopConfig: async peers => await lifecycle.reserveExternalMutation(peers),
     desktopPackageConfigEnabled: () => packageConfigWritesEnabled,
@@ -213,7 +214,7 @@ export function createDesktopManagerOwner(input: {
     enablePackageConfigWrites(rendererGeneration: string): boolean {
       if (
         closed || packageConfigWritesEnabled || rendererGeneration !== input.generation
-        || process.platform !== 'darwin' && process.platform !== 'linux'
+        || !kernelOperationLockSupported()
       ) return false
       packageConfigWritesEnabled = true
       return true
@@ -299,13 +300,13 @@ export async function createDesktopManagerOwnerIfEligible(
           || staged.manifest.runtimeManifest.schemaVersion === 15
           || staged.manifest.runtimeManifest.schemaVersion === 16
           || staged.manifest.runtimeManifest.schemaVersion === 17)
-        && process.platform !== 'darwin' && process.platform !== 'linux'
+        && !kernelOperationLockSupported()
       ) return undefined
     }
   } catch {
     return undefined
   }
-  if (input.configuredPlugins.length > 0 && process.platform !== 'darwin' && process.platform !== 'linux') {
+  if (input.configuredPlugins.length > 0 && !kernelOperationLockSupported()) {
     return undefined
   }
   let configuredChannel: CordisXConfigPlugin | undefined
