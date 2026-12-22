@@ -627,6 +627,11 @@ describe('plugin config runtime', () => {
       attempt < 200 && dom.window.document.querySelector('[data-plugin-id="live-config"]') === null;
       attempt += 1
     ) {
+      if (dom.window.document.querySelector('[data-tab="plugins"]') === null) {
+        dom.window.document.querySelector<HTMLButtonElement>('[data-standalone-settings-trigger="true"]')?.click()
+      } else {
+        dom.window.document.querySelector<HTMLButtonElement>('[data-tab="plugins"]')?.click()
+      }
       await new Promise(resolve => setTimeout(resolve, 10))
     }
     const row = [...dom.window.document.querySelectorAll<HTMLButtonElement>('[data-plugin-id]')]
@@ -689,6 +694,11 @@ describe('plugin config runtime', () => {
       attempt < 200 && dom.window.document.querySelector('[data-plugin-id="live-config"]') === null;
       attempt += 1
     ) {
+      if (dom.window.document.querySelector('[data-tab="plugins"]') === null) {
+        dom.window.document.querySelector<HTMLButtonElement>('[data-standalone-settings-trigger="true"]')?.click()
+      } else {
+        dom.window.document.querySelector<HTMLButtonElement>('[data-tab="plugins"]')?.click()
+      }
       await new Promise(resolve => setTimeout(resolve, 10))
     }
     ;[...dom.window.document.querySelectorAll<HTMLButtonElement>('[data-plugin-id]')]
@@ -755,6 +765,11 @@ describe('plugin config runtime', () => {
         if (plugin) {
           plugin.click()
           break
+        }
+        if (dom.window.document.querySelector('[data-tab="plugins"]') === null) {
+          dom.window.document.querySelector<HTMLButtonElement>('[data-standalone-settings-trigger="true"]')?.click()
+        } else {
+          dom.window.document.querySelector<HTMLButtonElement>('[data-tab="plugins"]')?.click()
         }
         await new Promise(resolve => setTimeout(resolve, 10))
       }

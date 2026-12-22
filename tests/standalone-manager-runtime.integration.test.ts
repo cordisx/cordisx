@@ -161,6 +161,11 @@ it('mounts the original Manager and registered plugin in an owner-scoped standal
     const doc = dom.window.document
     await vi.waitFor(() => expect(doc.documentElement.dataset.cordisxReady).toBe('true'), { timeout: 10_000 })
     const root = doc.querySelector<HTMLElement>('[data-manager-surface="standalone"]')!
+    const settingsTrigger = root.querySelector<HTMLButtonElement>('[data-standalone-settings-trigger="true"]')
+    settingsTrigger?.click()
+    await vi.waitFor(() => expect(root.querySelector('[data-tab="plugins"]')).not.toBeNull())
+    root.querySelector<HTMLButtonElement>('[data-tab="plugins"]')!.click()
+    await vi.waitFor(() => expect(root.querySelector('[data-unified-plugins-page="true"]')).not.toBeNull())
     expect(root.querySelector('[data-unified-plugins-page="true"]')).not.toBeNull()
     expect(doc.querySelector('link[href="/manager-host.css"]')).not.toBeNull()
     const navigation = root.querySelector<HTMLButtonElement>(
@@ -226,6 +231,11 @@ it('mounts the existing Manager and an actual registered plugin page without a n
     const doc = dom.window.document
     await vi.waitFor(() => expect(doc.documentElement.dataset.cordisxReady).toBe('true'), { timeout: 10_000 })
     const root = doc.querySelector<HTMLElement>('[data-manager-surface="standalone"]')!
+    const settingsTrigger = root.querySelector<HTMLButtonElement>('[data-standalone-settings-trigger="true"]')
+    settingsTrigger?.click()
+    await vi.waitFor(() => expect(root.querySelector('[data-tab="plugins"]')).not.toBeNull())
+    root.querySelector<HTMLButtonElement>('[data-tab="plugins"]')!.click()
+    await vi.waitFor(() => expect(root.querySelector('[data-unified-plugins-page="true"]')).not.toBeNull())
     expect(root.querySelector('[data-unified-plugins-page="true"]')).not.toBeNull()
     expect(root.querySelector('[data-cordisx-manager-trigger]')).toBeNull()
     const runtime = (dom.window as unknown as {

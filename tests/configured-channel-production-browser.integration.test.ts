@@ -703,6 +703,15 @@ it.skipIf(
         } : undefined;
       })()`), { timeout: 15_000 }).toEqual({ display: 'flex', blockedInlineStyles: 0 })
 
+      await first.evaluate(`(() => {
+        if (!document.querySelector('[data-tab="model-services"]')) {
+          document.querySelector('[data-standalone-settings-trigger="true"]')?.click()
+        }
+      })()`)
+      await expect.poll(
+        () => first.evaluate('Boolean(document.querySelector("[data-tab=model-services]"))'),
+        { timeout: 15_000 },
+      ).toBe(true)
       await first.evaluate('document.querySelector("[data-tab=model-services]").click()')
       await expect.poll(
         () => first.evaluate('Boolean(document.querySelector("[data-shared-model-service=fixture-service]"))'),
@@ -712,6 +721,11 @@ it.skipIf(
         () => first.evaluate('getComputedStyle(document.querySelector(".cxms-shared-header")).display'),
       ).toBe('flex')
       try {
+        await second.evaluate(`(() => {
+          if (!document.querySelector('[data-tab="model-services"]')) {
+            document.querySelector('[data-standalone-settings-trigger="true"]')?.click()
+          }
+        })()`)
         await expect.poll(
           () => second.evaluate('Boolean(document.querySelector("[data-tab=model-services]"))'),
           { timeout: 15_000 },
@@ -761,6 +775,11 @@ it.skipIf(
       ).toBe(false)
 
       await first.evaluate(`(() => {
+        const trigger = document.querySelector('[data-model-services-add-trigger="true"]')
+        if (trigger) {
+          trigger.click()
+          return
+        }
         const add = [...document.querySelectorAll('.cxms-shared-header button')].find(button =>
           ['Add model service', 'Add shared service', '添加模型服务', '添加跨应用服务'].includes(
             (button.getAttribute('aria-label') || button.textContent || '').trim(),
@@ -768,6 +787,15 @@ it.skipIf(
         if (!add) throw new Error('Model service add action is unavailable')
         add.click()
       })()`)
+      await expect.poll(
+        () =>
+          first.evaluate(`Boolean(
+            document.querySelector(".cxmc-editor [data-config-path=id] input")
+            || document.querySelector('button[data-add-menu-service="true"]')
+          )`),
+        { timeout: 10_000 },
+      ).toBe(true)
+      await first.evaluate(`document.querySelector('button[data-add-menu-service="true"]')?.click()`)
       await expect.poll(() =>
         first.evaluate('Boolean(document.querySelector(".cxmc-editor [data-config-path=id] input"))')
       )

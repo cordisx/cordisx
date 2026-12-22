@@ -347,8 +347,15 @@ describe('CLIProxy provider plugin renderer', () => {
     }))
     await waitFor(() => dom.window.document.querySelector('[data-cordisx-manager-trigger]') !== null)
     dom.window.document.querySelector<HTMLButtonElement>('[data-cordisx-manager-trigger]')!.click()
-    await waitFor(() => dom.window.document.querySelector('[data-plugin-id="cli-proxy-api"]') !== null)
+    await waitFor(() =>
+      dom.window.document.querySelector('[data-tab="plugins"], [data-standalone-settings-trigger="true"]') !== null
+    )
+    if (dom.window.document.querySelector('[data-tab="plugins"]') === null) {
+      dom.window.document.querySelector<HTMLButtonElement>('[data-standalone-settings-trigger="true"]')?.click()
+    }
+    await waitFor(() => dom.window.document.querySelector('[data-tab="plugins"]') !== null)
     dom.window.document.querySelector<HTMLButtonElement>('[data-tab="plugins"]')?.click()
+    await waitFor(() => dom.window.document.querySelector('[data-plugin-id="cli-proxy-api"]') !== null)
     dom.window.document.querySelector<HTMLButtonElement>('[data-plugin-id="cli-proxy-api"]')?.click()
     await waitFor(() => dom.window.document.querySelector('[role="tabpanel"][aria-label="README"]') !== null)
     const readmePanel = dom.window.document.querySelector<HTMLElement>('[role="tabpanel"][aria-label="README"]')

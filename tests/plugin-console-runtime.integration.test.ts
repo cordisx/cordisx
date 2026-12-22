@@ -168,6 +168,17 @@ describe('plugin DevTools Console runtime', () => {
 
     dom.window.document.querySelector<HTMLButtonElement>('[data-cordisx-manager-trigger="true"]')?.click()
     await waitForState(
+      () =>
+        dom.window.document.querySelector('[data-standalone-settings-trigger="true"], [data-tab="plugins"]') !== null,
+      'Manager navigation',
+    )
+    dom.window.document.querySelector<HTMLButtonElement>('[data-standalone-settings-trigger="true"]')?.click()
+    await waitForState(
+      () => dom.window.document.querySelector('[data-tab="plugins"]') !== null,
+      'Plugins tab trigger',
+    )
+    dom.window.document.querySelector<HTMLButtonElement>('[data-tab="plugins"]')?.click()
+    await waitForState(
       () => dom.window.document.querySelector('[data-plugin-id="console-showcase"]') !== null,
       'React plugin list',
     )

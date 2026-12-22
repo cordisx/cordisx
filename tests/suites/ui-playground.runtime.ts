@@ -298,6 +298,10 @@ export function registerRuntimeTests() {
       expect(trigger.querySelector('svg')).toBeNull()
       trigger.click()
       expect(dom.window.document.querySelector<HTMLElement>('[data-cordisx-manager-modal]')).not.toBeNull()
+      dom.window.document.querySelector<HTMLButtonElement>('[data-standalone-settings-trigger="true"]')?.click()
+      await new Promise(resolve => setTimeout(resolve, 0))
+      dom.window.document.querySelector<HTMLButtonElement>('[data-tab="plugins"]')?.click()
+      await new Promise(resolve => setTimeout(resolve, 0))
       const brandArtwork = new Map([
         ['slot-showcase', 'fe40a39bba90adac7848d16d792a7559deffc6012c05552a0d8db203b72cd310'],
         ['channel', '8a989a7a2c83d66d4b10381e77bf596222f8301980518a86b4fbbcad006c1e0d'],
@@ -512,7 +516,7 @@ export function registerRuntimeTests() {
         dom.window.document.querySelector<HTMLButtonElement>(`[data-plugin-id="${id}"]`)?.click()
         await new Promise(resolve => setTimeout(resolve, 0))
         expect(dom.window.document.querySelector('[data-plugin-detail]')?.getAttribute('data-plugin-detail')).toBe(id)
-        expect(dom.window.document.querySelectorAll('[data-plugin-detail-tab]')).toHaveLength(7)
+        expect(dom.window.document.querySelectorAll('[data-plugin-detail-tab]')).toHaveLength(8)
         if (index < defaultPluginIds.length - 1) {
           dom.window.document.querySelector<HTMLButtonElement>('.cxr-breadcrumbs button')?.click()
           await new Promise(resolve => setTimeout(resolve, 0))
@@ -541,7 +545,7 @@ export function registerRuntimeTests() {
       expect(dom.window.document.querySelector('[data-plugin-detail]')?.getAttribute('data-plugin-detail')).toBe(
         'cli-proxy-api',
       )
-      expect(dom.window.document.querySelectorAll('[data-plugin-detail-tab]')).toHaveLength(7)
+      expect(dom.window.document.querySelectorAll('[data-plugin-detail-tab]')).toHaveLength(8)
       await runtime.__cordisxRuntime?.dispose()
       await new Promise(resolve => setTimeout(resolve, 200))
     }, 60_000)
