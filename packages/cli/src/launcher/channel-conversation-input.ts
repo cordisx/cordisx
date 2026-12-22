@@ -47,7 +47,7 @@ export async function catchupChannelInputs(
   if (!access) return
   const accounts = access.accounts()
   if (!accounts.length) return
-  const cursor = store.snapshot().inputCursor
+  const cursor = store.read(state => state.inputCursor)
   const read = await access.runtime.inputsSince(
     CALLER,
     accounts.map(account => ({ account: account.ref })),
@@ -61,4 +61,31 @@ export async function catchupChannelInputs(
       state.inputCursor = read.cursor
     })
   }
+}
+
+export function readUnroutedChannelInputs(store: ChannelConversationStore) {
+  return store.read(state =>
+    Object.values(state.inputs)
+      .filter(record => record.persisted && !record.routed)
+      .slice(0, 100)
+      .map(record => structuredClone(record))
+  )
+}
+
+export function readActiveChannelJobs(store: ChannelConversationStore) {
+  return store.read(state =>
+    Object.values(state.jobs)
+      .filter(job =>
+        ['queued', 'running', 'replying', 'reconciliation-required'].includes(job.state)
+        || job.state === 'failed' && job.failureNotice === 'pending'
+      )
+      .map(job => structuredClone(job))
+  )
+}
+
+export function selectActiveChannelJobsBatch(store: ChannelConversationStore, currentOffset: number) {
+  const jobs = readActiveChannelJobs(store)
+  const offset = jobs.length ? currentOffset % jobs.length : 0
+  const selected = [...jobs.slice(offset), ...jobs.slice(0, offset)].slice(0, 8)
+  return { selected, nextOffset: offset + selected.length }
 }

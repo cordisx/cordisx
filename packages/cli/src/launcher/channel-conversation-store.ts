@@ -253,6 +253,7 @@ export class ChannelConversationStore {
   private closed = false
   private commitBarrier: ((state: ChannelConversationState) => Promise<void>) | undefined
   private barrierReady = false
+  private serializedValue: string | undefined
   private constructor(private readonly file: string, private value: ChannelConversationState) {}
   static logicalSourceFenced(state: ChannelConversationState, sessionId: string): boolean {
     return Object.values(state.logicalContinuations?.intents ?? {}).some(intent =>
@@ -460,6 +461,11 @@ export class ChannelConversationStore {
     })
     return store
   }
+  read<T>(selector: (state: Readonly<ChannelConversationState>) => T): T {
+    if (this.closed) throw new Error('CONVERSATION_STORE_CLOSED')
+    if (this.durabilityUncertain) throw new Error('CONVERSATION_STORE_DURABILITY_UNCERTAIN')
+    return selector(this.value)
+  }
   snapshot(): ChannelConversationState {
     if (this.closed) throw new Error('CONVERSATION_STORE_CLOSED')
     if (this.durabilityUncertain) throw new Error('CONVERSATION_STORE_DURABILITY_UNCERTAIN')
@@ -556,18 +562,22 @@ export class ChannelConversationStore {
       result = update(value)
       if (this.value.schemaVersion >= 4) value.schemaVersion = this.value.schemaVersion
       channelRuntimeStoreVersion(value)
-      if (JSON.stringify(value) === JSON.stringify(this.value)) return
+      const previousJson = this.serializedValue ?? (this.serializedValue = JSON.stringify(this.value))
+      const candidateJson = JSON.stringify(value)
+      if (candidateJson === previousJson) return
       value.revision += 1
+      const nextJson = JSON.stringify(value)
       const temporary = this.file + '.' + randomUUID() + '.tmp'
       const handle = await open(temporary, 'wx', 0o600)
       try {
-        await handle.writeFile(JSON.stringify(value) + '\n')
+        await handle.writeFile(nextJson + '\n')
         await handle.sync()
         await handle.close()
         await rename(temporary, this.file)
         // After rename, an error syncing the directory is an uncertain durability outcome.
         // Keep the in-process fence aligned with the visible file; never retry from stale state.
         this.value = value
+        this.serializedValue = nextJson
         try {
           const directory = await open(path.dirname(this.file), 'r')
           try {

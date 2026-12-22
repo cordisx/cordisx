@@ -20,7 +20,7 @@ type Candidate = {
   removals: Set<string>
 }
 type Options = {
-  store: Pick<ChannelConversationStore, 'snapshot' | 'mutate'>
+  store: Pick<ChannelConversationStore, 'snapshot' | 'mutate'> & Partial<Pick<ChannelConversationStore, 'read'>>
   access(): ChannelConversationAccess | undefined
   turnState(sessionId: string, turnId: string): Promise<string>
   signal: AbortSignal
@@ -99,12 +99,16 @@ export class ChannelStoppedFeedback {
   }
 
   catchup() {
-    const state = this.options.store.snapshot()
-    const terminalRecords = new Set(
-      Object.values(state.jobs)
-        .filter(job => ['replying', 'completed', 'failed', 'cancelled'].includes(job.state))
-        .map(job => job.recordId),
-    )
+    if (!this.candidates.size) return
+    const readTerminalRecords = (state: Readonly<ChannelConversationState>) =>
+      new Set(
+        Object.values(state.jobs)
+          .filter(job => ['replying', 'completed', 'failed', 'cancelled'].includes(job.state))
+          .map(job => job.recordId),
+      )
+    const terminalRecords = this.options.store.read
+      ? this.options.store.read(readTerminalRecords)
+      : readTerminalRecords(this.options.store.snapshot())
     for (const [id, candidate] of this.candidates) {
       if (!candidate.attempted && !candidate.checking && terminalRecords.has(id)) this.changed(id)
     }

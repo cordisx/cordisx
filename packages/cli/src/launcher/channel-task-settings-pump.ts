@@ -34,40 +34,63 @@ export class ChannelTaskSettingsPump {
     this.pumping = true
     try {
       const expired: string[] = []
-      await this.input.store.mutate(state => {
-        for (const request of Object.values(state.taskRequests)) {
-          if (!['pending', 'queued'].includes(request.state) || request.expiresAt > Date.now()) continue
-          request.state = 'expired'
-          expired.push(request.id)
-          const setting = state.taskSettings[taskProviderDestination(state, request) ?? request.threadId]
-          if (setting && setting.revision === request.expectedRevision + 1 && setting.application === 'saved') {
-            delete setting.pending
-            delete setting.pendingPatch
-            setting.application = 'applied'
-            setting.code = 'TASK_REQUEST_EXPIRED'
+      const now = Date.now()
+      const needsMaintenance = this.input.store.read(state => {
+        const requests = Object.values(state.taskRequests)
+        let terminalCount = 0
+        for (const request of requests) {
+          if (['pending', 'queued'].includes(request.state) && request.expiresAt <= now) return true
+          if (!['pending', 'queued', 'applying', 'submitted'].includes(request.state)) {
+            terminalCount += 1
+            if (terminalCount > 2_000) return true
           }
         }
-        // Keep recent receipts, but bound inactive approval data independently of binding cardinality.
-        const terminal = Object.values(state.taskRequests).filter(request =>
-          !['pending', 'queued', 'applying', 'submitted'].includes(request.state)
-        )
-          .sort((a, b) => b.createdAt - a.createdAt)
-        for (const request of terminal.slice(2_000)) delete state.taskRequests[request.id]
+        return false
       })
+      if (needsMaintenance) {
+        await this.input.store.mutate(state => {
+          for (const request of Object.values(state.taskRequests)) {
+            if (!['pending', 'queued'].includes(request.state) || request.expiresAt > Date.now()) continue
+            request.state = 'expired'
+            expired.push(request.id)
+            const setting = state.taskSettings[taskProviderDestination(state, request) ?? request.threadId]
+            if (setting && setting.revision === request.expectedRevision + 1 && setting.application === 'saved') {
+              delete setting.pending
+              delete setting.pendingPatch
+              setting.application = 'applied'
+              setting.code = 'TASK_REQUEST_EXPIRED'
+            }
+          }
+          // Keep recent receipts, but bound inactive approval data independently of binding cardinality.
+          const terminal = Object.values(state.taskRequests).filter(request =>
+            !['pending', 'queued', 'applying', 'submitted'].includes(request.state)
+          )
+            .sort((a, b) => b.createdAt - a.createdAt)
+          for (const request of terminal.slice(2_000)) delete state.taskRequests[request.id]
+        })
+      }
       for (const id of expired) {
-        const request = this.input.store.snapshot().taskRequests[id]
+        const request = this.input.store.read(state => {
+          const found = state.taskRequests[id]
+          return found ? structuredClone(found) : undefined
+        })
         if (request) await this.input.card(request)
       }
       const native = this.input.native()
       if (!native) return
-      const settings = Object.entries(this.input.store.snapshot().taskSettings).filter(([, record]) =>
-        ['saved', 'submitted'].includes(record.application)
+      const settings = this.input.store.read(state =>
+        Object.entries(state.taskSettings)
+          .filter(([, record]) => ['saved', 'submitted'].includes(record.application))
+          .map(([threadId, record]) => [threadId, structuredClone(record)] as const)
       )
       const start = settings.length ? this.offset % settings.length : 0
       const selected = [...settings.slice(start), ...settings.slice(0, start)].slice(0, 8)
       this.offset = start + selected.length
       await Promise.all(selected.map(async ([threadId, record]) => {
-        const request = taskProviderRequest(this.input.store.snapshot(), threadId, record.revision)
+        const request = this.input.store.read(state => {
+          const found = taskProviderRequest(state, threadId, record.revision)
+          return found ? structuredClone(found) : undefined
+        })
         if (record.application === 'submitted') {
           try {
             const actual = await native.taskSelection(threadId)

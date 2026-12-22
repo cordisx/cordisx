@@ -103,9 +103,12 @@ export async function enqueueOutbound(
   }
   let media = content ? undefined : validateNotificationMedia(notification, questionCard !== undefined)
   const key = accountKey(target)
-  const adapter = context.store.snapshot().adapters[key]
+  const adapter = context.store.adapterSnapshot(key)
   if (adapter === undefined) throw new context.FencedError()
-  const priorTyped = context.store.snapshot().outbox[deliveryId]
+  const priorTyped = context.store.read(state => {
+    const record = state.outbox[deliveryId]
+    return record === undefined ? undefined : structuredClone(record)
+  })
   let effectiveType = content?.type
   let effectiveText = notification.text
   let preparedImages: readonly import('./outbound-media.js').ChannelOutboundMedia[] | undefined
@@ -271,7 +274,7 @@ export async function outboundCapabilitiesPublic(
   context.assertActive()
   const safeTarget = sanitizedThread(target)
   const key = accountKey(safeTarget)
-  const adapter = context.store.snapshot().adapters[key]
+  const adapter = context.store.adapterSnapshot(key)
   if (!adapter) throw new context.FencedError()
   await context.requirePermission({
     caller,
