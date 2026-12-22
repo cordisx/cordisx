@@ -71,7 +71,7 @@ export function useRuntimeProfiles({
 }: {
   readonly view: Window | null | undefined
   readonly refreshToken?: number
-  readonly onProfilesLoaded?: (profiles: readonly RuntimeProfileSummary[]) => void
+  readonly onProfilesLoaded?: ((profiles: readonly RuntimeProfileSummary[]) => void) | undefined
   readonly zh: boolean
 }): UseRuntimeProfilesResult {
   const principalWin = (view ?? (typeof window !== 'undefined' ? window : null)) as PrincipalWindow | null
@@ -114,7 +114,7 @@ export function useRuntimeProfiles({
   }
 
   const loadProfiles = useCallback(async (forceRefresh = false) => {
-    const win = viewRef.current ?? (typeof window !== 'undefined' ? window : null)
+    const win = (viewRef.current ?? (typeof window !== 'undefined' ? window : null)) as PrincipalWindow | null
     if (win?.__cordisxSessionPrincipalV1?.mode === 'guest-readonly') return
     const fetchFn = getFetch()
     if (!fetchFn) return
@@ -243,10 +243,10 @@ export function RuntimeSubscriptionsSection({
   readonly groups?: readonly AggregatedRuntimeGroup[]
   readonly loading?: boolean
   readonly isPlaceholder?: boolean
-  readonly error?: string
-  readonly onRetry?: () => void
+  readonly error?: string | undefined
+  readonly onRetry?: (() => void) | undefined
   readonly placement?: 'all' | 'active' | 'unauthenticated'
-  readonly ariaLabel?: string
+  readonly ariaLabel?: string | undefined
 }) {
   const zh = locale.toLowerCase().startsWith('zh')
   const sectionRef = useRef<HTMLElement>(null)
