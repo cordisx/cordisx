@@ -240,38 +240,27 @@ export function hasLiveProviderQuota(quota: QuotaEntry | undefined): boolean {
 
 export function ProviderMetaRow({
   providerId,
-  sharedService,
   quota,
   locale,
 }: {
   readonly providerId: string
-  readonly sharedService: ModelServiceView | undefined
+  readonly sharedService?: ModelServiceView | undefined
   readonly quota?: QuotaEntry | undefined
   readonly locale: string
 }) {
-  const badges = providerCapabilityBadges(providerId, sharedService, locale)
   const showQuota = hasLiveProviderQuota(quota)
-  if (badges.length === 0 && !showQuota) return null
+  if (!showQuota || !quota) return null
   const zh = locale.startsWith('zh')
   return (
     <span className="cxms-provider-meta-row">
-      <ProviderCapabilityPills
-        providerId={providerId}
-        sharedService={sharedService}
-        locale={locale}
-      />
-      {showQuota && quota
-        ? (
-          <span className="cxms-provider-quota-inline" data-provider-quota-inline={providerId}>
-            <QuotaWindowChips
-              windows={quota.windows}
-              balance={quota.balance}
-              ownerBrand={quotaEntryBrand(quota)}
-              zh={zh}
-            />
-          </span>
-        )
-        : null}
+      <span className="cxms-provider-quota-inline" data-provider-quota-inline={providerId}>
+        <QuotaWindowChips
+          windows={quota.windows}
+          balance={quota.balance}
+          ownerBrand={quotaEntryBrand(quota)}
+          zh={zh}
+        />
+      </span>
     </span>
   )
 }
@@ -727,6 +716,11 @@ export function UnifiedProviderCard({
           </span>
         )
         : null}
+      <ProviderCapabilityPills
+        providerId={provider.providerId}
+        sharedService={sharedService}
+        locale={locale}
+      />
       <span className="cxms-disclosure-mark" aria-hidden="true" />
     </span>
   )

@@ -22,9 +22,11 @@ import detailCss from './model-service-detail.css?inline'
 import { CatalogBinding, catalogQuery, catalogTime } from './model-catalog/CatalogBinding.js'
 import { ServiceEditor } from './model-catalog/SharedModelServices.js'
 import { ProviderQuotaCard } from './model-catalog/ProviderQuotaCard.js'
+import { useProviderQuotas } from './model-catalog/RuntimeSubscriptionsSection.js'
 import {
   computeVisibleModelGroup,
   formatModelCountBadge,
+  hasLiveProviderQuota,
   HiddenModelsToggle,
   ModelRowActions,
   ModelRowStateBadges,
@@ -68,6 +70,7 @@ function PluginModelProviderDetail({
   )
   const [routeStack, setRouteStack] = useState<readonly CordisXRouteReference[]>(() => [detailRoute])
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [retryNonce, setRetryNonce] = useState(0)
   const detailRouteKey = JSON.stringify(detailRoute)
   const zh = productLocale(locale) === 'zh-CN'
 
@@ -112,8 +115,9 @@ function PluginModelProviderDetail({
       if (disposed) return
       activeMount.current = mounted
       setState('ready')
-    }).catch(() => {
+    }).catch(error => {
       if (disposed) return
+      console.warn('[cordisx] model provider detail mount failed:', owner, error)
       activeMount.current?.abort()
       activeMount.current = undefined
       void model.closeManagerContent?.()
@@ -122,7 +126,7 @@ function PluginModelProviderDetail({
     return () => {
       disposed = true
     }
-  }, [model, owner, activeReferenceKey, router, headerActionsSeat])
+  }, [model, owner, activeReferenceKey, router, headerActionsSeat, retryNonce])
 
   return (
     <section
@@ -154,6 +158,9 @@ function PluginModelProviderDetail({
                 state="error"
                 title={managerCopy(locale, 'manager.content.failed')}
               />
+              <Button tag="button" variant="outline" onClick={() => setRetryNonce(n => n + 1)}>
+                {zh ? '重试' : 'Retry'}
+              </Button>
               <Button tag="button" variant="outline" onClick={onFallback}>
                 {zh ? '查看默认模型服务详情' : 'View default model service details'}
               </Button>
@@ -191,11 +198,29 @@ function DefaultModelServiceDetail({
   const client = registry?.management
   const sharedClient = registry?.standaloneModelServices ?? client
   const catalog = useSyncExternalStore(client?.subscribe ?? noop, client?.snapshot ?? (() => emptyCatalog))
+  const rootRef = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
   const [showHidden, setShowHidden] = useState(false)
   const zh = productLocale(locale) === 'zh-CN'
   const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key)
   const copy = modelProviderCopy(locale)
+
+  const hostView = rootRef.current?.ownerDocument.defaultView ?? (typeof window !== 'undefined' ? window : null)
+  const providerQuotas = useProviderQuotas({ view: hostView })
+  const hasLiveQuota = hasLiveProviderQuota(providerQuotas.get(providerId))
+  const userSelectedTabRef = useRef(false)
+  const [activeTab, setActiveTab] = useState<'quota' | 'models'>(() => (hasLiveQuota ? 'quota' : 'models'))
+
+  useEffect(() => {
+    userSelectedTabRef.current = false
+    setActiveTab(hasLiveQuota ? 'quota' : 'models')
+  }, [providerId])
+
+  useEffect(() => {
+    if (!userSelectedTabRef.current) {
+      setActiveTab(hasLiveQuota ? 'quota' : 'models')
+    }
+  }, [hasLiveQuota])
 
   const shared = useSharedModelServicesController({
     client: sharedClient,
@@ -206,6 +231,29 @@ function DefaultModelServiceDetail({
       void client?.refresh()
     },
   })
+
+  const revalidateRef = useRef({ registry, client, reloadShared: shared.reload })
+  revalidateRef.current = { registry, client, reloadShared: shared.reload }
+
+  useEffect(() => {
+    const win = rootRef.current?.ownerDocument.defaultView ?? (typeof window !== 'undefined' ? window : null)
+    const doc = win?.document ?? (typeof document !== 'undefined' ? document : null)
+    if (!win || !doc) return
+    const revalidate = () => {
+      void revalidateRef.current.registry?.refresh()
+      void revalidateRef.current.client?.refresh()
+      void revalidateRef.current.reloadShared()
+    }
+    const onVisibility = () => {
+      if (doc.visibilityState === 'visible') revalidate()
+    }
+    win.addEventListener('focus', revalidate)
+    doc.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      win.removeEventListener('focus', revalidate)
+      doc.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [])
   const sharedService = useMemo(
     () => shared.services.find(item => item.id === providerId),
     [shared.services, providerId],
@@ -339,8 +387,11 @@ function DefaultModelServiceDetail({
     return { label: zh ? '已就绪' : 'Ready', tone: 'accent' as const }
   })()
 
+  const tabOrder: readonly ('quota' | 'models')[] = hasLiveQuota ? ['quota', 'models'] : ['models', 'quota']
+
   return (
     <div
+      ref={rootRef}
       className="cxr-settings-column cxr-settings-column--browse"
       data-settings-layout="browse"
       data-model-service-detail-mode="default"
@@ -408,16 +459,6 @@ function DefaultModelServiceDetail({
                   </>
                 )
                 : null}
-              <IconButton
-                tag="button"
-                icon="reload-plugin"
-                label={copy.refresh}
-                onClick={() => {
-                  void registry?.refresh()
-                  void client?.refresh()
-                  void shared.reload()
-                }}
-              />
             </div>
           </div>
 
@@ -465,8 +506,6 @@ function DefaultModelServiceDetail({
           </dl>
         </header>
 
-        <ProviderQuotaCard providerId={providerId} locale={locale} />
-
         {sharedService && shared.editing !== undefined && shared.okState
           ? (
             <section className="cxmsd-section" data-detail-shared-editor="true">
@@ -490,208 +529,272 @@ function DefaultModelServiceDetail({
           )
           : null}
 
-        {view
-          ? (
-            <section className="cxmsd-section" data-detail-diagnostics="true">
-              <div className="cxmsd-section-header">
-                <h3 className="cxmsd-section-title">{t('catalog.diagnostics')}</h3>
-              </div>
-              <dl className="cxmsd-diagnostics-grid">
-                <div>
-                  <dt>{t('catalog.diagnostics')}</dt>
-                  <dd>
-                    <code>{view.diagnostics.code ?? view.outcome}</code>
-                  </dd>
-                </div>
-                <div>
-                  <dt>{t('catalog.scope')}</dt>
-                  <dd>{t(view.diagnostics.scopeConfirmed ? 'catalog.scope' : 'catalog.unconfirmed')}</dd>
-                </div>
-                <div>
-                  <dt>{t('catalog.source')}</dt>
-                  <dd>
-                    {t(
-                      view.diagnostics.targetState === 'conflict'
-                        ? 'catalog.targetConflict'
-                        : `catalog.${view.diagnostics.targetState}`,
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>{t('catalog.lastAttempt')}</dt>
-                  <dd>{catalogTime(view.diagnostics.lastAttemptAt, locale)}</dd>
-                </div>
-                <div>
-                  <dt>{t('catalog.retryAt')}</dt>
-                  <dd>{catalogTime(view.diagnostics.retryAt, locale)}</dd>
-                </div>
-              </dl>
-            </section>
-          )
-          : null}
+        <div
+          className="cxmsd-tabs"
+          role="tablist"
+          data-detail-tabs="true"
+          aria-label={zh ? '服务详情视图' : 'Service detail views'}
+        >
+          {tabOrder.map(tabId => {
+            const selected = activeTab === tabId
+            return (
+              <button
+                key={tabId}
+                type="button"
+                role="tab"
+                id={`cxmsd-tab-${tabId}`}
+                className="cxmsd-tab"
+                aria-selected={selected}
+                aria-controls={`cxmsd-panel-${tabId}`}
+                data-detail-tab={tabId}
+                onClick={() => {
+                  userSelectedTabRef.current = true
+                  setActiveTab(tabId)
+                }}
+              >
+                <span>
+                  {tabId === 'quota' ? (zh ? '余额与额度' : 'Balance & Quota') : (zh ? '模型' : 'Models')}
+                </span>
+                {tabId === 'models' && totalModels > 0
+                  ? <span className="cxmsd-tab-count">{totalModels}</span>
+                  : null}
+              </button>
+            )
+          })}
+        </div>
 
-        {view && client
+        {activeTab === 'quota'
           ? (
-            <section className="cxmsd-section" data-detail-catalog-binding="true">
-              <div className="cxmsd-section-header">
-                <h3 className="cxmsd-section-title">{copy.models}</h3>
-                <span className="cxmsd-section-count">{formatModelCountBadge(totalModels, copy.models, locale)}</span>
-              </div>
-              <div className="cxmsd-models-search">
-                <ManagerBrowseSearch kind="model-services" locale={locale} value={query} onChange={setQuery} />
-              </div>
-              <div className="cxmsd-binding-wrap">
-                <CatalogBinding
-                  view={view}
-                  client={client}
-                  provider={effectiveProvider}
-                  sharedService={sharedService}
-                  canMutateShared={shared.canMutate}
-                  editingLocked={shared.editing !== undefined}
-                  onEditShared={sharedService && shared.okState
-                    ? () => shared.changeEditing({ id: sharedService.id, base: shared.okState! })
-                    : undefined}
-                  onDeleteShared={sharedService
-                    ? () => {
-                      void shared.removeOne(sharedService.id).then(() => {
-                        router.navigate({ kind: 'primary', page: 'model-services' })
-                      })
-                    }
-                    : undefined}
-                  locale={locale}
-                  query={normalized}
-                  filters={new Set()}
-                  connected={catalog.connected}
-                  startupState={state.startup}
-                  expanded={true}
-                  onExpandedChange={() => {}}
-                  modelPreferences={providerModelPreferences}
-                />
-              </div>
-            </section>
+            <div
+              role="tabpanel"
+              id="cxmsd-panel-quota"
+              aria-labelledby="cxmsd-tab-quota"
+              data-detail-tabpanel="quota"
+            >
+              <ProviderQuotaCard providerId={providerId} locale={locale} embedded />
+            </div>
           )
           : (
-            <section className="cxmsd-section" data-detail-models-list="true">
-              <div className="cxmsd-section-header">
-                <h3 className="cxmsd-section-title">{copy.models}</h3>
-                <span className="cxmsd-section-count">{formatModelCountBadge(totalModels, copy.models, locale)}</span>
-              </div>
-              {allStandaloneModels.length > 0
+            <div
+              role="tabpanel"
+              id="cxmsd-panel-models"
+              aria-labelledby="cxmsd-tab-models"
+              data-detail-tabpanel="models"
+            >
+              {view
                 ? (
-                  <div className="cxmsd-models-search">
-                    <ManagerBrowseSearch kind="model-services" locale={locale} value={query} onChange={setQuery} />
-                  </div>
+                  <section className="cxmsd-section" data-detail-diagnostics="true">
+                    <div className="cxmsd-section-header">
+                      <h3 className="cxmsd-section-title">{t('catalog.diagnostics')}</h3>
+                    </div>
+                    <dl className="cxmsd-diagnostics-grid">
+                      <div>
+                        <dt>{t('catalog.diagnostics')}</dt>
+                        <dd>
+                          <code>{view.diagnostics.code ?? view.outcome}</code>
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>{t('catalog.scope')}</dt>
+                        <dd>{t(view.diagnostics.scopeConfirmed ? 'catalog.scope' : 'catalog.unconfirmed')}</dd>
+                      </div>
+                      <div>
+                        <dt>{t('catalog.source')}</dt>
+                        <dd>
+                          {t(
+                            view.diagnostics.targetState === 'conflict'
+                              ? 'catalog.targetConflict'
+                              : `catalog.${view.diagnostics.targetState}`,
+                          )}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>{t('catalog.lastAttempt')}</dt>
+                        <dd>{catalogTime(view.diagnostics.lastAttemptAt, locale)}</dd>
+                      </div>
+                      <div>
+                        <dt>{t('catalog.retryAt')}</dt>
+                        <dd>{catalogTime(view.diagnostics.retryAt, locale)}</dd>
+                      </div>
+                    </dl>
+                  </section>
                 )
                 : null}
-              {allStandaloneModels.length === 0
+
+              {view && client
                 ? (
-                  <EmptyState
-                    family="model-services"
-                    icon="models-read"
-                    presentation="compact"
-                    state="empty"
-                    title={effectiveProvider?.startup
-                      ? modelStartupLabel(effectiveProvider.startup, locale)
-                      : copy.emptyModels}
-                  />
-                )
-                : visibleModels.length === 0 && hiddenModels.length === 0
-                ? (
-                  <EmptyState
-                    family="model-services"
-                    icon="models-read"
-                    presentation="compact"
-                    state="search"
-                    title={copy.noMatches}
-                  />
+                  <section className="cxmsd-section" data-detail-catalog-binding="true">
+                    <div className="cxmsd-section-header">
+                      <h3 className="cxmsd-section-title">{copy.models}</h3>
+                      <span className="cxmsd-section-count">
+                        {formatModelCountBadge(totalModels, copy.models, locale)}
+                      </span>
+                    </div>
+                    <div className="cxmsd-models-search">
+                      <ManagerBrowseSearch kind="model-services" locale={locale} value={query} onChange={setQuery} />
+                    </div>
+                    <div className="cxmsd-binding-wrap">
+                      <CatalogBinding
+                        view={view}
+                        client={client}
+                        provider={effectiveProvider}
+                        sharedService={sharedService}
+                        canMutateShared={shared.canMutate}
+                        editingLocked={shared.editing !== undefined}
+                        onEditShared={sharedService && shared.okState
+                          ? () => shared.changeEditing({ id: sharedService.id, base: shared.okState! })
+                          : undefined}
+                        onDeleteShared={sharedService
+                          ? () => {
+                            void shared.removeOne(sharedService.id).then(() => {
+                              router.navigate({ kind: 'primary', page: 'model-services' })
+                            })
+                          }
+                          : undefined}
+                        locale={locale}
+                        query={normalized}
+                        filters={new Set()}
+                        connected={catalog.connected}
+                        startupState={state.startup}
+                        expanded={true}
+                        onExpandedChange={() => {}}
+                        modelPreferences={providerModelPreferences}
+                      />
+                    </div>
+                  </section>
                 )
                 : (
-                  <>
-                    {visibleModels.length === 0 && hiddenModels.length > 0 && !showHiddenEffective
-                      ? <p className="cxms-hidden-empty">{copy.allModelsHidden}</p>
+                  <section className="cxmsd-section" data-detail-models-list="true">
+                    <div className="cxmsd-section-header">
+                      <h3 className="cxmsd-section-title">{copy.models}</h3>
+                      <span className="cxmsd-section-count">
+                        {formatModelCountBadge(totalModels, copy.models, locale)}
+                      </span>
+                    </div>
+                    {allStandaloneModels.length > 0
+                      ? (
+                        <div className="cxmsd-models-search">
+                          <ManagerBrowseSearch
+                            kind="model-services"
+                            locale={locale}
+                            value={query}
+                            onChange={setQuery}
+                          />
+                        </div>
+                      )
                       : null}
-                    <ul
-                      className="cxms-model-list"
-                      aria-label={`${displayTitle} · ${copy.models}`}
-                      hidden={visibleModels.length === 0 && !showHiddenEffective}
-                    >
-                      {[
-                        ...visibleModels.slice(0, rows.limit).map(item => ({ item, isHidden: false })),
-                        ...(showHiddenEffective ? hiddenModels.map(item => ({ item, isHidden: true })) : []),
-                      ].map(({ item, isHidden }) => {
-                        const isDefault = effectiveDefaultModelId !== undefined && effectiveDefaultModelId === item.id
-                        const isPinned = pinnedSet.has(item.id)
-                        const isFavorite = favoriteSet.has(item.id)
-                        const showSlug = item.label.toLocaleLowerCase() !== item.id.toLocaleLowerCase()
-                        const visibleGroup = computeVisibleModelGroup(
-                          item.group,
-                          { providerId, title: displayTitle },
-                          allStandaloneModels,
-                        )
-                        return (
-                          <li
-                            key={item.id}
-                            data-model-id={item.id}
-                            data-default={isDefault ? 'true' : undefined}
-                            data-pinned={isPinned ? 'true' : undefined}
-                            data-favorite={isFavorite ? 'true' : undefined}
-                            data-hidden={isHidden ? 'true' : undefined}
+                    {allStandaloneModels.length === 0
+                      ? (
+                        <EmptyState
+                          family="model-services"
+                          icon="models-read"
+                          presentation="compact"
+                          state="empty"
+                          title={effectiveProvider?.startup
+                            ? modelStartupLabel(effectiveProvider.startup, locale)
+                            : copy.emptyModels}
+                        />
+                      )
+                      : visibleModels.length === 0 && hiddenModels.length === 0
+                      ? (
+                        <EmptyState
+                          family="model-services"
+                          icon="models-read"
+                          presentation="compact"
+                          state="search"
+                          title={copy.noMatches}
+                        />
+                      )
+                      : (
+                        <>
+                          {visibleModels.length === 0 && hiddenModels.length > 0 && !showHiddenEffective
+                            ? <p className="cxms-hidden-empty">{copy.allModelsHidden}</p>
+                            : null}
+                          <ul
+                            className="cxms-model-list"
+                            aria-label={`${displayTitle} · ${copy.models}`}
+                            hidden={visibleModels.length === 0 && !showHiddenEffective}
                           >
-                            <span className="cxms-model-icon-box" aria-hidden="true">
-                              <ModelBrandIcon
-                                brand={item.selectorBrand ?? inferModelBrand(item.id, item.label)}
-                                kind="model"
-                              />
-                            </span>
-                            <span className="cxms-model-identity">
-                              <strong>{item.label}</strong>
-                            </span>
-                            <span className="cxms-model-meta">
-                              {showSlug ? <span className="cxms-model-slug">{item.id}</span> : null}
-                              <ModelRowStateBadges
-                                isDefault={isDefault}
-                                isPinned={isPinned}
-                                isFavorite={isFavorite}
-                                isHidden={isHidden}
-                                locale={locale}
-                              />
-                              {visibleGroup ? <small className="cxms-model-group">{visibleGroup}</small> : null}
-                            </span>
-                            <ModelRowActions
-                              modelId={item.id}
-                              locale={locale}
-                              className="cxms-model-actions"
-                              isDefault={isDefault}
-                              isPinned={isPinned}
-                              isFavorite={isFavorite}
-                              isHidden={isHidden}
-                              showPreferenceActions={modelPreferences.available}
-                              disabled={!providerModelPreferences.canMutate || providerModelPreferences.saving}
-                              onSetDefault={() => {
-                                if (!isDefault || prefs?.defaultModelId !== item.id) {
-                                  void providerModelPreferences.setDefault(item.id)
-                                }
-                              }}
-                              onTogglePin={() => void providerModelPreferences.togglePin(item.id)}
-                              onToggleFavorite={() => void providerModelPreferences.toggleFavorite(item.id)}
-                              onToggleHide={() => void providerModelPreferences.toggleHide(item.id)}
-                            />
-                          </li>
-                        )
-                      })}
-                      {rows.sentinel
-                        ? <li ref={rows.sentinel} className="cxms-list-sentinel" aria-hidden="true" />
-                        : null}
-                    </ul>
-                    <HiddenModelsToggle
-                      hiddenCount={hiddenModels.length}
-                      expanded={showHiddenEffective}
-                      onToggle={() => setShowHidden(current => !current)}
-                      locale={locale}
-                    />
-                  </>
+                            {[
+                              ...visibleModels.slice(0, rows.limit).map(item => ({ item, isHidden: false })),
+                              ...(showHiddenEffective ? hiddenModels.map(item => ({ item, isHidden: true })) : []),
+                            ].map(({ item, isHidden }) => {
+                              const isDefault = effectiveDefaultModelId !== undefined
+                                && effectiveDefaultModelId === item.id
+                              const isPinned = pinnedSet.has(item.id)
+                              const isFavorite = favoriteSet.has(item.id)
+                              const showSlug = item.label.toLocaleLowerCase() !== item.id.toLocaleLowerCase()
+                              const visibleGroup = computeVisibleModelGroup(
+                                item.group,
+                                { providerId, title: displayTitle },
+                                allStandaloneModels,
+                              )
+                              return (
+                                <li
+                                  key={item.id}
+                                  data-model-id={item.id}
+                                  data-default={isDefault ? 'true' : undefined}
+                                  data-pinned={isPinned ? 'true' : undefined}
+                                  data-favorite={isFavorite ? 'true' : undefined}
+                                  data-hidden={isHidden ? 'true' : undefined}
+                                >
+                                  <span className="cxms-model-icon-box" aria-hidden="true">
+                                    <ModelBrandIcon
+                                      brand={item.selectorBrand ?? inferModelBrand(item.id, item.label)}
+                                      kind="model"
+                                    />
+                                  </span>
+                                  <span className="cxms-model-identity">
+                                    <strong>{item.label}</strong>
+                                  </span>
+                                  <span className="cxms-model-meta">
+                                    {showSlug ? <span className="cxms-model-slug">{item.id}</span> : null}
+                                    <ModelRowStateBadges
+                                      isDefault={isDefault}
+                                      isPinned={isPinned}
+                                      isFavorite={isFavorite}
+                                      isHidden={isHidden}
+                                      locale={locale}
+                                    />
+                                    {visibleGroup ? <small className="cxms-model-group">{visibleGroup}</small> : null}
+                                  </span>
+                                  <ModelRowActions
+                                    modelId={item.id}
+                                    locale={locale}
+                                    className="cxms-model-actions"
+                                    isDefault={isDefault}
+                                    isPinned={isPinned}
+                                    isFavorite={isFavorite}
+                                    isHidden={isHidden}
+                                    showPreferenceActions={modelPreferences.available}
+                                    disabled={!providerModelPreferences.canMutate || providerModelPreferences.saving}
+                                    onSetDefault={() => {
+                                      if (!isDefault || prefs?.defaultModelId !== item.id) {
+                                        void providerModelPreferences.setDefault(item.id)
+                                      }
+                                    }}
+                                    onTogglePin={() => void providerModelPreferences.togglePin(item.id)}
+                                    onToggleFavorite={() => void providerModelPreferences.toggleFavorite(item.id)}
+                                    onToggleHide={() => void providerModelPreferences.toggleHide(item.id)}
+                                  />
+                                </li>
+                              )
+                            })}
+                            {rows.sentinel
+                              ? <li ref={rows.sentinel} className="cxms-list-sentinel" aria-hidden="true" />
+                              : null}
+                          </ul>
+                          <HiddenModelsToggle
+                            hiddenCount={hiddenModels.length}
+                            expanded={showHiddenEffective}
+                            onToggle={() => setShowHidden(current => !current)}
+                            locale={locale}
+                          />
+                        </>
+                      )}
+                  </section>
                 )}
-            </section>
+            </div>
           )}
       </section>
     </div>

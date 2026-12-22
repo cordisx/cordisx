@@ -29,6 +29,7 @@ import {
   HiddenModelsToggle,
   ModelRowActions,
   ModelRowStateBadges,
+  ProviderCapabilityPills,
   ProviderIconBadge,
   ProviderMetaRow,
   SharedServiceIconActions,
@@ -322,6 +323,11 @@ export function CatalogBinding(
           </span>
         )
         : null}
+      <ProviderCapabilityPills
+        providerId={view.providerId}
+        sharedService={sharedService}
+        locale={locale}
+      />
       {exportSelection === undefined ? <span className="cxms-disclosure-mark" aria-hidden="true" /> : null}
     </span>
   )

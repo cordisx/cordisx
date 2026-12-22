@@ -42,6 +42,8 @@ function QuotaEntryCard({
   const title = formatQuotaEntryTitle(entry)
   const subtitle = formatQuotaEntrySubtitle(entry, zh)
 
+  const accountTag = !compact ? entry.accountLabel?.trim() : undefined
+
   return (
     <div
       className="cxr-quota-item"
@@ -57,32 +59,32 @@ function QuotaEntryCard({
         onSelect(entry)
       }}
     >
-      <div className="cxr-quota-item-head">
-        <span className="cxr-quota-brand-tile" aria-hidden="true">
-          <ModelBrandIcon brand={brand} kind="provider" />
-          <span className="cxr-quota-tile-dot" data-tone={tone} />
-        </span>
-        <div className="cxr-quota-item-heading">
-          <div className="cxr-quota-item-top">
-            <span className="cxr-quota-item-name">{title}</span>
-            {entry.planLabel ? <span className="cxr-quota-plan-pill">{entry.planLabel}</span> : null}
-          </div>
-          {subtitle ? <span className="cxr-quota-item-account">{subtitle}</span> : null}
+      <span className="cxr-quota-brand-tile" aria-hidden="true">
+        <ModelBrandIcon brand={brand} kind="provider" />
+        <span className="cxr-quota-tile-dot" data-tone={tone} />
+      </span>
+      <div className="cxr-quota-item-content">
+        <div className="cxr-quota-item-top">
+          <span className="cxr-quota-item-name">{title}</span>
+          {entry.planLabel ? <span className="cxr-quota-plan-pill">{entry.planLabel}</span> : null}
+          {accountTag ? <span className="cxr-quota-account-tag" title={accountTag}>{accountTag}</span> : null}
+        </div>
+        <div className="cxr-quota-item-bottom">
+          {!compact
+            ? (
+              <QuotaWindowChips
+                windows={entry.windows}
+                balance={entry.balance}
+                ownerBrand={brand}
+                zh={zh}
+                spread
+              />
+            )
+            : subtitle
+            ? <span className="cxr-quota-item-status">{subtitle}</span>
+            : null}
         </div>
       </div>
-
-      {!compact
-        ? (
-          <div className="cxr-quota-item-chips">
-            <QuotaWindowChips
-              windows={entry.windows}
-              balance={entry.balance}
-              ownerBrand={brand}
-              zh={zh}
-            />
-          </div>
-        )
-        : null}
     </div>
   )
 }

@@ -41,7 +41,7 @@ import {
   parseHlcTimestampMs,
 } from '../model/mesh-display.js'
 
-type NodeDetailTab = 'overview' | 'sync'
+type NodeDetailTab = 'overview' | 'capabilities' | 'models' | 'sync'
 
 interface MeshSyncStatusApiResponse {
   readonly ok: boolean
@@ -550,6 +550,8 @@ export function MeshNodeDetailPage({
 
   const tabs = useMemo<readonly ManagerTab<NodeDetailTab>[]>(() => [
     { id: 'overview', label: t('mesh.detail.tabOverview'), icon: 'overview' },
+    { id: 'capabilities', label: t('mesh.detail.tabCapabilities'), icon: 'plugins' },
+    { id: 'models', label: t('mesh.detail.tabModels'), icon: 'models-read' },
     { id: 'sync', label: t('mesh.detail.tabSync'), icon: 'configuration' },
   ], [t])
 
@@ -634,335 +636,337 @@ export function MeshNodeDetailPage({
 
             <ManagerTabs label={t('mesh.detail.tabsLabel')} tabs={tabs} value={tab} onChange={setTab} />
 
-            {tab === 'overview'
-              ? (
-                <div className="cxm-detail-body" data-mesh-detail-tab="overview">
-                  {/* Real-time auto-save SchemaForm for device & connection settings */}
-                  {!node.isDeviceEndpoint
+            {tab === 'overview' && (
+              <div className="cxm-detail-body" data-mesh-detail-tab="overview" role="tabpanel">
+                {/* Real-time auto-save SchemaForm for device & connection settings */}
+                {!node.isDeviceEndpoint
+                  ? (
+                    <SchemaForm
+                      identity={`mesh-node-link-${node.nodeId}`}
+                      locale={locale}
+                      fields={linkFormFields}
+                      value={draftLink}
+                      hideFooter
+                      onChange={snapshot => {
+                        const next = snapshot.value as Record<string, unknown>
+                        setDraftLink(next)
+                        void persistTopologyPatch(next, draftScopes)
+                      }}
+                    />
+                  )
+                  : null}
+
+                {/* Runtime & Reachability Info */}
+                <section className="cxm-section">
+                  <header className="cxm-section-head">
+                    <div className="cxm-section-heading">
+                      <h3 className="cxm-section-title">{t('mesh.detail.runtimeInfoTitle')}</h3>
+                    </div>
+                  </header>
+                  <article className="cxm-card">
+                    <div className="cxm-meta-grid">
+                      <div className="cxm-meta-item">
+                        <span className="cxm-meta-label">{t('mesh.topology.reachability')}</span>
+                        <span className="cxm-meta-value" data-mesh-detail-hops="true">{hopSummary}</span>
+                      </div>
+                      <div className="cxm-meta-item">
+                        <span className="cxm-meta-label">{t('mesh.identity.platform')}</span>
+                        <span className="cxm-meta-value">{`${node.platform} · v${node.cordisxVersion}`}</span>
+                      </div>
+                      <div className="cxm-meta-item">
+                        <span className="cxm-meta-label">{t('mesh.identity.endpoints')}</span>
+                        <span className="cxm-meta-value">{node.endpointUrl ?? '—'}</span>
+                      </div>
+                      <div className="cxm-meta-item">
+                        <span className="cxm-meta-label">{t('mesh.peers.lastHeartbeat')}</span>
+                        <span className="cxm-meta-value">{formatRelativeTime(lastHbMs, zh)}</span>
+                      </div>
+                      <div className="cxm-meta-item">
+                        <span className="cxm-meta-label">{t('mesh.peers.sessions')}</span>
+                        <span className="cxm-meta-value">{String(node.activeSessionCount)}</span>
+                      </div>
+                      <div className="cxm-meta-item">
+                        <span className="cxm-meta-label">{t('mesh.identity.meshId')}</span>
+                        <code className="cxm-code">{effectiveGraph?.meshId ?? '—'}</code>
+                      </div>
+                    </div>
+                  </article>
+                </section>
+
+                {/* Danger Zone (peer nodes only) */}
+                {!node.isSelf && canManage
+                  ? (
+                    <section className="cxm-section" data-mesh-detail-danger="true">
+                      <div className="cxm-danger-card">
+                        <div className="cxm-section-heading">
+                          <h3 className="cxm-section-title">{t('mesh.detail.dangerTitle')}</h3>
+                          <p className="cxm-section-subtitle">{t('mesh.detail.dangerDesc')}</p>
+                        </div>
+                        <Button
+                          size="small"
+                          theme="danger"
+                          variant="outline"
+                          data-mesh-detail-revoke-btn="true"
+                          onClick={() => setConfirmRevokeOpen(true)}
+                        >
+                          {t('mesh.topology.disconnect')}
+                        </Button>
+                      </div>
+                    </section>
+                  )
+                  : null}
+              </div>
+            )}
+            {tab === 'capabilities' && (
+              <div className="cxm-detail-body" data-mesh-detail-tab="capabilities" role="tabpanel">
+                <MeshCapabilitiesSection
+                  nodeId={capabilityTargetNodeId}
+                  locale={locale}
+                  nodeZoneIds={node.zoneIds}
+                  capabilities={capabilities}
+                  cached={capabilitiesCached}
+                  canManage={canManage}
+                  onPolicyUpdated={handleCapabilityPolicyUpdated}
+                  onNotify={notify}
+                />
+              </div>
+            )}
+            {tab === 'models' && (
+              <div className="cxm-detail-body" data-mesh-detail-tab="models" role="tabpanel">
+                {/* Exposed Zero-Secret Proxied Models */}
+                <section className="cxm-section" data-mesh-detail-models="true">
+                  <header className="cxm-section-head">
+                    <div className="cxm-section-heading">
+                      <h3 className="cxm-section-title">{t('mesh.proxy.title')}</h3>
+                      <p className="cxm-section-subtitle">{t('mesh.proxy.subtitle')}</p>
+                    </div>
+                  </header>
+                  {nodeModels.length === 0
                     ? (
-                      <SchemaForm
-                        identity={`mesh-node-link-${node.nodeId}`}
-                        locale={locale}
-                        fields={linkFormFields}
-                        value={draftLink}
-                        hideFooter
-                        onChange={snapshot => {
-                          const next = snapshot.value as Record<string, unknown>
-                          setDraftLink(next)
-                          void persistTopologyPatch(next, draftScopes)
-                        }}
-                      />
+                      <div className="cxm-empty-inline">
+                        <HostIcon token="models-read" size={16} />
+                        <span>{t('mesh.proxy.empty')}</span>
+                      </div>
                     )
-                    : null}
-
-                  {/* Device Capabilities & Remote Access Policies */}
-                  <MeshCapabilitiesSection
-                    nodeId={capabilityTargetNodeId}
-                    locale={locale}
-                    nodeZoneIds={node.zoneIds}
-                    capabilities={capabilities}
-                    cached={capabilitiesCached}
-                    canManage={canManage}
-                    onPolicyUpdated={handleCapabilityPolicyUpdated}
-                    onNotify={notify}
-                  />
-
-                  {/* Runtime & Reachability Info */}
-                  <section className="cxm-section">
-                    <header className="cxm-section-head">
-                      <div className="cxm-section-heading">
-                        <h3 className="cxm-section-title">{t('mesh.detail.runtimeInfoTitle')}</h3>
+                    : (
+                      <div className="cxm-card-grid">
+                        {nodeModels.map(({ svc, originKind }) => (
+                          <article
+                            key={`${originKind}:${svc.serviceId}`}
+                            className="cxm-card"
+                            data-mesh-proxy-card={svc.serviceId}
+                          >
+                            <div className="cxm-card-head">
+                              <div className="cxm-card-title-row">
+                                <span className="cxm-card-title">{svc.displayName}</span>
+                                <span className="cxm-pill" data-tone="success">
+                                  {t('mesh.proxy.badgeZeroSecret')}
+                                </span>
+                                <span
+                                  className="cxm-pill"
+                                  data-tone={originKind === 'remote' ? 'primary' : undefined}
+                                >
+                                  {originKind === 'remote'
+                                    ? t('mesh.proxy.badgeRemote')
+                                    : t('mesh.proxy.badgeLocalExport')}
+                                </span>
+                              </div>
+                              <code className="cxm-code">{svc.serviceId}</code>
+                            </div>
+                            <div className="cxm-meta-grid">
+                              <div className="cxm-meta-item">
+                                <span className="cxm-meta-label">{t('mesh.proxy.protocols')}</span>
+                                <div className="cxm-tags">
+                                  {svc.protocols.map(proto => <span key={proto} className="cxm-tag">{proto}</span>)}
+                                </div>
+                              </div>
+                              <div className="cxm-meta-item">
+                                <span className="cxm-meta-label">{t('mesh.proxy.models')}</span>
+                                <div className="cxm-tags">
+                                  {svc.models.map(modelId => <span key={modelId} className="cxm-tag">{modelId}</span>)}
+                                </div>
+                              </div>
+                            </div>
+                          </article>
+                        ))}
                       </div>
-                    </header>
-                    <article className="cxm-card">
-                      <div className="cxm-meta-grid">
-                        <div className="cxm-meta-item">
-                          <span className="cxm-meta-label">{t('mesh.topology.reachability')}</span>
-                          <span className="cxm-meta-value" data-mesh-detail-hops="true">{hopSummary}</span>
-                        </div>
-                        <div className="cxm-meta-item">
-                          <span className="cxm-meta-label">{t('mesh.identity.platform')}</span>
-                          <span className="cxm-meta-value">{`${node.platform} · v${node.cordisxVersion}`}</span>
-                        </div>
-                        <div className="cxm-meta-item">
-                          <span className="cxm-meta-label">{t('mesh.identity.endpoints')}</span>
-                          <span className="cxm-meta-value">{node.endpointUrl ?? '—'}</span>
-                        </div>
-                        <div className="cxm-meta-item">
-                          <span className="cxm-meta-label">{t('mesh.peers.lastHeartbeat')}</span>
-                          <span className="cxm-meta-value">{formatRelativeTime(lastHbMs, zh)}</span>
-                        </div>
-                        <div className="cxm-meta-item">
-                          <span className="cxm-meta-label">{t('mesh.peers.sessions')}</span>
-                          <span className="cxm-meta-value">{String(node.activeSessionCount)}</span>
-                        </div>
-                        <div className="cxm-meta-item">
-                          <span className="cxm-meta-label">{t('mesh.identity.meshId')}</span>
-                          <code className="cxm-code">{effectiveGraph?.meshId ?? '—'}</code>
-                        </div>
-                      </div>
-                    </article>
-                  </section>
+                    )}
+                </section>
+              </div>
+            )}
+            {tab === 'sync' && (
+              <div className="cxm-detail-body" data-mesh-detail-tab="sync" role="tabpanel">
+                {/* Exported Capability Scopes (peer nodes only, real-time auto-save SchemaForm) */}
+                {!node.isSelf
+                  ? (
+                    <SchemaForm
+                      identity={`mesh-node-scopes-${node.nodeId}`}
+                      locale={locale}
+                      fields={scopeFormFields}
+                      value={draftScopes}
+                      hideFooter
+                      onChange={snapshot => {
+                        const next = snapshot.value as Record<string, unknown>
+                        setDraftScopes(next)
+                        void persistTopologyPatch(draftLink, next)
+                      }}
+                    />
+                  )
+                  : null}
 
-                  {/* Exposed Zero-Secret Proxied Models */}
-                  <section className="cxm-section" data-mesh-detail-models="true">
-                    <header className="cxm-section-head">
-                      <div className="cxm-section-heading">
-                        <h3 className="cxm-section-title">{t('mesh.proxy.title')}</h3>
-                        <p className="cxm-section-subtitle">{t('mesh.proxy.subtitle')}</p>
+                {/* Desired-State Sync for this node's zone(s) */}
+                <section className="cxm-section" data-mesh-detail-sync="true">
+                  <header className="cxm-section-head">
+                    <div className="cxm-section-heading">
+                      <h3 className="cxm-section-title">{t('mesh.sync.title')}</h3>
+                      <p className="cxm-section-subtitle">{t('mesh.sync.subtitle')}</p>
+                    </div>
+                  </header>
+
+                  {syncAdminDenied
+                    ? (
+                      <div className="cxm-empty-inline">
+                        <HostIcon token="permissions" size={16} />
+                        <span>{t('mesh.sync.adminOnly')}</span>
                       </div>
-                    </header>
-                    {nodeModels.length === 0
-                      ? (
-                        <div className="cxm-empty-inline">
-                          <HostIcon token="models-read" size={16} />
-                          <span>{t('mesh.proxy.empty')}</span>
-                        </div>
-                      )
-                      : (
-                        <div className="cxm-card-grid">
-                          {nodeModels.map(({ svc, originKind }) => (
-                            <article
-                              key={`${originKind}:${svc.serviceId}`}
-                              className="cxm-card"
-                              data-mesh-proxy-card={svc.serviceId}
-                            >
+                    )
+                    : nodeSyncZones.length === 0
+                    ? (
+                      <div className="cxm-empty-inline">
+                        <HostIcon token="configuration" size={16} />
+                        <span>{t('mesh.sync.notConfigured')}</span>
+                      </div>
+                    )
+                    : (
+                      <div className="cxm-card-grid">
+                        {nodeSyncZones.map(zone => {
+                          const plan = plansByZone[zone.zoneId]
+                          const tone = zone.status === 'in-sync'
+                            ? 'success'
+                            : zone.status === 'drifted'
+                            ? 'warning'
+                            : 'primary'
+                          const labelKey: MeshCopyKey = zone.status === 'in-sync'
+                            ? 'mesh.sync.inSync'
+                            : zone.status === 'drifted'
+                            ? 'mesh.sync.drifted'
+                            : 'mesh.sync.notConfigured'
+                          return (
+                            <article key={zone.zoneId} className="cxm-card" data-mesh-sync-zone={zone.zoneId}>
                               <div className="cxm-card-head">
                                 <div className="cxm-card-title-row">
-                                  <span className="cxm-card-title">{svc.displayName}</span>
-                                  <span className="cxm-pill" data-tone="success">
-                                    {t('mesh.proxy.badgeZeroSecret')}
-                                  </span>
-                                  <span
-                                    className="cxm-pill"
-                                    data-tone={originKind === 'remote' ? 'primary' : undefined}
-                                  >
-                                    {originKind === 'remote'
-                                      ? t('mesh.proxy.badgeRemote')
-                                      : t('mesh.proxy.badgeLocalExport')}
-                                  </span>
+                                  <span className="cxm-card-title">{zone.zoneId}</span>
+                                  <span className="cxm-pill" data-tone={tone}>{t(labelKey)}</span>
+                                  {zone.hasRollbackSnapshot
+                                    ? <span className="cxm-pill">{t('mesh.sync.rollbackReady')}</span>
+                                    : null}
                                 </div>
-                                <code className="cxm-code">{svc.serviceId}</code>
+                                <div className="cxm-section-actions">
+                                  <Button
+                                    size="small"
+                                    variant="outline"
+                                    data-mesh-sync-plan-btn="true"
+                                    loading={planningZone === zone.zoneId}
+                                    disabled={planningZone !== null || applyingZone !== null}
+                                    onClick={() => void handlePlan(zone.zoneId)}
+                                  >
+                                    {planningZone === zone.zoneId ? t('mesh.action.planning') : t('mesh.action.plan')}
+                                  </Button>
+                                  {zone.hasRollbackSnapshot
+                                    ? (
+                                      <Button
+                                        size="small"
+                                        variant="outline"
+                                        disabled={applyingZone !== null}
+                                        onClick={() => void handleRollback(zone.zoneId)}
+                                      >
+                                        {t('mesh.action.rollback')}
+                                      </Button>
+                                    )
+                                    : null}
+                                  <Button
+                                    size="small"
+                                    theme="primary"
+                                    data-mesh-sync-apply-btn="true"
+                                    loading={applyingZone === zone.zoneId}
+                                    disabled={zone.latestRevision === 0 || applyingZone !== null}
+                                    onClick={() => void handleApply(zone.zoneId)}
+                                  >
+                                    {applyingZone === zone.zoneId
+                                      ? t('mesh.action.applying')
+                                      : t('mesh.action.apply')}
+                                  </Button>
+                                </div>
                               </div>
+
                               <div className="cxm-meta-grid">
                                 <div className="cxm-meta-item">
-                                  <span className="cxm-meta-label">{t('mesh.proxy.protocols')}</span>
-                                  <div className="cxm-tags">
-                                    {svc.protocols.map(proto => <span key={proto} className="cxm-tag">{proto}</span>)}
-                                  </div>
+                                  <span className="cxm-meta-label">{t('mesh.sync.revision')}</span>
+                                  <span className="cxm-meta-value">
+                                    {zone.latestRevision > 0 ? `#${zone.latestRevision}` : '—'}
+                                  </span>
                                 </div>
                                 <div className="cxm-meta-item">
-                                  <span className="cxm-meta-label">{t('mesh.proxy.models')}</span>
-                                  <div className="cxm-tags">
-                                    {svc.models.map(modelId => <span key={modelId} className="cxm-tag">{modelId}
-                                    </span>)}
-                                  </div>
+                                  <span className="cxm-meta-label">{t('mesh.sync.appliedRevision')}</span>
+                                  <span className="cxm-meta-value">
+                                    {zone.appliedRevision > 0 ? `#${zone.appliedRevision}` : '—'}
+                                  </span>
+                                </div>
+                                <div className="cxm-meta-item">
+                                  <span className="cxm-meta-label">{t('mesh.sync.signer')}</span>
+                                  <code className="cxm-code">{zone.signerNodeId ?? '—'}</code>
                                 </div>
                               </div>
+
+                              {zone.lockedKeys.length > 0
+                                ? (
+                                  <div className="cxm-meta-item">
+                                    <span className="cxm-meta-label">{t('mesh.sync.lockedKeys')}</span>
+                                    <div className="cxm-tags">
+                                      {zone.lockedKeys.map(key => <span key={key} className="cxm-tag">{key}</span>)}
+                                    </div>
+                                  </div>
+                                )
+                                : null}
+
+                              {plan
+                                ? (
+                                  <div className="cxm-diff-panel" data-mesh-plan-preview={zone.zoneId}>
+                                    <span className="cxm-card-title">{t('mesh.sync.planResultTitle')}</span>
+                                    {plan.diffs.length === 0
+                                      ? <span className="cxm-section-subtitle">{t('mesh.sync.noDiffs')}</span>
+                                      : (
+                                        <div className="cxm-diff-list">
+                                          {plan.diffs.map(diff => (
+                                            <div key={`${diff.action}:${diff.path}`} className="cxm-diff-row">
+                                              <span className="cxm-diff-path">
+                                                <span className="cxm-pill" data-tone={diffActionTone(diff.action)}>
+                                                  {diff.action}
+                                                </span>
+                                                <span>{diff.path}</span>
+                                                <span className="cxm-tag">{diff.sourceLayer}</span>
+                                              </span>
+                                              <span className="cxm-diff-values">
+                                                {diff.reason
+                                                  ?? `${formatDiffValue(diff.currentValue)} → ${
+                                                    formatDiffValue(diff.desiredValue)
+                                                  }`}
+                                              </span>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      )}
+                                  </div>
+                                )
+                                : null}
                             </article>
-                          ))}
-                        </div>
-                      )}
-                  </section>
-
-                  {/* Danger Zone (peer nodes only) */}
-                  {!node.isSelf && canManage
-                    ? (
-                      <section className="cxm-section" data-mesh-detail-danger="true">
-                        <div className="cxm-danger-card">
-                          <div className="cxm-section-heading">
-                            <h3 className="cxm-section-title">{t('mesh.detail.dangerTitle')}</h3>
-                            <p className="cxm-section-subtitle">{t('mesh.detail.dangerDesc')}</p>
-                          </div>
-                          <Button
-                            size="small"
-                            theme="danger"
-                            variant="outline"
-                            data-mesh-detail-revoke-btn="true"
-                            onClick={() => setConfirmRevokeOpen(true)}
-                          >
-                            {t('mesh.topology.disconnect')}
-                          </Button>
-                        </div>
-                      </section>
-                    )
-                    : null}
-                </div>
-              )
-              : (
-                <div className="cxm-detail-body" data-mesh-detail-tab="sync">
-                  {/* Exported Capability Scopes (peer nodes only, real-time auto-save SchemaForm) */}
-                  {!node.isSelf
-                    ? (
-                      <SchemaForm
-                        identity={`mesh-node-scopes-${node.nodeId}`}
-                        locale={locale}
-                        fields={scopeFormFields}
-                        value={draftScopes}
-                        hideFooter
-                        onChange={snapshot => {
-                          const next = snapshot.value as Record<string, unknown>
-                          setDraftScopes(next)
-                          void persistTopologyPatch(draftLink, next)
-                        }}
-                      />
-                    )
-                    : null}
-
-                  {/* Desired-State Sync for this node's zone(s) */}
-                  <section className="cxm-section" data-mesh-detail-sync="true">
-                    <header className="cxm-section-head">
-                      <div className="cxm-section-heading">
-                        <h3 className="cxm-section-title">{t('mesh.sync.title')}</h3>
-                        <p className="cxm-section-subtitle">{t('mesh.sync.subtitle')}</p>
+                          )
+                        })}
                       </div>
-                    </header>
-
-                    {syncAdminDenied
-                      ? (
-                        <div className="cxm-empty-inline">
-                          <HostIcon token="permissions" size={16} />
-                          <span>{t('mesh.sync.adminOnly')}</span>
-                        </div>
-                      )
-                      : nodeSyncZones.length === 0
-                      ? (
-                        <div className="cxm-empty-inline">
-                          <HostIcon token="configuration" size={16} />
-                          <span>{t('mesh.sync.notConfigured')}</span>
-                        </div>
-                      )
-                      : (
-                        <div className="cxm-card-grid">
-                          {nodeSyncZones.map(zone => {
-                            const plan = plansByZone[zone.zoneId]
-                            const tone = zone.status === 'in-sync'
-                              ? 'success'
-                              : zone.status === 'drifted'
-                              ? 'warning'
-                              : 'primary'
-                            const labelKey: MeshCopyKey = zone.status === 'in-sync'
-                              ? 'mesh.sync.inSync'
-                              : zone.status === 'drifted'
-                              ? 'mesh.sync.drifted'
-                              : 'mesh.sync.notConfigured'
-                            return (
-                              <article key={zone.zoneId} className="cxm-card" data-mesh-sync-zone={zone.zoneId}>
-                                <div className="cxm-card-head">
-                                  <div className="cxm-card-title-row">
-                                    <span className="cxm-card-title">{zone.zoneId}</span>
-                                    <span className="cxm-pill" data-tone={tone}>{t(labelKey)}</span>
-                                    {zone.hasRollbackSnapshot
-                                      ? <span className="cxm-pill">{t('mesh.sync.rollbackReady')}</span>
-                                      : null}
-                                  </div>
-                                  <div className="cxm-section-actions">
-                                    <Button
-                                      size="small"
-                                      variant="outline"
-                                      data-mesh-sync-plan-btn="true"
-                                      loading={planningZone === zone.zoneId}
-                                      disabled={planningZone !== null || applyingZone !== null}
-                                      onClick={() => void handlePlan(zone.zoneId)}
-                                    >
-                                      {planningZone === zone.zoneId ? t('mesh.action.planning') : t('mesh.action.plan')}
-                                    </Button>
-                                    {zone.hasRollbackSnapshot
-                                      ? (
-                                        <Button
-                                          size="small"
-                                          variant="outline"
-                                          disabled={applyingZone !== null}
-                                          onClick={() => void handleRollback(zone.zoneId)}
-                                        >
-                                          {t('mesh.action.rollback')}
-                                        </Button>
-                                      )
-                                      : null}
-                                    <Button
-                                      size="small"
-                                      theme="primary"
-                                      data-mesh-sync-apply-btn="true"
-                                      loading={applyingZone === zone.zoneId}
-                                      disabled={zone.latestRevision === 0 || applyingZone !== null}
-                                      onClick={() => void handleApply(zone.zoneId)}
-                                    >
-                                      {applyingZone === zone.zoneId
-                                        ? t('mesh.action.applying')
-                                        : t('mesh.action.apply')}
-                                    </Button>
-                                  </div>
-                                </div>
-
-                                <div className="cxm-meta-grid">
-                                  <div className="cxm-meta-item">
-                                    <span className="cxm-meta-label">{t('mesh.sync.revision')}</span>
-                                    <span className="cxm-meta-value">
-                                      {zone.latestRevision > 0 ? `#${zone.latestRevision}` : '—'}
-                                    </span>
-                                  </div>
-                                  <div className="cxm-meta-item">
-                                    <span className="cxm-meta-label">{t('mesh.sync.appliedRevision')}</span>
-                                    <span className="cxm-meta-value">
-                                      {zone.appliedRevision > 0 ? `#${zone.appliedRevision}` : '—'}
-                                    </span>
-                                  </div>
-                                  <div className="cxm-meta-item">
-                                    <span className="cxm-meta-label">{t('mesh.sync.signer')}</span>
-                                    <code className="cxm-code">{zone.signerNodeId ?? '—'}</code>
-                                  </div>
-                                </div>
-
-                                {zone.lockedKeys.length > 0
-                                  ? (
-                                    <div className="cxm-meta-item">
-                                      <span className="cxm-meta-label">{t('mesh.sync.lockedKeys')}</span>
-                                      <div className="cxm-tags">
-                                        {zone.lockedKeys.map(key => <span key={key} className="cxm-tag">{key}</span>)}
-                                      </div>
-                                    </div>
-                                  )
-                                  : null}
-
-                                {plan
-                                  ? (
-                                    <div className="cxm-diff-panel" data-mesh-plan-preview={zone.zoneId}>
-                                      <span className="cxm-card-title">{t('mesh.sync.planResultTitle')}</span>
-                                      {plan.diffs.length === 0
-                                        ? <span className="cxm-section-subtitle">{t('mesh.sync.noDiffs')}</span>
-                                        : (
-                                          <div className="cxm-diff-list">
-                                            {plan.diffs.map(diff => (
-                                              <div key={`${diff.action}:${diff.path}`} className="cxm-diff-row">
-                                                <span className="cxm-diff-path">
-                                                  <span className="cxm-pill" data-tone={diffActionTone(diff.action)}>
-                                                    {diff.action}
-                                                  </span>
-                                                  <span>{diff.path}</span>
-                                                  <span className="cxm-tag">{diff.sourceLayer}</span>
-                                                </span>
-                                                <span className="cxm-diff-values">
-                                                  {diff.reason
-                                                    ? diff.reason
-                                                    : `${formatDiffValue(diff.currentValue)} → ${
-                                                      formatDiffValue(diff.desiredValue)
-                                                    }`}
-                                                </span>
-                                              </div>
-                                            ))}
-                                          </div>
-                                        )}
-                                    </div>
-                                  )
-                                  : null}
-                              </article>
-                            )
-                          })}
-                        </div>
-                      )}
-                  </section>
-                </div>
-              )}
+                    )}
+                </section>
+              </div>
+            )}
 
             <HostDialog
               open={confirmRevokeOpen}

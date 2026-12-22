@@ -66,18 +66,20 @@ export function QuotaWindowChips({
   ownerBrand,
   zh,
   nowMs,
+  spread = false,
 }: {
   readonly windows: readonly QuotaWindow[]
   readonly balance?: QuotaBalance | undefined
   readonly ownerBrand?: ProviderBrandChoice | ModelBrandChoice | undefined
   readonly zh: boolean
   readonly nowMs?: number | undefined
+  readonly spread?: boolean | undefined
 }) {
   const groups = groupQuotaWindows(windows)
   if (groups.length === 0 && !balance) return null
 
   return (
-    <div className="cxr-quota-chips" data-quota-chips="true">
+    <div className="cxr-quota-chips" data-quota-chips="true" data-spread={spread ? 'true' : undefined}>
       {groups.map(group => {
         const showBrands = shouldShowQuotaGroupBrands(ownerBrand, group.brands)
         return (

@@ -1,25 +1,16 @@
 import { type DragEvent, type KeyboardEvent, type ReactNode, useState } from 'react'
 import { applySavedModelServicesOrder, moveOrderKeyByDelta, reorderOrderKeys } from './model-services-order.js'
 
-function SixDotGripIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true" focusable="false">
-      <circle cx="3.5" cy="2.5" r="1" />
-      <circle cx="8.5" cy="2.5" r="1" />
-      <circle cx="3.5" cy="6" r="1" />
-      <circle cx="8.5" cy="6" r="1" />
-      <circle cx="3.5" cy="9.5" r="1" />
-      <circle cx="8.5" cy="9.5" r="1" />
-    </svg>
-  )
-}
-
 export type DropPosition = 'before' | 'after'
+
+function isFormControlTarget(target: EventTarget | null): boolean {
+  const candidate = target as { closest?: (selector: string) => Element | null } | null
+  return typeof candidate?.closest === 'function' && candidate.closest('input, textarea, select') !== null
+}
 
 export function SortableModelServiceItem({
   orderKey,
   enabled,
-  zh,
   draggingKey,
   dropTarget,
   onDragStart,
@@ -50,8 +41,8 @@ export function SortableModelServiceItem({
     return event.clientY < midY ? 'before' : 'after'
   }
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (!enabled || !event.altKey) return
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!enabled || !event.altKey || isFormControlTarget(event.target)) return
     if (event.key === 'ArrowUp') {
       event.preventDefault()
       onMoveByDelta(orderKey, -1)
@@ -61,16 +52,26 @@ export function SortableModelServiceItem({
     }
   }
 
-  const gripLabel = zh
-    ? '拖动或按 Alt+上下方向键调整顺序'
-    : 'Drag or press Alt+Up/Down to reorder'
-
   return (
     <div
       className="cxms-sortable-item"
+      draggable={enabled}
       data-sortable-key={orderKey}
       data-dragging={isDragging ? 'true' : undefined}
       data-drop-position={dropPosition}
+      onDragStart={event => {
+        if (!enabled || isFormControlTarget(event.target)) {
+          event.preventDefault()
+          return
+        }
+        event.dataTransfer.effectAllowed = 'move'
+        try {
+          event.dataTransfer.setData('text/plain', orderKey)
+        } catch {
+          // Ignore synthetic drag environments.
+        }
+        onDragStart(orderKey)
+      }}
       onDragOver={event => {
         if (!enabled || !draggingKey || draggingKey === orderKey) return
         event.preventDefault()
@@ -82,33 +83,10 @@ export function SortableModelServiceItem({
         event.preventDefault()
         onDrop(orderKey, computePosition(event))
       }}
+      onDragEnd={onDragEnd}
+      onKeyDown={handleKeyDown}
     >
-      {enabled
-        ? (
-          <button
-            type="button"
-            className="cxms-drag-handle"
-            draggable
-            aria-label={gripLabel}
-            title={gripLabel}
-            data-drag-handle={orderKey}
-            onDragStart={event => {
-              event.dataTransfer.effectAllowed = 'move'
-              try {
-                event.dataTransfer.setData('text/plain', orderKey)
-              } catch {
-                // Ignore synthetic drag environments.
-              }
-              onDragStart(orderKey)
-            }}
-            onDragEnd={onDragEnd}
-            onKeyDown={handleKeyDown}
-          >
-            <SixDotGripIcon />
-          </button>
-        )
-        : null}
-      <div className="cxms-sortable-item-body">{children}</div>
+      {children}
     </div>
   )
 }

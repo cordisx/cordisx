@@ -439,9 +439,16 @@
 .cxms-provider-trailing {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 10px;
   flex-shrink: 0;
   transition: opacity 0.12s ease;
+}
+
+.cxms-provider-trailing .cxms-provider-pills {
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
 }
 
 .cxms-model-count {
@@ -752,6 +759,10 @@
   .cxms-provider-toggle {
     grid-template-columns: 34px minmax(0, 1fr) auto;
     padding: 10px 12px;
+  }
+
+  .cxms-provider-trailing .cxms-provider-pills {
+    flex-wrap: wrap;
   }
 
   .cxms-provider-header > .cxms-shared-actions {

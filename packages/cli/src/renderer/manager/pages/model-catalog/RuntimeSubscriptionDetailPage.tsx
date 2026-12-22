@@ -259,7 +259,20 @@ export function RuntimeSubscriptionDetailPage({
 
   useEffect(() => {
     void loadHistory()
-  }, [loadHistory])
+    const win = getFetch() ? (typeof window !== 'undefined' ? window : null) : null
+    const doc = win?.document ?? (typeof document !== 'undefined' ? document : null)
+    if (!win || !doc) return
+    const onFocus = () => void refreshProfile(false)
+    const onVisibility = () => {
+      if (doc.visibilityState === 'visible') void refreshProfile(false)
+    }
+    win.addEventListener('focus', onFocus)
+    doc.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      win.removeEventListener('focus', onFocus)
+      doc.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [loadHistory, refreshProfile])
 
   useEffect(() => {
     const active = Object.values(loginJobs).filter(
@@ -420,14 +433,6 @@ export function RuntimeSubscriptionDetailPage({
             />
           )
           : null}
-        <IconButton
-          tag="button"
-          icon="reload-plugin"
-          label={zh ? '刷新额度' : 'Refresh quota'}
-          loading={refreshing}
-          data-detail-header-refresh="true"
-          onClick={() => void actionsRef.current.refreshProfile(true)}
-        />
         {quota?.dashboardUrl
           ? (
             <IconButton

@@ -355,6 +355,19 @@
   flex: 1;
   flex-direction: column;
 }
+.cxr-content:has(> .cxm-detail-page) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+  padding-bottom: 0;
+}
+.cxr-content:has(> .cxm-detail-page) > .cxm-detail-page {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
 .cxr-content:has(.cxr-plugin-config-panel) {
   overflow: hidden;
   padding-bottom: 0;

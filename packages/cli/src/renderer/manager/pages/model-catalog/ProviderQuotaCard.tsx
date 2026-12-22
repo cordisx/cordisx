@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CordisXSessionPrincipalV1 } from '../../../../cli/manager-auth-principal.js'
 import type { QuotaEntry, QuotaHistoryPoint } from '../../../../quota/types.js'
 import { HostIcon } from '../../../host-ui/HostIcon.js'
-import { IconButton } from '../../../host-ui/IconButton.js'
 import { QuotaHistoryChart } from '../../components/QuotaHistoryChart.js'
 import {
   clampBarWidth,
@@ -25,9 +24,11 @@ type PrincipalWindow = Window & {
 export function ProviderQuotaCard({
   providerId,
   locale,
+  embedded = false,
 }: {
   readonly providerId: string
   readonly locale: string
+  readonly embedded?: boolean
 }) {
   const zh = locale.toLowerCase().startsWith('zh')
   const sectionRef = useRef<HTMLElement>(null)
@@ -80,6 +81,19 @@ export function ProviderQuotaCard({
   useEffect(() => {
     if (isGuestReadOnly) return
     void loadQuota(false)
+    const view = sectionRef.current?.ownerDocument.defaultView ?? (typeof window !== 'undefined' ? window : null)
+    const doc = view?.document ?? (typeof document !== 'undefined' ? document : null)
+    if (!view || !doc) return
+    const onFocus = () => void loadQuota(false)
+    const onVisibility = () => {
+      if (doc.visibilityState === 'visible') void loadQuota(false)
+    }
+    view.addEventListener('focus', onFocus)
+    doc.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      view.removeEventListener('focus', onFocus)
+      doc.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [isGuestReadOnly, loadQuota])
 
   if (isGuestReadOnly) return null
@@ -90,13 +104,15 @@ export function ProviderQuotaCard({
   return (
     <section
       ref={sectionRef}
-      className="cxmsd-section cxmsd-quota-card"
+      className={embedded
+        ? 'cxmsd-section cxmsd-quota-card cxmsd-quota-card--embedded'
+        : 'cxmsd-section cxmsd-quota-card'}
       data-provider-quota-card={providerId}
       aria-label={zh ? '余额与额度' : 'Balance & Quota'}
     >
       <div className="cxmsd-section-header">
         <div className="cxms-subscriptions-actions">
-          <h3 className="cxmsd-section-title">{zh ? '余额与额度' : 'Balance & Quota'}</h3>
+          {embedded ? null : <h3 className="cxmsd-section-title">{zh ? '余额与额度' : 'Balance & Quota'}</h3>}
           {entry
             ? (
               <span className="cxr-quota-badge" data-tone={quotaStatusTone(entry.status)}>
@@ -123,14 +139,6 @@ export function ProviderQuotaCard({
               </a>
             )
             : null}
-          <IconButton
-            tag="button"
-            icon="reload-plugin"
-            label={zh ? '刷新余额' : 'Refresh balance'}
-            loading={loading}
-            data-provider-quota-refresh="true"
-            onClick={() => void loadQuota(true)}
-          />
         </div>
       </div>
 

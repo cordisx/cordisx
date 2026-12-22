@@ -132,14 +132,22 @@
   display: flex;
   width: 100%;
   min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
   flex-direction: column;
-  gap: 16px;
-  padding-block: 6px 28px;
+  gap: 12px;
+  padding-block: 4px 0;
+  overflow: hidden;
+}
+
+.cxm-detail-page > .cxr-tabs {
+  margin: 0;
 }
 
 .cxm-detail-summary {
   display: flex;
   min-width: 0;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
@@ -193,8 +201,21 @@
 .cxm-detail-body {
   display: flex;
   min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 2px 24px 0;
+}
+
+.cxm-detail-body .cxf-form-body {
+  padding: 0;
+}
+
+.cxm-detail-body .cxf-section-heading {
+  padding-inline: 0;
 }
 
 .cxm-danger-card {

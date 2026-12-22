@@ -24,8 +24,22 @@ import { effectivePeerDescriptor } from './peer-registry.js'
 import { canMeshEdgeControl, isValidMeshNodeId, type MeshZoneId } from './protocol-v1.js'
 
 const DEFAULT_OVERVIEW_PEER_TIMEOUT_MS = 4_000
+const DEFAULT_OVERVIEW_PROBE_TIMEOUT_MS = 2_500
 const DEFAULT_MUTATION_PEER_TIMEOUT_MS = 20_000
 const DEFAULT_LOGS_PEER_TIMEOUT_MS = 8_000
+const PEER_CHANNEL_PROBE_TTL_MS = 60_000
+
+interface PeerChannelProbeEntry {
+  readonly enabled: boolean
+  readonly node: MeshChannelOverviewNode
+  readonly fetchedAt: number
+}
+
+const peerChannelProbeCache = new Map<string, PeerChannelProbeEntry>()
+
+function isChannelEnabledPeerNode(node: MeshChannelOverviewNode): boolean {
+  return node.online && !node.error && node.accounts.length > 0
+}
 
 const LOCAL_NODE_CONNS_RE = /^\/api\/mesh\/nodes\/([^/]+)\/channels\/connections$/u
 const LOCAL_NODE_CONN_PATCH_RE = /^\/api\/mesh\/nodes\/([^/]+)\/channels\/connections\/([^/]+)$/u
@@ -179,13 +193,27 @@ export async function handleMeshChannelLocalManagerRoutes(input: {
     const localBridge = service.getLocalChannelBridge()
     const requestedNodeId = searchParams?.get('nodeId')?.trim() || undefined
 
-    const peerSummaries: MeshChannelOverviewPeerSummary[] = status.peers
-      .map(peer => ({
-        nodeId: peer.nodeId,
-        displayName: peer.displayName,
-        online: peer.health !== 'offline',
-      }))
-      .sort((a, b) =>
+    const isEligibleOnlinePeer = (peer: (typeof status.peers)[number]): boolean => {
+      if (peer.health === 'offline') return false
+      const resolved = resolvePeerTarget(service, peer.nodeId)
+      if ('error' in resolved) return false
+      if (
+        resolved.transportPeer.linkPolicy
+        && !canMeshEdgeControl(resolved.transportPeer.linkPolicy.controlDirection, 'outbound.observe')
+      ) {
+        return false
+      }
+      return true
+    }
+
+    const toPeerSummary = (node: MeshChannelOverviewNode): MeshChannelOverviewPeerSummary => ({
+      nodeId: node.nodeId,
+      displayName: node.displayName,
+      online: node.online,
+    })
+
+    const sortPeerNodes = (nodes: MeshChannelOverviewNode[]): MeshChannelOverviewNode[] =>
+      nodes.sort((a, b) =>
         Number(b.online) - Number(a.online)
         || a.displayName.localeCompare(b.displayName)
         || a.nodeId.localeCompare(b.nodeId)
@@ -232,6 +260,7 @@ export async function handleMeshChannelLocalManagerRoutes(input: {
     const loadPeerNode = async (
       peer: (typeof status.peers)[number],
       singleNode: boolean,
+      probeTimeoutMs = timeoutMs,
     ): Promise<MeshChannelOverviewNode> => {
       const makeOfflineNode = (): MeshChannelOverviewNode =>
         singleNode
@@ -292,7 +321,7 @@ export async function handleMeshChannelLocalManagerRoutes(input: {
         pathAndQuery,
         principalAssertion: assertion,
         authOverride: resolved.runtime.auth,
-        timeoutMs,
+        timeoutMs: probeTimeoutMs,
       })
 
       if (res.ok && res.data && res.data.ok) {
@@ -335,15 +364,35 @@ export async function handleMeshChannelLocalManagerRoutes(input: {
       }
     }
 
+    const eligiblePeers = status.peers.filter(isEligibleOnlinePeer)
+    const probeTimeoutMs = Math.min(timeoutMs, DEFAULT_OVERVIEW_PROBE_TIMEOUT_MS)
+
     if (requestedNodeId !== undefined) {
       if (requestedNodeId === 'self' || requestedNodeId === 'local' || requestedNodeId === selfNodeId) {
-        const selfNode = await loadSelfNode()
+        const now = Date.now()
+        const [selfNode, ...probedPeerNodes] = await Promise.all([
+          loadSelfNode(),
+          ...eligiblePeers.map(async peer => {
+            const cached = peerChannelProbeCache.get(peer.nodeId)
+            if (cached && now - cached.fetchedAt < PEER_CHANNEL_PROBE_TTL_MS) {
+              return cached.node
+            }
+            const node = await loadPeerNode(peer, false, probeTimeoutMs)
+            peerChannelProbeCache.set(peer.nodeId, {
+              enabled: isChannelEnabledPeerNode(node),
+              node,
+              fetchedAt: Date.now(),
+            })
+            return node
+          }),
+        ])
+        const enabledPeerNodes = sortPeerNodes(probedPeerNodes.filter(isChannelEnabledPeerNode))
         const payload: MeshChannelOverviewResponse = {
           ok: true,
           selfNodeId,
           partial: true,
-          nodes: [selfNode],
-          peers: peerSummaries,
+          nodes: [selfNode, ...enabledPeerNodes],
+          peers: enabledPeerNodes.map(toPeerSummary),
         }
         writeJson(response, 200, payload)
         return true
@@ -356,6 +405,11 @@ export async function handleMeshChannelLocalManagerRoutes(input: {
       }
 
       const peerNode = await loadPeerNode(targetPeer, true)
+      peerChannelProbeCache.set(targetPeer.nodeId, {
+        enabled: isChannelEnabledPeerNode(peerNode),
+        node: peerNode,
+        fetchedAt: Date.now(),
+      })
       const payload: MeshChannelOverviewResponse = {
         ok: true,
         selfNodeId,
@@ -368,18 +422,22 @@ export async function handleMeshChannelLocalManagerRoutes(input: {
 
     const [selfNode, ...peerNodes] = await Promise.all([
       loadSelfNode(),
-      ...status.peers.map(peer => loadPeerNode(peer, false)),
+      ...eligiblePeers.map(async peer => {
+        const node = await loadPeerNode(peer, false, probeTimeoutMs)
+        peerChannelProbeCache.set(peer.nodeId, {
+          enabled: isChannelEnabledPeerNode(node),
+          node,
+          fetchedAt: Date.now(),
+        })
+        return node
+      }),
     ])
-    peerNodes.sort((a, b) =>
-      Number(b.online) - Number(a.online)
-      || a.displayName.localeCompare(b.displayName)
-      || a.nodeId.localeCompare(b.nodeId)
-    )
+    const enabledPeerNodes = sortPeerNodes(peerNodes.filter(isChannelEnabledPeerNode))
     const payload: MeshChannelOverviewResponse = {
       ok: true,
       selfNodeId,
-      nodes: [selfNode, ...peerNodes],
-      peers: peerSummaries,
+      nodes: [selfNode, ...enabledPeerNodes],
+      peers: enabledPeerNodes.map(toPeerSummary),
     }
     writeJson(response, 200, payload)
     return true
