@@ -535,6 +535,23 @@ function parseWindowGroup(
   return { groupKey: 'default', brands: [], shortLabel: win.label }
 }
 
+/**
+ * Return false when a quota group belongs solely to the owning runtime/provider
+ * so we do not show a redundant prefix icon (e.g. Gemini inside AGY).
+ */
+export function shouldShowQuotaGroupBrands(
+  ownerBrand: ProviderBrandChoice | ModelBrandChoice | undefined,
+  groupBrands: readonly (ProviderBrandChoice | ModelBrandChoice)[],
+): boolean {
+  if (groupBrands.length === 0) return false
+  if (groupBrands.length === 1 && ownerBrand !== undefined) {
+    const brand = groupBrands[0]
+    if (brand === ownerBrand) return false
+    if (ownerBrand === 'antigravity' && brand === 'gemini') return false
+  }
+  return true
+}
+
 /** Group windows by model family (e.g. Gemini, Claude/GPT) and order shorter windows (`5h`) before longer (`7d`/`30d`). */
 export function groupQuotaWindows(windows: readonly QuotaWindow[]): readonly QuotaWindowGroup[] {
   const map = new Map<

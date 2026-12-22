@@ -22,6 +22,15 @@ import { ModelServicesPage } from '../packages/cli/src/renderer/manager/pages/Mo
 import type { ModelProviderRegistry } from '../packages/cli/src/renderer/model-providers.js'
 import { ProviderQuotaCard } from '../packages/cli/src/renderer/manager/pages/model-catalog/ProviderQuotaCard.js'
 import { RegisterRuntimeProfileDialog } from '../packages/cli/src/renderer/manager/pages/model-catalog/RegisterRuntimeProfileDialog.js'
+import {
+  applySavedModelServicesOrder,
+  clearSavedModelServicesOrder,
+  MODEL_SERVICES_ORDER_STORAGE_KEY,
+  moveOrderKeyByDelta,
+  readSavedModelServicesOrder,
+  reorderOrderKeys,
+  writeSavedModelServicesOrder,
+} from '../packages/cli/src/renderer/manager/pages/model-catalog/model-services-order.js'
 import { RuntimeSubscriptionDetailPage } from '../packages/cli/src/renderer/manager/pages/model-catalog/RuntimeSubscriptionDetailPage.js'
 import { RuntimeSubscriptionsSection } from '../packages/cli/src/renderer/manager/pages/model-catalog/RuntimeSubscriptionsSection.js'
 import { reactManagerFixture } from './helpers/react-manager.js'
@@ -467,9 +476,12 @@ describe('RuntimeSubscriptionsSection & RegisterRuntimeProfileDialog', () => {
       await vi.waitFor(() =>
         expect(fixture.document.querySelector('[data-runtime-profile-card="codex:default"]')).not.toBeNull()
       )
-      // Aggregated into 1 codex row with count chip 2
+      // Aggregated into 1 codex row with count chip 2 and standalone email tag pill
       expect(fixture.document.querySelectorAll('[data-runtime-profile-card]').length).toBe(2)
       expect(fixture.document.querySelector('[data-profile-count-chip="codex:default"]')?.textContent).toContain('2')
+      expect(fixture.document.querySelector('[data-runtime-account-tag="codex:default"]')?.textContent).toBe(
+        'main@example.com',
+      )
       // Unauthenticated sorted strictly to bottom
       const cardKeys = [...fixture.document.querySelectorAll('[data-runtime-profile-card]')].map(el =>
         el.getAttribute('data-runtime-profile-card')
@@ -945,18 +957,39 @@ describe('Progressive loading, localStorage cache, and bottom-of-list unauthenti
 
       const results = fixture.document.querySelector('.cxmp-results')!
       const children = [...results.children]
-      const activeIdx = children.findIndex(el => el.getAttribute('data-runtime-section-placement') === 'active')
-      const serviceIdx = children.findIndex(el => el.textContent?.includes('DeepSeek'))
+      const listIdx = children.findIndex(el => el.getAttribute('data-model-services-sortable-list') === 'true')
       const unauthIdx = children.findIndex(el =>
         el.getAttribute('data-runtime-section-placement') === 'unauthenticated'
       )
 
-      expect(activeIdx).toBeGreaterThanOrEqual(0)
-      expect(serviceIdx).toBeGreaterThan(activeIdx)
-      expect(unauthIdx).toBeGreaterThan(serviceIdx)
+      expect(listIdx).toBeGreaterThanOrEqual(0)
+      expect(unauthIdx).toBeGreaterThan(listIdx)
+      const sortableKeys = [...children[listIdx]!.querySelectorAll('[data-sortable-key]')].map(el =>
+        el.getAttribute('data-sortable-key')
+      )
+      expect(sortableKeys).toEqual(['runtime:codex:acct:me@example.com', 'provider:deepseek'])
+      expect(children[listIdx]?.textContent).not.toContain('Claude Code')
       expect(children[unauthIdx]?.getAttribute('data-runtime-section-placement')).toBe('unauthenticated')
-      expect(children[activeIdx]?.textContent).toContain('Codex')
-      expect(children[activeIdx]?.textContent).not.toContain('Claude Code')
+
+      // Pure ordering helpers + localStorage persistence
+      expect(
+        applySavedModelServicesOrder(
+          [{ orderKey: 'a' }, { orderKey: 'b' }, { orderKey: 'c' }],
+          ['c', 'a'],
+        ).map(i => i.orderKey),
+      ).toEqual(['c', 'a', 'b'])
+      expect(reorderOrderKeys(['a', 'b', 'c'], 'c', 'a', 'before')).toEqual(['c', 'a', 'b'])
+      expect(reorderOrderKeys(['a', 'b', 'c'], 'a', 'c', 'after')).toEqual(['b', 'c', 'a'])
+      expect(moveOrderKeyByDelta(['a', 'b', 'c'], 'b', -1)).toEqual(['b', 'a', 'c'])
+      expect(moveOrderKeyByDelta(['a', 'b', 'c'], 'b', 1)).toEqual(['a', 'c', 'b'])
+      writeSavedModelServicesOrder(fixture.dom.window, ['provider:deepseek', 'runtime:codex:acct:me@example.com'])
+      expect(fixture.dom.window.localStorage.getItem(MODEL_SERVICES_ORDER_STORAGE_KEY)).toBeTruthy()
+      expect(readSavedModelServicesOrder(fixture.dom.window)).toEqual([
+        'provider:deepseek',
+        'runtime:codex:acct:me@example.com',
+      ])
+      clearSavedModelServicesOrder(fixture.dom.window)
+      expect(readSavedModelServicesOrder(fixture.dom.window)).toEqual([])
     } finally {
       await fixture.dispose()
     }

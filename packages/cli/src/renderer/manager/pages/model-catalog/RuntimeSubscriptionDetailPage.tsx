@@ -495,8 +495,7 @@ export function RuntimeSubscriptionDetailPage({
       || details?.approxLocalMessages
       || details?.approxCloudMessages
       || details?.resetCreditsAvailable !== undefined
-      || details?.renewalAt
-      || (details?.modelGroups && details.modelGroups.length > 0),
+      || details?.renewalAt,
   )
   const note = quota ? quotaErrorNote(quota, zh) : undefined
   const windowCount = quota?.windows.length ?? 0
@@ -564,14 +563,6 @@ export function RuntimeSubscriptionDetailPage({
               <div className="cxmsd-quota-balance-item">
                 <dt>{zh ? '续期时间' : 'Renews at'}</dt>
                 <dd>{formatTimestampCompact(details.renewalAt, locale)}</dd>
-              </div>
-            )
-            : null}
-          {details?.modelGroups && details.modelGroups.length > 0
-            ? (
-              <div className="cxmsd-quota-balance-item">
-                <dt>{zh ? '模型分组' : 'Model groups'}</dt>
-                <dd>{details.modelGroups.join(' · ')}</dd>
               </div>
             )
             : null}

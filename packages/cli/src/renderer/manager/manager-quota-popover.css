@@ -100,48 +100,49 @@
 
 .cxr-quota-split-brand {
   position: relative;
-  display: block;
-  width: 20px;
-  height: 20px;
+  display: inline-block;
+  width: 18px;
+  height: 18px;
   flex: none;
-  overflow: visible;
-  border: 1px solid color-mix(in srgb, var(--cx-border) 82%, transparent);
-  border-radius: 5px;
-  background:
-    linear-gradient(
-      135deg,
-      transparent calc(50% - 0.5px),
-      color-mix(in srgb, var(--cx-border) 90%, var(--cx-muted) 25%) 50%,
-      transparent calc(50% + 0.5px)
-    ),
-    color-mix(in srgb, var(--cx-text) 3.5%, var(--cx-surface));
+  border-radius: 4px;
+  overflow: hidden;
+  background: transparent;
+}
+
+.cxr-quota-split-brand::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    135deg,
+    transparent calc(50% - 0.75px),
+    var(--cx-surface) 50%,
+    transparent calc(50% + 0.75px)
+  );
 }
 
 .cxr-quota-split-brand-a,
 .cxr-quota-split-brand-b {
   position: absolute;
+  inset: 0;
   display: grid;
-  width: 9px;
-  height: 9px;
   place-items: center;
-  overflow: visible;
   line-height: 0;
 }
 
 .cxr-quota-split-brand-a {
-  top: 0;
-  left: 0;
+  clip-path: polygon(0 0, 100% 0, 0 100%);
 }
 
 .cxr-quota-split-brand-b {
-  right: 0;
-  bottom: 0;
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
 }
 
 .cxr-quota-split-brand :is(.cordisx-host-icon, .cxmp-brand-icon, svg, img) {
   display: block;
-  width: 9px;
-  height: 9px;
+  width: 16px;
+  height: 16px;
   object-fit: contain;
 }
 
@@ -580,6 +581,97 @@
 
 .cxms-provider-quota-inline .cxr-quota-chips {
   gap: 4px 10px;
+}
+
+.cxr-quota-account-tag {
+  display: inline-flex;
+  align-items: center;
+  max-width: 220px;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--cx-border) 78%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cx-text) 3.5%, transparent);
+  color: var(--cx-muted);
+  font-size: 11px;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cxms-sortable-item {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.cxms-sortable-item-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cxms-sortable-item[data-dragging="true"] {
+  opacity: 0.45;
+}
+
+.cxms-sortable-item[data-drop-position="before"]::before,
+.cxms-sortable-item[data-drop-position="after"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--cx-accent);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.cxms-sortable-item[data-drop-position="before"]::before {
+  top: -1px;
+}
+
+.cxms-sortable-item[data-drop-position="after"]::after {
+  bottom: -1px;
+}
+
+.cxms-drag-handle {
+  display: grid;
+  width: 18px;
+  flex: 0 0 18px;
+  place-items: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cx-muted);
+  cursor: grab;
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.cxms-sortable-item:hover .cxms-drag-handle,
+.cxms-sortable-item:focus-within .cxms-drag-handle,
+.cxms-drag-handle:focus-visible {
+  opacity: 0.72;
+}
+
+.cxms-drag-handle:hover,
+.cxms-drag-handle:focus-visible {
+  opacity: 1;
+  color: var(--cx-text);
+  background: color-mix(in srgb, var(--cx-text) 6%, transparent);
+}
+
+.cxms-drag-handle:active {
+  cursor: grabbing;
+}
+
+.cxms-drag-handle:focus-visible {
+  outline: 2px solid var(--cx-focus);
+  outline-offset: 1px;
 }
 
 .cxms-sub-row-actions {

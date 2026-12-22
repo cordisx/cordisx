@@ -30,10 +30,17 @@ import { startupPageActionAvailable } from '../../model-startup-store.js'
 import { useModelTransfer } from './model-catalog/useModelTransfer.js'
 import { ServiceEditorSubPage } from './model-catalog/SharedModelServices.js'
 import {
+  RuntimeSubscriptionRow,
   RuntimeSubscriptionsSection,
   useProviderQuotas,
   useRuntimeProfiles,
 } from './model-catalog/RuntimeSubscriptionsSection.js'
+import {
+  clearSavedModelServicesOrder,
+  readSavedModelServicesOrder,
+  writeSavedModelServicesOrder,
+} from './model-catalog/model-services-order.js'
+import { SortableModelServicesList } from './model-catalog/SortableModelServiceItem.js'
 import { isUnauthenticatedRuntimeGroup } from '../components/quota-client-cache.js'
 import { RegisterRuntimeProfileDialog } from './model-catalog/RegisterRuntimeProfileDialog.js'
 import { RuntimeSubscriptionDetailPage } from './model-catalog/RuntimeSubscriptionDetailPage.js'
@@ -85,6 +92,9 @@ export function ModelServicesPage({
   const [registerDialogOpen, setRegisterDialogOpen] = useState(false)
   const [runtimeRefreshToken, setRuntimeRefreshToken] = useState(0)
   const [runtimeProfiles, setRuntimeProfiles] = useState<readonly RuntimeProfileSummary[]>([])
+  const [savedOrder, setSavedOrder] = useState<readonly string[]>(() =>
+    typeof window !== 'undefined' ? readSavedModelServicesOrder(window) : []
+  )
   const [selectedRuntimeProfile, setSelectedRuntimeProfile] = useState<RuntimeProfileSummary | undefined>(undefined)
   const [selectedGroupedProfiles, setSelectedGroupedProfiles] = useState<readonly RuntimeProfileSummary[]>([])
   const [detailHeaderActions, setDetailHeaderActions] = useState<ReactNode>(undefined)
@@ -424,6 +434,16 @@ export function ModelServicesPage({
                       || exportableViews.length === 0,
                     onSelect: transfer.begin,
                   },
+                  {
+                    id: 'reset-order',
+                    label: zh ? '重置排序' : 'Reset order',
+                    icon: 'reload-plugin',
+                    disabled: savedOrder.length === 0,
+                    onSelect: () => {
+                      setSavedOrder([])
+                      clearSavedModelServicesOrder(typeof window !== 'undefined' ? window : null)
+                    },
+                  },
                 ]}
               />
             </>
@@ -533,23 +553,6 @@ export function ModelServicesPage({
           aria-busy={refreshing}
           data-empty-layout={noConnections && shared.editing === undefined ? 'hero' : undefined}
         >
-          {!transfer.exporting && shared.editing === undefined
-            ? (
-              <RuntimeSubscriptionsSection
-                locale={locale}
-                placement="active"
-                groups={activeRuntimeGroups}
-                loading={runtimeState.loading}
-                isPlaceholder={runtimeState.isPlaceholder}
-                error={runtimeState.error}
-                onRetry={() => void runtimeState.reload(true)}
-                onSelectProfile={(profile, grouped) => {
-                  setSelectedRuntimeProfile(profile)
-                  setSelectedGroupedProfiles(grouped)
-                }}
-              />
-            )
-            : null}
           {!transfer.exporting && shared.readUnavailable && shared.available
             ? (
               <div role="status" className="cxms-shared-notice cxms-inline-banner">
@@ -591,14 +594,16 @@ export function ModelServicesPage({
               />
             )
             : null}
-          {client
-            ? views.map(view => {
+          {(() => {
+            const unified = !transfer.exporting && shared.editing === undefined
+            const canReorder = unified && !normalized
+            const renderView = (view: CatalogClientState['views'][number]) => {
               const sharedService = sharedById.get(view.providerId)
               return (
                 <CatalogBinding
                   key={view.bindingRef}
                   view={view}
-                  client={client}
+                  client={client!}
                   provider={state.providers.find(provider => provider.providerId === view.providerId)}
                   sharedService={sharedService}
                   canMutateShared={shared.canMutate}
@@ -633,11 +638,8 @@ export function ModelServicesPage({
                     })}
                 />
               )
-            })
-            : null}
-          {transfer.exporting
-            ? null
-            : providers.map(({ provider, sourceModelCount }) => {
+            }
+            const renderProvider = ({ provider, sourceModelCount }: (typeof providers)[number]) => {
               const sharedService = sharedById.get(provider.providerId)
               return (
                 <UnifiedProviderCard
@@ -679,10 +681,8 @@ export function ModelServicesPage({
                   quota={providerQuotas.get(provider.providerId)}
                 />
               )
-            })}
-          {transfer.exporting
-            ? null
-            : standaloneSharedCards.map(({ service, provider, sourceModelCount }) => (
+            }
+            const renderShared = ({ service, provider, sourceModelCount }: (typeof standaloneSharedCards)[number]) => (
               <UnifiedProviderCard
                 key={`shared:${service.id}`}
                 provider={provider}
@@ -709,7 +709,62 @@ export function ModelServicesPage({
                 searching={normalized.length > 0}
                 quota={providerQuotas.get(service.id)}
               />
-            ))}
+            )
+            if (!unified) {
+              return (
+                <>
+                  {client ? views.map(renderView) : null}
+                  {transfer.exporting ? null : providers.map(renderProvider)}
+                  {transfer.exporting ? null : standaloneSharedCards.map(renderShared)}
+                </>
+              )
+            }
+            const isGuestReadOnly = (typeof window !== 'undefined'
+              ? (window as { __cordisxSessionPrincipalV1?: { mode?: string } }).__cordisxSessionPrincipalV1?.mode
+              : undefined) === 'guest-readonly'
+            const items: Array<{ readonly orderKey: string; readonly node: ReactNode }> = [
+              ...(!isGuestReadOnly
+                ? activeRuntimeGroups.map(group => ({
+                  orderKey: `runtime:${group.key}`,
+                  node: (
+                    <RuntimeSubscriptionRow
+                      group={group}
+                      isPlaceholder={runtimeState.isPlaceholder}
+                      canManage={canManageRuntimeProfiles}
+                      zh={zh}
+                      onSelectProfile={(profile, grouped) => {
+                        setSelectedRuntimeProfile(profile)
+                        setSelectedGroupedProfiles(grouped)
+                      }}
+                    />
+                  ),
+                }))
+                : []),
+              ...(client
+                ? views.map(view => ({ orderKey: `provider:${view.providerId}`, node: renderView(view) }))
+                : []),
+              ...providers.map(entry => ({
+                orderKey: `provider:${entry.provider.providerId}`,
+                node: renderProvider(entry),
+              })),
+              ...standaloneSharedCards.map(entry => ({
+                orderKey: `provider:${entry.service.id}`,
+                node: renderShared(entry),
+              })),
+            ]
+            return (
+              <SortableModelServicesList
+                items={items}
+                savedOrder={savedOrder}
+                enabled={canReorder}
+                zh={zh}
+                onCommitOrder={next => {
+                  setSavedOrder(next)
+                  writeSavedModelServicesOrder(typeof window !== 'undefined' ? window : null, next)
+                }}
+              />
+            )
+          })()}
           {transfer.exporting && views.length === 0
             ? <p className="cxr-empty">{zh ? '没有可导出的连接' : 'No exportable connections'}</p>
             : null}

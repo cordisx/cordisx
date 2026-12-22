@@ -4,6 +4,7 @@ import { inferModelBrand, inferProviderBrand, type ProviderBrandChoice } from '.
 import type { ModelServiceView } from '../../../../model-service-contracts.js'
 import type { QuotaEntry } from '../../../../quota/types.js'
 import { QuotaWindowChips } from '../../components/QuotaWindowChips.js'
+import { quotaEntryBrand } from '../../components/quota-format.js'
 import { CodexBrandIcon } from '../../../host-ui/CodexBrandIcon.js'
 import { EmptyStateIllustration } from '../../../host-ui/EmptyStateIllustration.js'
 import { HostBrandIcon } from '../../../host-ui/HostBrandIcon.js'
@@ -262,7 +263,12 @@ export function ProviderMetaRow({
       {showQuota && quota
         ? (
           <span className="cxms-provider-quota-inline" data-provider-quota-inline={providerId}>
-            <QuotaWindowChips windows={quota.windows} balance={quota.balance} zh={zh} />
+            <QuotaWindowChips
+              windows={quota.windows}
+              balance={quota.balance}
+              ownerBrand={quotaEntryBrand(quota)}
+              zh={zh}
+            />
           </span>
         )
         : null}
