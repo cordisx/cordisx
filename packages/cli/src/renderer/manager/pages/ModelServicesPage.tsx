@@ -43,7 +43,10 @@ import {
 import { SortableModelServicesList } from './model-catalog/SortableModelServiceItem.js'
 import { isUnauthenticatedRuntimeGroup } from '../components/quota-client-cache.js'
 import { RegisterRuntimeProfileDialog } from './model-catalog/RegisterRuntimeProfileDialog.js'
-import { RuntimeSubscriptionDetailPage } from './model-catalog/RuntimeSubscriptionDetailPage.js'
+import {
+  resolveRuntimeSubscriptionModels,
+  RuntimeSubscriptionDetailPage,
+} from './model-catalog/RuntimeSubscriptionDetailPage.js'
 import {
   aggregateRuntimeProfiles,
   formatRuntimeCardTitle,
@@ -856,6 +859,7 @@ export function ModelServicesPage({
           <RuntimeSubscriptionDetailPage
             profile={selectedRuntimeProfile}
             groupedProfiles={selectedGroupedProfiles}
+            {...resolveRuntimeSubscriptionModels(selectedRuntimeProfile.runtime, state.providers)}
             locale={locale}
             showHeaderBar={onSecondaryPageChange === undefined}
             onHeaderActionsChange={onSecondaryPageChange ? setDetailHeaderActions : undefined}

@@ -7,6 +7,7 @@ import {
   channelExternalRuntimeLabel,
   parseChannelExternalRecords,
 } from '../launcher/channel-external-records.js'
+import { workspaceBasename } from '../local-history/types.js'
 import type { LocalPlatformRuntimeConfig } from './contracts.js'
 
 export interface PersistedLocalAcpScan {
@@ -109,8 +110,7 @@ export async function readPersistedLocalAcpSessions(root: string): Promise<Persi
     for (const session of storeSessions) {
       if (parsed.runtime === 'agy' && session.nativeId) shadowedAgyNativeIds.add(session.nativeId)
       const first = titles.get(session.id)
-      const base = path.basename(session.cwd)
-      const projectName = base && base !== path.sep ? base : undefined
+      const projectName = workspaceBasename(session.cwd)
       sessions.push({
         contract: 'cordisx.platform-session/v1',
         schemaVersion: 1,

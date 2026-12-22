@@ -387,7 +387,7 @@ function DefaultModelServiceDetail({
     return { label: zh ? '已就绪' : 'Ready', tone: 'accent' as const }
   })()
 
-  const tabOrder: readonly ('quota' | 'models')[] = hasLiveQuota ? ['quota', 'models'] : ['models', 'quota']
+  const tabOrder: readonly ('quota' | 'models')[] = ['quota', 'models']
 
   return (
     <div
@@ -553,7 +553,7 @@ function DefaultModelServiceDetail({
                 }}
               >
                 <span>
-                  {tabId === 'quota' ? (zh ? '余额与额度' : 'Balance & Quota') : (zh ? '模型' : 'Models')}
+                  {tabId === 'quota' ? (zh ? '消耗与额度' : 'Usage & Quota') : (zh ? '模型列表' : 'Models')}
                 </span>
                 {tabId === 'models' && totalModels > 0
                   ? <span className="cxmsd-tab-count">{totalModels}</span>

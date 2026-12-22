@@ -619,9 +619,20 @@ describe('RuntimeSubscriptionDetailPage', () => {
       expect(fixture.document.body.textContent).toContain('61–384')
       expect(fixture.document.body.textContent).toContain('剩余 10%')
       expect(fixture.document.body.textContent).toContain('已用 90%')
+      const profilesTab = fixture.document.querySelector<HTMLButtonElement>('[data-detail-tab="profiles"]')!
+      expect(profilesTab).not.toBeNull()
+      await act(async () => {
+        profilesTab.click()
+      })
       expect(fixture.document.querySelector('[data-associated-profiles="true"]')).not.toBeNull()
       expect(fixture.document.querySelector('[data-associated-profile-id="cold-preview"]')).not.toBeNull()
+      const modelsTab = fixture.document.querySelector<HTMLButtonElement>('[data-detail-tab="models"]')!
+      expect(modelsTab).not.toBeNull()
       expect(onHeaderActionsChange).toHaveBeenCalled()
+      const usageTab = fixture.document.querySelector<HTMLButtonElement>('[data-detail-tab="usage"]')!
+      await act(async () => {
+        usageTab.click()
+      })
       expect(fixture.document.querySelector('.cxr-quota-pace-marker')).not.toBeNull()
     } finally {
       await fixture.dispose()

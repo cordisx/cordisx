@@ -6,10 +6,16 @@ import type {
   RuntimeProfileLoginJob,
   RuntimeProfileSummary,
 } from '../../../../quota/types.js'
+import { inferModelBrand, type ModelBrandChoice } from '../../../../model-selector-branding.js'
+import type { HostModelProvider } from '../../../model-providers.js'
+import { EmptyState } from '../../../host-ui/EmptyState.js'
 import { HostIcon } from '../../../host-ui/HostIcon.js'
 import { IconButton } from '../../../host-ui/IconButton.js'
 import { ModelBrandIcon } from '../../../host-ui/ModelBrandIcon.js'
+import { ManagerBrowseSearch } from '../../components/ManagerBrowseSearch.js'
 import { QuotaHistoryChart } from '../../components/QuotaHistoryChart.js'
+import { QuotaWindowChips } from '../../components/QuotaWindowChips.js'
+import { CopyModelIdButton } from './UnifiedProviderCards.js'
 import {
   clampBarWidth,
   computeWindowBurnProjection,
@@ -163,9 +169,46 @@ function WindowProjectionCard({
   )
 }
 
+export interface RuntimeSubscriptionModelItem {
+  readonly id: string
+  readonly label: string
+  readonly selectorBrand?: ModelBrandChoice
+  readonly group?: string
+}
+
+const RUNTIME_PROVIDER_IDS: Readonly<Record<string, readonly string[]>> = {
+  codex: ['openai', 'codex'],
+  agy: ['agy-local', 'agy'],
+  'claude-code': ['claude-code-local', 'claude-code'],
+  aiden: ['aiden', 'acp-aiden'],
+  dsh: ['dsh', 'acp-dsh'],
+}
+
+export function resolveRuntimeSubscriptionModels(
+  runtime: string,
+  providers: readonly HostModelProvider[],
+): { readonly models: readonly RuntimeSubscriptionModelItem[]; readonly defaultModelId?: string } {
+  const candidates = RUNTIME_PROVIDER_IDS[runtime] ?? [runtime]
+  const matched = candidates
+    .map(id => providers.find(provider => provider.providerId === id))
+    .find((provider): provider is HostModelProvider => provider !== undefined)
+  if (!matched) return { models: [] }
+  return {
+    models: matched.models.map(item => ({
+      id: item.id,
+      label: item.label,
+      ...(item.selectorBrand ? { selectorBrand: item.selectorBrand } : {}),
+      ...(item.group ? { group: item.group } : {}),
+    })),
+    ...(matched.defaultModelId ? { defaultModelId: matched.defaultModelId } : {}),
+  }
+}
+
 export function RuntimeSubscriptionDetailPage({
   profile: initialProfile,
   groupedProfiles: initialGroupedProfiles,
+  models = [],
+  defaultModelId,
   locale,
   onBack,
   onDeleted,
@@ -175,6 +218,8 @@ export function RuntimeSubscriptionDetailPage({
 }: {
   readonly profile: RuntimeProfileSummary
   readonly groupedProfiles?: readonly RuntimeProfileSummary[]
+  readonly models?: readonly RuntimeSubscriptionModelItem[]
+  readonly defaultModelId?: string
   readonly locale: string
   readonly onBack: () => void
   readonly onDeleted: () => void
@@ -196,6 +241,8 @@ export function RuntimeSubscriptionDetailPage({
   const [busyKey, setBusyKey] = useState<string | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
   const [loginJobs, setLoginJobs] = useState<Readonly<Record<string, RuntimeProfileLoginJob>>>({})
+  const [activeTab, setActiveTab] = useState<'usage' | 'models' | 'profiles'>('usage')
+  const [modelQuery, setModelQuery] = useState('')
 
   const initialGroupKey = (initialGroupedProfiles ?? [initialProfile]).map(p => `${p.runtime}:${p.id}`).join(',')
   useEffect(() => {
@@ -509,6 +556,24 @@ export function RuntimeSubscriptionDetailPage({
   const pairWindowWithProfiles = windowCount <= 1 && !hasCapacityDetails && hasAssociatedProfiles
   const pairCapacityWithProfiles = windowCount > 1 && hasCapacityDetails && hasAssociatedProfiles
 
+  const filteredModels = useMemo(() => {
+    const q = modelQuery.trim().toLocaleLowerCase()
+    return q ? models.filter(m => `${m.id} ${m.label}`.toLocaleLowerCase().includes(q)) : models
+  }, [modelQuery, models])
+
+  const detailTabs: readonly {
+    readonly id: 'usage' | 'models' | 'profiles'
+    readonly label: string
+    readonly count?: number
+  }[] = [
+    { id: 'usage', label: zh ? '消耗与额度' : 'Usage & Quota' },
+    { id: 'models', label: zh ? '模型列表' : 'Models', ...(models.length > 0 ? { count: models.length } : {}) },
+    ...(hasAssociatedProfiles
+      ? [{ id: 'profiles' as const, label: zh ? '关联配置' : 'Profiles', count: groupProfiles.length }]
+      : []),
+  ]
+  const resolvedTab = activeTab === 'profiles' && !hasAssociatedProfiles ? 'usage' : activeTab
+
   const windowsCard = (
     <div className="cxq-detail-card" data-detail-section="windows">
       <h3 className="cxq-section-title">{zh ? '配额窗口与消耗节奏' : 'Quota windows & burn projection'}</h3>
@@ -679,6 +744,7 @@ export function RuntimeSubscriptionDetailPage({
             <div className="cxms-sub-meta-row">
               {subtitle ? <span>{subtitle}</span> : null}
               {quota ? <span>{quotaSourceLabel(quota.source, zh)}</span> : null}
+              {models.length > 0 ? <span>{zh ? `${models.length} 个模型` : `${models.length} models`}</span> : null}
               {quota?.fetchedAt
                 ? (
                   <span>
@@ -688,6 +754,18 @@ export function RuntimeSubscriptionDetailPage({
                 )
                 : null}
             </div>
+            {quota && (quota.windows.length > 0 || quota.balance)
+              ? (
+                <div className="cxms-provider-quota-inline" style={{ marginTop: '8px' }}>
+                  <QuotaWindowChips
+                    windows={quota.windows}
+                    balance={quota.balance}
+                    ownerBrand={quotaRuntimeBrand(profile.runtime)}
+                    zh={zh}
+                  />
+                </div>
+              )
+              : null}
           </div>
         </div>
 
@@ -729,46 +807,143 @@ export function RuntimeSubscriptionDetailPage({
           ))}
       </div>
 
-      {pairWindowWithCapacity
+      <div
+        className="cxmsd-tabs"
+        role="tablist"
+        data-detail-tabs="true"
+        aria-label={zh ? '运行时详情视图' : 'Runtime detail views'}
+      >
+        {detailTabs.map(tab => {
+          const selected = resolvedTab === tab.id
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              id={`cxmsd-tab-${tab.id}`}
+              className="cxmsd-tab"
+              aria-selected={selected}
+              aria-controls={`cxmsd-panel-${tab.id}`}
+              data-detail-tab={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+            >
+              <span>{tab.label}</span>
+              {tab.count !== undefined ? <span className="cxmsd-tab-count">{tab.count}</span> : null}
+            </button>
+          )
+        })}
+      </div>
+
+      {resolvedTab === 'usage'
         ? (
-          <div className="cxq-detail-pair" data-detail-layout="paired">
-            {windowsCard}
-            {capacityCard}
+          <div role="tabpanel" id="cxmsd-panel-usage" aria-labelledby="cxmsd-tab-usage" data-detail-tabpanel="usage">
+            {pairWindowWithCapacity
+              ? (
+                <div className="cxq-detail-pair" data-detail-layout="paired">
+                  {windowsCard}
+                  {capacityCard}
+                </div>
+              )
+              : (
+                <>
+                  {windowsCard}
+                  {capacityCard}
+                </>
+              )}
+            <div className="cxq-detail-card" data-detail-section="history" style={{ marginTop: '12px' }}>
+              <h3 className="cxq-section-title">{zh ? '历史剩余额度趋势' : 'Historical remaining quota'}</h3>
+              <QuotaHistoryChart
+                points={history}
+                activeWindows={quota?.windows}
+                balance={quota?.balance}
+                zh={zh}
+                locale={locale}
+              />
+            </div>
           </div>
         )
-        : pairWindowWithProfiles
+        : resolvedTab === 'models'
         ? (
-          <div className="cxq-detail-pair" data-detail-layout="paired">
-            {windowsCard}
-            {associatedProfilesCard}
+          <div
+            role="tabpanel"
+            id="cxmsd-panel-models"
+            aria-labelledby="cxmsd-tab-models"
+            data-detail-tabpanel="models"
+            className="cxq-detail-card"
+          >
+            {models.length === 0
+              ? (
+                <EmptyState
+                  family="model-services"
+                  icon="models-read"
+                  presentation="compact"
+                  state="empty"
+                  title={zh ? '暂无可用模型' : 'No models available'}
+                />
+              )
+              : (
+                <>
+                  <div className="cxmsd-models-search">
+                    <ManagerBrowseSearch
+                      kind="model-services"
+                      locale={locale}
+                      value={modelQuery}
+                      onChange={setModelQuery}
+                    />
+                  </div>
+                  {filteredModels.length === 0
+                    ? (
+                      <EmptyState
+                        family="model-services"
+                        icon="models-read"
+                        presentation="compact"
+                        state="search"
+                        title={zh ? '没有匹配的模型' : 'No matching models'}
+                      />
+                    )
+                    : (
+                      <ul className="cxms-model-list" aria-label={`${title} · ${zh ? '模型列表' : 'Models'}`}>
+                        {filteredModels.map(item => {
+                          const isDefault = defaultModelId === item.id
+                          const showSlug = item.label.toLocaleLowerCase() !== item.id.toLocaleLowerCase()
+                          return (
+                            <li key={item.id} data-model-id={item.id} data-default={isDefault ? 'true' : undefined}>
+                              <span className="cxms-model-icon-box" aria-hidden="true">
+                                <ModelBrandIcon
+                                  brand={item.selectorBrand ?? inferModelBrand(item.id, item.label)}
+                                  kind="model"
+                                />
+                              </span>
+                              <span className="cxms-model-identity">
+                                <strong>{item.label}</strong>
+                              </span>
+                              <span className="cxms-model-meta">
+                                {showSlug ? <span className="cxms-model-slug">{item.id}</span> : null}
+                                {isDefault
+                                  ? <span className="cxms-pill" data-tone="accent">{zh ? '默认' : 'Default'}</span>
+                                  : null}
+                                {item.group ? <small className="cxms-model-group">{item.group}</small> : null}
+                              </span>
+                              <CopyModelIdButton modelId={item.id} locale={locale} />
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    )}
+                </>
+              )}
           </div>
         )
         : (
-          <>
-            {windowsCard}
-            {pairCapacityWithProfiles
-              ? (
-                <div className="cxq-detail-pair" data-detail-layout="paired">
-                  {capacityCard}
-                  {associatedProfilesCard}
-                </div>
-              )
-              : capacityCard}
-          </>
+          <div
+            role="tabpanel"
+            id="cxmsd-panel-profiles"
+            aria-labelledby="cxmsd-tab-profiles"
+            data-detail-tabpanel="profiles"
+          >
+            {associatedProfilesCard}
+          </div>
         )}
-
-      <div className="cxq-detail-card" data-detail-section="history">
-        <h3 className="cxq-section-title">{zh ? '历史剩余额度趋势' : 'Historical remaining quota'}</h3>
-        <QuotaHistoryChart
-          points={history}
-          activeWindows={quota?.windows}
-          balance={quota?.balance}
-          zh={zh}
-          locale={locale}
-        />
-      </div>
-
-      {!pairWindowWithProfiles && !pairCapacityWithProfiles ? associatedProfilesCard : null}
     </section>
   )
 }

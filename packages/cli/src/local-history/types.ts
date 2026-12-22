@@ -86,10 +86,21 @@ export function cleanSingleLinePreview(text: string | undefined, maxChars = 220)
   return compact.length <= maxChars ? compact : `${compact.slice(0, maxChars - 1)}…`
 }
 
+const AGY_WORKTREE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
+
 export function workspaceBasename(cwd: string): string | undefined {
   const trimmed = cwd.trim().replace(/[\\/]+$/u, '')
   if (!trimmed || trimmed === '/') return undefined
   const segments = trimmed.split(/[\\/]/u).filter(Boolean)
+  if (
+    segments.length >= 5
+    && segments.at(-5) === '.gemini'
+    && segments.at(-4) === 'antigravity'
+    && segments.at(-3) === 'worktrees'
+    && !AGY_WORKTREE_UUID_RE.test(segments.at(-2)!)
+  ) {
+    return segments.at(-2)
+  }
   return segments.at(-1)
 }
 

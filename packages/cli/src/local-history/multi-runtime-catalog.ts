@@ -27,7 +27,7 @@ import { readTranscriptTail } from './transcript-parsers.js'
 import { readTranscriptTimelineIndex } from './timeline-index.js'
 import { type LocalHistoryDiscoveryOptions, type LocalIndexedSession, toSessionSummary } from './types.js'
 
-const PERSISTED_CACHE_FILE = 'local-session-index-v1.json'
+const PERSISTED_CACHE_FILE = 'local-session-index-v2.json'
 const DEFAULT_PAGE_LIMIT = 30
 
 interface PersistedIndexFileV1 {
