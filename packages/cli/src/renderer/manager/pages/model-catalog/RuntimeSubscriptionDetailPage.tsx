@@ -42,6 +42,7 @@ function WindowProjectionCard({
   const remPct = Math.max(0, Math.min(100, Math.round(win.remainingPercent)))
   const usedPct = Math.max(0, Math.min(100, Math.round(win.usedPercent)))
   const tone = quotaRemainingTone(win.remainingPercent)
+  const isIdle = win.usedPercent <= 0 && !win.resetAt && !projection
 
   const burnRateLabel = projection?.burnRatePerHour !== undefined
     ? projection.windowSeconds >= 86_400
@@ -66,7 +67,11 @@ function WindowProjectionCard({
   })()
 
   return (
-    <div className="cxq-window-card" data-detail-window-id={win.id}>
+    <div
+      className="cxq-window-card"
+      data-detail-window-id={win.id}
+      data-window-state={isIdle ? 'idle' : 'active'}
+    >
       <div className="cxq-window-head">
         <span className="cxms-sub-name">{win.label}</span>
         <span className="cxq-window-pct-group">
@@ -104,45 +109,56 @@ function WindowProjectionCard({
           )
           : null}
       </div>
-      <div className="cxq-pace-legend">
-        <span>{zh ? `剩余 ${remPct}%` : `${remPct}% left`}</span>
-        {projection
-          ? (
-            <span>
-              {zh
-                ? `竖线：时间剩余 ${Math.round(100 - projection.elapsedPercent)}%`
-                : `Marker: ${Math.round(100 - projection.elapsedPercent)}% time left`}
-            </span>
-          )
-          : null}
-        {projection?.projectedAtResetPercent !== undefined && projection.paceTone !== 'exhausted'
-          ? (
-            <span>
-              {zh
-                ? `预计重置时剩余 ${Math.max(0, Math.round(100 - projection.projectedAtResetPercent))}%`
-                : `Projected left at reset ${Math.max(0, Math.round(100 - projection.projectedAtResetPercent))}%`}
-            </span>
-          )
-          : null}
-      </div>
-      <dl className="cxq-kpi-grid">
-        <div className="cxq-kpi-item">
-          <dt>{zh ? '当前速率' : 'Burn rate'}</dt>
-          <dd>{burnRateLabel}</dd>
-        </div>
-        <div className="cxq-kpi-item">
-          <dt>{zh ? '消耗节奏' : 'Pace'}</dt>
-          <dd>{paceValue}</dd>
-        </div>
-        <div className="cxq-kpi-item">
-          <dt>{zh ? '耗尽预估' : 'Exhaustion ETA'}</dt>
-          <dd>{exhaustionText}</dd>
-        </div>
-        <div className="cxq-kpi-item">
-          <dt>{zh ? '距离重置' : 'Time to reset'}</dt>
-          <dd>{resetText ?? '—'}</dd>
-        </div>
-      </dl>
+      {isIdle
+        ? (
+          <p className="cxq-window-idle-note" data-window-idle="true">
+            {zh ? '尚无消耗记录' : 'No usage yet'}
+          </p>
+        )
+        : (
+          <>
+            {projection
+              ? (
+                <div className="cxq-pace-legend">
+                  <span>
+                    {zh
+                      ? `竖线：时间剩余 ${Math.round(100 - projection.elapsedPercent)}%`
+                      : `Marker: ${Math.round(100 - projection.elapsedPercent)}% time left`}
+                  </span>
+                  {projection.projectedAtResetPercent !== undefined && projection.paceTone !== 'exhausted'
+                    ? (
+                      <span>
+                        {zh
+                          ? `预计重置时剩余 ${Math.max(0, Math.round(100 - projection.projectedAtResetPercent))}%`
+                          : `Projected left at reset ${
+                            Math.max(0, Math.round(100 - projection.projectedAtResetPercent))
+                          }%`}
+                      </span>
+                    )
+                    : null}
+                </div>
+              )
+              : null}
+            <dl className="cxq-kpi-grid">
+              <div className="cxq-kpi-item">
+                <dt>{zh ? '当前速率' : 'Burn rate'}</dt>
+                <dd>{burnRateLabel}</dd>
+              </div>
+              <div className="cxq-kpi-item">
+                <dt>{zh ? '消耗节奏' : 'Pace'}</dt>
+                <dd>{paceValue}</dd>
+              </div>
+              <div className="cxq-kpi-item">
+                <dt>{zh ? '耗尽预估' : 'Exhaustion ETA'}</dt>
+                <dd>{exhaustionText}</dd>
+              </div>
+              <div className="cxq-kpi-item">
+                <dt>{zh ? '距离重置' : 'Time to reset'}</dt>
+                <dd>{resetText ?? '—'}</dd>
+              </div>
+            </dl>
+          </>
+        )}
     </div>
   )
 }
@@ -483,6 +499,153 @@ export function RuntimeSubscriptionDetailPage({
       || (details?.modelGroups && details.modelGroups.length > 0),
   )
   const note = quota ? quotaErrorNote(quota, zh) : undefined
+  const windowCount = quota?.windows.length ?? 0
+  const hasAssociatedProfiles = profile.runtime === 'codex' && groupProfiles.length > 0
+  const pairWindowWithCapacity = windowCount <= 1 && hasCapacityDetails
+  const pairWindowWithProfiles = windowCount <= 1 && !hasCapacityDetails && hasAssociatedProfiles
+  const pairCapacityWithProfiles = windowCount > 1 && hasCapacityDetails && hasAssociatedProfiles
+
+  const windowsCard = (
+    <div className="cxq-detail-card" data-detail-section="windows">
+      <h3 className="cxq-section-title">{zh ? '配额窗口与消耗节奏' : 'Quota windows & burn projection'}</h3>
+      {quota && quota.windows.length > 0
+        ? (
+          <div
+            className="cxq-windows-grid"
+            data-window-count={windowCount}
+            data-windows-layout={windowCount > 1 ? 'multi' : 'single'}
+          >
+            {quota.windows.map(win => <WindowProjectionCard key={win.id} win={win} displayName={title} zh={zh} />)}
+          </div>
+        )
+        : <p className="cxr-quota-note">{zh ? '暂无可用配额窗口数据' : 'No quota windows available'}</p>}
+    </div>
+  )
+
+  const capacityCard = hasCapacityDetails
+    ? (
+      <div className="cxq-detail-card" data-detail-section="capacity">
+        <h3 className="cxq-section-title">{zh ? '积分与容量预估' : 'Credits & capacity'}</h3>
+        <dl className="cxmsd-quota-balance-grid">
+          {quota?.balance
+            ? (
+              <div className="cxmsd-quota-balance-item">
+                <dt>{quota.balance.label ?? (zh ? '余额' : 'Balance')}</dt>
+                <dd>{formatQuotaBalanceCompact(quota.balance)}</dd>
+              </div>
+            )
+            : null}
+          {details?.approxLocalMessages
+            ? (
+              <div className="cxmsd-quota-balance-item">
+                <dt>{zh ? '预计本地消息数' : 'Approx. local messages'}</dt>
+                <dd>{details.approxLocalMessages[0]}–{details.approxLocalMessages[1]}</dd>
+              </div>
+            )
+            : null}
+          {details?.approxCloudMessages
+            ? (
+              <div className="cxmsd-quota-balance-item">
+                <dt>{zh ? '预计云端消息数' : 'Approx. cloud messages'}</dt>
+                <dd>{details.approxCloudMessages[0]}–{details.approxCloudMessages[1]}</dd>
+              </div>
+            )
+            : null}
+          {details?.resetCreditsAvailable !== undefined
+            ? (
+              <div className="cxmsd-quota-balance-item">
+                <dt>{zh ? '可用重置卡' : 'Reset credits'}</dt>
+                <dd>{details.resetCreditsAvailable}</dd>
+              </div>
+            )
+            : null}
+          {details?.renewalAt
+            ? (
+              <div className="cxmsd-quota-balance-item">
+                <dt>{zh ? '续期时间' : 'Renews at'}</dt>
+                <dd>{formatTimestampCompact(details.renewalAt, locale)}</dd>
+              </div>
+            )
+            : null}
+          {details?.modelGroups && details.modelGroups.length > 0
+            ? (
+              <div className="cxmsd-quota-balance-item">
+                <dt>{zh ? '模型分组' : 'Model groups'}</dt>
+                <dd>{details.modelGroups.join(' · ')}</dd>
+              </div>
+            )
+            : null}
+        </dl>
+      </div>
+    )
+    : null
+
+  const associatedProfilesCard = hasAssociatedProfiles
+    ? (
+      <div className="cxq-detail-card" data-associated-profiles="true" data-detail-section="profiles">
+        <h3 className="cxq-section-title">{zh ? '关联配置 (Profiles)' : 'Associated profiles'}</h3>
+        <div className="cxq-profiles-list">
+          {groupProfiles.map(item => {
+            const itemKey = `${item.runtime}:${item.id}`
+            const itemBusy = busyKey === itemKey
+            const itemJob = loginJobs[itemKey]
+            const itemCanDefault = canManage && !item.isDefault
+            const itemCanDelete = canManage && item.id !== 'default' && !item.isDefault
+            return (
+              <div key={itemKey} className="cxq-profile-item" data-associated-profile-id={item.id}>
+                <div className="cxq-profile-item-info">
+                  <div className="cxms-sub-title-row">
+                    <span className="cxms-sub-name">{item.displayName}</span>
+                    {item.isDefault ? <span className="cxr-quota-badge">{zh ? '默认' : 'Default'}</span> : null}
+                    <span className="cxr-quota-badge">
+                      {item.dataMode === 'host-isolated' ? (zh ? '独立' : 'isolated') : (zh ? '共享' : 'shared')}
+                    </span>
+                  </div>
+                  <span className="cxr-quota-note">{item.id}</span>
+                </div>
+                <div className="cxq-profile-item-actions">
+                  {itemCanDefault
+                    ? (
+                      <IconButton
+                        tag="button"
+                        icon="enable-plugin"
+                        label={zh ? `将 ${item.displayName} 设为默认` : `Set ${item.displayName} default`}
+                        disabled={itemBusy}
+                        onClick={() => void handleSetDefault(item)}
+                      />
+                    )
+                    : null}
+                  {canManage
+                    ? (
+                      <IconButton
+                        tag="button"
+                        icon="permissions"
+                        label={zh ? `登录 ${item.displayName}` : `Sign in ${item.displayName}`}
+                        disabled={itemBusy || itemJob?.state === 'starting' || itemJob?.state === 'awaiting-user'}
+                        onClick={() => void handleStartLogin(item)}
+                      />
+                    )
+                    : null}
+                  {itemCanDelete
+                    ? (
+                      <IconButton
+                        tag="button"
+                        icon="delete"
+                        theme="danger"
+                        label={zh ? `删除 ${item.displayName}` : `Delete ${item.displayName}`}
+                        disabled={itemBusy}
+                        onClick={() => void handleDelete(item)}
+                      />
+                    )
+                    : null}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    )
+    : null
 
   return (
     <section
@@ -570,72 +733,35 @@ export function RuntimeSubscriptionDetailPage({
           ))}
       </div>
 
-      <div className="cxq-detail-card">
-        <h3 className="cxq-section-title">{zh ? '配额窗口与消耗节奏' : 'Quota windows & burn projection'}</h3>
-        {quota && quota.windows.length > 0
-          ? quota.windows.map(win => <WindowProjectionCard key={win.id} win={win} displayName={title} zh={zh} />)
-          : <p className="cxr-quota-note">{zh ? '暂无可用配额窗口数据' : 'No quota windows available'}</p>}
-      </div>
-
-      {hasCapacityDetails
+      {pairWindowWithCapacity
         ? (
-          <div className="cxq-detail-card">
-            <h3 className="cxq-section-title">{zh ? '积分与容量预估' : 'Credits & capacity'}</h3>
-            <dl className="cxmsd-quota-balance-grid">
-              {quota?.balance
-                ? (
-                  <div className="cxmsd-quota-balance-item">
-                    <dt>{quota.balance.label ?? (zh ? '余额' : 'Balance')}</dt>
-                    <dd>{formatQuotaBalanceCompact(quota.balance)}</dd>
-                  </div>
-                )
-                : null}
-              {details?.approxLocalMessages
-                ? (
-                  <div className="cxmsd-quota-balance-item">
-                    <dt>{zh ? '预计本地消息数' : 'Approx. local messages'}</dt>
-                    <dd>{details.approxLocalMessages[0]}–{details.approxLocalMessages[1]}</dd>
-                  </div>
-                )
-                : null}
-              {details?.approxCloudMessages
-                ? (
-                  <div className="cxmsd-quota-balance-item">
-                    <dt>{zh ? '预计云端消息数' : 'Approx. cloud messages'}</dt>
-                    <dd>{details.approxCloudMessages[0]}–{details.approxCloudMessages[1]}</dd>
-                  </div>
-                )
-                : null}
-              {details?.resetCreditsAvailable !== undefined
-                ? (
-                  <div className="cxmsd-quota-balance-item">
-                    <dt>{zh ? '可用重置卡' : 'Reset credits'}</dt>
-                    <dd>{details.resetCreditsAvailable}</dd>
-                  </div>
-                )
-                : null}
-              {details?.renewalAt
-                ? (
-                  <div className="cxmsd-quota-balance-item">
-                    <dt>{zh ? '续期时间' : 'Renews at'}</dt>
-                    <dd>{formatTimestampCompact(details.renewalAt, locale)}</dd>
-                  </div>
-                )
-                : null}
-              {details?.modelGroups && details.modelGroups.length > 0
-                ? (
-                  <div className="cxmsd-quota-balance-item">
-                    <dt>{zh ? '模型分组' : 'Model groups'}</dt>
-                    <dd>{details.modelGroups.join(' · ')}</dd>
-                  </div>
-                )
-                : null}
-            </dl>
+          <div className="cxq-detail-pair" data-detail-layout="paired">
+            {windowsCard}
+            {capacityCard}
           </div>
         )
-        : null}
+        : pairWindowWithProfiles
+        ? (
+          <div className="cxq-detail-pair" data-detail-layout="paired">
+            {windowsCard}
+            {associatedProfilesCard}
+          </div>
+        )
+        : (
+          <>
+            {windowsCard}
+            {pairCapacityWithProfiles
+              ? (
+                <div className="cxq-detail-pair" data-detail-layout="paired">
+                  {capacityCard}
+                  {associatedProfilesCard}
+                </div>
+              )
+              : capacityCard}
+          </>
+        )}
 
-      <div className="cxq-detail-card">
+      <div className="cxq-detail-card" data-detail-section="history">
         <h3 className="cxq-section-title">{zh ? '历史剩余额度趋势' : 'Historical remaining quota'}</h3>
         <QuotaHistoryChart
           points={history}
@@ -646,72 +772,7 @@ export function RuntimeSubscriptionDetailPage({
         />
       </div>
 
-      {profile.runtime === 'codex' && groupProfiles.length > 0
-        ? (
-          <div className="cxq-detail-card" data-associated-profiles="true">
-            <h3 className="cxq-section-title">{zh ? '关联配置 (Profiles)' : 'Associated profiles'}</h3>
-            <div className="cxq-profiles-list">
-              {groupProfiles.map(item => {
-                const itemKey = `${item.runtime}:${item.id}`
-                const itemBusy = busyKey === itemKey
-                const itemJob = loginJobs[itemKey]
-                const itemCanDefault = canManage && !item.isDefault
-                const itemCanDelete = canManage && item.id !== 'default' && !item.isDefault
-                return (
-                  <div key={itemKey} className="cxq-profile-item" data-associated-profile-id={item.id}>
-                    <div className="cxq-profile-item-info">
-                      <div className="cxms-sub-title-row">
-                        <span className="cxms-sub-name">{item.displayName}</span>
-                        {item.isDefault ? <span className="cxr-quota-badge">{zh ? '默认' : 'Default'}</span> : null}
-                        <span className="cxr-quota-badge">
-                          {item.dataMode === 'host-isolated' ? (zh ? '独立' : 'isolated') : (zh ? '共享' : 'shared')}
-                        </span>
-                      </div>
-                      <span className="cxr-quota-note">{item.id}</span>
-                    </div>
-                    <div className="cxq-profile-item-actions">
-                      {itemCanDefault
-                        ? (
-                          <IconButton
-                            tag="button"
-                            icon="enable-plugin"
-                            label={zh ? `将 ${item.displayName} 设为默认` : `Set ${item.displayName} default`}
-                            disabled={itemBusy}
-                            onClick={() => void handleSetDefault(item)}
-                          />
-                        )
-                        : null}
-                      {canManage
-                        ? (
-                          <IconButton
-                            tag="button"
-                            icon="permissions"
-                            label={zh ? `登录 ${item.displayName}` : `Sign in ${item.displayName}`}
-                            disabled={itemBusy || itemJob?.state === 'starting' || itemJob?.state === 'awaiting-user'}
-                            onClick={() => void handleStartLogin(item)}
-                          />
-                        )
-                        : null}
-                      {itemCanDelete
-                        ? (
-                          <IconButton
-                            tag="button"
-                            icon="delete"
-                            theme="danger"
-                            label={zh ? `删除 ${item.displayName}` : `Delete ${item.displayName}`}
-                            disabled={itemBusy}
-                            onClick={() => void handleDelete(item)}
-                          />
-                        )
-                        : null}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        )
-        : null}
+      {!pairWindowWithProfiles && !pairCapacityWithProfiles ? associatedProfilesCard : null}
     </section>
   )
 }
