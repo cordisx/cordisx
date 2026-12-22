@@ -166,7 +166,18 @@ export class RuntimeProfilesService {
     }
   }
 
-  async listProfiles(options: { readonly includeQuotas?: boolean } = {}): Promise<readonly RuntimeProfileSummary[]> {
+  async listProfiles(
+    options: { readonly includeQuotas?: boolean; readonly allowStale?: boolean } = {},
+  ): Promise<readonly RuntimeProfileSummary[]> {
+    const result = await this.listProfilesWithMeta(options)
+    return result.profiles
+  }
+
+  async listProfilesWithMeta(
+    options: { readonly includeQuotas?: boolean; readonly allowStale?: boolean } = {},
+  ): Promise<
+    { readonly profiles: readonly RuntimeProfileSummary[]; readonly cached: boolean; readonly stale: boolean }
+  > {
     const config = await this.#loadConfigOrDefault()
     const codexApp = config.apps.codex ?? {
       defaultProfile: 'default',
@@ -181,8 +192,14 @@ export class RuntimeProfilesService {
     }
 
     const quotaMap = new Map<string, QuotaEntry>()
+    let cached = false
+    let stale = false
     if (options.includeQuotas !== false && this.#quotaService) {
-      const snapshot = await this.#quotaService.getSnapshot()
+      const snapshot = await this.#quotaService.getSnapshot({
+        ...(options.allowStale !== undefined ? { allowStale: options.allowStale } : {}),
+      })
+      cached = snapshot.cached
+      stale = snapshot.stale === true
       for (const entry of snapshot.entries) {
         if (entry.kind === 'runtime-subscription' && entry.runtime) {
           quotaMap.set(`${entry.runtime}:${entry.profileId ?? 'default'}`, entry)
@@ -245,7 +262,11 @@ export class RuntimeProfilesService {
       }
     })
 
-    return [...codexSummaries, ...otherSummaries]
+    return {
+      profiles: [...codexSummaries, ...otherSummaries],
+      cached,
+      stale,
+    }
   }
 
   async createProfile(input: {

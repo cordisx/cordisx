@@ -155,7 +155,7 @@ export async function handleManagerWebQuotaRoutes(params: {
       json(response, 400, { error: 'INVALID_REQUEST' })
       return true
     }
-    const snapshot = await quotaService.getSnapshot({ forceRefresh: refresh })
+    const snapshot = await quotaService.getSnapshot({ forceRefresh: refresh, allowStale: !refresh })
     if (!activeSession()) {
       revoked()
       return true
@@ -205,12 +205,29 @@ export async function handleManagerWebQuotaRoutes(params: {
 
   if (isProfilesRoot) {
     if (request.method === 'GET') {
-      const profiles = await runtimeProfilesService.listProfiles({ includeQuotas: true })
+      const rawInclude = url.searchParams.get('includeQuotas')
+      const includeQuotas = rawInclude === null || rawInclude === '' || rawInclude === '1' || rawInclude === 'true'
+        ? true
+        : rawInclude === '0' || rawInclude === 'false'
+        ? false
+        : null
+      const refresh = parseRefreshParam(url)
+      if (includeQuotas === null || refresh === null) {
+        json(response, 400, { error: 'INVALID_REQUEST' })
+        return true
+      }
+      if (includeQuotas && refresh) {
+        await quotaService.getSnapshot({ forceRefresh: true })
+      }
+      const result = await runtimeProfilesService.listProfilesWithMeta({
+        includeQuotas,
+        allowStale: !refresh,
+      })
       if (!activeSession()) {
         revoked()
         return true
       }
-      json(response, 200, { profiles })
+      json(response, 200, result)
       return true
     }
     if (request.method === 'POST') {

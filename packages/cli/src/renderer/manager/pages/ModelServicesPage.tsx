@@ -29,7 +29,8 @@ import { modelStartupLabel } from '../../model-startup-status.js'
 import { startupPageActionAvailable } from '../../model-startup-store.js'
 import { useModelTransfer } from './model-catalog/useModelTransfer.js'
 import { ServiceEditorSubPage } from './model-catalog/SharedModelServices.js'
-import { RuntimeSubscriptionsSection } from './model-catalog/RuntimeSubscriptionsSection.js'
+import { RuntimeSubscriptionsSection, useRuntimeProfiles } from './model-catalog/RuntimeSubscriptionsSection.js'
+import { isUnauthenticatedRuntimeGroup } from '../components/quota-client-cache.js'
 import { RegisterRuntimeProfileDialog } from './model-catalog/RegisterRuntimeProfileDialog.js'
 import { RuntimeSubscriptionDetailPage } from './model-catalog/RuntimeSubscriptionDetailPage.js'
 import {
@@ -179,6 +180,24 @@ export function ModelServicesPage({
   })
   const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key)
   const zh = locale.startsWith('zh')
+  const runtimeState = useRuntimeProfiles({
+    view: typeof window !== 'undefined' ? window : null,
+    refreshToken: runtimeRefreshToken,
+    onProfilesLoaded: setRuntimeProfiles,
+    zh,
+  })
+  const aggregatedRuntimeGroups = useMemo(
+    () => aggregateRuntimeProfiles(runtimeState.displayProfiles),
+    [runtimeState.displayProfiles],
+  )
+  const activeRuntimeGroups = useMemo(
+    () => aggregatedRuntimeGroups.filter(group => !isUnauthenticatedRuntimeGroup(group)),
+    [aggregatedRuntimeGroups],
+  )
+  const unauthenticatedRuntimeGroups = useMemo(
+    () => aggregatedRuntimeGroups.filter(isUnauthenticatedRuntimeGroup),
+    [aggregatedRuntimeGroups],
+  )
   const editingSubPage = !transfer.exporting && shared.editing !== undefined
   const detailRuntimeSubPage = !transfer.exporting && !editingSubPage && selectedRuntimeProfile !== undefined
   const secondaryPage: ModelServicesSecondaryPage | undefined = modelServicesSecondaryPage(transfer, locale)
@@ -274,6 +293,7 @@ export function ModelServicesPage({
     void client?.refresh()
     void shared.reload()
     void modelPreferences.reload()
+    setRuntimeRefreshToken(v => v + 1)
   }
   const noConnections = state.providers.length === 0 && catalog.views.length === 0 && shared.services.length === 0
   const showCatalogState = shared.editing === undefined
@@ -509,12 +529,16 @@ export function ModelServicesPage({
             ? (
               <RuntimeSubscriptionsSection
                 locale={locale}
-                refreshToken={runtimeRefreshToken}
+                placement="active"
+                groups={activeRuntimeGroups}
+                loading={runtimeState.loading}
+                isPlaceholder={runtimeState.isPlaceholder}
+                error={runtimeState.error}
+                onRetry={() => void runtimeState.reload(true)}
                 onSelectProfile={(profile, grouped) => {
                   setSelectedRuntimeProfile(profile)
                   setSelectedGroupedProfiles(grouped)
                 }}
-                onProfilesLoaded={setRuntimeProfiles}
               />
             )
             : null}
@@ -722,6 +746,22 @@ export function ModelServicesPage({
                   : canCreate
                   ? { label: t('catalog.addConnection'), onClick: onCreate!, disabled: refreshing, variant: 'primary' }
                   : undefined}
+              />
+            )
+            : null}
+          {!transfer.exporting && shared.editing === undefined && unauthenticatedRuntimeGroups.length > 0
+            ? (
+              <RuntimeSubscriptionsSection
+                locale={locale}
+                placement="unauthenticated"
+                ariaLabel={zh ? '未登录运行时' : 'Signed-out runtimes'}
+                groups={unauthenticatedRuntimeGroups}
+                loading={runtimeState.loading}
+                isPlaceholder={false}
+                onSelectProfile={(profile, grouped) => {
+                  setSelectedRuntimeProfile(profile)
+                  setSelectedGroupedProfiles(grouped)
+                }}
               />
             )
             : null}

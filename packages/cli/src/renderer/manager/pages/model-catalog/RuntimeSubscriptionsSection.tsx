@@ -6,6 +6,12 @@ import { HostIcon } from '../../../host-ui/HostIcon.js'
 import { IconButton } from '../../../host-ui/IconButton.js'
 import { ModelBrandIcon } from '../../../host-ui/ModelBrandIcon.js'
 import {
+  DEFAULT_RUNTIME_PLACEHOLDERS,
+  readCachedRuntimeProfiles,
+  writeCachedRuntimeProfiles,
+} from '../../components/quota-client-cache.js'
+import {
+  type AggregatedRuntimeGroup,
   aggregateRuntimeProfiles,
   formatQuotaEntrySubtitle,
   formatRuntimeCardTitle,
@@ -19,8 +25,202 @@ type PrincipalWindow = Window & {
   readonly __cordisxSessionPrincipalV1?: CordisXSessionPrincipalV1
 }
 
+interface RuntimeProfilesResponse {
+  readonly profiles?: readonly RuntimeProfileSummary[]
+  readonly cached?: boolean
+  readonly stale?: boolean
+}
+
 function profileKey(profile: Pick<RuntimeProfileSummary, 'runtime' | 'id'>): string {
   return `${profile.runtime}:${profile.id}`
+}
+
+function mergeFastProfiles(
+  fast: readonly RuntimeProfileSummary[],
+  current: readonly RuntimeProfileSummary[],
+): readonly RuntimeProfileSummary[] {
+  if (current.length === 0) return fast
+  const existingByKey = new Map(current.map(p => [profileKey(p), p]))
+  return fast.map(item => {
+    const existing = existingByKey.get(profileKey(item))
+    if (!existing?.quota) return item
+    return {
+      ...item,
+      quota: existing.quota,
+      ...(existing.accountLabel && !item.accountLabel ? { accountLabel: existing.accountLabel } : {}),
+      ...(existing.planLabel && !item.planLabel ? { planLabel: existing.planLabel } : {}),
+    }
+  })
+}
+
+export interface UseRuntimeProfilesResult {
+  readonly profiles: readonly RuntimeProfileSummary[]
+  readonly displayProfiles: readonly RuntimeProfileSummary[]
+  readonly isPlaceholder: boolean
+  readonly loading: boolean
+  readonly error: string | undefined
+  readonly reload: (forceRefresh?: boolean) => Promise<void>
+}
+
+/** Progressive SWR loader for runtime profiles backed by per-window `localStorage` and cold-start placeholders. */
+export function useRuntimeProfiles({
+  view,
+  refreshToken = 0,
+  onProfilesLoaded,
+  zh,
+}: {
+  readonly view: Window | null | undefined
+  readonly refreshToken?: number
+  readonly onProfilesLoaded?: (profiles: readonly RuntimeProfileSummary[]) => void
+  readonly zh: boolean
+}): UseRuntimeProfilesResult {
+  const principalWin = (view ?? (typeof window !== 'undefined' ? window : null)) as PrincipalWindow | null
+  const isGuestReadOnly = principalWin?.__cordisxSessionPrincipalV1?.mode === 'guest-readonly'
+  const viewRef = useRef<PrincipalWindow | null>(principalWin)
+  viewRef.current = principalWin
+  const onProfilesLoadedRef = useRef(onProfilesLoaded)
+  onProfilesLoadedRef.current = onProfilesLoaded
+
+  const [profiles, setProfiles] = useState<readonly RuntimeProfileSummary[]>(() => {
+    if (isGuestReadOnly) return []
+    return readCachedRuntimeProfiles(principalWin) ?? []
+  })
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | undefined>(undefined)
+
+  const hasLiveDataRef = useRef(profiles.length > 0)
+  if (profiles.length > 0) hasLiveDataRef.current = true
+  const fullLandedGenRef = useRef(0)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  // Immediately expose cached profiles to parent (e.g. instant ?subscription= deep-link opening).
+  const notifiedInitialCacheRef = useRef(false)
+  useEffect(() => {
+    if (notifiedInitialCacheRef.current || profiles.length === 0) return
+    notifiedInitialCacheRef.current = true
+    onProfilesLoadedRef.current?.(profiles)
+  }, [profiles])
+
+  const getFetch = () => {
+    const win = viewRef.current ?? (typeof window !== 'undefined' ? window : null)
+    return win?.fetch ?? (typeof fetch === 'function' ? fetch : undefined)
+  }
+
+  const loadProfiles = useCallback(async (forceRefresh = false) => {
+    const win = viewRef.current ?? (typeof window !== 'undefined' ? window : null)
+    if (win?.__cordisxSessionPrincipalV1?.mode === 'guest-readonly') return
+    const fetchFn = getFetch()
+    if (!fetchFn) return
+
+    const gen = ++fullLandedGenRef.current
+    setLoading(true)
+    setError(undefined)
+
+    // Fast path on cold start (no cache yet): fetch local profiles without waiting for quota probes.
+    if (!hasLiveDataRef.current && !forceRefresh) {
+      void fetchFn('/api/runtime-profiles?includeQuotas=0', { credentials: 'same-origin' })
+        .then(async res => {
+          if (!res.ok || !mountedRef.current || fullLandedGenRef.current !== gen) return
+          const data = await res.json() as RuntimeProfilesResponse
+          if (!mountedRef.current || fullLandedGenRef.current !== gen) return
+          if (Array.isArray(data.profiles) && data.profiles.length > 0) {
+            setProfiles(prev => {
+              if (prev.some(p => p.quota !== undefined)) return prev
+              const next = mergeFastProfiles(data.profiles!, prev)
+              hasLiveDataRef.current = true
+              onProfilesLoadedRef.current?.(next)
+              return next
+            })
+          }
+        })
+        .catch(() => undefined)
+    }
+
+    try {
+      const url = forceRefresh ? '/api/runtime-profiles?refresh=1' : '/api/runtime-profiles'
+      const res = await fetchFn(url, { credentials: 'same-origin' })
+      if (!mountedRef.current) return
+      if (!res.ok) {
+        setError(
+          zh ? `无法读取运行时账号列表 (HTTP ${res.status})` : `Failed to load runtime profiles (HTTP ${res.status})`,
+        )
+        return
+      }
+      const data = await res.json() as RuntimeProfilesResponse
+      if (!mountedRef.current) return
+      if (Array.isArray(data.profiles)) {
+        fullLandedGenRef.current = gen + 1
+        hasLiveDataRef.current = true
+        setProfiles(data.profiles)
+        writeCachedRuntimeProfiles(win, data.profiles)
+        onProfilesLoadedRef.current?.(data.profiles)
+
+        // Optimistic SWR: when backend returned a stale disk/memory cache while refreshing, revalidate once silently.
+        if (data.stale === true && !forceRefresh) {
+          void fetchFn('/api/runtime-profiles?refresh=1', { credentials: 'same-origin' })
+            .then(async freshRes => {
+              if (!freshRes.ok || !mountedRef.current) return
+              const freshData = await freshRes.json() as RuntimeProfilesResponse
+              if (!mountedRef.current || !Array.isArray(freshData.profiles)) return
+              setProfiles(freshData.profiles)
+              writeCachedRuntimeProfiles(win, freshData.profiles)
+              onProfilesLoadedRef.current?.(freshData.profiles)
+            })
+            .catch(() => undefined)
+        }
+      }
+    } catch {
+      if (mountedRef.current) {
+        setError(zh ? '运行时账号接口暂不可用' : 'Runtime profiles endpoint unavailable')
+      }
+    } finally {
+      if (mountedRef.current) setLoading(false)
+    }
+  }, [zh])
+
+  useEffect(() => {
+    if (isGuestReadOnly) return
+    void loadProfiles(refreshToken > 0)
+  }, [isGuestReadOnly, loadProfiles, refreshToken])
+
+  useEffect(() => {
+    if (isGuestReadOnly) return
+    const win = viewRef.current ?? (typeof window !== 'undefined' ? window : null)
+    const doc = win?.document ?? (typeof document !== 'undefined' ? document : null)
+    if (!win || !doc) return
+    const onFocus = () => void loadProfiles(false)
+    const onVisibility = () => {
+      if (doc.visibilityState === 'visible') void loadProfiles(false)
+    }
+    win.addEventListener('focus', onFocus)
+    doc.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      win.removeEventListener('focus', onFocus)
+      doc.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [isGuestReadOnly, loadProfiles])
+
+  const displayProfiles = profiles.length > 0
+    ? profiles
+    : loading
+    ? DEFAULT_RUNTIME_PLACEHOLDERS
+    : []
+
+  return {
+    profiles,
+    displayProfiles,
+    isPlaceholder: profiles.length === 0 && displayProfiles.length > 0,
+    loading,
+    error,
+    reload: loadProfiles,
+  }
 }
 
 export function RuntimeSubscriptionsSection({
@@ -28,133 +228,115 @@ export function RuntimeSubscriptionsSection({
   refreshToken = 0,
   onSelectProfile,
   onProfilesLoaded,
+  groups: controlledGroups,
+  loading: controlledLoading,
+  isPlaceholder: controlledPlaceholder,
+  error: controlledError,
+  onRetry,
+  placement = 'all',
+  ariaLabel,
 }: {
   readonly locale: string
   readonly refreshToken?: number
   readonly onSelectProfile?: (profile: RuntimeProfileSummary, groupedProfiles: readonly RuntimeProfileSummary[]) => void
   readonly onProfilesLoaded?: (profiles: readonly RuntimeProfileSummary[]) => void
+  readonly groups?: readonly AggregatedRuntimeGroup[]
+  readonly loading?: boolean
+  readonly isPlaceholder?: boolean
+  readonly error?: string
+  readonly onRetry?: () => void
+  readonly placement?: 'all' | 'active' | 'unauthenticated'
+  readonly ariaLabel?: string
 }) {
   const zh = locale.toLowerCase().startsWith('zh')
   const sectionRef = useRef<HTMLElement>(null)
   const policy = useManagerPermissions(sectionRef.current?.ownerDocument.defaultView)
   const canManage = policy.can('host.models.manage')
 
-  const [profiles, setProfiles] = useState<readonly RuntimeProfileSummary[]>([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | undefined>(undefined)
-
   const win = (sectionRef.current?.ownerDocument.defaultView
     ?? (typeof window !== 'undefined' ? window : null)) as PrincipalWindow | null
   const isGuestReadOnly = win?.__cordisxSessionPrincipalV1?.mode === 'guest-readonly'
 
-  const getFetch = () => {
-    const view = sectionRef.current?.ownerDocument.defaultView ?? (typeof window !== 'undefined' ? window : null)
-    return view?.fetch ?? (typeof fetch === 'function' ? fetch : undefined)
-  }
+  const controlled = controlledGroups !== undefined
+  const hookState = useRuntimeProfiles({
+    view: controlled ? null : win,
+    refreshToken: controlled ? 0 : refreshToken,
+    onProfilesLoaded: controlled ? undefined : onProfilesLoaded,
+    zh,
+  })
 
-  const loadProfiles = useCallback(async (forceRefresh = false) => {
-    const fetchFn = getFetch()
-    if (!fetchFn || isGuestReadOnly) return
-    setLoading(true)
-    setError(undefined)
-    try {
-      if (forceRefresh) {
-        await fetchFn('/api/quotas?refresh=1', { credentials: 'same-origin' }).catch(() => undefined)
-      }
-      const res = await fetchFn('/api/runtime-profiles', { credentials: 'same-origin' })
-      if (!res.ok) {
-        setError(
-          zh ? `无法读取运行时账号列表 (HTTP ${res.status})` : `Failed to load runtime profiles (HTTP ${res.status})`,
-        )
-        return
-      }
-      const data = await res.json() as { readonly profiles?: readonly RuntimeProfileSummary[] }
-      if (Array.isArray(data.profiles)) {
-        setProfiles(data.profiles)
-        onProfilesLoaded?.(data.profiles)
-      }
-    } catch {
-      setError(zh ? '运行时账号接口暂不可用' : 'Runtime profiles endpoint unavailable')
-    } finally {
-      setLoading(false)
-    }
-  }, [isGuestReadOnly, onProfilesLoaded, zh])
-
-  // SWR: fetch on mount and when refreshToken bumps (e.g. after registering or mutating a profile).
-  useEffect(() => {
-    if (isGuestReadOnly) return
-    void loadProfiles(refreshToken > 0)
-  }, [isGuestReadOnly, loadProfiles, refreshToken])
-
-  // SWR: revalidate automatically on window focus and tab visibility change.
-  useEffect(() => {
-    if (isGuestReadOnly) return
-    const view = sectionRef.current?.ownerDocument.defaultView ?? (typeof window !== 'undefined' ? window : null)
-    const doc = sectionRef.current?.ownerDocument ?? (typeof document !== 'undefined' ? document : null)
-    if (!view || !doc) return
-    const onFocus = () => void loadProfiles(false)
-    const onVisibility = () => {
-      if (doc.visibilityState === 'visible') void loadProfiles(false)
-    }
-    view.addEventListener('focus', onFocus)
-    doc.addEventListener('visibilitychange', onVisibility)
-    return () => {
-      view.removeEventListener('focus', onFocus)
-      doc.removeEventListener('visibilitychange', onVisibility)
-    }
-  }, [isGuestReadOnly, loadProfiles])
-
-  const aggregated = useMemo(() => aggregateRuntimeProfiles(profiles), [profiles])
+  const aggregated = useMemo(
+    () => controlledGroups ?? aggregateRuntimeProfiles(hookState.displayProfiles),
+    [controlledGroups, hookState.displayProfiles],
+  )
+  const loading = controlled ? (controlledLoading ?? false) : hookState.loading
+  const isPlaceholder = controlled ? (controlledPlaceholder ?? false) : hookState.isPlaceholder
+  const error = controlled ? controlledError : hookState.error
+  const handleRetry = controlled ? onRetry : () => void hookState.reload(true)
 
   if (isGuestReadOnly) return null
+  if (aggregated.length === 0 && !error) return null
 
   return (
     <section
       ref={sectionRef}
       className="cxms-subscriptions"
-      aria-label={zh ? '运行时订阅与多账号' : 'Runtime subscriptions & accounts'}
+      aria-label={ariaLabel ?? (zh ? '运行时订阅与多账号' : 'Runtime subscriptions & accounts')}
       data-runtime-subscriptions-section="true"
+      data-runtime-section-placement={placement}
+      aria-busy={loading || undefined}
     >
       {error
         ? (
           <div className="cxms-subscriptions-actions">
             <p className="cxms-profile-error" role="alert">{error}</p>
-            <Button tag="button" size="small" variant="text" onClick={() => void loadProfiles(true)}>
-              {zh ? '重试' : 'Retry'}
-            </Button>
+            {handleRetry
+              ? (
+                <Button tag="button" size="small" variant="text" onClick={handleRetry}>
+                  {zh ? '重试' : 'Retry'}
+                </Button>
+              )
+              : null}
           </div>
         )
         : null}
 
-      {aggregated.length === 0 && loading
-        ? <p className="cxr-quota-note">{zh ? '正在读取订阅与账号...' : 'Loading subscriptions...'}</p>
-        : (
+      {aggregated.length > 0
+        ? (
           <div className="cxms-subscriptions-list">
             {aggregated.map(group => {
               const profile = group.primary
               const key = profileKey(profile)
               const quota = profile.quota
               const effectiveStatus = quota?.status
-                ?? (profile.authStatus === 'authenticated' ? 'ok' : 'unauthenticated')
-              const tone = quotaStatusTone(effectiveStatus)
+                ?? (profile.authStatus === 'authenticated'
+                  ? 'ok'
+                  : profile.authStatus === 'unauthenticated'
+                  ? 'unauthenticated'
+                  : 'unsupported')
+              const rowPlaceholder = isPlaceholder || (!quota && profile.authStatus === 'unknown')
+              const tone = rowPlaceholder ? 'neutral' : quotaStatusTone(effectiveStatus)
               const unauthenticated = effectiveStatus === 'unauthenticated'
               const title = formatRuntimeCardTitle(profile)
-              const subtitle = formatQuotaEntrySubtitle(
-                {
-                  ...(profile.accountLabel ? { accountLabel: profile.accountLabel } : {}),
-                  status: effectiveStatus,
-                  authStatus: profile.authStatus,
-                },
-                zh,
-              )
+              const subtitle = rowPlaceholder
+                ? (zh ? '同步中…' : 'Syncing…')
+                : formatQuotaEntrySubtitle(
+                  {
+                    ...(profile.accountLabel ? { accountLabel: profile.accountLabel } : {}),
+                    status: effectiveStatus,
+                    authStatus: profile.authStatus,
+                  },
+                  zh,
+                )
               const groupNames = group.profiles.map(p => p.displayName).join(', ')
-              const canLogin = canManage && profile.runtime === 'codex'
+              const canLogin = canManage && profile.runtime === 'codex' && !rowPlaceholder
               return (
                 <article
                   key={group.key}
                   className="cxms-sub-row"
                   data-runtime-profile-card={key}
                   data-runtime-group-count={group.profiles.length}
+                  data-runtime-placeholder={rowPlaceholder ? 'true' : undefined}
                   data-unauthenticated={unauthenticated ? 'true' : undefined}
                 >
                   <div className="cxms-sub-row-main">
@@ -215,7 +397,8 @@ export function RuntimeSubscriptionsSection({
               )
             })}
           </div>
-        )}
+        )
+        : null}
     </section>
   )
 }
