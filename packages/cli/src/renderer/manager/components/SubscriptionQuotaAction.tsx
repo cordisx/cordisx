@@ -74,7 +74,12 @@ function QuotaEntryCard({
       {!compact
         ? (
           <div className="cxr-quota-item-chips">
-            <QuotaWindowChips windows={entry.windows} balance={entry.balance} zh={zh} />
+            <QuotaWindowChips
+              windows={entry.windows}
+              balance={entry.balance}
+              ownerBrand={brand}
+              zh={zh}
+            />
           </div>
         )
         : null}

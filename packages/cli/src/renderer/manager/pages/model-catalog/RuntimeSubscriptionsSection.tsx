@@ -312,6 +312,131 @@ export function useProviderQuotas({
   }, [snapshot])
 }
 
+export function RuntimeSubscriptionRow({
+  group,
+  isPlaceholder,
+  canManage,
+  zh,
+  onSelectProfile,
+}: {
+  readonly group: AggregatedRuntimeGroup
+  readonly isPlaceholder: boolean
+  readonly canManage: boolean
+  readonly zh: boolean
+  readonly onSelectProfile?:
+    | ((profile: RuntimeProfileSummary, groupedProfiles: readonly RuntimeProfileSummary[]) => void)
+    | undefined
+}) {
+  const profile = group.primary
+  const key = profileKey(profile)
+  const quota = profile.quota
+  const effectiveStatus = quota?.status
+    ?? (profile.authStatus === 'authenticated'
+      ? 'ok'
+      : profile.authStatus === 'unauthenticated'
+      ? 'unauthenticated'
+      : 'unsupported')
+  const rowPlaceholder = isPlaceholder || (!quota && profile.authStatus === 'unknown')
+  const tone = rowPlaceholder ? 'neutral' : quotaStatusTone(effectiveStatus)
+  const unauthenticated = effectiveStatus === 'unauthenticated'
+  const title = formatRuntimeCardTitle(profile)
+  const accountLabel = !rowPlaceholder ? profile.accountLabel?.trim() || undefined : undefined
+  const fallbackSubtitle = rowPlaceholder
+    ? (zh ? '同步中…' : 'Syncing…')
+    : !accountLabel
+    ? formatQuotaEntrySubtitle({ status: effectiveStatus, authStatus: profile.authStatus }, zh)
+    : undefined
+  const groupNames = group.profiles.map(p => p.displayName).join(', ')
+  const canLogin = canManage && profile.runtime === 'codex' && !rowPlaceholder
+  const ownerBrand = quotaRuntimeBrand(profile.runtime)
+  return (
+    <article
+      className="cxms-sub-row"
+      data-runtime-profile-card={key}
+      data-runtime-group-count={group.profiles.length}
+      data-runtime-placeholder={rowPlaceholder ? 'true' : undefined}
+      data-unauthenticated={unauthenticated ? 'true' : undefined}
+    >
+      <div className="cxms-sub-row-main">
+        <button
+          type="button"
+          className="cxms-sub-row-body"
+          data-runtime-profile-open={key}
+          onClick={() => onSelectProfile?.(profile, group.profiles)}
+        >
+          <span className="cxms-sub-icon-box" aria-hidden="true">
+            <ModelBrandIcon brand={ownerBrand} kind="provider" />
+            <span className="cxr-quota-tile-dot" data-tone={tone} />
+          </span>
+          <div className="cxms-sub-info">
+            <div className="cxms-sub-title-row">
+              <span className="cxms-sub-name">{title}</span>
+              {profile.planLabel ? <span className="cxr-quota-plan-pill">{profile.planLabel}</span> : null}
+              {group.profiles.length > 1
+                ? (
+                  <span
+                    className="cxr-quota-count-chip"
+                    data-profile-count-chip={key}
+                    title={groupNames}
+                  >
+                    <HostIcon token="runtime" size={11} />
+                    <span>{group.profiles.length}</span>
+                  </span>
+                )
+                : null}
+              {accountLabel
+                ? (
+                  <span
+                    className="cxr-quota-account-tag"
+                    data-runtime-account-tag={key}
+                    title={accountLabel}
+                  >
+                    {accountLabel}
+                  </span>
+                )
+                : null}
+            </div>
+            {(fallbackSubtitle || (quota && (quota.windows.length > 0 || quota.balance)))
+              ? (
+                <div className="cxms-sub-meta-row">
+                  {fallbackSubtitle ? <span>{fallbackSubtitle}</span> : null}
+                  {quota && (quota.windows.length > 0 || quota.balance)
+                    ? (
+                      <QuotaWindowChips
+                        windows={quota.windows}
+                        balance={quota.balance}
+                        ownerBrand={ownerBrand}
+                        zh={zh}
+                      />
+                    )
+                    : null}
+                </div>
+              )
+              : null}
+          </div>
+        </button>
+
+        <div className="cxms-sub-row-actions">
+          {canLogin
+            ? (
+              <div className="cxms-sub-hover-actions">
+                <IconButton
+                  tag="button"
+                  icon="permissions"
+                  label={zh ? '登录或管理账号' : 'Sign in or manage account'}
+                  data-profile-login={key}
+                  onClick={() => onSelectProfile?.(profile, group.profiles)}
+                />
+              </div>
+            )
+            : null}
+          {onSelectProfile ? <span className="cxms-sub-chevron" aria-hidden="true" /> : null}
+        </div>
+      </div>
+    </article>
+  )
+}
+
 export function RuntimeSubscriptionsSection({
   locale,
   refreshToken = 0,
@@ -393,98 +518,16 @@ export function RuntimeSubscriptionsSection({
       {aggregated.length > 0
         ? (
           <div className="cxms-subscriptions-list">
-            {aggregated.map(group => {
-              const profile = group.primary
-              const key = profileKey(profile)
-              const quota = profile.quota
-              const effectiveStatus = quota?.status
-                ?? (profile.authStatus === 'authenticated'
-                  ? 'ok'
-                  : profile.authStatus === 'unauthenticated'
-                  ? 'unauthenticated'
-                  : 'unsupported')
-              const rowPlaceholder = isPlaceholder || (!quota && profile.authStatus === 'unknown')
-              const tone = rowPlaceholder ? 'neutral' : quotaStatusTone(effectiveStatus)
-              const unauthenticated = effectiveStatus === 'unauthenticated'
-              const title = formatRuntimeCardTitle(profile)
-              const subtitle = rowPlaceholder
-                ? (zh ? '同步中…' : 'Syncing…')
-                : formatQuotaEntrySubtitle(
-                  {
-                    ...(profile.accountLabel ? { accountLabel: profile.accountLabel } : {}),
-                    status: effectiveStatus,
-                    authStatus: profile.authStatus,
-                  },
-                  zh,
-                )
-              const groupNames = group.profiles.map(p => p.displayName).join(', ')
-              const canLogin = canManage && profile.runtime === 'codex' && !rowPlaceholder
-              return (
-                <article
-                  key={group.key}
-                  className="cxms-sub-row"
-                  data-runtime-profile-card={key}
-                  data-runtime-group-count={group.profiles.length}
-                  data-runtime-placeholder={rowPlaceholder ? 'true' : undefined}
-                  data-unauthenticated={unauthenticated ? 'true' : undefined}
-                >
-                  <div className="cxms-sub-row-main">
-                    <button
-                      type="button"
-                      className="cxms-sub-row-body"
-                      data-runtime-profile-open={key}
-                      onClick={() => onSelectProfile?.(profile, group.profiles)}
-                    >
-                      <span className="cxms-sub-icon-box" aria-hidden="true">
-                        <ModelBrandIcon brand={quotaRuntimeBrand(profile.runtime)} kind="provider" />
-                        <span className="cxr-quota-tile-dot" data-tone={tone} />
-                      </span>
-                      <div className="cxms-sub-info">
-                        <div className="cxms-sub-title-row">
-                          <span className="cxms-sub-name">{title}</span>
-                          {profile.planLabel ? <span className="cxr-quota-plan-pill">{profile.planLabel}</span> : null}
-                          {group.profiles.length > 1
-                            ? (
-                              <span
-                                className="cxr-quota-count-chip"
-                                data-profile-count-chip={key}
-                                title={groupNames}
-                              >
-                                <HostIcon token="runtime" size={11} />
-                                <span>{group.profiles.length}</span>
-                              </span>
-                            )
-                            : null}
-                        </div>
-                        <div className="cxms-sub-meta-row">
-                          {subtitle ? <span>{subtitle}</span> : null}
-                          {quota && (quota.windows.length > 0 || quota.balance)
-                            ? <QuotaWindowChips windows={quota.windows} balance={quota.balance} zh={zh} />
-                            : null}
-                        </div>
-                      </div>
-                    </button>
-
-                    <div className="cxms-sub-row-actions">
-                      {canLogin
-                        ? (
-                          <div className="cxms-sub-hover-actions">
-                            <IconButton
-                              tag="button"
-                              icon="permissions"
-                              label={zh ? '登录或管理账号' : 'Sign in or manage account'}
-                              data-profile-login={key}
-                              onClick={() => onSelectProfile?.(profile, group.profiles)}
-                            />
-                          </div>
-                        )
-                        : null}
-                      {onSelectProfile ? <span className="cxms-sub-chevron" aria-hidden="true" /> : null}
-                    </div>
-                  </div>
-                </article>
-              )
-            })}
+            {aggregated.map(group => (
+              <RuntimeSubscriptionRow
+                key={group.key}
+                group={group}
+                isPlaceholder={isPlaceholder}
+                canManage={canManage}
+                zh={zh}
+                onSelectProfile={onSelectProfile}
+              />
+            ))}
           </div>
         )
         : null}

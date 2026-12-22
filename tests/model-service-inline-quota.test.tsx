@@ -136,6 +136,9 @@ describe('Model Service inline quota chips and plan pills', () => {
       const agent30d = agentPlanInline?.querySelector('[data-quota-window-chip="monthly-30d"]')
       expect(agent30d?.textContent).toBe('30d')
       expect(agent30d?.getAttribute('data-remaining-percent')).toBe('25')
+      // Balance pill renders AFTER quota window chips.
+      const agentChildren = [...(agentPlanInline?.querySelector('[data-quota-chips="true"]')?.children ?? [])]
+      expect(agentChildren.at(-1)?.getAttribute('data-quota-balance-chip')).toBe('true')
       expect(fixture.document.querySelector('[data-provider-quota-inline="custom-no-quota"]')).toBeNull()
 
       const planPills = [...fixture.document.querySelectorAll('.cxr-quota-plan-pill')].map(el => el.textContent)
@@ -264,12 +267,14 @@ describe('Model Service inline quota chips and plan pills', () => {
     }
   })
 
-  it('renders diagonal split composite icon for 2-brand groups like Claude/GPT without numeric % text', async () => {
+  it('renders diagonal split composite icon for 2-brand groups, omits own-brand prefix icon, and places balance last', async () => {
     const fixture = reactManagerFixture()
     try {
       await fixture.render(
         <QuotaWindowChips
           zh={true}
+          ownerBrand="antigravity"
+          balance={{ amount: 42.5, currency: 'USD', label: 'Credits' }}
           windows={[
             { id: 'gemini-5h', label: 'Gemini · 5h', usedPercent: 10, remainingPercent: 90, windowSeconds: 18_000 },
             { id: '3p-5h', label: 'Claude/GPT · 5h', usedPercent: 20, remainingPercent: 80, windowSeconds: 18_000 },
@@ -279,13 +284,18 @@ describe('Model Service inline quota chips and plan pills', () => {
 
       const geminiGroup = fixture.document.querySelector('[data-quota-group="gemini"]')
       expect(geminiGroup?.querySelector('[data-quota-split-brand="true"]')).toBeNull()
-      expect(geminiGroup?.querySelector('.cxr-quota-group-icons')).not.toBeNull()
+      // Native Gemini prefix icon is omitted inside AGY.
+      expect(geminiGroup?.querySelector('.cxr-quota-group-icons')).toBeNull()
 
       const splitGroup = fixture.document.querySelector('[data-quota-group="claude-gpt"]')
       const splitBadge = splitGroup?.querySelector('[data-quota-split-brand="true"]')
       expect(splitBadge).not.toBeNull()
       expect(splitBadge?.querySelector('.cxr-quota-split-brand-a [data-selector-brand="claude"]')).not.toBeNull()
       expect(splitBadge?.querySelector('.cxr-quota-split-brand-b [data-selector-brand="openai"]')).not.toBeNull()
+
+      const chipsRoot = fixture.document.querySelector('[data-quota-chips="true"]')!
+      expect(chipsRoot.lastElementChild?.getAttribute('data-quota-balance-chip')).toBe('true')
+      expect(chipsRoot.lastElementChild?.textContent).toBe('$42.50')
 
       const chip = splitGroup?.querySelector('[data-quota-window-chip="3p-5h"]')
       expect(chip?.textContent).toBe('5h')

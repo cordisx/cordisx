@@ -452,6 +452,10 @@ describe('RuntimeSubscriptionDetailPage compact rows & responsive layout', () =>
       // Combined tabs inside detail page show only 7d and 5h
       const tabs = [...fixture.document.querySelectorAll('[data-quota-interval-tab]')]
       expect(tabs.map(t => t.textContent?.trim())).toEqual(['7d', '5h'])
+
+      // Model groups line is removed from capacity section
+      expect(fixture.document.body.textContent).not.toContain('模型分组')
+      expect(fixture.document.querySelector('[data-detail-section="capacity"]')).toBeNull()
     } finally {
       await fixture.dispose()
     }
