@@ -45,6 +45,7 @@ function selectOrderedEndpointUrls(endpoints: readonly MeshEndpoint[]): readonly
  */
 export class MeshPeerHttpClient {
   private readonly activeControllers = new Map<string, Set<AbortController>>()
+  private readonly preferredEndpoints = new Map<string, { readonly url: string; readonly expiresAt: number }>()
   private readonly fetchImpl: FetchLike
   private closed = false
 
@@ -72,6 +73,7 @@ export class MeshPeerHttpClient {
   }
 
   dropPeerConnections(nodeId: string): void {
+    this.preferredEndpoints.delete(nodeId)
     const set = this.activeControllers.get(nodeId)
     if (!set) return
     this.activeControllers.delete(nodeId)
@@ -82,6 +84,7 @@ export class MeshPeerHttpClient {
 
   close(): void {
     this.closed = true
+    this.preferredEndpoints.clear()
     for (const [nodeId] of [...this.activeControllers]) {
       this.dropPeerConnections(nodeId)
     }
@@ -175,8 +178,8 @@ export class MeshPeerHttpClient {
     if (!auth) {
       return { ok: false, status: 503, errorCode: 'MESH_UNINITIALIZED', errorMessage: 'Mesh auth is not initialized' }
     }
-    const urls = selectOrderedEndpointUrls(input.peer.endpoints)
-    if (urls.length === 0) {
+    const orderedUrls = selectOrderedEndpointUrls(input.peer.endpoints)
+    if (orderedUrls.length === 0) {
       return {
         ok: false,
         status: 503,
@@ -184,14 +187,22 @@ export class MeshPeerHttpClient {
         errorMessage: `Peer ${input.peer.nodeId} has no HTTP/HTTPS endpoints`,
       }
     }
+    const preferred = this.preferredEndpoints.get(input.peer.nodeId)
+    const urls = preferred && preferred.expiresAt > Date.now() && orderedUrls.includes(preferred.url)
+      ? [preferred.url, ...orderedUrls.filter(u => u !== preferred.url)]
+      : orderedUrls
     const bodyText = input.body !== undefined ? JSON.stringify(input.body) : undefined
     const timeoutMs = input.timeoutMs ?? 5_000
     const deadline = Date.now() + timeoutMs
     let lastError = 'Peer unreachable'
 
-    for (const baseUrl of urls) {
+    for (let idx = 0; idx < urls.length; idx += 1) {
+      const baseUrl = urls[idx]!
       const remainingMs = deadline - Date.now()
       if (remainingMs <= 0) break
+      const attemptTimeoutMs = idx < urls.length - 1 && urls.length > 1
+        ? Math.min(remainingMs, Math.max(1_500, Math.floor(timeoutMs / urls.length)))
+        : remainingMs
       const signedHeaders = auth.signHttpRequest({
         method: input.method,
         pathAndQuery: input.pathAndQuery,
@@ -200,7 +211,7 @@ export class MeshPeerHttpClient {
       })
       const controller = new AbortController()
       const untrack = this.trackController(input.peer.nodeId, controller)
-      const timer = setTimeout(() => controller.abort(), remainingMs)
+      const timer = setTimeout(() => controller.abort(), attemptTimeoutMs)
       timer.unref?.()
       try {
         const res = await this.fetchImpl(`${baseUrl}${input.pathAndQuery}`, {
@@ -215,6 +226,7 @@ export class MeshPeerHttpClient {
           signal: controller.signal,
         })
         const rawText = await res.text()
+        this.preferredEndpoints.set(input.peer.nodeId, { url: baseUrl, expiresAt: Date.now() + 5 * 60_000 })
         let parsed: Record<string, unknown> | undefined
         if (rawText) {
           try {
@@ -237,6 +249,9 @@ export class MeshPeerHttpClient {
             : `HTTP ${res.status}`,
         }
       } catch (error) {
+        if (this.preferredEndpoints.get(input.peer.nodeId)?.url === baseUrl) {
+          this.preferredEndpoints.delete(input.peer.nodeId)
+        }
         lastError = error instanceof Error ? error.message : String(error)
       } finally {
         clearTimeout(timer)

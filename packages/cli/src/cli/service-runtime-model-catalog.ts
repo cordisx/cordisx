@@ -7,6 +7,7 @@ import type {
   CordisXSessionPage,
   CordisXSessionSummary,
   CordisXTaskControlOutcome,
+  CordisXTaskReadInput,
   CordisXTasksListInput,
   CordisXTurnControlOutcome,
   CordisXTurnStart,
@@ -144,24 +145,50 @@ export function resolveMeshListQuery<Query extends { readonly providerIds?: read
   return providerIds ? { ...query, providerIds } : query
 }
 
+function isMeshOnlyProviderIds(providerIds: readonly string[] | undefined): boolean {
+  return providerIds !== undefined
+    && providerIds.length > 0
+    && providerIds.every(id => parseMeshProviderId(id) !== null)
+}
+
 export async function listTasksWithMeshAliases(
   fleet: ProviderFleet,
   external: { list(query: CordisXTasksListInput): Promise<CordisXPlatformResult<CordisXSessionPage>> } | undefined,
   query: CordisXTasksListInput,
 ): Promise<CordisXPlatformResult<CordisXSessionPage>> {
   const resolved = resolveMeshListQuery(query, fleet.providerStatuses())
+  if (isMeshOnlyProviderIds(resolved.providerIds)) {
+    return await fleet.listTasks(resolved)
+  }
   return external ? await external.list(resolved) : await fleet.listTasks(resolved)
+}
+
+export async function listServiceFallbackTasks(input: {
+  readonly getWarmFleet: () => ProviderFleet | undefined
+  readonly ensureFleet: () => Promise<ProviderFleet>
+  readonly external:
+    | { list(query: CordisXTasksListInput): Promise<CordisXPlatformResult<CordisXSessionPage>> }
+    | undefined
+  readonly query: CordisXTasksListInput
+}): Promise<CordisXPlatformResult<CordisXSessionPage>> {
+  const warmFleet = isMeshOnlyProviderIds(input.query.providerIds) ? input.getWarmFleet() : undefined
+  const activeFleet = warmFleet ?? await input.ensureFleet()
+  return await listTasksWithMeshAliases(activeFleet, input.external, input.query)
 }
 
 export async function readFleetTaskWithMeshAlias(
   fleet: ProviderFleet,
-  session: { readonly providerId: string; readonly remoteSessionId: string },
+  requestOrSession: CordisXTaskReadInput | { readonly providerId: string; readonly remoteSessionId: string },
 ) {
+  const isFullRequest = 'session' in requestOrSession
+  const session = isFullRequest ? requestOrSession.session : requestOrSession
   const resolvedProviderId = resolveMeshReadProviderId(session.providerId, fleet.providerStatuses())
   const targetSession = resolvedProviderId === session.providerId
     ? session
     : { ...session, providerId: resolvedProviderId }
-  const result = await fleet.readTask({ session: targetSession })
+  const result = await fleet.readTask(
+    isFullRequest ? { ...requestOrSession, session: targetSession } : { session: targetSession },
+  )
   if (!result.ok || resolvedProviderId === session.providerId) return result
   return {
     ok: true as const,
@@ -329,6 +356,7 @@ export async function serviceRuntimeModelCatalog(
   options?: { readonly probeTimeoutMs?: number; readonly modelPreferences?: ModelPreferencesMap },
 ) {
   const probeTimeoutMs = options?.probeTimeoutMs ?? DEFAULT_RUNTIME_PROBE_TIMEOUT_MS
+  const meshProbeTimeoutMs = options?.probeTimeoutMs ?? 2_500
   const meshProviders = (typeof fleet.providerStatuses === 'function' ? fleet.providerStatuses() : []).filter(
     status => status.state === 'ready' && parseMeshProviderId(status.providerId) !== null,
   )
@@ -338,7 +366,7 @@ export async function serviceRuntimeModelCatalog(
       : Promise.resolve({ ok: true as const, value: { models: [] } }),
     Promise.all(locals.map(local => listModelsBounded(fleet, local.id, probeTimeoutMs))),
     Promise.all(remote.map(config => listModelsBounded(fleet, config.id, probeTimeoutMs))),
-    Promise.all(meshProviders.map(status => listModelsBounded(fleet, status.providerId, probeTimeoutMs))),
+    Promise.all(meshProviders.map(status => listModelsBounded(fleet, status.providerId, meshProbeTimeoutMs))),
   ])
   if (!base.ok) return base
   const seen = new Set<string>()

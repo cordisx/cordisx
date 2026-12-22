@@ -8,6 +8,8 @@ import {
   type MeshRemoteProviderCatalogEntry,
   type MeshTasksModelsWireResponse,
 } from '../providers/mesh-peer-provider.js'
+import { MeshPeerReadCache } from '../providers/mesh-peer-read-cache.js'
+import type { CordisXModelDescriptor } from '../contracts.js'
 import { decodeMeshInviteToken, type MeshAuth, type MeshAuthVerifyRequestResult } from './auth.js'
 import {
   type MeshCapabilityHandler,
@@ -272,6 +274,7 @@ export interface VerifiedInboundMeshRequest extends MeshAuthVerifyRequestResult 
 
 interface PublishedPeerProviders {
   readonly connections: Map<string, MeshPeerProviderConnection>
+  readonly peerCache: MeshPeerReadCache
   publication?: ProviderFleetPublication
   suspended: boolean
   observedStateHash: string
@@ -357,9 +360,12 @@ export class MeshPeerFleetCoordinator {
   private async discoverPeerProviders(
     peer: MeshNodeDescriptor,
     zoneRt?: MeshZoneRuntime,
-  ): Promise<readonly MeshRemoteProviderCatalogEntry[]> {
+  ): Promise<{
+    readonly providers: readonly MeshRemoteProviderCatalogEntry[]
+    readonly models: readonly CordisXModelDescriptor[]
+  }> {
     const zoneAuth = zoneRt?.auth ?? this.host.getDefaultAuth()
-    if (!zoneAuth || peer.health === 'offline') return []
+    if (!zoneAuth || peer.health === 'offline') return { providers: [], models: [] }
     const zoneId = zoneRt && !zoneRt.isLegacyDefault ? zoneRt.zoneId : undefined
     const assertion = zoneAuth.signPrincipalAssertion(
       {
@@ -380,23 +386,27 @@ export class MeshPeerFleetCoordinator {
       timeoutMs: 5_000,
     })
     if (res.ok && res.data) {
+      const models = Array.isArray(res.data.models) ? res.data.models : []
       if (Array.isArray(res.data.providers) && res.data.providers.length > 0) {
-        return res.data.providers
+        return { providers: res.data.providers, models }
       }
-      if (Array.isArray(res.data.models) && res.data.models.length > 0) {
-        const ids = [...new Set(res.data.models.map(m => m.ref.providerId))]
-        return ids.map(providerId => ({ providerId, displayName: providerId }))
+      if (models.length > 0) {
+        const ids = [...new Set(models.map(m => m.ref.providerId))]
+        return { providers: ids.map(providerId => ({ providerId, displayName: providerId })), models }
       }
     }
     const advertised = peer.capabilities.installedRuntimes.filter(rt => rt.available)
     if (advertised.length > 0) {
-      return advertised.map(rt => ({
-        providerId: rt.runtime,
-        displayName: rt.runtime,
-        runtimeId: rt.runtime,
-      }))
+      return {
+        providers: advertised.map(rt => ({
+          providerId: rt.runtime,
+          displayName: rt.runtime,
+          runtimeId: rt.runtime,
+        })),
+        models: [],
+      }
     }
-    return []
+    return { providers: [], models: [] }
   }
 
   async syncFleetProviders(explicitFleet?: ProviderFleet): Promise<void> {
@@ -423,6 +433,7 @@ export class MeshPeerFleetCoordinator {
         if (!active || active.rt.registry.isRevokedSync(nodeId)) {
           this.publishedByPeer.delete(nodeId)
           this.discoveryBackoffs.delete(nodeId)
+          pub.peerCache.clear()
           const firstProviderId = pub.connections.values().next().value?.providerId
           for (const conn of pub.connections.values()) {
             await pub.publication?.disposeProvider(conn.providerId).catch(() => false)
@@ -445,6 +456,7 @@ export class MeshPeerFleetCoordinator {
           this.discoveryBackoffs.delete(peer.nodeId)
           if (existing && !existing.suspended) {
             existing.suspended = true
+            existing.peerCache.clear()
             let firstProviderId: string | undefined
             for (const conn of existing.connections.values()) {
               firstProviderId ??= conn.providerId
@@ -483,7 +495,7 @@ export class MeshPeerFleetCoordinator {
           continue
         }
 
-        const remoteProviders = await this.discoverPeerProviders(peer, rt)
+        const { providers: remoteProviders, models: discoveredModels } = await this.discoverPeerProviders(peer, rt)
         if (remoteProviders.length === 0) {
           const attempts = (backoff && backoff.observedStateHash === peer.observedStateHash ? backoff.attempts : 0) + 1
           const delay = Math.min(this.maxBackoffMs, this.baseBackoffMs * (2 ** Math.min(attempts - 1, 5)))
@@ -505,6 +517,7 @@ export class MeshPeerFleetCoordinator {
 
         this.discoveryBackoffs.delete(peer.nodeId)
 
+        const zoneId = rt.isLegacyDefault ? undefined : rt.zoneId
         if (hasActiveConnections && existing) {
           const currentIds = [...existing.connections.keys()].sort()
           const nextIds = uniqueRemoteProviders.map(p => p.providerId).sort()
@@ -513,20 +526,23 @@ export class MeshPeerFleetCoordinator {
             && currentIds.every((id, index) => id === nextIds[index])
           ) {
             existing.observedStateHash = peer.observedStateHash
+            if (discoveredModels.length > 0) existing.peerCache.seedModels(zoneId ?? rt.auth.zoneId, discoveredModels)
             continue
           }
         }
 
         if (existing?.publication) {
+          existing.peerCache.clear()
           await existing.publication.dispose().catch(() => undefined)
           for (const conn of existing.connections.values()) {
             await conn.close().catch(() => undefined)
           }
         }
 
+        const peerCache = new MeshPeerReadCache({ now: this.now })
+        if (discoveredModels.length > 0) peerCache.seedModels(zoneId ?? rt.auth.zoneId, discoveredModels)
         const connections = new Map<string, MeshPeerProviderConnection>()
         const entries: { readonly connection: MeshPeerProviderConnection; readonly displayName: string }[] = []
-        const zoneId = rt.isLegacyDefault ? undefined : rt.zoneId
         for (const remote of uniqueRemoteProviders) {
           const conn = new MeshPeerProviderConnection({
             peer,
@@ -536,6 +552,7 @@ export class MeshPeerFleetCoordinator {
             ...(remote.serviceId ? { serviceId: remote.serviceId } : {}),
             ...(remote.serviceLabel ? { serviceLabel: remote.serviceLabel } : {}),
             ...(zoneId ? { zoneId } : {}),
+            peerCache,
             getPeerDescriptor: () => {
               const current = rt.registry.getPeerSync(peer.nodeId)
               return current ? effectivePeerDescriptor(current) : undefined
@@ -549,19 +566,27 @@ export class MeshPeerFleetCoordinator {
           entries.push({ connection: conn, displayName: conn.displayName })
         }
 
+        const firstProviderId = entries[0]?.connection.providerId
+        if (firstProviderId && hub) {
+          peerCache.setOnSessionsUpdated(() => {
+            hub.notifyCatalogChanged({ providerId: firstProviderId, sessionId: peer.nodeId, reason: 'updated' })
+          })
+        }
+
         try {
           const publication = await fleet.publishConnections(entries)
           this.publishedByPeer.set(peer.nodeId, {
             connections,
+            peerCache,
             publication,
             suspended: false,
             observedStateHash: peer.observedStateHash,
           })
-          const firstProviderId = entries[0]?.connection.providerId
           if (firstProviderId) {
             hub?.notifyCatalogChanged({ providerId: firstProviderId, sessionId: peer.nodeId, reason: 'updated' })
           }
         } catch {
+          peerCache.clear()
           for (const conn of connections.values()) {
             await conn.close().catch(() => undefined)
           }
@@ -575,6 +600,7 @@ export class MeshPeerFleetCoordinator {
   async close(): Promise<void> {
     this.discoveryBackoffs.clear()
     for (const [, pub] of this.publishedByPeer) {
+      pub.peerCache.clear()
       await pub.publication?.dispose().catch(() => undefined)
       for (const conn of pub.connections.values()) {
         await conn.close().catch(() => undefined)

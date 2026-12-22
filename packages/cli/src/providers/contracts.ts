@@ -112,7 +112,10 @@ export interface ProviderConnection {
       readonly nextCursor?: string
     }>
   >
-  readSession(ref: CordisXPlatformSessionRef): Promise<CordisXPlatformResult<CordisXSessionProjection>>
+  readSession(
+    ref: CordisXPlatformSessionRef,
+    options?: { readonly limit?: number; readonly beforeCursor?: string },
+  ): Promise<CordisXPlatformResult<CordisXSessionProjection>>
   createSession(input: {
     readonly model: CordisXPlatformModelRef
     readonly cwd: string

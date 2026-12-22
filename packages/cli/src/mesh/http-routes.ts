@@ -625,8 +625,17 @@ export async function handleMeshPeerHttpRoutes(input: {
       return true
     }
 
+    const limit = typeof reqBody.limit === 'number' && Number.isInteger(reqBody.limit) && reqBody.limit >= 1
+        && reqBody.limit <= 500
+      ? reqBody.limit
+      : undefined
+    const beforeCursor = typeof reqBody.beforeCursor === 'string' && reqBody.beforeCursor.trim().length > 0
+      ? reqBody.beforeCursor.trim()
+      : undefined
     const read = await taskBridge.readTask({
       session: { providerId: reqBody.providerId, remoteSessionId: reqBody.remoteSessionId },
+      ...(limit !== undefined ? { limit } : {}),
+      ...(beforeCursor !== undefined ? { beforeCursor } : {}),
     })
     if (!read.ok) {
       writeJson(response, mapDiagnosticStatus(read.error.code), {
