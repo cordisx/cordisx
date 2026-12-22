@@ -21,7 +21,6 @@ import type {
 } from '../renderer/platform/platform-service.js'
 import type {
   CordisXPlatformCapability,
-  CordisXSessionSummary,
   CordisXTaskControlInput,
   CordisXTurnControlInput,
   CordisXTurnSubmitInput,
@@ -36,7 +35,7 @@ import type {
 } from '../providers/contracts.js'
 import { ProviderFleet } from '../providers/fleet.js'
 import { acquireAcpOwner } from '../providers/local-acp-owner.js'
-import { readPersistedLocalAcpSessions, retainedLocalAcpRuntimes } from '../providers/local-acp-retained.js'
+import { retainedLocalAcpRuntimes } from '../providers/local-acp-retained.js'
 import {
   acquireNativeCliAcpOwner,
   nativeAidenRuntime,
@@ -801,31 +800,16 @@ export function createServiceCodexPlatform(input: {
           input.localRuntimeEnvironment ? { ...process.env, ...input.localRuntimeEnvironment } : process.env,
         )
       ),
-    listTasks: async value => {
-      const persistedAcp = input.localRuntime?.stateDirectory
-        ? await readPersistedLocalAcpSessions(path.dirname(input.localRuntime.stateDirectory))
-        : undefined
-      return await listServicePlatformTasks({
+    listTasks: async value =>
+      await listServicePlatformTasks({
         localHistory,
         query: value,
-        externalSummaries: () => {
-          const combined = [
-            ...(input.externalTasks?.()?.externalTaskSummaries() ?? []),
-            ...recentLiveSummaries.values(),
-            ...(persistedAcp?.sessions ?? []),
-          ]
-          const seen = new Set<string>()
-          const deduped: CordisXSessionSummary[] = []
-          for (const summary of combined) {
-            const key = `${summary.ref.providerId}\0${summary.ref.remoteSessionId}`
-            if (seen.has(key)) continue
-            seen.add(key)
-            deduped.push(summary)
-          }
-          return deduped
-        },
-        ...(persistedAcp?.shadowedAgyNativeIds.size
-          ? { shadowedAgyNativeIds: persistedAcp.shadowedAgyNativeIds }
+        externalSummaries: () => [
+          ...(input.externalTasks?.()?.externalTaskSummaries() ?? []),
+          ...recentLiveSummaries.values(),
+        ],
+        ...(input.localRuntime?.stateDirectory
+          ? { localAcpStateRoot: path.dirname(input.localRuntime.stateDirectory) }
           : {}),
         activeMeshProviderIds: () =>
           fleet?.providerStatuses().filter(s => s.state === 'ready' && s.providerId.startsWith('mesh:'))
@@ -833,8 +817,7 @@ export function createServiceCodexPlatform(input: {
         warmFleetInBackground: () => void (!fleet && !closed && ensure().catch(() => undefined)),
         fallbackList: async q => await listTasksWithMeshAliases(await ensure(), external, q),
         projections: input.externalTasks?.()?.coordinatorTaskProjections?.(),
-      })
-    },
+      }),
     readTask: async value => {
       input.realtimeHub?.rememberSessionProvider(value.session.remoteSessionId, value.session.providerId)
       await registerLocalFor(value.session)
@@ -975,12 +958,7 @@ export function createServiceCodexPlatform(input: {
     ...(localHistory ? { localHistory } : {}),
     getFleet: () => fleet,
     providerStatuses: () =>
-      collectServicePlatformProviderStatuses({
-        closed,
-        fleet,
-        localRuntimeConfigs,
-        localHistory,
-      }),
+      collectServicePlatformProviderStatuses({ closed, fleet, localRuntimeConfigs, localHistory }),
     ensureReady: async () => {
       if (closed) return
       await localHistory?.ensureFresh().catch(() => undefined)
