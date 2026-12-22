@@ -24,6 +24,7 @@ export interface AgyAcpGatewayRelayUpstream {
   readonly apiKey?: string
   readonly headers?: Readonly<Record<string, string>>
   readonly allowedModels: readonly string[]
+  readonly reasoningEffort?: string
 }
 
 export interface RunningAgyAcpGatewayRelay {
@@ -219,6 +220,44 @@ function buildUpstreamRequest(
   if (upstream.protocol === 'google-generative-ai') {
     const root = agyGatewayRoot(upstream.baseUrl, 'google-generative-ai')
     const suffix = isStream ? 'streamGenerateContent?alt=sse' : 'generateContent'
+    let outboundGeminiBody = geminiBody
+    if (upstream.reasoningEffort) {
+      const existingGenConfig = geminiBody.generationConfig
+          && typeof geminiBody.generationConfig === 'object'
+          && !Array.isArray(geminiBody.generationConfig)
+        ? geminiBody.generationConfig as Record<string, unknown>
+        : {}
+      const existingThinking = existingGenConfig.thinkingConfig
+          && typeof existingGenConfig.thinkingConfig === 'object'
+          && !Array.isArray(existingGenConfig.thinkingConfig)
+        ? existingGenConfig.thinkingConfig as Record<string, unknown>
+        : {}
+      let nextThinking: Record<string, unknown> | undefined
+      if (upstream.reasoningEffort === 'none') {
+        nextThinking = { ...existingThinking, thinkingBudget: 0 }
+      } else {
+        const level = ({
+          minimal: 'MINIMAL',
+          low: 'LOW',
+          medium: 'MEDIUM',
+          high: 'HIGH',
+          xhigh: 'HIGH',
+          max: 'HIGH',
+        } as const)[upstream.reasoningEffort as 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max']
+        if (level) {
+          nextThinking = { ...existingThinking, thinkingLevel: level }
+        }
+      }
+      if (nextThinking) {
+        outboundGeminiBody = {
+          ...geminiBody,
+          generationConfig: {
+            ...existingGenConfig,
+            thinkingConfig: nextThinking,
+          },
+        }
+      }
+    }
     return {
       url: `${root}/v1beta/models/${encodeGeminiModelPath(modelId)}:${suffix}`,
       headers: {
@@ -226,11 +265,14 @@ function buildUpstreamRequest(
         ...extraHeaders,
         ...(upstream.apiKey ? { 'x-goog-api-key': upstream.apiKey } : {}),
       },
-      body: geminiBody,
+      body: outboundGeminiBody,
     }
   }
 
-  const chatRequest = geminiRequestToChatCompletions(geminiBody, modelId, isStream)
+  const baseChatRequest = geminiRequestToChatCompletions(geminiBody, modelId, isStream)
+  const chatRequest = upstream.reasoningEffort
+    ? { ...baseChatRequest, reasoning_effort: upstream.reasoningEffort }
+    : baseChatRequest
   if (upstream.protocol === 'openai-completions') {
     return {
       url: resolveOpenAiEndpoint(upstream.baseUrl, '/chat/completions'),

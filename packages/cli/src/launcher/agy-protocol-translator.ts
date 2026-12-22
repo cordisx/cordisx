@@ -486,6 +486,12 @@ export function chatCompletionsToAnthropicRequest(
     })
     : undefined
 
+  const anthropicEffort = typeof request.reasoning_effort === 'string'
+    ? ({ low: 'low', medium: 'medium', high: 'high', xhigh: 'max', max: 'max' } as const)[
+      request.reasoning_effort as 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+    ]
+    : undefined
+
   return {
     model: targetModel,
     max_tokens: request.max_completion_tokens ?? request.max_tokens ?? 8192,
@@ -494,6 +500,7 @@ export function chatCompletionsToAnthropicRequest(
     stream: Boolean(request.stream),
     ...(tools && tools.length > 0 ? { tools } : {}),
     ...(typeof request.temperature === 'number' ? { temperature: request.temperature } : {}),
+    ...(anthropicEffort ? { output_config: { effort: anthropicEffort } } : {}),
   }
 }
 

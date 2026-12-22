@@ -299,4 +299,50 @@ describe('runtime-targets catalog reliability', () => {
     })
     expect(withoutDefault.defaultReasoningEffort).toBe('low')
   })
+
+  it('emits canonical runtimeLabel for Mesh peer providers while preserving peer prefix in serviceLabel', async () => {
+    const meshCodexId = 'mesh:node_fd1ffe7f47a4d2c175b8befc:openai'
+    const meshAgyId = 'mesh:node_fd1ffe7f47a4d2c175b8befc:acp-agy-fm-aiden'
+    const meshClaudeId = 'mesh:node_fd1ffe7f47a4d2c175b8befc:claude-code-local'
+    const meshDshId = 'mesh:node_fd1ffe7f47a4d2c175b8befc:acp-dsh-agent-plan'
+    const fleet = {
+      providerStatuses: () => [
+        { providerId: meshCodexId, displayName: 'miniapp-gear · openai', state: 'ready' },
+        { providerId: meshAgyId, displayName: 'miniapp-gear · AGY', state: 'ready' },
+        { providerId: meshClaudeId, displayName: 'miniapp-gear · Claude Code', state: 'ready' },
+        { providerId: meshDshId, displayName: 'miniapp-gear · DSH', state: 'ready' },
+      ],
+      listModels: vi.fn(async ({ providerIds }: { providerIds?: string[] }) => ({
+        ok: true as const,
+        value: {
+          models: [makeModel(providerIds![0]!, 'model-x', 'Model X')],
+        },
+      })),
+    } as unknown as ProviderFleet
+
+    const result = await serviceRuntimeModelCatalog(fleet, [], [], [])
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error('expected ok')
+    const byService = new Map(result.value.targets.map(t => [t.serviceId, t]))
+    expect(byService.get(meshCodexId)).toMatchObject({
+      runtimeId: 'codex',
+      runtimeLabel: 'Codex',
+      serviceLabel: 'miniapp-gear · openai',
+    })
+    expect(byService.get(meshAgyId)).toMatchObject({
+      runtimeId: 'agy',
+      runtimeLabel: 'AGY',
+      serviceLabel: 'miniapp-gear · AGY',
+    })
+    expect(byService.get(meshClaudeId)).toMatchObject({
+      runtimeId: 'claude-code',
+      runtimeLabel: 'Claude Code',
+      serviceLabel: 'miniapp-gear · Claude Code',
+    })
+    expect(byService.get(meshDshId)).toMatchObject({
+      runtimeId: 'dsh',
+      runtimeLabel: 'DSH',
+      serviceLabel: 'miniapp-gear · DSH',
+    })
+  })
 })

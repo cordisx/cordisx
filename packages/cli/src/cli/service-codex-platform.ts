@@ -808,6 +808,9 @@ export function createServiceCodexPlatform(input: {
           ...(input.externalTasks?.()?.externalTaskSummaries() ?? []),
           ...recentLiveSummaries.values(),
         ],
+        ...(input.localRuntime?.stateDirectory
+          ? { localAcpStateRoot: path.dirname(input.localRuntime.stateDirectory) }
+          : {}),
         activeMeshProviderIds: () =>
           fleet?.providerStatuses().filter(s => s.state === 'ready' && s.providerId.startsWith('mesh:'))
             .map(s => s.providerId) ?? [],
@@ -955,12 +958,7 @@ export function createServiceCodexPlatform(input: {
     ...(localHistory ? { localHistory } : {}),
     getFleet: () => fleet,
     providerStatuses: () =>
-      collectServicePlatformProviderStatuses({
-        closed,
-        fleet,
-        localRuntimeConfigs,
-        localHistory,
-      }),
+      collectServicePlatformProviderStatuses({ closed, fleet, localRuntimeConfigs, localHistory }),
     ensureReady: async () => {
       if (closed) return
       await localHistory?.ensureFresh().catch(() => undefined)

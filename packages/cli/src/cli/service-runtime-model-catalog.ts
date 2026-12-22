@@ -39,6 +39,21 @@ export function inferMeshRemoteRuntimeId(remoteProviderId: string): string {
   return 'codex'
 }
 
+export function canonicalMeshRuntimeLabel(runtimeId: string): string {
+  switch (runtimeId) {
+    case 'agy':
+      return 'AGY'
+    case 'claude-code':
+      return 'Claude Code'
+    case 'aiden':
+      return 'Aiden'
+    case 'dsh':
+      return 'DSH'
+    default:
+      return 'Codex'
+  }
+}
+
 export function resolveMeshReadProviderId(
   providerId: string,
   providerStatuses: readonly { readonly providerId: string; readonly state: string }[],
@@ -408,7 +423,7 @@ export async function serviceRuntimeModelCatalog(
     for (const model of page.value.models) {
       pushTarget({
         runtimeId,
-        runtimeLabel: status.displayName,
+        runtimeLabel: canonicalMeshRuntimeLabel(runtimeId),
         serviceId: status.providerId,
         serviceLabel: status.displayName,
         model,

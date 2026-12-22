@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { channelExact, channelRecord, channelText } from './channel-conversation-policy.js'
-import { type ChannelClaudeEffort, channelClaudeEffort } from './channel-acp-effort.js'
+import { type ChannelAcpEffort, channelAcpEffort, channelClaudeEffort } from './channel-acp-effort.js'
 
 export type ChannelExternalRuntime = 'agy' | 'dsh' | 'claude-code'
 
@@ -13,7 +13,7 @@ export interface ChannelExternalSession {
   readonly runtime: ChannelExternalRuntime
   providerId: string
   model: string
-  effort?: ChannelClaudeEffort
+  effort?: ChannelAcpEffort
   readonly cwd: string
   readonly projectId?: string
   readonly creationOperationId?: string
@@ -25,7 +25,7 @@ export interface ChannelExternalSession {
   readonly agyAppDataDir?: string
   nativeId?: string
   state: 'creating' | 'ready' | 'changing' | 'unknown'
-  pendingSelection?: { readonly providerId: string; readonly model: string; readonly effort?: ChannelClaudeEffort }
+  pendingSelection?: { readonly providerId: string; readonly model: string; readonly effort?: ChannelAcpEffort }
 }
 
 export interface ChannelExternalTurn {
@@ -88,8 +88,10 @@ export function parseChannelExternalRecords(sessions: unknown, turns: unknown, s
     const nativeId = row.nativeId === undefined ? undefined : channelText(row.nativeId, 512)
     if (
       row.effort !== undefined
-      && (schemaVersion < 5 || (row.runtime !== 'claude-code' && !(platformAgy && row.runtime === 'agy'))
-        || !channelClaudeEffort(row.effort))
+      && (schemaVersion < 5
+        || (row.runtime === 'claude-code'
+          ? !channelClaudeEffort(row.effort)
+          : !(platformAgy && (row.runtime === 'agy' || row.runtime === 'dsh') && channelAcpEffort(row.effort))))
     ) {
       throw new Error('INVALID_EXTERNAL_RUNTIME_STORE')
     }
@@ -109,15 +111,17 @@ export function parseChannelExternalRecords(sessions: unknown, turns: unknown, s
       channelExact(pending, ['providerId', 'model', 'effort'])
       if (
         pending.effort !== undefined
-        && (schemaVersion < 5 || (row.runtime !== 'claude-code' && !(platformAgy && row.runtime === 'agy'))
-          || !channelClaudeEffort(pending.effort))
+        && (schemaVersion < 5
+          || (row.runtime === 'claude-code'
+            ? !channelClaudeEffort(pending.effort)
+            : !(platformAgy && (row.runtime === 'agy' || row.runtime === 'dsh') && channelAcpEffort(pending.effort))))
       ) {
         throw new Error('INVALID_EXTERNAL_RUNTIME_STORE')
       }
       pendingSelection = {
         providerId: channelText(pending.providerId, 128),
         model: channelText(pending.model, 512),
-        ...(channelClaudeEffort(pending.effort) ? { effort: pending.effort } : {}),
+        ...(channelAcpEffort(pending.effort) ? { effort: pending.effort } : {}),
       }
     }
     if (row.state === 'changing' && !pendingSelection || row.state === 'ready' && pendingSelection) {
@@ -128,7 +132,7 @@ export function parseChannelExternalRecords(sessions: unknown, turns: unknown, s
       runtime: row.runtime as ChannelExternalRuntime,
       providerId: channelText(row.providerId, 128),
       model: channelText(row.model, 512),
-      ...(channelClaudeEffort(row.effort) ? { effort: row.effort } : {}),
+      ...(channelAcpEffort(row.effort) ? { effort: row.effort } : {}),
       cwd,
       ...(row.projectId === undefined ? {} : { projectId: channelText(row.projectId, 512) }),
       ...(row.creationOperationId === undefined

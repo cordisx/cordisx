@@ -646,4 +646,75 @@ describe('ChannelAcpWorker AGY relay wiring and Platform catalog exposure', () =
     ]))
     expect(JSON.stringify(listed)).not.toMatch(/synthetic-deepseek-key|synthetic-openrouter-key|synthetic-managed-key/u)
   })
+
+  it('injects reasoningEffort across openai-completions, openai-responses, anthropic-messages, and google-generative-ai', async () => {
+    const capture = async (
+      protocol: 'openai-completions' | 'openai-responses' | 'anthropic-messages' | 'google-generative-ai',
+      reasoningEffort: string,
+    ) => {
+      const upstream = await startMockUpstream((_req, res) => {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        if (protocol === 'openai-completions') {
+          res.end(
+            JSON.stringify({
+              id: 'c1',
+              object: 'chat.completion',
+              created: 1,
+              model: SLASH_MODEL,
+              choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+            }),
+          )
+        } else if (protocol === 'openai-responses') {
+          res.end(
+            JSON.stringify({
+              id: 'r1',
+              created_at: 1,
+              output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }],
+            }),
+          )
+        } else if (protocol === 'anthropic-messages') {
+          res.end(JSON.stringify({ id: 'm1', content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' }))
+        } else {
+          res.end(
+            JSON.stringify({
+              candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }],
+            }),
+          )
+        }
+      })
+      const relay = await startRelay({
+        protocol,
+        baseUrl: upstream.baseUrl,
+        apiKey: 'synthetic-key',
+        allowedModels: [SLASH_MODEL],
+        reasoningEffort,
+      })
+      const res = await fetch(`${relay.baseUrl}/v1beta/models/${encodeURIComponent(SLASH_MODEL)}:generateContent`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': relay.apiKey },
+        body: JSON.stringify(sampleGeminiRequest),
+      })
+      expect(res.status).toBe(200)
+      return upstream.requests[0]!.body
+    }
+
+    const completionsBody = await capture('openai-completions', 'high')
+    expect(completionsBody.reasoning_effort).toBe('high')
+
+    const responsesBody = await capture('openai-responses', 'xhigh')
+    expect(responsesBody.reasoning).toEqual({ effort: 'xhigh' })
+
+    const anthropicBody = await capture('anthropic-messages', 'xhigh')
+    expect(anthropicBody.output_config).toEqual({ effort: 'max' })
+
+    const geminiHighBody = await capture('google-generative-ai', 'high')
+    expect((geminiHighBody.generationConfig as { thinkingConfig?: unknown })?.thinkingConfig).toEqual({
+      thinkingLevel: 'HIGH',
+    })
+
+    const geminiNoneBody = await capture('google-generative-ai', 'none')
+    expect((geminiNoneBody.generationConfig as { thinkingConfig?: unknown })?.thinkingConfig).toEqual({
+      thinkingBudget: 0,
+    })
+  })
 })
