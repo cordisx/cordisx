@@ -26,7 +26,7 @@ type Entry = {
   timer?: ReturnType<typeof setTimeout>
 }
 type Options = {
-  store: Pick<ChannelConversationStore, 'snapshot' | 'mutate'>
+  store: Pick<ChannelConversationStore, 'snapshot' | 'mutate'> & Partial<Pick<ChannelConversationStore, 'read'>>
   access(): ChannelConversationAccess | undefined
   turnState(sessionId: string, turnId: string): Promise<string>
   settings(): Promise<ChannelFeedbackSettings>
@@ -335,26 +335,55 @@ export class ChannelFeedback {
       })
     }
   }
+  private readState<T>(selector: (state: Readonly<ChannelConversationState>) => T): T {
+    return this.options.store.read
+      ? this.options.store.read(selector)
+      : selector(this.options.store.snapshot())
+  }
   async catchup() {
     this.stopped.catchup()
-    for (
-      const record of Object.values(this.options.store.snapshot().inputs).filter(record =>
-        record.feedback?.reaction && !record.feedback.completionAttempted
-      ).slice(0, 100)
-    ) {
-      await this.completed(record.recordId).catch(() => this.diagnostic('CHANNEL_FEEDBACK_COMPLETION_UNKNOWN'))
+    const recordIds = this.readState(state => {
+      const jobsByRecord = new Map<string, ChannelConversationState['jobs'][string][]>()
+      for (const job of Object.values(state.jobs)) {
+        const list = jobsByRecord.get(job.recordId)
+        if (list) list.push(job)
+        else jobsByRecord.set(job.recordId, [job])
+      }
+      const eligible: string[] = []
+      for (const record of Object.values(state.inputs)) {
+        if (eligible.length >= 100) break
+        if (!record.feedback?.reaction || record.feedback.completionAttempted) continue
+        if (this.stopped.has(record.recordId)) continue
+        const jobs = jobsByRecord.get(record.recordId)
+        if (!jobs?.length || jobs.some(job => job.state !== 'completed')) continue
+        if (
+          channelRuntimeSwitchOwnsFeedback(state as ChannelConversationState, record.recordId)
+          || channelCoordinatorTasksActiveForRecord(state as ChannelConversationState, record.recordId)
+          || !this.permitted(state as ChannelConversationState, record.input.source.event)
+        ) continue
+        eligible.push(record.recordId)
+      }
+      return eligible
+    })
+    for (const recordId of recordIds) {
+      await this.completed(recordId).catch(() => this.diagnostic('CHANNEL_FEEDBACK_COMPLETION_UNKNOWN'))
     }
   }
   async completed(recordId: string) {
     if (this.stopped.has(recordId)) return
-    const state = this.options.store.snapshot(), record = state.inputs[recordId]
-    const jobs = Object.values(state.jobs).filter(job => job.recordId === recordId)
-    if (
-      !record?.feedback?.reaction || record.feedback.completionAttempted || !jobs.length
-      || channelRuntimeSwitchOwnsFeedback(state, recordId)
-      || channelCoordinatorTasksActiveForRecord(state, recordId)
-      || jobs.some(job => job.state !== 'completed') || !this.permitted(state, record.input.source.event)
-    ) return
+    const record = this.readState(state => {
+      const current = state.inputs[recordId]
+      const jobs = Object.values(state.jobs).filter(job => job.recordId === recordId)
+      if (
+        !current?.feedback?.reaction || current.feedback.completionAttempted || !jobs.length
+        || channelRuntimeSwitchOwnsFeedback(state as ChannelConversationState, recordId)
+        || channelCoordinatorTasksActiveForRecord(state as ChannelConversationState, recordId)
+        || jobs.some(job => job.state !== 'completed')
+        || !this.permitted(state as ChannelConversationState, current.input.source.event)
+      ) return undefined
+      return structuredClone(current)
+    })
+    if (!record?.feedback?.reaction) return
     const config = await this.options.settings(), emoji = config.reaction.completionEmojiType
     if (config.reaction.stoppedEnabled || !config.reaction.enabled || !emoji) return
     const reserved = await this.options.store.mutate(state => {

@@ -107,7 +107,7 @@ export class ChannelRuntime {
     id: string,
     guard: () => boolean,
   ) {
-    if (this.#store.snapshot().outbox[id] && !this.#store.snapshot().outbox[id]?.guardedDelivery) {
+    if (this.#store.read(state => Boolean(state.outbox[id] && !state.outbox[id]?.guardedDelivery))) {
       throw new ChannelIntegrityError('Guarded delivery conflicts with unguarded operation')
     }
     this.#deliveryObservers.guard(id, guard)
@@ -328,7 +328,7 @@ export class ChannelRuntime {
       request,
       caller,
       (notification, identity, id) => this.notifyOnce(notification, identity, id),
-      id => this.#store.snapshot().outbox[id],
+      this.#readOutboxClone,
     )
   }
 
@@ -343,7 +343,7 @@ export class ChannelRuntime {
       request,
       caller,
       (notification, identity, id) => this.notifyOnce(notification, identity, id),
-      id => this.#store.snapshot().outbox[id],
+      this.#readOutboxClone,
     )
   }
 
@@ -365,7 +365,7 @@ export class ChannelRuntime {
       request,
       caller,
       (notification, identity, id) => this.notifyOnce(notification, identity, id),
-      id => this.#store.snapshot().outbox[id],
+      this.#readOutboxClone,
     )
   }
 
@@ -429,7 +429,7 @@ export class ChannelRuntime {
     return this.activate(
       outboundAdapterDefinition(
         definition,
-        id => this.#store.snapshot().outbox[id],
+        id => this.#readOutboxClone(id),
         this.#resolveOutboundMedia,
         ref => this.#store.adapterSnapshot(accountKey(ref))?.generation,
       ),
@@ -446,6 +446,11 @@ export class ChannelRuntime {
     return this.#enqueueNotification(notification, caller, deliveryId, validateQuestionCard(card))
   }
 
+  #readOutboxClone = (id: string): StoredOutboxRecord | undefined =>
+    this.#store.read(state => {
+      const record = state.outbox[id]
+      return record === undefined ? undefined : structuredClone(record)
+    })
   async #enqueueNotification(
     notification: ChannelNotification,
     caller: ChannelPluginIdentity,
@@ -475,48 +480,43 @@ export class ChannelRuntime {
       terminalDelivery,
     )
   }
-
   async connections(caller: ChannelPluginIdentity): Promise<readonly ChannelRuntimeAccountSnapshot[]> {
     this.#assertRuntimeActive()
     return visibleConnections(this.snapshot(), this.#permissions, caller)
   }
-
   deliverySnapshot(id: string, caller: ChannelPluginIdentity) {
-    return deliverySnapshot(this.#store.snapshot(), id, caller)
+    return this.#store.read(state => deliverySnapshot(state, id, caller))
   }
-  /** Launcher-only exact receipt lookup; one store snapshot serves the entire bounded page. */
   confirmedDeliveryTexts(requests: readonly ConfirmedDeliveryTextRequest[], caller: ChannelPluginIdentity) {
     this.#assertRuntimeActive()
-    return confirmedDeliveryTexts(this.#store.snapshot(), requests, caller)
+    return this.#store.read(state => confirmedDeliveryTexts(state, requests, caller))
   }
-  /** Launcher-only exact receipt lookup, never exposed to plugins. */
   confirmedGroupDeliveryText(
     id: string,
     caller: ChannelPluginIdentity,
     target: import('./types.js').ChannelConversationRef,
   ) {
     this.#assertRuntimeActive()
-    return confirmedGroupDeliveryText(this.#store.snapshot(), id, caller, target)
+    return this.#store.read(state => confirmedGroupDeliveryText(state, id, caller, target))
   }
   ownsPlainCard(target: import('./types.js').ChannelConversationRef, messageId: string): boolean {
     this.#assertRuntimeActive()
-    return ownsPlainCard(this.#store.snapshot(), target, messageId)
+    return this.#store.read(state => ownsPlainCard(state, target, messageId))
   }
   latestInputCursor(): string {
-    return latestInputCursor(this.#store.snapshot())
+    return this.#store.read(latestInputCursor)
   }
-  /** Launcher-owned management projection; not exposed by the brokered plugin facade. */
   conversationReadback(ref: import('./types.js').ChannelConversationRef) {
     this.#assertRuntimeActive()
-    return conversationReadback(this.#store.snapshot(), ref)
+    return this.#store.read(state => conversationReadback(state, ref))
   }
   accountConversationReadback(ref: ChannelTenantRef) {
     this.#assertRuntimeActive()
-    return conversationReadback(this.#store.snapshot(), sanitizedTenant(ref))
+    return this.#store.read(state => conversationReadback(state, sanitizedTenant(ref)))
   }
   localConversationRefs(ref: ChannelTenantRef) {
     this.#assertRuntimeActive()
-    return localConversationRefs(this.#store.snapshot(), ref)
+    return this.#store.read(state => localConversationRefs(state, ref))
   }
   async inputsSince(
     caller: ChannelPluginIdentity,
@@ -525,7 +525,7 @@ export class ChannelRuntime {
     limit = 50,
   ) {
     this.#assertRuntimeActive()
-    return inputsSince(this.#store.snapshot(), this.#permissions, caller, filters, cursor, limit)
+    return inputsSince(this.#store.read(current => current), this.#permissions, caller, filters, cursor, limit)
   }
 
   async subscribe(
@@ -574,7 +574,7 @@ export class ChannelRuntime {
     return currentConnectionState(this.#store.adapterSnapshot(key), this.#connections.get(key))
   }
   snapshot(): ChannelRuntimeSnapshot {
-    return runtimeSnapshot(this.#store.snapshot(), this.#now(), this.#connections)
+    return this.#store.read(s => runtimeSnapshot(s, this.#now(), this.#connections))
   }
   auditSnapshot(): readonly ChannelAuditSnapshot[] {
     return this.#store.snapshot().audit
@@ -675,11 +675,10 @@ export class ChannelRuntime {
     while (processed < Math.max(0, limit)) {
       this.#assertGeneration(ref, generation)
       const nowMs = this.#clock.now().getTime()
-      const next = Object.values(this.#store.snapshot().inbox)
-        .filter(record => record.accountKey === key && isEligibleInbox(record, nowMs))
-        .sort((left, right) =>
-          left.receivedAt.localeCompare(right.receivedAt) || left.recordId.localeCompare(right.recordId)
-        )[0]
+      const next = this.#store.read(state =>
+        Object.values(state.inbox).filter(record => record.accountKey === key && isEligibleInbox(record, nowMs))
+          .sort((l, r) => l.receivedAt.localeCompare(r.receivedAt) || l.recordId.localeCompare(r.recordId))[0]
+      )
       if (next === undefined) break
       await this.#processInbox(next.recordId, ref, generation)
       processed += 1
@@ -760,11 +759,13 @@ export class ChannelRuntime {
     while (processed < Math.max(0, limit)) {
       this.#assertGeneration(ref, generation)
       const nowMs = this.#clock.now().getTime()
-      const next = Object.values(this.#store.snapshot().outbox)
-        .filter(record => record.accountKey === key && isEligibleOutbox(record, nowMs, this.#leaseMs))
-        .sort((left, right) =>
-          left.createdAt.localeCompare(right.createdAt) || left.deliveryId.localeCompare(right.deliveryId)
-        )[0]
+      const next = this.#store.read(state => {
+        const c = Object.values(state.outbox).filter(r =>
+          r.accountKey === key && isEligibleOutbox(r, nowMs, this.#leaseMs)
+        )
+          .sort((l, r) => l.createdAt.localeCompare(r.createdAt) || l.deliveryId.localeCompare(r.deliveryId))[0]
+        return c === undefined ? undefined : structuredClone(c)
+      })
       if (next === undefined) break
 
       const decision = await this.#permissions.authorize({
@@ -846,7 +847,7 @@ export class ChannelRuntime {
           assertGeneration: () => this.#assertGeneration(claimed.target, generation),
           authorize: request => this.#requirePermission(request),
           descriptor: this.#outboundMediaDescriptor,
-          processing: () => this.#store.snapshot().outbox[claimed.deliveryId]?.status === 'processing',
+          processing: () => this.#store.read(state => state.outbox[claimed.deliveryId]?.status === 'processing'),
         })
         effectStarted = true
         const result = await active.connection.send(delivery)
@@ -963,7 +964,6 @@ export class ChannelRuntime {
     const decision = await this.#permissions.authorize(request)
     if (decision !== 'allow') throw new ChannelPermissionError(request.capability, decision)
   }
-
   async #disposeGeneration(ref: ChannelTenantRef, generation: number): Promise<void> {
     const key = accountKey(ref)
     const active = this.#connections.get(key)
@@ -977,7 +977,6 @@ export class ChannelRuntime {
       }
     })
   }
-
   #assertGeneration(ref: ChannelTenantRef, generation: number): void {
     const key = accountKey(ref)
     const adapter = this.#store.adapterSnapshot(key)
@@ -986,7 +985,6 @@ export class ChannelRuntime {
       throw new ChannelGenerationFencedError()
     }
   }
-
   #retryDelay(attempts: number): number {
     return Math.min(60_000, this.#retryBaseMs * (2 ** Math.max(0, attempts - 1)))
   }

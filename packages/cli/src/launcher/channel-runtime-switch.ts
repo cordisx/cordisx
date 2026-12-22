@@ -161,12 +161,13 @@ export class ChannelRuntimeSwitch {
   }
 
   async pump() {
-    const state = this.input.store.snapshot()
-    const intents = Object.values(state.runtimeSwitches ?? {})
-    const selected = [
-      ...intents.filter(intent => ['queued', 'dispatching', 'unknown'].includes(intent.state)),
-      ...intents.filter(intent => ['applied', 'failed'].includes(intent.state)).slice(-100),
-    ]
+    const selected = this.input.store.read(state => {
+      const intents = Object.values(state.runtimeSwitches ?? {})
+      return [
+        ...intents.filter(intent => ['queued', 'dispatching', 'unknown'].includes(intent.state)),
+        ...intents.filter(intent => ['applied', 'failed'].includes(intent.state)).slice(-100),
+      ].map(intent => structuredClone(intent))
+    })
     for (const intent of selected) {
       void this.feedback.update(intent.id)
       if (intent.state === 'queued' && !this.claims.has(intent.id)) await this.run(intent.id)

@@ -236,7 +236,7 @@ export function conversationReadback(
         ? { replyToMessageId: record.target.threadId }
         : {}),
       ...(record.sourceSession !== undefined
-        ? { sessionId: record.sourceSession.sessionId, sourceSession: record.sourceSession }
+        ? { sessionId: record.sourceSession.sessionId, sourceSession: structuredClone(record.sourceSession) }
         : record.caller.source === 'cordisx:native-channel' && record.caller.pluginId === 'host-channel-tools'
             && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(record.caller.generation)
         ? { sessionId: record.caller.generation }

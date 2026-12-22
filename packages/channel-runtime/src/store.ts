@@ -224,6 +224,10 @@ export class JsonChannelStore {
     return clone(this.#state)
   }
 
+  read<T>(selector: (state: Readonly<ChannelStoreState>) => T): T {
+    return selector(this.#state)
+  }
+
   adapterSnapshot(key: string): StoredAdapterState | undefined {
     const adapter = this.#state.adapters[key]
     return adapter === undefined ? undefined : clone(adapter)

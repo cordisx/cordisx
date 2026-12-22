@@ -186,8 +186,9 @@ export class ChannelTaskOrchestrator {
       }
     }
 
-    const state = this.options.store.snapshot()
-    const tasks = Object.values(state.coordinatorTasks ?? {})
+    const tasks = this.options.store.read(state =>
+      Object.values(state.coordinatorTasks ?? {}).map(task => structuredClone(task))
+    )
     for (const task of tasks) {
       if (task.archived || !ACTIVE_COORDINATOR_TASK_STATUSES.has(task.status)) {
         const sub = this.taskSubs.get(task.taskId)
