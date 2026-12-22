@@ -48,6 +48,46 @@ export interface QuotaCycleSeriesAnalysis {
   readonly domainMaxMs: number
 }
 
+export interface QuotaIntervalBucketInfo {
+  readonly key: string
+  readonly label: string
+  readonly windowSeconds: number
+  readonly rateUnit: 'day' | 'hour'
+}
+
+export interface QuotaIntervalSeriesDescriptor {
+  readonly id: string
+  readonly label: string
+  readonly seriesName: string
+  readonly windowSeconds: number
+  readonly bucket: QuotaIntervalBucketInfo
+}
+
+export interface QuotaIntervalBucket {
+  readonly key: string
+  readonly label: string
+  readonly windowSeconds: number
+  readonly rateUnit: 'day' | 'hour'
+  readonly series: readonly QuotaIntervalSeriesDescriptor[]
+}
+
+export interface AlignedCycleEntry {
+  readonly seriesId: string
+  readonly seriesName: string
+  readonly seriesIndex: number
+  readonly color: string
+  readonly cycle: QuotaCycleSummary
+}
+
+export interface AlignedCycleColumn {
+  readonly id: string
+  readonly label: string
+  readonly isCurrent: boolean
+  readonly sortMs: number
+  readonly resetAtMs?: number
+  readonly entries: readonly AlignedCycleEntry[]
+}
+
 export interface CostHistoryDayPoint {
   readonly ts: number
   readonly fetchedAt: string
@@ -79,7 +119,214 @@ function inferWindowSeconds(label: string, explicitSeconds?: number): number {
   if (dayMatch) return Number(dayMatch[1]) * 86_400
   const hourMatch = /(\d+)\s*h/.exec(lower)
   if (hourMatch) return Number(hourMatch[1]) * 3_600
+  const minMatch = /(\d+)\s*m/.exec(lower)
+  if (minMatch) return Number(minMatch[1]) * 60
   return 7 * 86_400
+}
+
+export function extractQuotaSeriesName(label: string): string {
+  const sepIdx = label.indexOf('·')
+  if (sepIdx > 0) {
+    const prefix = label.slice(0, sepIdx).trim()
+    if (prefix) return prefix
+  }
+  return label.trim() || label
+}
+
+export function resolveQuotaIntervalBucket(win: {
+  readonly id: string
+  readonly label: string
+  readonly windowSeconds?: number | undefined
+}): QuotaIntervalBucketInfo {
+  if (typeof win.windowSeconds === 'number' && Number.isFinite(win.windowSeconds) && win.windowSeconds > 0) {
+    const secs = win.windowSeconds
+    if (secs >= 86_400) {
+      const days = Math.round(secs / 86_400)
+      if (days >= 1 && Math.abs(secs - days * 86_400) <= 600) {
+        return { key: `${days}d`, label: `${days}d`, windowSeconds: days * 86_400, rateUnit: 'day' }
+      }
+    }
+    if (secs >= 3_600) {
+      const hours = Math.round(secs / 3_600)
+      if (hours >= 1 && Math.abs(secs - hours * 3_600) <= 120) {
+        return {
+          key: `${hours}h`,
+          label: `${hours}h`,
+          windowSeconds: hours * 3_600,
+          rateUnit: hours >= 24 ? 'day' : 'hour',
+        }
+      }
+    }
+    if (secs >= 60) {
+      const mins = Math.round(secs / 60)
+      return { key: `${mins}m`, label: `${mins}m`, windowSeconds: mins * 60, rateUnit: 'hour' }
+    }
+  }
+
+  const sepIdx = win.label.indexOf('·')
+  const candidate = sepIdx > 0 ? win.label.slice(sepIdx + 1).trim() : win.label.trim()
+  const unitMatch = /(?:^|[^a-z0-9])(\d+)\s*([hdm])(?=$|[^a-z0-9])/i.exec(candidate)
+  if (unitMatch) {
+    const amount = Number(unitMatch[1])
+    const unit = unitMatch[2]!.toLowerCase()
+    if (Number.isFinite(amount) && amount > 0) {
+      const mult = unit === 'd' ? 86_400 : unit === 'h' ? 3_600 : 60
+      const windowSeconds = amount * mult
+      return {
+        key: `${amount}${unit}`,
+        label: `${amount}${unit}`,
+        windowSeconds,
+        rateUnit: windowSeconds >= 86_400 ? 'day' : 'hour',
+      }
+    }
+  }
+
+  const fallbackLabel = candidate || win.label.trim() || win.id
+  const fallbackSecs = inferWindowSeconds(fallbackLabel)
+  return {
+    key: fallbackLabel.toLowerCase(),
+    label: fallbackLabel,
+    windowSeconds: fallbackSecs,
+    rateUnit: fallbackSecs >= 86_400 ? 'day' : 'hour',
+  }
+}
+
+export function groupHistorySeriesByInterval(
+  points: readonly QuotaHistoryPoint[],
+  activeWindows?: readonly QuotaWindow[] | undefined,
+): readonly QuotaIntervalBucket[] {
+  const activeById = new Map<string, QuotaWindow>()
+  if (activeWindows) {
+    for (const win of activeWindows) {
+      activeById.set(win.id, win)
+    }
+  }
+
+  const seriesMap = new Map<
+    string,
+    { id: string; label: string; windowSeconds?: number | undefined }
+  >()
+  for (const point of points) {
+    for (const win of point.windows) {
+      const existing = seriesMap.get(win.id)
+      const activeWin = activeById.get(win.id)
+      const resolvedSecs = win.windowSeconds ?? activeWin?.windowSeconds ?? existing?.windowSeconds
+      if (!existing) {
+        seriesMap.set(win.id, {
+          id: win.id,
+          label: activeWin?.label ?? win.label,
+          ...(resolvedSecs !== undefined ? { windowSeconds: resolvedSecs } : {}),
+        })
+      } else {
+        existing.label = win.label
+        if (resolvedSecs !== undefined) existing.windowSeconds = resolvedSecs
+      }
+    }
+  }
+
+  const bucketMap = new Map<string, { info: QuotaIntervalBucketInfo; series: QuotaIntervalSeriesDescriptor[] }>()
+  for (const item of seriesMap.values()) {
+    const bucketInfo = resolveQuotaIntervalBucket(item)
+    const descriptor: QuotaIntervalSeriesDescriptor = {
+      id: item.id,
+      label: item.label,
+      seriesName: extractQuotaSeriesName(item.label),
+      windowSeconds: bucketInfo.windowSeconds,
+      bucket: bucketInfo,
+    }
+    let group = bucketMap.get(bucketInfo.key)
+    if (!group) {
+      group = { info: bucketInfo, series: [] }
+      bucketMap.set(bucketInfo.key, group)
+    }
+    group.series.push(descriptor)
+  }
+
+  return [...bucketMap.values()]
+    .map(group => ({
+      key: group.info.key,
+      label: group.info.label,
+      windowSeconds: group.info.windowSeconds,
+      rateUnit: group.info.rateUnit,
+      series: group.series,
+    }))
+    .sort((a, b) => b.windowSeconds - a.windowSeconds)
+}
+
+export function alignSeriesCycles(
+  seriesList: readonly {
+    readonly seriesId: string
+    readonly seriesName: string
+    readonly color: string
+    readonly windowSeconds: number
+    readonly cycles: readonly QuotaCycleSummary[]
+  }[],
+  windowSeconds: number,
+): readonly AlignedCycleColumn[] {
+  const toleranceMs = Math.max(3_600_000, windowSeconds * 1_000 * 0.15)
+  const columns: {
+    id: string
+    label: string
+    isCurrent: boolean
+    sortMs: number
+    resetAtMs?: number | undefined
+    entries: AlignedCycleEntry[]
+  }[] = []
+
+  seriesList.forEach((series, seriesIndex) => {
+    for (const cycle of series.cycles) {
+      const match = columns.find(col => {
+        if (cycle.isCurrent && col.isCurrent) return true
+        if (!cycle.isCurrent && !col.isCurrent) {
+          if (cycle.resetAtMs !== undefined && col.resetAtMs !== undefined) {
+            return Math.abs(cycle.resetAtMs - col.resetAtMs) <= toleranceMs
+          }
+          return col.label === cycle.label
+        }
+        return false
+      })
+      const entry: AlignedCycleEntry = {
+        seriesId: series.seriesId,
+        seriesName: series.seriesName,
+        seriesIndex,
+        color: series.color,
+        cycle,
+      }
+      if (match) {
+        match.entries.push(entry)
+        if (cycle.resetAtMs !== undefined && match.resetAtMs === undefined) {
+          match.resetAtMs = cycle.resetAtMs
+          match.label = cycle.label
+        }
+        if (cycle.startMs > match.sortMs && cycle.isCurrent) {
+          match.sortMs = cycle.startMs
+        }
+      } else {
+        columns.push({
+          id: `col-${columns.length}-${cycle.id}`,
+          label: cycle.label,
+          isCurrent: cycle.isCurrent,
+          sortMs: cycle.resetAtMs ?? cycle.startMs,
+          ...(cycle.resetAtMs !== undefined ? { resetAtMs: cycle.resetAtMs } : {}),
+          entries: [entry],
+        })
+      }
+    }
+  })
+
+  columns.sort((a, b) => {
+    if (a.isCurrent !== b.isCurrent) return a.isCurrent ? 1 : -1
+    return a.sortMs - b.sortMs
+  })
+
+  return columns.map(col => ({
+    id: col.id,
+    label: col.label,
+    isCurrent: col.isCurrent,
+    sortMs: col.sortMs,
+    ...(col.resetAtMs !== undefined ? { resetAtMs: col.resetAtMs } : {}),
+    entries: col.entries.sort((a, b) => a.seriesIndex - b.seriesIndex),
+  }))
 }
 
 function formatMonthDay(ms: number): string {

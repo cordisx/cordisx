@@ -29,7 +29,11 @@ import { modelStartupLabel } from '../../model-startup-status.js'
 import { startupPageActionAvailable } from '../../model-startup-store.js'
 import { useModelTransfer } from './model-catalog/useModelTransfer.js'
 import { ServiceEditorSubPage } from './model-catalog/SharedModelServices.js'
-import { RuntimeSubscriptionsSection, useRuntimeProfiles } from './model-catalog/RuntimeSubscriptionsSection.js'
+import {
+  RuntimeSubscriptionsSection,
+  useProviderQuotas,
+  useRuntimeProfiles,
+} from './model-catalog/RuntimeSubscriptionsSection.js'
 import { isUnauthenticatedRuntimeGroup } from '../components/quota-client-cache.js'
 import { RegisterRuntimeProfileDialog } from './model-catalog/RegisterRuntimeProfileDialog.js'
 import { RuntimeSubscriptionDetailPage } from './model-catalog/RuntimeSubscriptionDetailPage.js'
@@ -185,6 +189,10 @@ export function ModelServicesPage({
     refreshToken: runtimeRefreshToken,
     onProfilesLoaded: setRuntimeProfiles,
     zh,
+  })
+  const providerQuotas = useProviderQuotas({
+    view: typeof window !== 'undefined' ? window : null,
+    refreshToken: runtimeRefreshToken,
   })
   const aggregatedRuntimeGroups = useMemo(
     () => aggregateRuntimeProfiles(runtimeState.displayProfiles),
@@ -610,6 +618,7 @@ export function ModelServicesPage({
                     if (!normalized) setProviderExpanded(view.bindingRef, open)
                   }}
                   modelPreferences={providerModelPreferencesFor(view.providerId)}
+                  quota={providerQuotas.get(view.providerId)}
                   {...(transfer.exporting
                     ? {
                       exportSelection: {
@@ -667,6 +676,7 @@ export function ModelServicesPage({
                   resetKey={`${normalized}:${[...filters].sort().join(',')}`}
                   modelPreferences={providerModelPreferencesFor(provider.providerId)}
                   searching={normalized.length > 0}
+                  quota={providerQuotas.get(provider.providerId)}
                 />
               )
             })}
@@ -697,6 +707,7 @@ export function ModelServicesPage({
                 resetKey={`${normalized}:${[...filters].sort().join(',')}`}
                 modelPreferences={providerModelPreferencesFor(service.id)}
                 searching={normalized.length > 0}
+                quota={providerQuotas.get(service.id)}
               />
             ))}
           {transfer.exporting && views.length === 0

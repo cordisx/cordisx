@@ -181,7 +181,9 @@
   gap: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-bottom: 24px;
+  padding-bottom: 20px;
+  container-type: inline-size;
+  container-name: cxq-detail-page;
 }
 
 .cxq-detail-page > * {
@@ -190,18 +192,26 @@
 
 .cxq-detail-card {
   display: flex;
+  min-width: 0;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px 0;
+  gap: 8px;
+  padding: 12px 0;
   border: 0;
   border-top: 1px solid color-mix(in srgb, var(--cx-border) 75%, transparent);
   border-radius: 0;
   background: transparent;
 }
 
-.cxq-detail-card:first-child {
+.cxq-detail-page > .cxq-detail-card:first-child {
   border-top: 0;
   padding-top: 4px;
+}
+
+.cxq-detail-pair {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
 }
 
 .cxq-detail-identity {
@@ -220,19 +230,37 @@
 
 .cxq-section-title {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--cx-text);
 }
 
+.cxq-windows-grid {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
 .cxq-window-card {
   display: flex;
+  min-width: 0;
   flex-direction: column;
-  gap: 10px;
-  padding: 0;
+  gap: 5px;
+  padding: 8px 0;
   border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--cx-border) 55%, transparent);
   border-radius: 0;
   background: transparent;
+}
+
+.cxq-window-card:first-child {
+  border-top: 0;
+  padding-top: 2px;
+}
+
+.cxq-window-card:last-child {
+  padding-bottom: 2px;
 }
 
 .cxq-window-head {
@@ -245,12 +273,12 @@
 .cxq-window-pct-group {
   display: inline-flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 6px;
   font-variant-numeric: tabular-nums;
 }
 
 .cxq-window-remaining {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 650;
   color: #15803d;
 }
@@ -268,27 +296,39 @@
   color: var(--cx-muted);
 }
 
+.cxq-window-idle-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--cx-muted);
+}
+
 .cxq-pace-legend {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  font-size: 11px;
+  gap: 2px 10px;
+  font-size: 10.5px;
+  line-height: 1.35;
   color: var(--cx-muted);
 }
 
 .cxq-kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  gap: 8px 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px 14px;
   margin: 0;
 }
 
 .cxq-kpi-item {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 4px 0;
+  min-width: 0;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 8px;
+  padding: 1px 0;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -297,14 +337,49 @@
 .cxq-kpi-item dt {
   font-size: 10.5px;
   color: var(--cx-muted);
+  white-space: nowrap;
 }
 
 .cxq-kpi-item dd {
   margin: 0;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--cx-text);
   font-variant-numeric: tabular-nums;
+}
+
+@container cxq-detail-page (min-width: 720px) {
+  .cxq-windows-grid[data-windows-layout="multi"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 24px;
+  }
+
+  .cxq-windows-grid[data-windows-layout="multi"]
+    > .cxq-window-card:nth-child(-n+2) {
+    border-top: 0;
+    padding-top: 2px;
+  }
+
+  .cxq-detail-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0;
+    border-top: 1px solid color-mix(in srgb, var(--cx-border) 75%, transparent);
+  }
+
+  .cxq-detail-pair > .cxq-detail-card {
+    border-top: 0;
+  }
+
+  .cxq-detail-pair > .cxq-detail-card:first-child {
+    padding-right: 22px;
+    padding-top: 12px;
+  }
+
+  .cxq-detail-pair > .cxq-detail-card:nth-child(2) {
+    padding-left: 22px;
+    border-left: 1px solid
+      color-mix(in srgb, var(--cx-border) 60%, transparent);
+  }
 }
 
 .cxq-history-wrap {
@@ -335,7 +410,8 @@
 .cxq-history-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px 16px;
+  gap: 5px 14px;
+  margin-top: 6px;
   font-size: 11px;
   color: var(--cx-muted);
 }
@@ -363,7 +439,7 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   padding: 2px;
   border-radius: 8px;
   background: color-mix(in srgb, var(--cx-text) 6%, transparent);

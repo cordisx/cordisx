@@ -82,7 +82,18 @@ export function QuotaWindowChips({
         : null}
       {groups.map(group => (
         <span key={group.key} className="cxr-quota-chip-group" data-quota-group={group.key}>
-          {group.brands.length > 0
+          {group.brands.length === 2
+            ? (
+              <span className="cxr-quota-split-brand" data-quota-split-brand="true" aria-hidden="true">
+                <span className="cxr-quota-split-brand-a">
+                  <ModelBrandIcon brand={group.brands[0]!} kind="model" />
+                </span>
+                <span className="cxr-quota-split-brand-b">
+                  <ModelBrandIcon brand={group.brands[1]!} kind="model" />
+                </span>
+              </span>
+            )
+            : group.brands.length > 0
             ? (
               <span className="cxr-quota-group-icons" aria-hidden="true">
                 {group.brands.map(brand => <ModelBrandIcon key={brand} brand={brand} kind="model" />)}
@@ -96,17 +107,19 @@ export function QuotaWindowChips({
             const tooltip = reset
               ? (zh ? `剩余 ${rem}% · ${reset}` : `${rem}% left · ${reset}`)
               : (zh ? `剩余 ${rem}%` : `${rem}% left`)
+            const ariaLabel = `${shortLabel} · ${tooltip}`
             return (
               <span
                 key={win.id}
                 className="cxr-quota-chip"
                 data-quota-window-chip={win.id}
+                data-remaining-percent={rem}
                 data-tone={tone}
                 title={tooltip}
+                aria-label={ariaLabel}
               >
                 <span className="cxr-quota-chip-label">{shortLabel}</span>
                 <MiniQuotaRing remainingPercent={win.remainingPercent} size={14} />
-                <span className="cxr-quota-chip-pct">{rem}%</span>
               </span>
             )
           })}

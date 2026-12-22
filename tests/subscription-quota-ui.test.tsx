@@ -241,9 +241,12 @@ describe('SubscriptionQuotaAction', () => {
     expect(popover.querySelectorAll('.cxr-quota-tile-dot').length).toBe(4)
     expect(popover.textContent).not.toContain('偏高')
     expect(popover.textContent).not.toContain('正常')
-    // Remaining % ring chip shown for Codex (90% used -> 10% left, danger red)
+    // Remaining % ring chip shown for Codex (90% used -> 10% left, danger red); numeric % hidden beside ring
     const codexChip = popover.querySelector('[data-quota-window-chip="primary-7d"]')!
-    expect(codexChip.textContent).toContain('10%')
+    expect(codexChip.textContent).toBe('7d')
+    expect(codexChip.getAttribute('data-remaining-percent')).toBe('10')
+    expect(codexChip.getAttribute('aria-label')).toContain('10%')
+    expect(codexChip.getAttribute('title')).toContain('10%')
     expect(codexChip.getAttribute('data-tone')).toBe('danger')
     expect(codexChip.querySelector('.cxr-quota-ring')).not.toBeNull()
     expect(dom.window.document.querySelector('.cxr-quota-dot')?.getAttribute('data-level')).toBe('warning')

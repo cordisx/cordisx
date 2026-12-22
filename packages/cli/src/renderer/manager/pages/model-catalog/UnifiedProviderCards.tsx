@@ -2,6 +2,8 @@ import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import type { BrandIconV1 } from '@cordisx/protocol/brand-icon/v1'
 import { inferModelBrand, inferProviderBrand, type ProviderBrandChoice } from '../../../../model-selector-branding.js'
 import type { ModelServiceView } from '../../../../model-service-contracts.js'
+import type { QuotaEntry } from '../../../../quota/types.js'
+import { QuotaWindowChips } from '../../components/QuotaWindowChips.js'
 import { CodexBrandIcon } from '../../../host-ui/CodexBrandIcon.js'
 import { EmptyStateIllustration } from '../../../host-ui/EmptyStateIllustration.js'
 import { HostBrandIcon } from '../../../host-ui/HostBrandIcon.js'
@@ -227,6 +229,43 @@ export function ProviderCapabilityPills({
           <ProviderCapabilityIcon badgeId={badge.id} />
         </span>
       ))}
+    </span>
+  )
+}
+
+export function hasLiveProviderQuota(quota: QuotaEntry | undefined): boolean {
+  return Boolean(quota && (quota.windows.length > 0 || quota.balance !== undefined))
+}
+
+export function ProviderMetaRow({
+  providerId,
+  sharedService,
+  quota,
+  locale,
+}: {
+  readonly providerId: string
+  readonly sharedService: ModelServiceView | undefined
+  readonly quota?: QuotaEntry | undefined
+  readonly locale: string
+}) {
+  const badges = providerCapabilityBadges(providerId, sharedService, locale)
+  const showQuota = hasLiveProviderQuota(quota)
+  if (badges.length === 0 && !showQuota) return null
+  const zh = locale.startsWith('zh')
+  return (
+    <span className="cxms-provider-meta-row">
+      <ProviderCapabilityPills
+        providerId={providerId}
+        sharedService={sharedService}
+        locale={locale}
+      />
+      {showQuota && quota
+        ? (
+          <span className="cxms-provider-quota-inline" data-provider-quota-inline={providerId}>
+            <QuotaWindowChips windows={quota.windows} balance={quota.balance} zh={zh} />
+          </span>
+        )
+        : null}
     </span>
   )
 }
@@ -548,6 +587,7 @@ export function UnifiedProviderCard({
   onOpenDetail,
   modelPreferences,
   searching = false,
+  quota,
 }: {
   readonly provider: ModelProviderSnapshot['providers'][number]
   readonly sharedService?: ModelServiceView | undefined
@@ -567,6 +607,7 @@ export function UnifiedProviderCard({
   readonly onOpenDetail?: (() => void) | undefined
   readonly modelPreferences?: ProviderModelPreferencesHandle | undefined
   readonly searching?: boolean | undefined
+  readonly quota?: QuotaEntry | undefined
 }) {
   const [showHidden, setShowHidden] = useState(false)
   const copy = modelProviderCopy(locale)
@@ -652,6 +693,7 @@ export function UnifiedProviderCard({
     )
   }
 
+  const showPlanPill = hasLiveProviderQuota(quota) && Boolean(quota?.planLabel?.trim())
   const detailLabel = locale.startsWith('zh') ? `查看 ${title} 详情` : `Open ${title} details`
   const iconBadge = (
     <ProviderIconBadge
@@ -735,10 +777,12 @@ export function UnifiedProviderCard({
                     {title.toLocaleLowerCase() === provider.providerId.toLocaleLowerCase()
                       ? null
                       : <code>{provider.providerId}</code>}
+                    {showPlanPill ? <span className="cxr-quota-plan-pill">{quota!.planLabel!.trim()}</span> : null}
                   </span>
-                  <ProviderCapabilityPills
+                  <ProviderMetaRow
                     providerId={provider.providerId}
                     sharedService={sharedService}
+                    quota={quota}
                     locale={locale}
                   />
                 </span>
@@ -762,10 +806,12 @@ export function UnifiedProviderCard({
                   {title.toLocaleLowerCase() === provider.providerId.toLocaleLowerCase()
                     ? null
                     : <code>{provider.providerId}</code>}
+                  {showPlanPill ? <span className="cxr-quota-plan-pill">{quota!.planLabel!.trim()}</span> : null}
                 </span>
-                <ProviderCapabilityPills
+                <ProviderMetaRow
                   providerId={provider.providerId}
                   sharedService={sharedService}
+                  quota={quota}
                   locale={locale}
                 />
               </span>

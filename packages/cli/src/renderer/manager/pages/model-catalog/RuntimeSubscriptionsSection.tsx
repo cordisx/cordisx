@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
 import type { CordisXSessionPrincipalV1 } from '../../../../cli/manager-auth-principal.js'
-import type { RuntimeProfileSummary } from '../../../../quota/types.js'
+import type { QuotaEntry, QuotaSnapshot, RuntimeProfileSummary } from '../../../../quota/types.js'
 import { HostIcon } from '../../../host-ui/HostIcon.js'
 import { IconButton } from '../../../host-ui/IconButton.js'
 import { ModelBrandIcon } from '../../../host-ui/ModelBrandIcon.js'
 import {
   DEFAULT_RUNTIME_PLACEHOLDERS,
+  readCachedQuotaSnapshot,
   readCachedRuntimeProfiles,
+  writeCachedQuotaSnapshot,
   writeCachedRuntimeProfiles,
 } from '../../components/quota-client-cache.js'
 import {
@@ -221,6 +223,93 @@ export function useRuntimeProfiles({
     error,
     reload: loadProfiles,
   }
+}
+
+/** Cached + SWR loader for live model-service quota entries keyed by `providerId`. */
+export function useProviderQuotas({
+  view,
+  refreshToken = 0,
+}: {
+  readonly view: Window | null | undefined
+  readonly refreshToken?: number
+}): ReadonlyMap<string, QuotaEntry> {
+  const principalWin = (view ?? (typeof window !== 'undefined' ? window : null)) as PrincipalWindow | null
+  const isGuestReadOnly = principalWin?.__cordisxSessionPrincipalV1?.mode === 'guest-readonly'
+  const viewRef = useRef<PrincipalWindow | null>(principalWin)
+  viewRef.current = principalWin
+  const mountedRef = useRef(true)
+
+  const [snapshot, setSnapshot] = useState<QuotaSnapshot | undefined>(() =>
+    isGuestReadOnly ? undefined : readCachedQuotaSnapshot(principalWin)
+  )
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const loadQuotas = useCallback(async (forceRefresh = false) => {
+    const win = (viewRef.current ?? (typeof window !== 'undefined' ? window : null)) as PrincipalWindow | null
+    if (win?.__cordisxSessionPrincipalV1?.mode === 'guest-readonly') return
+    const fetchFn = win?.fetch ?? (typeof fetch === 'function' ? fetch : undefined)
+    if (!fetchFn) return
+    try {
+      const url = forceRefresh ? '/api/quotas?refresh=1' : '/api/quotas'
+      const res = await fetchFn(url, { credentials: 'same-origin' })
+      if (!res.ok || !mountedRef.current) return
+      const data = await res.json() as QuotaSnapshot
+      if (!mountedRef.current || !data || !Array.isArray(data.entries)) return
+      setSnapshot(data)
+      writeCachedQuotaSnapshot(win, data)
+      if (data.stale === true && !forceRefresh) {
+        void fetchFn('/api/quotas?refresh=1', { credentials: 'same-origin' })
+          .then(async freshRes => {
+            if (!freshRes.ok || !mountedRef.current) return
+            const freshData = await freshRes.json() as QuotaSnapshot
+            if (!mountedRef.current || !freshData || !Array.isArray(freshData.entries)) return
+            setSnapshot(freshData)
+            writeCachedQuotaSnapshot(win, freshData)
+          })
+          .catch(() => undefined)
+      }
+    } catch {
+      // Inline quota chips are opportunistic; detail views surface per-provider errors.
+    }
+  }, [])
+
+  useEffect(() => {
+    if (isGuestReadOnly) return
+    void loadQuotas(refreshToken > 0)
+  }, [isGuestReadOnly, loadQuotas, refreshToken])
+
+  useEffect(() => {
+    if (isGuestReadOnly) return
+    const win = viewRef.current ?? (typeof window !== 'undefined' ? window : null)
+    const doc = win?.document ?? (typeof document !== 'undefined' ? document : null)
+    if (!win || !doc) return
+    const onFocus = () => void loadQuotas(false)
+    const onVisibility = () => {
+      if (doc.visibilityState === 'visible') void loadQuotas(false)
+    }
+    win.addEventListener('focus', onFocus)
+    doc.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      win.removeEventListener('focus', onFocus)
+      doc.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [isGuestReadOnly, loadQuotas])
+
+  return useMemo(() => {
+    const map = new Map<string, QuotaEntry>()
+    for (const entry of snapshot?.entries ?? []) {
+      if (entry.kind === 'model-service' && entry.providerId) {
+        map.set(entry.providerId, entry)
+      }
+    }
+    return map
+  }, [snapshot])
 }
 
 export function RuntimeSubscriptionsSection({
