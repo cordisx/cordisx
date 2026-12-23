@@ -116,6 +116,20 @@ function focusableElements(root: HTMLElement): HTMLElement[] {
   })
 }
 
+interface WindowControlsOverlayLike {
+  readonly visible?: boolean
+  addEventListener?(type: 'geometrychange', listener: () => void): void
+  removeEventListener?(type: 'geometrychange', listener: () => void): void
+}
+
+function detectPwaWindowControlsOverlay(view: Window | null): boolean {
+  if (!view) return false
+  const wco = (view.navigator as { readonly windowControlsOverlay?: WindowControlsOverlayLike } | undefined)
+    ?.windowControlsOverlay
+  if (wco?.visible === true) return true
+  return view.matchMedia?.('(display-mode: window-controls-overlay)').matches === true
+}
+
 function resolveDefaultLabels(doc: Document | null): ResourceViewerLabels {
   const lang = doc?.documentElement.lang || (typeof navigator !== 'undefined' ? navigator.language : '')
   return /^zh/iu.test(lang) ? ZH_LABELS : EN_LABELS
@@ -255,6 +269,7 @@ export function ResourceViewer({
   const [failedKey, setFailedKey] = React.useState<string | undefined>(undefined)
   const [naturalDims, setNaturalDims] = React.useState<Readonly<{ width: number; height: number }> | undefined>()
   const [copied, setCopied] = React.useState(false)
+  const [pwaWco, setPwaWco] = React.useState(false)
 
   const rootRef = React.useRef<HTMLDivElement>(null)
   const stageRef = React.useRef<HTMLDivElement>(null)
@@ -367,6 +382,29 @@ export function ResourceViewer({
     return () => {
       doc.removeEventListener('fullscreenchange', updateTarget)
       doc.removeEventListener('webkitfullscreenchange', updateTarget)
+    }
+  }, [doc, open])
+
+  React.useEffect(() => {
+    if (!open || !doc) {
+      setPwaWco(false)
+      return
+    }
+    const view = doc.defaultView
+    if (!view) {
+      setPwaWco(false)
+      return
+    }
+    const update = () => setPwaWco(detectPwaWindowControlsOverlay(view))
+    update()
+    const wco = (view.navigator as { readonly windowControlsOverlay?: WindowControlsOverlayLike } | undefined)
+      ?.windowControlsOverlay
+    const wcoQuery = view.matchMedia?.('(display-mode: window-controls-overlay)')
+    wco?.addEventListener?.('geometrychange', update)
+    wcoQuery?.addEventListener?.('change', update)
+    return () => {
+      wco?.removeEventListener?.('geometrychange', update)
+      wcoQuery?.removeEventListener?.('change', update)
     }
   }, [doc, open])
 
@@ -536,6 +574,7 @@ export function ResourceViewer({
       aria-modal="true"
       aria-label={ariaLabel ?? (titleText || labels.dialogLabel)}
       data-has-thumbs={shouldShowThumbs && count > 1 ? 'true' : 'false'}
+      data-pwa-wco={pwaWco ? 'true' : undefined}
       data-scale={transform.scale.toFixed(3)}
       tabIndex={-1}
       onKeyDown={handleDialogKeyDown}

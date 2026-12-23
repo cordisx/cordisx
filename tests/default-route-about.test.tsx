@@ -122,7 +122,7 @@ describe('default Manager landing route and Home navigation', () => {
     }
   })
 
-  it('navigates Home button in standalone app window titlebar to about (/manager/about)', async () => {
+  it('does not render the custom back/forward/home app window titlebar in standalone PWA mode', async () => {
     const dom = installDom('http://127.0.0.1:43123/manager/plugins')
     const controller = new HostManagerNavigationController()
     const model = managerModel(managerSnapshot({ localization: { locale: 'en', direction: 'ltr', version: 1 } }))
@@ -134,14 +134,7 @@ describe('default Manager landing route and Home navigation', () => {
         })
       })
       expect(dom.window.location.pathname).toBe('/manager/plugins')
-      const homeBtn = dom.window.document.querySelector<HTMLButtonElement>(
-        '.cxr-app-window-titlebar button[aria-label="Home"]',
-      )
-      expect(homeBtn).not.toBeNull()
-      await act(async () => {
-        homeBtn!.click()
-      })
-      expect(dom.window.location.pathname).toBe('/manager/about')
+      expect(dom.window.document.querySelector('.cxr-app-window-titlebar')).toBeNull()
     } finally {
       await act(async () => dispose?.())
       dom.window.close()

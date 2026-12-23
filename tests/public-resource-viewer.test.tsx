@@ -255,4 +255,42 @@ describe('public ResourceViewer', () => {
     })
     dom.window.close()
   })
+
+  it('tracks PWA window-controls-overlay visibility via data-pwa-wco', async () => {
+    const dom = installDom()
+    const listeners = new Set<() => void>()
+    const wco = {
+      visible: true,
+      addEventListener: (_type: string, listener: () => void) => {
+        listeners.add(listener)
+      },
+      removeEventListener: (_type: string, listener: () => void) => {
+        listeners.delete(listener)
+      },
+    }
+    Object.defineProperty(dom.window.navigator, 'windowControlsOverlay', {
+      configurable: true,
+      value: wco,
+    })
+    const host = dom.window.document.querySelector<HTMLElement>('#root')!
+    const root = createRoot(host)
+
+    await act(async () => {
+      root.render(<ResourceViewer open items={SAMPLE_ITEMS} onClose={() => {}} />)
+    })
+
+    const dialog = dom.window.document.body.querySelector<HTMLElement>('.cxr-ui-rv')!
+    expect(dialog.getAttribute('data-pwa-wco')).toBe('true')
+
+    wco.visible = false
+    await act(async () => {
+      for (const listener of listeners) listener()
+    })
+    expect(dialog.getAttribute('data-pwa-wco')).toBeNull()
+
+    await act(async () => {
+      root.unmount()
+    })
+    dom.window.close()
+  })
 })
