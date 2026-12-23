@@ -1,7 +1,15 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import os from 'node:os'
 import path from 'node:path'
 import { resolveHomeConfigPath } from '../config/home-config.js'
 import { CONVERSATIONS_UI_CONFIG_NAMESPACE, type LayeredConfigEngine } from '../config/layered-config.js'
+import {
+  isValidRolloutImageRef,
+  isValidStagedAttachmentPreviewId,
+  isValidStagedProfileId,
+  readCodexRolloutInputImage,
+  readStagedImageAttachment,
+} from '../launcher/attachment-preview.js'
 import {
   AttachmentStagingError,
   parseMultipartSingleFile,
@@ -18,6 +26,7 @@ import type { ManagerOwner } from './manager-owner.js'
 import type { ManagerWebOpenResult } from './manager-web-renderer-open.js'
 import { managerWebBody as body, managerWebJson as json, managerWebObject as object } from './manager-web-http.js'
 
+export const ATTACHMENT_PREVIEW_ENDPOINT = '/api/renderer/attachments/preview'
 export const WORKSPACE_SKILLS_ENDPOINT = '/api/renderer/workspace/skills'
 export const WORKSPACE_GIT_META_ENDPOINT = '/api/renderer/workspace/git-meta'
 export const WORKSPACE_GIT_CLONE_ENDPOINT = '/api/renderer/workspace/git-clone'
@@ -69,6 +78,7 @@ export async function handleManagerWebAttachmentHttp(input: {
   if (
     pathname !== '/api/renderer/attachments/upload'
     && pathname !== '/api/renderer/attachments/remove'
+    && pathname !== ATTACHMENT_PREVIEW_ENDPOINT
     && pathname !== '/api/renderer/workspace/entries'
     && pathname !== WORKSPACE_SKILLS_ENDPOINT
     && pathname !== WORKSPACE_GIT_META_ENDPOINT
@@ -190,6 +200,63 @@ export async function handleManagerWebAttachmentHttp(input: {
       json(response, 400, { ok: false, error: message, code })
       return true
     }
+  }
+
+  if (pathname === ATTACHMENT_PREVIEW_ENDPOINT) {
+    const allowedPreviewKeys = new Set(['stagedId', 'stagedProfileId', 'rolloutImage'])
+    if (Object.keys(payload).some(key => !allowedPreviewKeys.has(key))) {
+      json(response, 400, { ok: false, error: 'Invalid attachment preview request', code: 'invalid-request' })
+      return true
+    }
+    const stagedId = payload.stagedId
+    const stagedProfileId = payload.stagedProfileId === undefined ? owner.profileId : payload.stagedProfileId
+    const rolloutImage = payload.rolloutImage
+    const hasStaged = stagedId !== undefined
+    const hasRollout = rolloutImage !== undefined
+    if (!hasStaged && !hasRollout) {
+      json(response, 400, { ok: false, error: 'Missing image preview reference', code: 'invalid-request' })
+      return true
+    }
+    if (hasStaged && (!isValidStagedAttachmentPreviewId(stagedId) || !isValidStagedProfileId(stagedProfileId))) {
+      json(response, 400, { ok: false, error: 'Invalid staged attachment reference', code: 'invalid-request' })
+      return true
+    }
+    if (hasRollout && !isValidRolloutImageRef(rolloutImage)) {
+      json(response, 400, { ok: false, error: 'Invalid rollout image reference', code: 'invalid-request' })
+      return true
+    }
+    const userHome = input.userHomeDir && path.isAbsolute(input.userHomeDir) ? input.userHomeDir : os.homedir()
+    let resolved
+    if (hasStaged) {
+      resolved = await readStagedImageAttachment({
+        homeDirs: [homeDir, path.join(userHome, '.cordisx')],
+        profileId: stagedProfileId as string,
+        id: stagedId as string,
+      })
+    }
+    if (!resolved && hasRollout) {
+      resolved = await readCodexRolloutInputImage({
+        ref: rolloutImage as Parameters<typeof readCodexRolloutInputImage>[0]['ref'],
+        userHomeDir: userHome,
+      })
+    }
+    if (!activeSession()) {
+      revoked()
+      return true
+    }
+    if (!resolved) {
+      json(response, 404, { ok: false, error: 'Image preview not found', code: 'not-found' })
+      return true
+    }
+    response.writeHead(200, {
+      'content-type': resolved.mediaType,
+      'content-length': String(resolved.bytes.byteLength),
+      'cache-control': 'private, max-age=3600',
+      'x-content-type-options': 'nosniff',
+      'content-disposition': 'inline',
+    })
+    response.end(resolved.bytes)
+    return true
   }
 
   if (pathname === WORKSPACE_SKILLS_ENDPOINT) {

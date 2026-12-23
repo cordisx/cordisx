@@ -14,8 +14,8 @@ import {
 
 export const ATTACHMENT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000
 export const ATTACHMENT_MAX_DIR_FILES = 500
-const PROFILE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u
-const SAFE_ATTACHMENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/u
+export const PROFILE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u
+export const SAFE_ATTACHMENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/u
 
 const EXTENSION_MIME: Readonly<Record<string, string>> = {
   '.png': 'image/png',
@@ -90,7 +90,7 @@ export function cleanDisplayFilename(rawName: string): string {
   return base.slice(0, 256)
 }
 
-function sniffImageMediaType(head: Uint8Array): string | undefined {
+export function sniffImageMediaType(head: Uint8Array): string | undefined {
   if (
     head.length >= 8 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47
     && head[4] === 0x0d && head[5] === 0x0a && head[6] === 0x1a && head[7] === 0x0a

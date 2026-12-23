@@ -345,9 +345,26 @@ export interface CordisXMessageAttestationProjection {
   readonly spoofDetected?: boolean
 }
 
+export interface CordisXTaskImageRolloutRef {
+  readonly sessionId: string
+  readonly lineOffset: number
+  readonly imageIndex: number
+}
+
+export interface CordisXTaskImagePreviewRef {
+  readonly id: string
+  readonly stagedId?: string
+  readonly stagedProfileId?: string
+  readonly rolloutImage?: CordisXTaskImageRolloutRef
+  readonly dataUrl?: string
+  readonly mediaType?: string
+  readonly alt?: string
+}
+
 export interface CordisXTaskContentItem {
   readonly activity?: import('@cordisx/protocol/platform-history-activity/v1').PlatformHistoryActivityV1
   readonly attachmentSummary?: import('@cordisx/protocol/platform-history-activity/v1').PlatformImageAttachmentSummaryV1
+  readonly imageAttachments?: readonly CordisXTaskImagePreviewRef[]
   readonly inputAssociation?: {
     readonly contract: 'cordisx.platform-history-input-association/v1'
     readonly schemaVersion: 1

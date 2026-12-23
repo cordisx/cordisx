@@ -11,12 +11,15 @@ import { classifyHttpDisconnect, readHttpErrorCode, type TerminalDisconnectReaso
 
 const UPLOAD_BINDING = '__cordisxPlatformAttachmentUploadV1'
 const REMOVE_BINDING = '__cordisxPlatformAttachmentRemoveV1'
+const ATTACHMENT_PREVIEW_BINDING = '__cordisxPlatformAttachmentPreviewV1'
 const WORKSPACE_SEARCH_BINDING = '__cordisxPlatformWorkspaceSearchV1'
 const WORKSPACE_SKILLS_BINDING = '__cordisxPlatformWorkspaceSkillsV1'
 const WORKSPACE_GIT_META_BINDING = '__cordisxPlatformWorkspaceGitMetaV1'
 const WORKSPACE_GIT_CLONE_BINDING = '__cordisxPlatformWorkspaceGitCloneV1'
 const CHANNEL_SENDER_AVATAR_BINDING = '__cordisxPlatformChannelSenderAvatarV1'
 const SAFE_CHANNEL_AVATAR_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/u
+const SAFE_PREVIEW_IMAGE_MIME_RE = /^image\/(?:png|jpeg|webp|gif)\b/iu
+const MAX_PREVIEW_BLOBS = 64
 
 export interface CordisXWorkspaceSkillEntry {
   readonly name: string
@@ -46,6 +49,20 @@ export interface CordisXWorkspaceSkillsRequest {
 export type CordisXWorkspaceSkillsResult =
   | { readonly ok: true; readonly skills: readonly CordisXWorkspaceSkillEntry[] }
   | { readonly ok: false; readonly error: string; readonly code: string }
+
+export interface CordisXAttachmentPreviewRequest {
+  readonly stagedId?: string
+  readonly stagedProfileId?: string
+  readonly rolloutImage?: {
+    readonly sessionId: string
+    readonly lineOffset: number
+    readonly imageIndex: number
+  }
+}
+
+export type CordisXAttachmentPreviewResult =
+  | { readonly ok: true; readonly objectUrl: string; readonly mediaType: string }
+  | { readonly ok: false; readonly code: string }
 
 export interface CordisXChannelSenderAvatarRequest {
   readonly adapterId: string
@@ -503,8 +520,76 @@ export function installIndependentAttachmentBindings(input: {
     )
   }
 
+  const previewBlobs = new Map<string, { readonly objectUrl: string; readonly mediaType: string }>()
+  const previewAttachment = async (
+    request: CordisXAttachmentPreviewRequest,
+  ): Promise<CordisXAttachmentPreviewResult> => {
+    const unavailable: CordisXAttachmentPreviewResult = { ok: false, code: 'unavailable' }
+    if (!request || typeof request !== 'object') return { ok: false, code: 'invalid-request' }
+    const payload: Record<string, unknown> = {}
+    if (typeof request.stagedId === 'string' && request.stagedId) {
+      payload.stagedId = request.stagedId
+      if (typeof request.stagedProfileId === 'string' && request.stagedProfileId) {
+        payload.stagedProfileId = request.stagedProfileId
+      }
+    }
+    if (request.rolloutImage && typeof request.rolloutImage === 'object') {
+      payload.rolloutImage = {
+        sessionId: request.rolloutImage.sessionId,
+        lineOffset: request.rolloutImage.lineOffset,
+        imageIndex: request.rolloutImage.imageIndex,
+      }
+    }
+    if (Object.keys(payload).length === 0) return { ok: false, code: 'invalid-request' }
+    const cacheKey = JSON.stringify(payload)
+    const cached = previewBlobs.get(cacheKey)
+    if (cached) {
+      previewBlobs.delete(cacheKey)
+      previewBlobs.set(cacheKey, cached)
+      return { ok: true, objectUrl: cached.objectUrl, mediaType: cached.mediaType }
+    }
+    return await withRequest(
+      15_000,
+      unavailable,
+      async signal =>
+        await input.window.fetch('/api/renderer/attachments/preview', {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${currentSessionToken}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify(payload),
+          cache: 'no-store',
+          credentials: 'omit',
+          redirect: 'error',
+          referrerPolicy: 'no-referrer',
+          signal,
+        }),
+      async response => {
+        if (!response.ok) return { ok: false, code: response.status === 404 ? 'not-found' : 'unavailable' }
+        const contentType = response.headers.get('content-type') ?? ''
+        const mimeMatch = SAFE_PREVIEW_IMAGE_MIME_RE.exec(contentType)
+        if (!mimeMatch) return { ok: false, code: 'invalid-content-type' }
+        const blob = await response.blob()
+        if (input.isClosed() || blob.size === 0) return unavailable
+        const objectUrl = URL.createObjectURL(blob)
+        const mediaType = mimeMatch[0].toLowerCase()
+        previewBlobs.set(cacheKey, { objectUrl, mediaType })
+        while (previewBlobs.size > MAX_PREVIEW_BLOBS) {
+          const oldestKey = previewBlobs.keys().next().value
+          if (oldestKey === undefined) break
+          const oldest = previewBlobs.get(oldestKey)
+          previewBlobs.delete(oldestKey)
+          if (oldest) URL.revokeObjectURL(oldest.objectUrl)
+        }
+        return { ok: true, objectUrl, mediaType }
+      },
+    )
+  }
+
   host[UPLOAD_BINDING] = upload
   host[REMOVE_BINDING] = remove
+  host[ATTACHMENT_PREVIEW_BINDING] = previewAttachment
   host[WORKSPACE_SEARCH_BINDING] = searchEntries
   host[WORKSPACE_SKILLS_BINDING] = listWorkspaceSkills
   host[WORKSPACE_GIT_META_BINDING] = resolveWorkspaceGitMetaBridge
@@ -514,8 +599,13 @@ export function installIndependentAttachmentBindings(input: {
   const dispose = () => {
     for (const controller of active) controller.abort()
     active.clear()
+    for (const entry of previewBlobs.values()) {
+      URL.revokeObjectURL(entry.objectUrl)
+    }
+    previewBlobs.clear()
     if (host[UPLOAD_BINDING] === upload) delete host[UPLOAD_BINDING]
     if (host[REMOVE_BINDING] === remove) delete host[REMOVE_BINDING]
+    if (host[ATTACHMENT_PREVIEW_BINDING] === previewAttachment) delete host[ATTACHMENT_PREVIEW_BINDING]
     if (host[WORKSPACE_SEARCH_BINDING] === searchEntries) delete host[WORKSPACE_SEARCH_BINDING]
     if (host[WORKSPACE_SKILLS_BINDING] === listWorkspaceSkills) delete host[WORKSPACE_SKILLS_BINDING]
     if (host[WORKSPACE_GIT_META_BINDING] === resolveWorkspaceGitMetaBridge) delete host[WORKSPACE_GIT_META_BINDING]
