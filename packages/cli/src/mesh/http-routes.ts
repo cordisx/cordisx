@@ -563,6 +563,10 @@ export async function handleMeshPeerHttpRoutes(input: {
       nodeId: selfNodeId,
       sessions: summaries,
       fullSessions,
+      ...(categoryAllowed && listed.value.nativeGroups?.length ? { nativeGroups: listed.value.nativeGroups } : {}),
+      ...(categoryAllowed && listed.value.nativeProjects?.length
+        ? { nativeProjects: listed.value.nativeProjects }
+        : {}),
       ...(listed.value.nextCursor ? { nextCursor: listed.value.nextCursor } : {}),
     }
     writeJson(response, 200, resPayload)

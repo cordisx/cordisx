@@ -207,6 +207,8 @@ export async function listTasksViaLocalHistory(input: {
       return true
     })
   let meshSummaries: readonly CordisXSessionSummary[] = []
+  const meshNativeGroups: NonNullable<CordisXSessionPage['nativeGroups']>[number][] = []
+  const meshNativeProjects: NonNullable<CordisXSessionPage['nativeProjects']>[number][] = []
   if (meshProviderIds.length > 0 && input.query.cursor === undefined) {
     const byPeer = new Map<string, string[]>()
     for (const providerId of meshProviderIds) {
@@ -237,6 +239,8 @@ export async function listTasksViaLocalHistory(input: {
     const deduped: CordisXSessionSummary[] = []
     for (const result of settled) {
       if (result.status !== 'fulfilled' || !result.value?.ok) continue
+      if (result.value.value.nativeGroups?.length) meshNativeGroups.push(...result.value.value.nativeGroups)
+      if (result.value.value.nativeProjects?.length) meshNativeProjects.push(...result.value.value.nativeProjects)
       for (const session of result.value.value.sessions) {
         const key = `${session.ref.providerId}\0${session.ref.remoteSessionId}`
         if (seen.has(key)) continue
@@ -250,6 +254,9 @@ export async function listTasksViaLocalHistory(input: {
     input.query,
     [...input.externalSummaries(), ...meshSummaries],
     input.shadowedAgyNativeIds,
+    meshNativeGroups.length > 0 || meshNativeProjects.length > 0
+      ? { nativeGroups: meshNativeGroups, nativeProjects: meshNativeProjects }
+      : undefined,
   )
   if (
     page.ok
