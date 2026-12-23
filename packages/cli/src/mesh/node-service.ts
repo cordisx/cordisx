@@ -184,7 +184,8 @@ export class MeshNodeService {
     return this.sessionZones.get(remoteSessionId)
   }
   resolveItemZones(session: Parameters<MeshSessionZoneIndex['resolve']>[0]): readonly string[] {
-    return this.sessionZones.resolve(session, this.options.resolveSessionZones)
+    const soleZoneId = this.zoneRuntimes.size === 1 ? this.zoneRuntimes.keys().next().value : undefined
+    return this.sessionZones.resolve(session, this.options.resolveSessionZones, soleZoneId)
   }
   get homeDir(): string {
     return this.options.homeDir

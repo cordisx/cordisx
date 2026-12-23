@@ -18,7 +18,7 @@ import {
 } from '../control-plane/index.js'
 import { MeshIdentityStore } from '../mesh/identity-store.js'
 import { MeshPeerRegistry } from '../mesh/peer-registry.js'
-import { parseMeshProviderId } from '../mesh/protocol-v1.js'
+import { MESH_DEFAULT_ZONE_ID, type MeshNodeDescriptor, parseMeshProviderId } from '../mesh/protocol-v1.js'
 import type { CordisXCliRuntime } from './run-runtime.js'
 import { rootFromConfigPath } from './run-support.js'
 
@@ -156,7 +156,7 @@ function formatTaskSummaryLine(task: ControlPlaneTaskSummaryV1): string {
   }  state=${turnBadge}  cwd=${workspace}${title}`
 }
 
-async function resolveMeshNodeSelection(
+export async function resolveMeshNodeSelection(
   homeDir: string,
   nodeSelector: string,
 ): Promise<
@@ -169,12 +169,27 @@ async function resolveMeshNodeSelection(
   if (selector === 'local' || selector === 'self') return { mode: 'local' }
 
   const identityStore = new MeshIdentityStore(homeDir)
-  const peerRegistry = new MeshPeerRegistry(homeDir)
-  const [self, peers] = await Promise.all([identityStore.load(), peerRegistry.listPeers()])
+  const self = await identityStore.load()
 
   if (self && (self.nodeId === selector || self.displayName.toLowerCase() === selector.toLowerCase())) {
     return { mode: 'local' }
   }
+
+  const zoneIds = self?.zoneIds?.length
+    ? [...new Set([MESH_DEFAULT_ZONE_ID, ...self.zoneIds])]
+    : [MESH_DEFAULT_ZONE_ID]
+  const peerMap = new Map<string, MeshNodeDescriptor>()
+  for (const zoneId of zoneIds) {
+    const peerRegistry = zoneId === MESH_DEFAULT_ZONE_ID
+      ? new MeshPeerRegistry(homeDir)
+      : new MeshPeerRegistry(homeDir, { zoneId })
+    const zonePeers = await peerRegistry.listPeers()
+    for (const peer of zonePeers) {
+      if (peer.nodeId === self?.nodeId) continue
+      if (!peerMap.has(peer.nodeId)) peerMap.set(peer.nodeId, peer)
+    }
+  }
+  const peers = [...peerMap.values()]
 
   const matched = peers.filter(
     peer =>
