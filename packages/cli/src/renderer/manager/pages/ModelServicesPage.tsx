@@ -16,6 +16,18 @@ import pageCss from './model-services.css?inline'
 import catalogCss from './model-catalog/model-catalog.css?inline'
 import editorCss from './model-catalog/model-service-editor.css?inline'
 import detailCss from './model-service-detail.css?inline'
+import devicesCss from './model-catalog/model-service-devices.css?inline'
+import { CatalogFilterMenu } from './model-catalog/CatalogFilterMenu.js'
+import {
+  ActiveDeviceFilterChip,
+  ModelServiceDeviceFilterMenu,
+  ServiceDeviceBadges,
+} from './model-catalog/ModelServiceDeviceFilter.js'
+import {
+  readPersistedModelServicesDeviceFilter,
+  useMeshModelServices,
+  writePersistedModelServicesDeviceFilter,
+} from './model-catalog/useMeshModelServices.js'
 import {
   CatalogBinding,
   catalogBindingMatches,
@@ -89,6 +101,13 @@ export function ModelServicesPage({
   const catalog = useSyncExternalStore(client?.subscribe ?? noop, client?.snapshot ?? (() => emptyCatalog))
   const [query, setQuery] = useState('')
   const [filters, setFilters] = useState<ReadonlySet<CatalogFilter>>(() => new Set(['selectable']))
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>(() =>
+    typeof window !== 'undefined' ? readPersistedModelServicesDeviceFilter(window) : 'all'
+  )
+  const changeSelectedDevice = (next: string) => {
+    setSelectedDeviceId(next)
+    writePersistedModelServicesDeviceFilter(typeof window !== 'undefined' ? window : null, next)
+  }
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [sharedAvailable, setSharedAvailable] = useState(false)
   const [addMenuOpen, setAddMenuOpen] = useState(false)
@@ -207,13 +226,22 @@ export function ModelServicesPage({
     view: typeof window !== 'undefined' ? window : null,
     refreshToken: runtimeRefreshToken,
   })
+  const meshServices = useMeshModelServices({
+    view: typeof window !== 'undefined' ? window : null,
+    refreshToken: runtimeRefreshToken,
+  })
   const aggregatedRuntimeGroups = useMemo(
     () => aggregateRuntimeProfiles(runtimeState.displayProfiles),
     [runtimeState.displayProfiles],
   )
   const activeRuntimeGroups = useMemo(
-    () => aggregatedRuntimeGroups.filter(group => !isUnauthenticatedRuntimeGroup(group)),
-    [aggregatedRuntimeGroups],
+    () =>
+      aggregatedRuntimeGroups.filter(
+        group =>
+          !isUnauthenticatedRuntimeGroup(group)
+          && meshServices.matchesDevice(group.primary.runtime, selectedDeviceId),
+      ),
+    [aggregatedRuntimeGroups, meshServices.matchesDevice, selectedDeviceId],
   )
   const unauthenticatedRuntimeGroups = useMemo(
     () => aggregatedRuntimeGroups.filter(isUnauthenticatedRuntimeGroup),
@@ -259,6 +287,7 @@ export function ModelServicesPage({
   const managedIds = new Set(catalog.views.map(view => view.providerId))
   const providers = state.providers.flatMap(provider => {
     if (managedIds.has(provider.providerId)) return []
+    if (!meshServices.matchesDevice(provider.providerId, selectedDeviceId)) return []
     const sharedService = sharedById.get(provider.providerId)
     const effectiveTitle = sharedService?.displayName ?? provider.title
     const matchesProvider = catalogQuery(`${provider.providerId} ${effectiveTitle}`).includes(normalized)
@@ -275,6 +304,7 @@ export function ModelServicesPage({
   ])
   const standaloneSharedCards = shared.services.flatMap(service => {
     if (renderedIds.has(service.id)) return []
+    if (!meshServices.matchesDevice(service.id, selectedDeviceId)) return []
     const matchesService = catalogQuery(`${service.id} ${service.displayName} ${service.baseUrl}`).includes(normalized)
     const snap = sharedServiceToProviderSnapshot(service, normalized, matchesService)
     const models = filters.size === 0 || filters.has('selectable') ? snap.provider.models : []
@@ -288,12 +318,12 @@ export function ModelServicesPage({
   const exportableViews = catalog.views.filter(view =>
     view.sourceKind !== 'plugin' && view.transferAvailable && transferableModelIds(view).length > 0
   )
-  const views = transfer.exporting
+  const views = (transfer.exporting
     ? exportableViews.filter(view =>
       normalized === '' || catalogBindingMatches(view, normalized)
       || catalogMatchingRows(view, normalized, filters).length > 0
     )
-    : catalog.views
+    : catalog.views).filter(view => meshServices.matchesDevice(view.providerId, selectedDeviceId))
   const selectedExports = exportableViews.flatMap(view =>
     transfer.selected.has(view.bindingRef)
       ? [{ bindingRef: view.bindingRef, modelIds: transferableModelIds(view) }]
@@ -314,6 +344,7 @@ export function ModelServicesPage({
     void client?.refresh()
     void shared.reload()
     void modelPreferences.reload()
+    void meshServices.reload()
     setRuntimeRefreshToken(v => v + 1)
   }
   const noConnections = state.providers.length === 0 && catalog.views.length === 0 && shared.services.length === 0
@@ -369,7 +400,7 @@ export function ModelServicesPage({
         hidden={secondaryPage !== undefined}
       >
         <EmptyStateIllustrationStyles />
-        <style>{`${css}\n${pageCss}\n${catalogCss}\n${editorCss}\n${detailCss}`}</style>
+        <style>{`${css}\n${pageCss}\n${catalogCss}\n${editorCss}\n${detailCss}\n${devicesCss}`}</style>
         <ManagerBrowseSearch
           kind="model-services"
           locale={locale}
@@ -377,6 +408,16 @@ export function ModelServicesPage({
           onChange={setQuery}
           actions={
             <>
+              {meshServices.hasMeshDevices
+                ? (
+                  <ModelServiceDeviceFilterMenu
+                    devices={meshServices.devices}
+                    selectedDeviceId={selectedDeviceId}
+                    onSelectDevice={changeSelectedDevice}
+                    zh={zh}
+                  />
+                )
+                : null}
               <CatalogFilterMenu
                 label={t('catalog.filter')}
                 filters={filters}
@@ -514,6 +555,16 @@ export function ModelServicesPage({
             )
             : null}
         />
+        {meshServices.hasMeshDevices && selectedDeviceId !== 'all'
+          ? (
+            <ActiveDeviceFilterChip
+              devices={meshServices.devices}
+              selectedDeviceId={selectedDeviceId}
+              onClear={() => changeSelectedDevice('all')}
+              zh={zh}
+            />
+          )
+          : null}
         {transfer.exporting
           ? (
             <div
@@ -628,6 +679,13 @@ export function ModelServicesPage({
                   }}
                   modelPreferences={providerModelPreferencesFor(view.providerId)}
                   quota={providerQuotas.get(view.providerId)}
+                  deviceBadge={
+                    <ServiceDeviceBadges
+                      summary={meshServices.getServiceSummary(view.providerId)}
+                      hasMeshDevices={meshServices.hasMeshDevices}
+                      zh={zh}
+                    />
+                  }
                   {...(transfer.exporting
                     ? {
                       exportSelection: {
@@ -683,6 +741,13 @@ export function ModelServicesPage({
                   modelPreferences={providerModelPreferencesFor(provider.providerId)}
                   searching={normalized.length > 0}
                   quota={providerQuotas.get(provider.providerId)}
+                  deviceBadge={
+                    <ServiceDeviceBadges
+                      summary={meshServices.getServiceSummary(provider.providerId)}
+                      hasMeshDevices={meshServices.hasMeshDevices}
+                      zh={zh}
+                    />
+                  }
                 />
               )
             }
@@ -712,6 +777,13 @@ export function ModelServicesPage({
                 modelPreferences={providerModelPreferencesFor(service.id)}
                 searching={normalized.length > 0}
                 quota={providerQuotas.get(service.id)}
+                deviceBadge={
+                  <ServiceDeviceBadges
+                    summary={meshServices.getServiceSummary(service.id)}
+                    hasMeshDevices={meshServices.hasMeshDevices}
+                    zh={zh}
+                  />
+                }
               />
             )
             if (!unified) {
@@ -736,6 +808,13 @@ export function ModelServicesPage({
                       isPlaceholder={runtimeState.isPlaceholder}
                       canManage={canManageRuntimeProfiles}
                       zh={zh}
+                      deviceBadge={
+                        <ServiceDeviceBadges
+                          summary={meshServices.getServiceSummary(group.primary.runtime)}
+                          hasMeshDevices={meshServices.hasMeshDevices}
+                          zh={zh}
+                        />
+                      }
                       onSelectProfile={(profile, grouped) => {
                         setSelectedRuntimeProfile(profile)
                         setSelectedGroupedProfiles(grouped)
@@ -894,95 +973,5 @@ export function ModelServicesPage({
         )
         : null}
     </div>
-  )
-}
-
-const filterOptions = [
-  { value: 'selectable', icon: 'enable-plugin' },
-  { value: 'blocked', icon: 'disable-plugin' },
-  { value: 'removed', icon: 'delete' },
-] as const
-
-function CatalogFilterMenu({ label, filters, disabled, copy, onChange }: {
-  readonly label: string
-  readonly filters: ReadonlySet<CatalogFilter>
-  readonly disabled: boolean
-  readonly copy: (value: CatalogFilter | 'all') => string
-  readonly onChange: (filters: ReadonlySet<CatalogFilter>) => void
-}) {
-  const [open, setOpen] = useState(false)
-  const anchorRef = useRef<HTMLSpanElement>(null)
-  const triggerRef = useRef<HTMLElement>(null)
-  const toggle = (filter: CatalogFilter) => {
-    const next = new Set(filters)
-    if (next.has(filter)) next.delete(filter)
-    else next.add(filter)
-    onChange(next)
-  }
-  return (
-    <span ref={anchorRef} className="cxmp-filter-menu-anchor">
-      <IconButton
-        ref={triggerRef}
-        tag="button"
-        className="cxmp-filter-trigger"
-        icon="settings"
-        surfaceToken="host:filter"
-        label={label}
-        disabled={disabled}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-pressed={filters.size > 0}
-        onClick={() => setOpen(value => !value)}
-        onKeyDown={event => {
-          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-          event.preventDefault()
-          const focusLast = event.key === 'ArrowUp'
-          setOpen(true)
-          queueMicrotask(() => {
-            const items = document.querySelectorAll<HTMLElement>('.cxmp-filter-menu [role^="menuitem"]')
-            ;(focusLast ? items.item(items.length - 1) : items.item(0))?.focus()
-          })
-        }}
-      />
-      {filters.size > 0 ? <span className="cxmp-filter-indicator" aria-hidden="true" /> : null}
-      <HostMenuSurface
-        open={open}
-        label={label}
-        anchorRef={anchorRef}
-        returnFocusRef={triggerRef}
-        align="end"
-        className="cxmp-filter-menu"
-        onClose={() => setOpen(false)}
-      >
-        <button
-          type="button"
-          className="cxmp-filter-menu-item"
-          role="menuitemcheckbox"
-          aria-checked={filters.size === 0}
-          data-menu-initial="true"
-          onClick={() => onChange(new Set())}
-        >
-          <HostIcon token="models-read" />
-          <span>{copy('all')}</span>
-          <span className="cxmp-filter-check" aria-hidden="true">{filters.size === 0 ? '✓' : ''}</span>
-        </button>
-        {filterOptions.map(option => (
-          <button
-            key={option.value}
-            type="button"
-            className="cxmp-filter-menu-item"
-            role="menuitemcheckbox"
-            aria-checked={filters.has(option.value)}
-            onClick={() => toggle(option.value)}
-          >
-            <HostIcon token={option.icon} />
-            <span>{copy(option.value)}</span>
-            <span className="cxmp-filter-check" aria-hidden="true">
-              {filters.has(option.value) ? '✓' : ''}
-            </span>
-          </button>
-        ))}
-      </HostMenuSurface>
-    </span>
   )
 }

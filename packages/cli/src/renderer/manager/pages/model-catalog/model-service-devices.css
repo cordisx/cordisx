@@ -1,0 +1,217 @@
+.cxms-device-dot {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--cx-text-tertiary, #94a3b8);
+}
+
+.cxms-device-dot[data-tone="online"] {
+  background: #16a34a;
+}
+
+.cxms-device-dot[data-tone="degraded"] {
+  background: #d97706;
+}
+
+.cxms-device-dot[data-tone="offline"] {
+  background: #94a3b8;
+}
+
+.cxms-device-menu-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cxms-active-device-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.cxms-active-device-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--cx-border-subtle, #e2e8f0);
+  border-radius: 999px;
+  background: var(--cx-surface-subtle, #f8fafc);
+  color: var(--cx-text-primary, #0f172a);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.cxms-active-device-chip-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--cx-text-secondary, #64748b);
+  cursor: pointer;
+}
+
+.cxms-active-device-chip-clear:hover,
+.cxms-active-device-chip-clear:focus-visible {
+  color: var(--cx-text-primary, #0f172a);
+  outline: none;
+}
+
+.cxms-service-devices-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.cxms-service-device-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--cx-border-subtle, #e2e8f0);
+  border-radius: 6px;
+  background: var(--cx-surface-subtle, #f8fafc);
+  color: var(--cx-text-secondary, #64748b);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.cxms-service-device-more {
+  font-variant-numeric: tabular-nums;
+}
+
+.cxms-devices-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cxms-devices-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cxms-devices-empty {
+  margin: 0;
+  color: var(--cx-text-secondary, #64748b);
+  font-size: 13px;
+}
+
+.cxms-devices-saving {
+  color: var(--cx-text-tertiary, #94a3b8);
+  font-size: 12px;
+}
+
+.cxms-devices-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 12px;
+}
+
+.cxms-devices-list,
+.cxms-devices-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cxms-device-row,
+.cxms-device-check-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--cx-border-subtle, #e2e8f0);
+  border-radius: 8px;
+  background: var(--cx-surface-elevated, #ffffff);
+}
+
+.cxms-device-check-row {
+  justify-content: flex-start;
+  cursor: pointer;
+}
+
+.cxms-device-row-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cxms-device-row-name {
+  color: var(--cx-text-primary, #0f172a);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.cxms-device-tag {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--cx-surface-subtle, #f1f5f9);
+  color: var(--cx-text-secondary, #64748b);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.cxms-device-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--cx-text-secondary, #64748b);
+  font-size: 12px;
+}
+
+.cxms-device-row-id {
+  font-size: 11px;
+  color: var(--cx-text-tertiary, #94a3b8);
+}
+
+.cxms-devices-config-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.cxms-devices-config-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cxms-devices-config-title {
+  color: var(--cx-text-primary, #0f172a);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.cxms-devices-config-desc {
+  color: var(--cx-text-secondary, #64748b);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.cxms-devices-scope-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--cx-border-subtle, #e2e8f0);
+}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'tdesign-react/es/button/index.js'
 import type { CordisXSessionPrincipalV1 } from '../../../../cli/manager-auth-principal.js'
 import type { QuotaEntry, QuotaSnapshot, RuntimeProfileSummary } from '../../../../quota/types.js'
@@ -317,12 +317,14 @@ export function RuntimeSubscriptionRow({
   isPlaceholder,
   canManage,
   zh,
+  deviceBadge,
   onSelectProfile,
 }: {
   readonly group: AggregatedRuntimeGroup
   readonly isPlaceholder: boolean
   readonly canManage: boolean
   readonly zh: boolean
+  readonly deviceBadge?: ReactNode
   readonly onSelectProfile?:
     | ((profile: RuntimeProfileSummary, groupedProfiles: readonly RuntimeProfileSummary[]) => void)
     | undefined
@@ -395,6 +397,7 @@ export function RuntimeSubscriptionRow({
                   </span>
                 )
                 : null}
+              {deviceBadge}
             </div>
             {(fallbackSubtitle || (quota && (quota.windows.length > 0 || quota.balance)))
               ? (

@@ -82,6 +82,7 @@ export function CatalogBinding(
     onShareProvider,
     modelPreferences,
     quota,
+    deviceBadge,
   }: {
     readonly view: CatalogManagementView
     readonly client: ModelCatalogClient
@@ -108,6 +109,7 @@ export function CatalogBinding(
     readonly onShareProvider?: () => void
     readonly modelPreferences?: ProviderModelPreferencesHandle | undefined
     readonly quota?: QuotaEntry | undefined
+    readonly deviceBadge?: import('react').ReactNode
   },
 ) {
   const t = (key: Parameters<typeof managerCopy>[1]) => managerCopy(locale, key)
@@ -339,6 +341,7 @@ export function CatalogBinding(
           <strong>{displayTitle}</strong>
           {displayTitle.toLocaleLowerCase() === idLabel.toLocaleLowerCase() ? null : <code>{idLabel}</code>}
           {showPlanPill ? <span className="cxr-quota-plan-pill">{quota!.planLabel!.trim()}</span> : null}
+          {deviceBadge}
         </span>
         <ProviderMetaRow
           providerId={view.providerId}
@@ -418,6 +421,7 @@ export function CatalogBinding(
                     </button>
                     {displayTitle.toLocaleLowerCase() === idLabel.toLocaleLowerCase() ? null : <code>{idLabel}</code>}
                     {showPlanPill ? <span className="cxr-quota-plan-pill">{quota!.planLabel!.trim()}</span> : null}
+                    {deviceBadge}
                   </span>
                   <ProviderMetaRow
                     providerId={view.providerId}

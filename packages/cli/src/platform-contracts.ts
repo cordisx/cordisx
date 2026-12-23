@@ -218,6 +218,8 @@ export interface CordisXRuntimeModelTarget {
   readonly runtimeLabel: string
   readonly serviceId: string
   readonly serviceLabel: string
+  readonly canonicalServiceId?: string
+  readonly nodeId?: string
   readonly model: CordisXModelDescriptor
 }
 
@@ -482,6 +484,7 @@ export interface CordisXModelsListInput {
 
 export interface CordisXTasksListInput {
   readonly providerIds?: readonly string[]
+  readonly nodeIds?: readonly string[]
   readonly cwd?: string
   readonly searchTerm?: string
   readonly cursor?: string

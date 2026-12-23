@@ -186,6 +186,9 @@ export class MeshNodeService {
   resolveItemZones(session: Parameters<MeshSessionZoneIndex['resolve']>[0]): readonly string[] {
     return this.sessionZones.resolve(session, this.options.resolveSessionZones)
   }
+  get homeDir(): string {
+    return this.options.homeDir
+  }
   getLocalTaskBridge(): MeshLocalTaskBridge | undefined {
     return this.options.getLocalTaskBridge?.() ?? this.options.getFleet?.()
   }

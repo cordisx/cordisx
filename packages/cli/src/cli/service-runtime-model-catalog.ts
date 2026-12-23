@@ -19,6 +19,7 @@ import {
   MODEL_PINNED_FEATURE,
 } from '../config/home-config-model-preferences.js'
 import type { ModelPreferencesMap } from '../model-service-contracts.js'
+import { resolveCanonicalServiceId, resolveTargetNodeId } from '../canonical-service-id.js'
 import { parseMeshProviderId } from '../mesh/protocol-v1.js'
 import { readAllRuntimeDefaultExecutionPolicies } from '../providers/runtime-default-execution-policy.js'
 
@@ -375,7 +376,16 @@ export async function serviceRuntimeModelCatalog(
     const key = JSON.stringify([target.model.ref.providerId, target.model.ref.modelId])
     if (seen.has(key)) return
     seen.add(key)
-    rawTargets.push(target)
+    const canonicalServiceId = target.canonicalServiceId ?? resolveCanonicalServiceId({
+      providerId: target.model.ref.providerId,
+      serviceId: target.serviceId,
+    })
+    const nodeId = target.nodeId ?? resolveTargetNodeId(target.model.ref.providerId)
+    rawTargets.push({
+      ...target,
+      ...(canonicalServiceId ? { canonicalServiceId } : {}),
+      nodeId,
+    })
   }
   for (const model of base.value.models) {
     const service = providers.find(provider => provider.providerId === model.ref.providerId)
