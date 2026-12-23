@@ -281,12 +281,45 @@ export const HOST_BRANDING_CONFIG_NAMESPACE: LayeredConfigNamespaceSpec = Object
   }),
 })
 
+/** Canonical Host execution & restart recovery namespace (`host.execution`). */
+export interface HostExecutionConfig extends Readonly<Record<string, unknown>> {
+  readonly restartAutoResumeEnabled: boolean
+  readonly restartAutoResumeTtlMinutes: number
+  readonly restartAutoResumeMaxAttempts: number
+}
+
+function isIntegerInRange(value: unknown, min: number, max: number): boolean {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
+}
+
+export const HOST_EXECUTION_CONFIG_NAMESPACE: LayeredConfigNamespaceSpec = Object.freeze({
+  namespace: 'host.execution',
+  keys: Object.freeze({
+    restartAutoResumeEnabled: Object.freeze({
+      defaultValue: false,
+      scope: 'platform-only' as const,
+      validate: (value: unknown) => typeof value === 'boolean',
+    }),
+    restartAutoResumeTtlMinutes: Object.freeze({
+      defaultValue: 15,
+      scope: 'platform-only' as const,
+      validate: (value: unknown) => isIntegerInRange(value, 1, 120),
+    }),
+    restartAutoResumeMaxAttempts: Object.freeze({
+      defaultValue: 2,
+      scope: 'platform-only' as const,
+      validate: (value: unknown) => isIntegerInRange(value, 1, 5),
+    }),
+  }),
+})
+
 export const BUILTIN_LAYERED_CONFIG_NAMESPACES: ReadonlyMap<string, LayeredConfigNamespaceSpec> = new Map([
   [HOST_UI_CONFIG_NAMESPACE.namespace, HOST_UI_CONFIG_NAMESPACE],
   [HOST_MODELS_CONFIG_NAMESPACE.namespace, HOST_MODELS_CONFIG_NAMESPACE],
   [HOST_MODEL_PREFERENCES_CONFIG_NAMESPACE.namespace, HOST_MODEL_PREFERENCES_CONFIG_NAMESPACE],
   [CONVERSATIONS_UI_CONFIG_NAMESPACE.namespace, CONVERSATIONS_UI_CONFIG_NAMESPACE],
   [HOST_PLATFORM_CONFIG_NAMESPACE.namespace, HOST_PLATFORM_CONFIG_NAMESPACE],
+  [HOST_EXECUTION_CONFIG_NAMESPACE.namespace, HOST_EXECUTION_CONFIG_NAMESPACE],
   [HOST_BRANDING_CONFIG_NAMESPACE.namespace, HOST_BRANDING_CONFIG_NAMESPACE],
   [HOST_PANE_OBSERVABILITY_CONFIG_NAMESPACE.namespace, HOST_PANE_OBSERVABILITY_CONFIG_NAMESPACE],
 ])
