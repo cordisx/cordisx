@@ -1,0 +1,218 @@
+.cxr-wb-root {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.cxr-wb-root[data-dragging="true"] {
+  user-select: none;
+  cursor: grabbing;
+}
+
+.cxr-wb-root[data-resizing="horizontal"] {
+  user-select: none;
+  cursor: col-resize;
+}
+
+.cxr-wb-root[data-resizing="vertical"] {
+  user-select: none;
+  cursor: row-resize;
+}
+
+.cxr-wb-branch {
+  display: flex;
+  flex: 1 1 0%;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.cxr-wb-branch[data-direction="horizontal"] {
+  flex-direction: row;
+}
+
+.cxr-wb-branch[data-direction="vertical"] {
+  flex-direction: column;
+}
+
+.cxr-wb-branch-slot {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.cxr-wb-pane {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--cx-surface, Canvas);
+}
+
+.cxr-wb-pane[data-multi-pane="true"]::after {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-top: 2px solid transparent;
+  pointer-events: none;
+  content: "";
+  transition: border-color 140ms ease;
+}
+
+.cxr-wb-pane[data-multi-pane="true"][data-focused="true"]::after {
+  border-top-color: var(
+    --cx-focus,
+    color-mix(in srgb, currentColor 42%, transparent)
+  );
+}
+
+.cxr-wb-pane[data-drag-source="true"] {
+  opacity: 0.65;
+}
+
+.cxr-wb-gutter {
+  position: relative;
+  z-index: 4;
+  flex: 0 0 1px;
+  background: var(
+    --cx-border,
+    color-mix(in srgb, currentColor 12%, transparent)
+  );
+  touch-action: none;
+  outline: none;
+}
+
+.cxr-wb-gutter[data-direction="horizontal"] {
+  width: 1px;
+  height: 100%;
+  cursor: col-resize;
+}
+
+.cxr-wb-gutter[data-direction="vertical"] {
+  width: 100%;
+  height: 1px;
+  cursor: row-resize;
+}
+
+.cxr-wb-gutter::after {
+  position: absolute;
+  content: "";
+}
+
+.cxr-wb-gutter[data-direction="horizontal"]::after {
+  inset-block: 0;
+  left: 50%;
+  width: 9px;
+  transform: translateX(-50%);
+}
+
+.cxr-wb-gutter[data-direction="vertical"]::after {
+  inset-inline: 0;
+  top: 50%;
+  height: 9px;
+  transform: translateY(-50%);
+}
+
+.cxr-wb-gutter:hover,
+.cxr-wb-gutter:focus-visible,
+.cxr-wb-gutter[data-active="true"] {
+  background: var(
+    --cx-focus,
+    color-mix(in srgb, currentColor 45%, transparent)
+  );
+}
+
+.cxr-wb-gutter[data-direction="horizontal"]:hover::before,
+.cxr-wb-gutter[data-direction="horizontal"]:focus-visible::before,
+.cxr-wb-gutter[data-direction="horizontal"][data-active="true"]::before {
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  width: 2px;
+  background: var(
+    --cx-focus,
+    color-mix(in srgb, currentColor 45%, transparent)
+  );
+  transform: translateX(-50%);
+  content: "";
+}
+
+.cxr-wb-gutter[data-direction="vertical"]:hover::before,
+.cxr-wb-gutter[data-direction="vertical"]:focus-visible::before,
+.cxr-wb-gutter[data-direction="vertical"][data-active="true"]::before {
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: 2px;
+  background: var(
+    --cx-focus,
+    color-mix(in srgb, currentColor 45%, transparent)
+  );
+  transform: translateY(-50%);
+  content: "";
+}
+
+.cxr-wb-drop-overlay {
+  position: absolute;
+  z-index: 30;
+  pointer-events: none;
+  border: 2px solid var(--cx-focus, var(--cx-primary, #3b82f6));
+  border-radius: 6px;
+  background: color-mix(
+    in srgb,
+    var(--cx-focus, var(--cx-primary, #3b82f6)) 14%,
+    transparent
+  );
+  transition: inset 90ms ease;
+}
+
+.cxr-wb-drop-overlay[data-zone="left"] {
+  inset: 4px 50% 4px 4px;
+}
+
+.cxr-wb-drop-overlay[data-zone="right"] {
+  inset: 4px 4px 4px 50%;
+}
+
+.cxr-wb-drop-overlay[data-zone="top"] {
+  inset: 4px 4px 50% 4px;
+}
+
+.cxr-wb-drop-overlay[data-zone="bottom"] {
+  inset: 50% 4px 4px 4px;
+}
+
+.cxr-wb-drop-overlay[data-zone="center"] {
+  inset: 4px;
+  border-style: dashed;
+}
+
+@media (pointer: coarse) {
+  .cxr-wb-gutter[data-direction="horizontal"]::after {
+    width: 15px;
+  }
+
+  .cxr-wb-gutter[data-direction="vertical"]::after {
+    height: 15px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cxr-wb-pane[data-multi-pane="true"]::after,
+  .cxr-wb-drop-overlay {
+    transition: none;
+  }
+}

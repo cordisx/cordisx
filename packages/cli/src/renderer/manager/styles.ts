@@ -35,6 +35,7 @@ import sidebarSearchBarCss from '../host-ui/sidebar-search-bar.css?inline'
 import navTreeCss from '../host-ui/nav-tree.css?inline'
 import actionGroupCss from '../host-ui/action-group.css?inline'
 import rowActionsCss from '../host-ui/row-actions.css?inline'
+import splitWorkbenchCss from '../host-ui/split-workbench.css?inline'
 import accountIdentityCss from '../host-ui/account-identity.css?inline'
 import brandLoaderCss from '../host-ui/brand-loader.css?inline'
 import { PLUGIN_CONSOLE_REACT_STYLES } from './components/PluginConsolePanel.styles.js'
@@ -72,6 +73,7 @@ export const REACT_MANAGER_CORE_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_ST
     navTreeCss,
     actionGroupCss,
     rowActionsCss,
+    splitWorkbenchCss,
     brandLoaderCss,
     managerNavigationCss,
     managerContentCss,

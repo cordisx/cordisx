@@ -58,6 +58,7 @@ try {
     'renderer/host-ui/nav-tree.css',
     'renderer/host-ui/searchable-menu.css',
     'renderer/host-ui/action-group.css',
+    'renderer/host-ui/split-workbench.css',
     'renderer/host-ui/public-form-controls.css',
     'renderer/host-ui/empty-state.css',
     'renderer/host-ui/empty-state-illustration-theme.css',

@@ -712,8 +712,42 @@ export const Disclosure = HostComponent<DisclosureProps>('Disclosure')
 export const Heading = HostComponent<HeadingProps>('Heading')
 export const Icon = HostComponent<IconProps>('Icon')
 export const BrandIcon = HostComponent<BrandIconProps>('BrandIcon')
+export type {
+  SplitWorkbenchBranchNode,
+  SplitWorkbenchDirection,
+  SplitWorkbenchDragHandleProps,
+  SplitWorkbenchDropZone,
+  SplitWorkbenchExternalDrag,
+  SplitWorkbenchLabels,
+  SplitWorkbenchLayout,
+  SplitWorkbenchLeafNode,
+  SplitWorkbenchNode,
+  SplitWorkbenchPaneRenderProps,
+  SplitWorkbenchProps,
+} from './split-workbench-types.js'
+import type { SplitWorkbenchProps } from './split-workbench-types.js'
+export {
+  closeWorkbenchPane,
+  computeDropZoneInRect,
+  createSinglePaneLayout,
+  equalizeWorkbenchBranch,
+  findLeafById,
+  findLeafByItemKey,
+  focusWorkbenchPane,
+  getWorkbenchFocusedItemKey,
+  getWorkbenchOpenItemKeys,
+  listWorkbenchLeaves,
+  moveOrSwapWorkbenchPane,
+  replaceWorkbenchPaneItem,
+  resizeWorkbenchBranch,
+  sanitizeWorkbenchLayout,
+  splitWorkbenchPane,
+  toggleMaximizeWorkbenchPane,
+} from './renderer/host-ui/split-workbench-model.js'
+
 export const HorizontalSplitPane = HostComponent<HorizontalSplitPaneProps>('HorizontalSplitPane')
 export const WorkspaceColumns = HostComponent<WorkspaceColumnsProps>('WorkspaceColumns')
+export const SplitWorkbench = HostComponent<SplitWorkbenchProps>('SplitWorkbench')
 export const HoverCard = HostComponent<HoverCardProps>('HoverCard')
 export const Popover = HostComponent<PopoverProps>('Popover')
 export const SearchableMenu = HostComponent<SearchableMenuProps>('SearchableMenu')
