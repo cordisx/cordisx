@@ -23,6 +23,8 @@ import { IconButton, Input, Switch, Textarea } from './host-ui/PublicFormControl
 import publicFormControlsCss from './host-ui/public-form-controls.css?inline'
 import { HorizontalSplitPane } from './host-ui/HorizontalSplitPane.js'
 import { WorkspaceColumns } from './host-ui/WorkspaceColumns.js'
+import { SplitWorkbench } from './host-ui/SplitWorkbench.js'
+import splitWorkbenchCss from './host-ui/split-workbench.css?inline'
 import { HoverCard } from './host-ui/HoverCard.js'
 import { Popover } from './host-ui/Popover.js'
 import { PublicSearchableMenu } from './host-ui/SearchableMenu.js'
@@ -277,6 +279,7 @@ ${HOST_DIALOG_STYLES}
 ${searchableMenuCss}
 ${publicFormControlsCss}
 ${messageComposerCss}
+${splitWorkbenchCss}
 `
 
 function joinClassName(...values: (string | undefined)[]): string {
@@ -712,6 +715,7 @@ export interface SharedReactRuntime {
     IdentityVisual: typeof IdentityVisual
     HorizontalSplitPane: typeof HorizontalSplitPane
     WorkspaceColumns: typeof WorkspaceColumns
+    SplitWorkbench: typeof SplitWorkbench
     HoverCard: typeof HoverCard
     Popover: typeof Popover
     SearchableMenu: typeof PublicSearchableMenu
@@ -851,6 +855,7 @@ export function installSharedReactRuntime(
       IdentityVisual,
       HorizontalSplitPane,
       WorkspaceColumns,
+      SplitWorkbench,
       HoverCard,
       Popover,
       SearchableMenu: PublicSearchableMenu,

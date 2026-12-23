@@ -22,6 +22,7 @@ const preservedRendererStyles = [
   'renderer/host-ui/action-group.css',
   'renderer/host-ui/public-form-controls.css',
   'renderer/host-ui/row-actions.css',
+  'renderer/host-ui/split-workbench.css',
   'renderer/host-ui/account-identity.css',
   'renderer/host-ui/brand-loader.css',
   'renderer/host-ui/resource-viewer.css',
