@@ -15,6 +15,9 @@ interface SharedRuntime {
     readonly WorkspaceColumns?: unknown
     readonly HoverCard?: unknown
     readonly PanZoomCanvas?: unknown
+    readonly ResourceViewer?: unknown
+    readonly ResourceViewerProvider?: unknown
+    readonly useResourceViewer?: unknown
     readonly FilterToolbar?: unknown
     readonly SearchField?: unknown
     readonly SidebarSearchBar?: unknown
@@ -86,6 +89,9 @@ describe('shared React plugin runtime', () => {
     expect(typeof window.__cordisxSharedReactRuntime?.ui.WorkspaceColumns).toBe('function')
     expect(typeof window.__cordisxSharedReactRuntime?.ui.HoverCard).toBe('function')
     expect(typeof window.__cordisxSharedReactRuntime?.ui.PanZoomCanvas).toBe('function')
+    expect(typeof window.__cordisxSharedReactRuntime?.ui.ResourceViewer).toBe('function')
+    expect(typeof window.__cordisxSharedReactRuntime?.ui.ResourceViewerProvider).toBe('function')
+    expect(typeof window.__cordisxSharedReactRuntime?.ui.useResourceViewer).toBe('function')
     expect(typeof window.__cordisxSharedReactRuntime?.ui.FilterToolbar).toBe('function')
     expect(typeof window.__cordisxSharedReactRuntime?.ui.SearchField).toBe('function')
     expect(typeof window.__cordisxSharedReactRuntime?.ui.SidebarSearchBar).toBe('function')
@@ -129,6 +135,9 @@ describe('shared React plugin runtime', () => {
         'NavTree',
         'NavTreeGroup',
         'NavTreeItem',
+        'ResourceViewer',
+        'ResourceViewerProvider',
+        'useResourceViewer',
       ]
     ) {
       expect(cordisXSharedModuleSource(CORDISX_UI_MODULE)).toContain(`export const ${name} = runtime.ui.${name};`)
