@@ -783,6 +783,26 @@ export function useDialog(): DialogHandleV1 {
   throw new Error('useDialog is available only inside a CordisX dialog body')
 }
 
+export type {
+  ResourceViewerAction,
+  ResourceViewerCloseReason,
+  ResourceViewerController,
+  ResourceViewerCustomItem,
+  ResourceViewerImageItem,
+  ResourceViewerItem,
+  ResourceViewerLabels,
+  ResourceViewerOpenOptions,
+  ResourceViewerProps,
+  ResourceViewerProviderProps,
+} from './ui-resource-viewer.js'
+export const ResourceViewer = HostComponent<import('./ui-resource-viewer.js').ResourceViewerProps>('ResourceViewer')
+export const ResourceViewerProvider = HostComponent<import('./ui-resource-viewer.js').ResourceViewerProviderProps>(
+  'ResourceViewerProvider',
+)
+export function useResourceViewer(): import('./ui-resource-viewer.js').ResourceViewerController {
+  throw new Error('useResourceViewer is available only inside the CordisX renderer Host')
+}
+
 export type { SchemaFormOptionsV1, SchemaFormSnapshotV1 } from '@cordisx/protocol/schema-form/v1'
 
 export interface SchemaFormFieldOptionV1 {

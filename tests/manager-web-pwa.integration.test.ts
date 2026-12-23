@@ -56,7 +56,7 @@ describe('manager web PWA assets and security boundaries', () => {
         readonly start_url: string
         readonly scope: string
         readonly display: string
-        readonly display_override: readonly string[]
+        readonly display_override?: readonly string[]
         readonly background_color: string
         readonly theme_color: string
         readonly icons: ReadonlyArray<{
@@ -74,10 +74,10 @@ describe('manager web PWA assets and security boundaries', () => {
         start_url: '/',
         scope: '/',
         display: 'standalone',
-        display_override: ['window-controls-overlay', 'standalone'],
         background_color: '#17191d',
         theme_color: '#17191d',
       })
+      expect(manifest.display_override).toBeUndefined()
       expect(manifest.icons).toEqual([
         { src: '/pwa-icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
         { src: '/pwa-icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },

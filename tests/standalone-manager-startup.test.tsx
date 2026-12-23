@@ -298,3 +298,22 @@ it('does not expose an unresolved plugin route while starting in en', async () =
     await fixture.dispose()
   }
 })
+
+it('preserves cached appRailPosition from localStorage on the startup shell frame', async () => {
+  const fixture = reactManagerFixture()
+  fixture.dom.window.localStorage.setItem(
+    'cordisx.manager.ui-preferences.v1',
+    JSON.stringify({ appRailPosition: 'top' }),
+  )
+  let startup: ReturnType<typeof createStandaloneStartup> | undefined
+  try {
+    await act(async () => {
+      startup = createStandaloneStartup(fixture.document)
+    })
+    const dialog = fixture.element('[data-cordisx-manager-startup] .cxr-dialog')
+    expect(dialog.getAttribute('data-nav-position')).toBe('top')
+  } finally {
+    await act(async () => startup?.dispose())
+    await fixture.dispose()
+  }
+})

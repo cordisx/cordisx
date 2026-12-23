@@ -157,7 +157,6 @@ export function buildDynamicWebManifest(branding: Pick<BrandingApiResponse, 'eff
     start_url: '/',
     scope: '/',
     display: 'standalone',
-    display_override: ['window-controls-overlay', 'standalone'],
     background_color: '#17191d',
     theme_color: '#17191d',
     icons,

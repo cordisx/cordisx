@@ -8,6 +8,7 @@ import type { ManagerModel, ManagerSnapshot } from '../manager.js'
 import { HostThemeProjection } from '../host-theme.js'
 import { BrandMark } from '../host-ui/BrandMark.js'
 import { LoadingState } from '../host-ui/BrandLoader.js'
+import { ResourceViewerProvider } from '../host-ui/ResourceViewer.js'
 import { observeNativeRailActivation } from '../adapter/native-rail-activation.js'
 import { useWorkspacePaneActivation } from './use-workspace-pane-activation.js'
 import { notificationCenterForDocument } from '../notifications/host.js'
@@ -16,7 +17,6 @@ import { managerCopy, productLocale } from '../ui-copy.js'
 import { StandaloneNavigation, standaloneRailOnly } from './components/StandaloneNavigation.js'
 import type { StandaloneMarketplaceFilters } from './components/StandaloneUtilityNavigation.js'
 import { ManagerFrame } from './components/ManagerFrame.js'
-import { useAppWindowTitlebar } from './components/AppWindowTitlebar.js'
 import { GuestShareLoadingSkeleton } from './components/GuestShareLoadingSkeleton.js'
 import { canKeepManagerContentWarm, ManagerContentKeepAlive } from './components/ManagerContentKeepAlive.js'
 import { ManagerHeader } from './components/ManagerHeader.js'
@@ -421,13 +421,6 @@ export function ManagerApp(
   const { guestReadOnly } = useGuestReadOnlySession(triggerSeat.ownerDocument.defaultView, snapshot, router)
   const embeddedModelDetail = useEmbeddedModelDetail(router.route, model)
   const permissionsPolicy = useManagerPermissions(triggerSeat.ownerDocument.defaultView)
-  const appWindowTitlebar = useAppWindowTitlebar({
-    enabled: standaloneMode,
-    windowTarget: triggerSeat.ownerDocument.defaultView,
-    locale: snapshot.localization.locale,
-    routeKey: JSON.stringify(router.route),
-    onNavigateHome: () => router.restore([{ kind: 'primary', page: 'about' }]),
-  })
   const { preferences: uiPreferences } = useManagerUiPreferences(triggerSeat.ownerDocument.defaultView)
   const brandingWindow = standaloneMode ? triggerSeat.ownerDocument.defaultView : null
   useEffect(() => {
@@ -820,145 +813,150 @@ export function ManagerApp(
   )
   return (
     <ConfigProvider globalConfig={{ attach }}>
-      {standaloneMode ? null : playgroundStorage === undefined
-        ? createPortal(
-          <Button
-            className="cxr-trigger"
-            type="button"
-            shape="square"
-            variant="text"
-            data-cordisx-manager-trigger="true"
-            aria-label={managerCopy(snapshot.localization.locale, 'manager.trigger.manage')}
-            aria-description={seatUnavailable
-              ? productLocale(snapshot.localization.locale) === 'zh-CN'
-                ? '当前页面暂时无法打开 CordisX'
-                : 'CordisX is unavailable on this page'
-              : undefined}
-            aria-expanded={open}
-            aria-current={open && surface === 'pane' ? 'page' : undefined}
-            title={managerCopy(snapshot.localization.locale, 'manager.trigger.manage')}
-            icon={<BrandMark className="cxr-trigger-mark" />}
-            onClick={() => flushSync(() => open || workspaceActivation.pending() ? closeManager() : openManager())}
-          />,
-          triggerSeat,
-        )
-        : (
-          <PlaygroundManagerTrigger
-            seat={triggerSeat}
-            open={open}
-            locale={snapshot.localization.locale}
-            onToggle={() => flushSync(() => open ? closeManager() : openManager())}
-          />
-        )}
-      {open && surface === 'pane' && navigationSeat !== undefined
-        ? createPortal(
-          <aside
-            className="cxr-sidebar cxr-native-navigation"
-            aria-label={managerCopy(snapshot.localization.locale, 'manager.dialog')}
-          >
-            <StandaloneNavigation
-              surface="pane"
-              snapshot={snapshot}
-              router={router}
-              onSelect={route => router.restore([route])}
-              filters={unifiedNav.filters}
-              onFiltersChange={unifiedNav.setFilters}
-              navigationCollapsed={unifiedNav.navCollapsed}
-              {...(unifiedNav.collapseNav === undefined ? {} : { onCollapseNavigation: unifiedNav.collapseNav })}
-              {...(unifiedNav.expandNav === undefined ? {} : { onExpandNavigation: unifiedNav.expandNav })}
+      <ResourceViewerProvider>
+        {standaloneMode ? null : playgroundStorage === undefined
+          ? createPortal(
+            <Button
+              className="cxr-trigger"
+              type="button"
+              shape="square"
+              variant="text"
+              data-cordisx-manager-trigger="true"
+              aria-label={managerCopy(snapshot.localization.locale, 'manager.trigger.manage')}
+              aria-description={seatUnavailable
+                ? productLocale(snapshot.localization.locale) === 'zh-CN'
+                  ? '当前页面暂时无法打开 CordisX'
+                  : 'CordisX is unavailable on this page'
+                : undefined}
+              aria-expanded={open}
+              aria-current={open && surface === 'pane' ? 'page' : undefined}
+              title={managerCopy(snapshot.localization.locale, 'manager.trigger.manage')}
+              icon={<BrandMark className="cxr-trigger-mark" />}
+              onClick={() => flushSync(() => open || workspaceActivation.pending() ? closeManager() : openManager())}
+            />,
+            triggerSeat,
+          )
+          : (
+            <PlaygroundManagerTrigger
+              seat={triggerSeat}
+              open={open}
+              locale={snapshot.localization.locale}
+              onToggle={() => flushSync(() => open ? closeManager() : openManager())}
             />
-          </aside>,
-          navigationSeat,
-        )
-        : null}
-      {open && surface === 'pane' && titlebarSeat !== undefined
-        ? createPortal(header, titlebarSeat)
-        : null}
-      {open || (workspaceMode && workspaceVisited)
-        ? (
-          <ManagerFrame
-            standaloneMode={standaloneMode}
-            standaloneApplication={guestReadOnly || standaloneRailOnly(snapshot, router.route)}
-            standaloneNavigationCollapsed={guestReadOnly || unifiedNav.navCollapsed}
-            mobileNavOpen={!guestReadOnly && unifiedNav.mobileNavOpen}
-            onCloseMobileNav={unifiedNav.closeMobileNav}
-            navPosition={uiPreferences.appRailPosition}
-            workspaceMode={workspaceMode}
-            open={open}
-            surface={surface}
-            locale={snapshot.localization.locale}
-            sidebar={guestReadOnly
-              ? null
-              : (
-                <StandaloneNavigation
-                  surface={standaloneMode ? 'standalone' : 'modal'}
-                  snapshot={snapshot}
-                  router={router}
-                  {...(standaloneMode ? { onSelect: route => router.restore([route]) } : {})}
-                  filters={unifiedNav.filters}
-                  onFiltersChange={unifiedNav.setFilters}
-                  navigationCollapsed={unifiedNav.navCollapsed}
-                  {...(unifiedNav.collapseNav === undefined ? {} : { onCollapseNavigation: unifiedNav.collapseNav })}
-                  {...(unifiedNav.expandNav === undefined ? {} : { onExpandNavigation: unifiedNav.expandNav })}
-                  mobileNavOpen={unifiedNav.mobileNavOpen}
-                  onMobileNavOpenChange={unifiedNav.setMobileNavOpen}
-                  mobileNavTriggerRef={unifiedNav.mobileNavTriggerRef}
-                />
-              )}
-            header={guestReadOnly ? null : header}
-            titlebar={appWindowTitlebar}
-            frameRef={managerFrame}
-            mainRef={managerMain}
-            onClose={closeManager}
-          >
-            <div
-              className="cxr-content"
-              data-content-layout={router.route.kind === 'guest-share'
-                  || embeddedModelDetail
-                  || (router.route.kind === 'manager-content'
-                    && model.managerContentPresentation?.(router.route.id, router.route.reference)?.contentInset
-                      === 'none')
-                ? 'embedded'
-                : (modelServicesSecondaryPage !== undefined
-                    || router.route.kind === 'model-connection-create'
-                    || router.route.kind === 'marketplace-source-edit')
-                ? 'form'
-                : 'document'}
+          )}
+        {open && surface === 'pane' && navigationSeat !== undefined
+          ? createPortal(
+            <aside
+              className="cxr-sidebar cxr-native-navigation"
+              aria-label={managerCopy(snapshot.localization.locale, 'manager.dialog')}
             >
-              <MarketplaceInstallerProvider installer={installer}>
-                <StandalonePluginLifecycleContext.Provider
-                  value={standaloneMode && pluginManagement
-                    ? { binding: pluginManagement, snapshot: management.snapshot }
-                    : undefined}
-                >
-                  <ManagerContentKeepAlive
-                    open={open}
-                    model={model}
+              <StandaloneNavigation
+                surface="pane"
+                snapshot={snapshot}
+                router={router}
+                onSelect={route => router.restore([route])}
+                filters={unifiedNav.filters}
+                onFiltersChange={unifiedNav.setFilters}
+                navigationCollapsed={unifiedNav.navCollapsed}
+                {...(unifiedNav.collapseNav === undefined ? {} : { onCollapseNavigation: unifiedNav.collapseNav })}
+                {...(unifiedNav.expandNav === undefined ? {} : { onExpandNavigation: unifiedNav.expandNav })}
+              />
+            </aside>,
+            navigationSeat,
+          )
+          : null}
+        {open && surface === 'pane' && titlebarSeat !== undefined
+          ? createPortal(header, titlebarSeat)
+          : null}
+        {open || (workspaceMode && workspaceVisited)
+          ? (
+            <ManagerFrame
+              standaloneMode={standaloneMode}
+              standaloneApplication={guestReadOnly || standaloneRailOnly(snapshot, router.route)}
+              standaloneNavigationCollapsed={guestReadOnly || unifiedNav.navCollapsed}
+              mobileNavOpen={!guestReadOnly && unifiedNav.mobileNavOpen}
+              onCloseMobileNav={unifiedNav.closeMobileNav}
+              navPosition={uiPreferences.appRailPosition}
+              workspaceMode={workspaceMode}
+              open={open}
+              surface={surface}
+              locale={snapshot.localization.locale}
+              sidebar={guestReadOnly
+                ? null
+                : (
+                  <StandaloneNavigation
+                    surface={standaloneMode ? 'standalone' : 'modal'}
                     snapshot={snapshot}
                     router={router}
-                    headerActionsSeat={guestReadOnly ? undefined : headerActionsSeat}
+                    {...(standaloneMode ? { onSelect: route => router.restore([route]) } : {})}
+                    filters={unifiedNav.filters}
+                    onFiltersChange={unifiedNav.setFilters}
+                    navigationCollapsed={unifiedNav.navCollapsed}
+                    {...(unifiedNav.collapseNav === undefined ? {} : { onCollapseNavigation: unifiedNav.collapseNav })}
+                    {...(unifiedNav.expandNav === undefined ? {} : { onExpandNavigation: unifiedNav.expandNav })}
+                    mobileNavOpen={unifiedNav.mobileNavOpen}
+                    onMobileNavOpenChange={unifiedNav.setMobileNavOpen}
+                    mobileNavTriggerRef={unifiedNav.mobileNavTriggerRef}
                   />
-                  <Content
-                    model={model}
-                    marketplace={marketplace}
-                    snapshot={snapshot}
-                    route={router}
-                    notificationCenter={notificationCenter}
-                    pluginManagement={pluginManagement}
-                    pluginManagementSnapshot={management.snapshot}
-                    pluginManagementError={management.error}
-                    headerActionsSeat={guestReadOnly ? undefined : headerActionsSeat}
-                    onModelServicesSecondaryPageChange={setModelServicesSecondaryPage}
-                    standaloneFilters={{ value: unifiedNav.filters, onChange: unifiedNav.setFilters }}
-                    policy={permissionsPolicy}
-                  />
-                </StandalonePluginLifecycleContext.Provider>
-              </MarketplaceInstallerProvider>
-            </div>
-          </ManagerFrame>
-        )
-        : null}
-      <SessionReviewSurfaces model={model} locale={snapshot.localization.locale} document={triggerSeat.ownerDocument} />
+                )}
+              header={guestReadOnly ? null : header}
+              frameRef={managerFrame}
+              mainRef={managerMain}
+              onClose={closeManager}
+            >
+              <div
+                className="cxr-content"
+                data-content-layout={router.route.kind === 'guest-share'
+                    || embeddedModelDetail
+                    || (router.route.kind === 'manager-content'
+                      && model.managerContentPresentation?.(router.route.id, router.route.reference)?.contentInset
+                        === 'none')
+                  ? 'embedded'
+                  : (modelServicesSecondaryPage !== undefined
+                      || router.route.kind === 'model-connection-create'
+                      || router.route.kind === 'marketplace-source-edit')
+                  ? 'form'
+                  : 'document'}
+              >
+                <MarketplaceInstallerProvider installer={installer}>
+                  <StandalonePluginLifecycleContext.Provider
+                    value={standaloneMode && pluginManagement
+                      ? { binding: pluginManagement, snapshot: management.snapshot }
+                      : undefined}
+                  >
+                    <ManagerContentKeepAlive
+                      open={open}
+                      model={model}
+                      snapshot={snapshot}
+                      router={router}
+                      headerActionsSeat={guestReadOnly ? undefined : headerActionsSeat}
+                    />
+                    <Content
+                      model={model}
+                      marketplace={marketplace}
+                      snapshot={snapshot}
+                      route={router}
+                      notificationCenter={notificationCenter}
+                      pluginManagement={pluginManagement}
+                      pluginManagementSnapshot={management.snapshot}
+                      pluginManagementError={management.error}
+                      headerActionsSeat={guestReadOnly ? undefined : headerActionsSeat}
+                      onModelServicesSecondaryPageChange={setModelServicesSecondaryPage}
+                      standaloneFilters={{ value: unifiedNav.filters, onChange: unifiedNav.setFilters }}
+                      policy={permissionsPolicy}
+                    />
+                  </StandalonePluginLifecycleContext.Provider>
+                </MarketplaceInstallerProvider>
+              </div>
+            </ManagerFrame>
+          )
+          : null}
+        <SessionReviewSurfaces
+          model={model}
+          locale={snapshot.localization.locale}
+          document={triggerSeat.ownerDocument}
+        />
+      </ResourceViewerProvider>
     </ConfigProvider>
   )
 }
