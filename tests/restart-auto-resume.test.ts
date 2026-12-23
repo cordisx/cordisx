@@ -687,4 +687,313 @@ describe('restart auto-resume controller', () => {
     expect(Date.now() - started).toBeLessThan(1000)
     expect(events.some(event => event.event === 'restart-auto-resume-capture-failed')).toBe(true)
   })
+
+  it('scopes listTasks to local providers, skips mesh:* entries, and blocks mesh:* on resume', async () => {
+    const homeDir = await createTempHome()
+    await configureHostExecution(homeDir, {
+      restartAutoResumeEnabled: true,
+      restartAutoResumeTtlMinutes: 15,
+      restartAutoResumeMaxAttempts: 2,
+    })
+    const nowMs = Date.parse('2026-12-23T13:00:00.000Z')
+    const okList = (tasks: ControlPlaneTaskSummaryV1[]) => ({
+      contract: 'cordisx.control-plane.tasks-list/v1' as const,
+      schemaVersion: 1 as const,
+      ok: true as const,
+      tasks,
+    })
+    const listTasks = vi.fn(async (input?: { providerIds?: readonly string[]; runtimeId?: string }) =>
+      input?.runtimeId === 'aiden'
+        ? okList([
+          makeSummary({
+            taskId: 'aiden:sess-aiden',
+            runtimeId: 'aiden',
+            providerId: 'aiden',
+            sessionId: 'sess-aiden',
+            activeTurnId: 'aiden-turn-1',
+          }),
+        ])
+        : okList([
+          makeSummary({
+            taskId: 'openai:sess-local',
+            providerId: 'openai',
+            sessionId: 'sess-local',
+            activeTurnId: 'turn-local-1',
+          }),
+          makeSummary({
+            taskId: 'mesh:node_x:openai:sess-mesh-list',
+            providerId: 'mesh:node_x:openai',
+            sessionId: 'sess-mesh-list',
+            activeTurnId: 'turn-mesh-1',
+          }),
+        ])
+    )
+    const getTask = vi.fn(async () => ({
+      contract: 'cordisx.control-plane.task-detail/v1' as const,
+      schemaVersion: 1 as const,
+      ok: true as const,
+      task: makeDetail(),
+    }))
+    const controller = createRestartAutoResumeController({
+      homeDir,
+      profileId: 'default',
+      generation: 'gen-1',
+      controlPlane: makeControlPlane({ listTasks, getTask }),
+      getLocalProviderIds: () => ['openai', 'agent-plan', 'mesh:node_x:openai', 'openai'],
+      getRealtimeHub: () => ({
+        subscribeStatus: () => ({
+          seq: 1,
+          replay: [{
+            seq: 1,
+            event: {
+              kind: 'session-status' as const,
+              providerId: 'mesh:node_x:openai',
+              sessionId: 'sess-mesh-rt',
+              status: 'running' as const,
+              updatedAt: nowMs,
+            },
+          }],
+          unsubscribe: vi.fn(),
+        }),
+      }),
+      now: () => nowMs,
+    })
+
+    await controller.captureBeforeShutdown()
+    expect(listTasks).toHaveBeenCalledWith({ providerIds: ['openai', 'agent-plan'], limit: 200 })
+    expect(listTasks).toHaveBeenCalledWith({ runtimeId: 'aiden', providerIds: ['aiden'], limit: 50 })
+    expect(getTask).not.toHaveBeenCalled()
+    expect((await readCheckpointJson(controller.checkpointPath))?.entries.map(i => `${i.providerId}:${i.sessionId}`))
+      .toEqual([
+        'openai:sess-local',
+        'aiden:sess-aiden',
+      ])
+
+    await writeRawCheckpoint(controller.checkpointPath, {
+      version: 1,
+      createdAt: '2026-12-23T12:59:00.000Z',
+      sourceGeneration: 'gen-1',
+      entries: [{
+        providerId: 'mesh:node_x:openai',
+        sessionId: 'sess-mesh-cp',
+        runtime: 'codex',
+        interruptedTurnId: 'turn-mesh-cp',
+        interruptedAt: '2026-12-23T12:59:00.000Z',
+        expiresAt: '2026-12-23T13:14:00.000Z',
+        attemptCount: 0,
+        reason: 'host-restart',
+        sourceGeneration: 'gen-1',
+      }],
+      attemptHistory: [],
+    })
+    const events: Record<string, unknown>[] = []
+    const resumeCp = makeControlPlane()
+    createRestartAutoResumeController({
+      homeDir,
+      profileId: 'default',
+      generation: 'gen-2',
+      controlPlane: resumeCp,
+      settleDelayMs: 10,
+      now: () => nowMs,
+      diagnostic: event => events.push(event),
+    }).schedulePostRestartResume()
+    await vi.waitFor(() => {
+      expect(events.some(e => e.event === 'restart-auto-resume-skipped')).toBe(true)
+    }, { timeout: 2000 })
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        event: 'restart-auto-resume-skipped',
+        sessionId: 'sess-mesh-cp',
+        reason: 'remote-mesh-provider',
+      }),
+    ]))
+    expect(resumeCp.getTask).not.toHaveBeenCalled()
+    expect(resumeCp.sendTask).not.toHaveBeenCalled()
+  })
+
+  it('probes realtimeHub running sessions absent from listTasks and bounded recent untracked summaries', async () => {
+    const homeDir = await createTempHome()
+    await configureHostExecution(homeDir, {
+      restartAutoResumeEnabled: true,
+      restartAutoResumeTtlMinutes: 15,
+      restartAutoResumeMaxAttempts: 2,
+    })
+    const nowMs = Date.parse('2026-12-23T13:00:00.000Z')
+    const controlPlane = makeControlPlane({
+      listTasks: vi.fn(async () => ({
+        contract: 'cordisx.control-plane.tasks-list/v1' as const,
+        schemaVersion: 1 as const,
+        ok: true as const,
+        tasks: [
+          makeSummary({
+            taskId: 'agent-plan:sess-recent-1',
+            providerId: 'agent-plan',
+            sessionId: 'sess-recent-1',
+            turnState: undefined,
+            activeTurnId: undefined,
+            updatedAt: '2026-12-23T12:55:00.000Z',
+          }),
+          makeSummary({
+            taskId: 'openai:sess-recent-2-over-limit',
+            providerId: 'openai',
+            sessionId: 'sess-recent-2-over-limit',
+            turnState: undefined,
+            activeTurnId: undefined,
+            updatedAt: '2026-12-23T12:50:00.000Z',
+          }),
+          makeSummary({
+            taskId: 'openai:sess-stale',
+            providerId: 'openai',
+            sessionId: 'sess-stale',
+            turnState: undefined,
+            activeTurnId: undefined,
+            updatedAt: '2026-12-23T01:00:00.000Z',
+          }),
+        ],
+      })),
+      getTask: vi.fn(async lookup => ({
+        contract: 'cordisx.control-plane.task-detail/v1' as const,
+        schemaVersion: 1 as const,
+        ok: true as const,
+        task: lookup.sessionId === 'sess-rt-only'
+          ? makeDetail({
+            taskId: 'openai:sess-rt-only',
+            providerId: 'openai',
+            sessionId: 'sess-rt-only',
+            turnState: 'in-progress',
+            activeTurnId: 'turn-rt-only',
+          })
+          : lookup.sessionId === 'sess-recent-1'
+          ? makeDetail({
+            taskId: 'agent-plan:sess-recent-1',
+            providerId: 'agent-plan',
+            sessionId: 'sess-recent-1',
+            turnState: 'in-progress',
+            activeTurnId: 'turn-recent-1',
+          })
+          : makeDetail({
+            sessionId: lookup.sessionId ?? 'unknown',
+            turnState: 'in-progress',
+            activeTurnId: 'turn-should-not-probe',
+          }),
+      })),
+    })
+
+    const controller = createRestartAutoResumeController({
+      homeDir,
+      profileId: 'default',
+      generation: 'gen-1',
+      controlPlane,
+      recentProbeLimit: 1,
+      recentProbeWindowMs: 2 * 60 * 60 * 1000,
+      getRealtimeHub: () => makeRealtimeHub({ 'openai:sess-rt-only': 'running' }),
+      now: () => nowMs,
+    })
+
+    await controller.captureBeforeShutdown()
+    expect(controlPlane.getTask).toHaveBeenCalledTimes(2)
+    expect(controlPlane.getTask).toHaveBeenCalledWith({ providerId: 'openai', sessionId: 'sess-rt-only' })
+    expect(controlPlane.getTask).toHaveBeenCalledWith({ providerId: 'agent-plan', sessionId: 'sess-recent-1' })
+    expect(
+      (await readCheckpointJson(controller.checkpointPath))?.entries.map(i =>
+        `${i.providerId}:${i.sessionId}:${i.interruptedTurnId}`
+      ),
+    ).toEqual([
+      'openai:sess-rt-only:turn-rt-only',
+      'agent-plan:sess-recent-1:turn-recent-1',
+    ])
+  })
+
+  it('ignores trailing synthetic Codex turn-<offset> turns but skips real or post-restart completed turns', async () => {
+    const homeDir = await createTempHome()
+    await configureHostExecution(homeDir, {
+      restartAutoResumeEnabled: true,
+      restartAutoResumeTtlMinutes: 15,
+      restartAutoResumeMaxAttempts: 2,
+    })
+    const nowMs = Date.parse('2026-12-23T13:05:00.000Z')
+    const interruptedTurnId = '01a2a301-e8f5-7b92-813d-d85f81917f53'
+    const entry = (sessionId: string) => ({
+      providerId: 'agent-plan',
+      sessionId,
+      runtime: 'codex' as const,
+      interruptedTurnId,
+      interruptedAt: '2026-12-23T13:02:49.000Z',
+      expiresAt: '2026-12-23T13:17:49.000Z',
+      attemptCount: 0,
+      reason: 'host-restart' as const,
+      sourceGeneration: 'gen-1',
+    })
+    await writeRawCheckpoint(resolveRestartResumeCheckpointPath(homeDir, 'default'), {
+      version: 1,
+      createdAt: '2026-12-23T13:02:49.000Z',
+      sourceGeneration: 'gen-1',
+      entries: [entry('sess-synthetic-ok'), entry('sess-real-newer'), entry('sess-synth-after')],
+      attemptHistory: [],
+    })
+    const turnsBySession: Record<string, ControlPlaneTaskDetailV1['turns']> = {
+      'sess-synthetic-ok': [
+        { id: 'turn-4082187', state: 'completed', items: [] },
+        { id: interruptedTurnId, state: 'interrupted', items: [] },
+        { id: 'turn-15092139', state: 'completed', items: [] },
+      ],
+      'sess-real-newer': [
+        { id: interruptedTurnId, state: 'interrupted', items: [] },
+        { id: '01a2a305-0000-7b92-813d-d85f81917f53', state: 'completed', items: [] },
+      ],
+      'sess-synth-after': [
+        { id: interruptedTurnId, state: 'interrupted', items: [] },
+        {
+          id: 'turn-16000000',
+          state: 'completed',
+          items: [],
+          startedAt: '2026-12-23T13:03:00.000Z',
+        } as ControlPlaneTaskDetailV1['turns'][number],
+      ],
+    }
+    const controlPlane = makeControlPlane({
+      getTask: vi.fn(async lookup => ({
+        contract: 'cordisx.control-plane.task-detail/v1' as const,
+        schemaVersion: 1 as const,
+        ok: true as const,
+        task: makeDetail({
+          providerId: 'agent-plan',
+          sessionId: lookup.sessionId ?? 'unknown',
+          runtimeId: 'codex',
+          turns: turnsBySession[lookup.sessionId ?? ''] ?? [],
+        }),
+      })),
+    })
+
+    const events: Record<string, unknown>[] = []
+    createRestartAutoResumeController({
+      homeDir,
+      profileId: 'default',
+      generation: 'gen-2',
+      controlPlane,
+      settleDelayMs: 10,
+      now: () => nowMs,
+      diagnostic: event => events.push(event),
+    }).schedulePostRestartResume()
+    await vi.waitFor(() => {
+      expect(events.filter(e => e.event === 'restart-auto-resume-skipped')).toHaveLength(2)
+      expect(controlPlane.sendTask).toHaveBeenCalledTimes(1)
+    }, { timeout: 2000 })
+    expect(controlPlane.sendTask).toHaveBeenCalledWith(expect.objectContaining({
+      providerId: 'agent-plan',
+      sessionId: 'sess-synthetic-ok',
+    }))
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        event: 'restart-auto-resume-skipped',
+        sessionId: 'sess-real-newer',
+        reason: 'latest-turn-completed',
+      }),
+      expect.objectContaining({
+        event: 'restart-auto-resume-skipped',
+        sessionId: 'sess-synth-after',
+        reason: 'latest-turn-completed',
+      }),
+    ]))
+  })
 })

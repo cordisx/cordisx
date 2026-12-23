@@ -41,7 +41,12 @@ export async function startOwnerControlPlane(input: {
   readonly environment: NodeJS.ProcessEnv
   readonly modelApiUrl?: string
   readonly managedCatalog?: () => Promise<readonly NativeModelProviderCatalogEntry[]>
-  readonly platform: () => (ControlPlanePlatformSource & { readonly realtimeHub?: SessionRealtimeHub }) | undefined
+  readonly platform: () =>
+    | (ControlPlanePlatformSource & {
+      readonly realtimeHub?: SessionRealtimeHub
+      readonly providerStatuses?: () => readonly { readonly providerId: string; readonly state: string }[]
+    })
+    | undefined
   readonly pluginManagement: () => PluginManagementService | undefined
 }): Promise<RunningOwnerControlPlane> {
   const configuredPortRaw = input.environment.CORDISX_CONTROL_PLANE_PORT?.trim()
@@ -79,6 +84,14 @@ export async function startOwnerControlPlane(input: {
       generation: input.generation,
       controlPlane: service,
       getRealtimeHub: () => input.platform()?.realtimeHub,
+      getLocalProviderIds: () => {
+        const statuses = input.platform?.()?.providerStatuses?.()
+        if (!statuses) return undefined
+        const local = statuses
+          .filter(item => item.state === 'ready' && !item.providerId.startsWith('mesh:'))
+          .map(item => item.providerId)
+        return local.length > 0 ? local : undefined
+      },
       readPendingQuestions: async ({ providerId, sessionId }) => {
         const platform = input.platform?.()
         if (!platform) return true

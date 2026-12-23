@@ -21,7 +21,15 @@ const SAFE_PROFILE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u
 const DEFAULT_SETTLE_DELAY_MS = 3500
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 2500
 const DEFAULT_LIST_LIMIT = 200
+const DEFAULT_RECENT_PROBE_LIMIT = 15
+const DEFAULT_RECENT_PROBE_WINDOW_MS = 6 * 60 * 60 * 1000
+const PROBE_CONCURRENCY = 4
+const SYNTHETIC_CODEX_OFFSET_TURN_PATTERN = /^turn-\d+$/u
 const CHECKPOINT_REASON = 'host-restart' as const
+
+function isRemoteMeshProviderId(providerId: string): boolean {
+  return providerId.startsWith('mesh:')
+}
 
 export interface RestartResumeCheckpointEntryV1 {
   readonly providerId: string
@@ -59,6 +67,9 @@ export interface RestartAutoResumeControllerOptions {
   readonly generation: string
   readonly controlPlane: RestartAutoResumeControlPlane
   readonly getRealtimeHub?: (() => Pick<SessionRealtimeHub, 'subscribeStatus'> | undefined) | undefined
+  readonly getLocalProviderIds?: (() => readonly string[] | undefined) | undefined
+  readonly recentProbeLimit?: number | undefined
+  readonly recentProbeWindowMs?: number | undefined
   readonly readPendingQuestions?:
     | (
       (ref: { readonly providerId: string; readonly sessionId: string }) => Promise<boolean>
@@ -345,17 +356,27 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: str
   }
 }
 
+interface RealtimeStatusSnapshot {
+  readonly providerId: string
+  readonly sessionId: string
+  readonly status: string
+}
+
 function snapshotRealtimeStatuses(
   hub: Pick<SessionRealtimeHub, 'subscribeStatus'> | undefined,
-): Map<string, string> {
-  const statuses = new Map<string, string>()
+): Map<string, RealtimeStatusSnapshot> {
+  const statuses = new Map<string, RealtimeStatusSnapshot>()
   if (!hub) return statuses
   let handle: ReturnType<SessionRealtimeHub['subscribeStatus']> | undefined
   try {
     handle = hub.subscribeStatus(() => {})
     for (const item of handle.replay) {
       if (item.event.kind === 'session-status') {
-        statuses.set(sessionKey(item.event.providerId, item.event.sessionId), item.event.status)
+        statuses.set(sessionKey(item.event.providerId, item.event.sessionId), {
+          providerId: item.event.providerId,
+          sessionId: item.event.sessionId,
+          status: item.event.status,
+        })
       }
     }
   } finally {
@@ -381,6 +402,23 @@ function pruneAttemptHistory(
   return map
 }
 
+function isIgnorableTrailingCodexOffsetTurn(
+  task: ControlPlaneTaskDetailV1,
+  entry: RestartResumeCheckpointEntryV1,
+  turn: ControlPlaneTaskDetailV1['turns'][number],
+): boolean {
+  if (task.runtimeId !== 'codex') return false
+  if (SYNTHETIC_CODEX_OFFSET_TURN_PATTERN.test(entry.interruptedTurnId)) return false
+  if (!SYNTHETIC_CODEX_OFFSET_TURN_PATTERN.test(turn.id)) return false
+  if (turn.state !== 'completed') return false
+  const interruptedAtMs = asValidIsoTimestamp(entry.interruptedAt)
+  const turnStartedAtMs = asValidIsoTimestamp((turn as { readonly startedAt?: unknown }).startedAt)
+  if (interruptedAtMs !== undefined && turnStartedAtMs !== undefined && turnStartedAtMs > interruptedAtMs) {
+    return false
+  }
+  return true
+}
+
 function isTaskEligibleForResume(
   task: ControlPlaneTaskDetailV1,
   entry: RestartResumeCheckpointEntryV1,
@@ -399,16 +437,22 @@ function isTaskEligibleForResume(
     return { eligible: false, reason: 'turn-in-progress' }
   }
   if (task.turns.length > 0) {
-    const latestTurn = task.turns[task.turns.length - 1]!
-    if (latestTurn.state === 'completed') {
-      return { eligible: false, reason: 'latest-turn-completed' }
-    }
     const interruptedIndex = task.turns.findIndex(turn => turn.id === entry.interruptedTurnId)
     if (interruptedIndex === -1) {
-      return { eligible: false, reason: 'interrupted-turn-missing' }
+      return task.turns[task.turns.length - 1]!.state === 'completed'
+        ? { eligible: false, reason: 'latest-turn-completed' }
+        : { eligible: false, reason: 'interrupted-turn-missing' }
     }
-    if (interruptedIndex < task.turns.length - 1) {
-      return { eligible: false, reason: 'newer-turn-exists' }
+    if (task.turns[interruptedIndex]!.state === 'completed') {
+      return { eligible: false, reason: 'latest-turn-completed' }
+    }
+    const trailingTurns = task.turns
+      .slice(interruptedIndex + 1)
+      .filter(turn => !isIgnorableTrailingCodexOffsetTurn(task, entry, turn))
+    if (trailingTurns.length > 0) {
+      return trailingTurns[trailingTurns.length - 1]!.state === 'completed'
+        ? { eligible: false, reason: 'latest-turn-completed' }
+        : { eligible: false, reason: 'newer-turn-exists' }
     }
   }
   return { eligible: true }
@@ -432,6 +476,8 @@ export function createRestartAutoResumeController(
   const checkpointPath = resolveRestartResumeCheckpointPath(options.homeDir, options.profileId)
   const settleDelayMs = options.settleDelayMs ?? DEFAULT_SETTLE_DELAY_MS
   const shutdownTimeoutMs = options.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS
+  const recentProbeLimit = Math.max(0, options.recentProbeLimit ?? DEFAULT_RECENT_PROBE_LIMIT)
+  const recentProbeWindowMs = Math.max(0, options.recentProbeWindowMs ?? DEFAULT_RECENT_PROBE_WINDOW_MS)
   const now = options.now ?? Date.now
   const diagnostic = options.diagnostic
   let scheduledTimer: ReturnType<typeof setTimeout> | undefined
@@ -473,15 +519,37 @@ export function createRestartAutoResumeController(
       return
     }
 
-    let listResult: Awaited<ReturnType<RestartAutoResumeControlPlane['listTasks']>>
+    const rawLocalIds = options.getLocalProviderIds?.()
+    const uniqueLocalIds = rawLocalIds
+      ? [...new Set(rawLocalIds.map(id => id.trim()).filter(id => id.length > 0 && !isRemoteMeshProviderId(id)))]
+      : []
+
+    let listTasksResult: Awaited<ReturnType<RestartAutoResumeControlPlane['listTasks']>>
+    let aidenTasksResult: Awaited<ReturnType<RestartAutoResumeControlPlane['listTasks']>> | undefined
     try {
       const budget = remainingMs(deadlineMs)
       if (budget <= 0) throw new Error('shutdown capture budget exhausted')
-      listResult = await withTimeout(
-        options.controlPlane.listTasks({ limit: DEFAULT_LIST_LIMIT }),
-        budget,
-        'restart-auto-resume listTasks',
-      )
+      if (uniqueLocalIds.length > 0) {
+        const primaryPromise = withTimeout(
+          options.controlPlane.listTasks({ providerIds: uniqueLocalIds, limit: DEFAULT_LIST_LIMIT }),
+          budget,
+          'restart-auto-resume listTasks',
+        )
+        const aidenPromise = uniqueLocalIds.includes('aiden')
+          ? Promise.resolve(undefined)
+          : withTimeout(
+            options.controlPlane.listTasks({ runtimeId: 'aiden', providerIds: ['aiden'], limit: 50 }),
+            budget,
+            'restart-auto-resume listTasks aiden',
+          ).catch(() => undefined)
+        ;[listTasksResult, aidenTasksResult] = await Promise.all([primaryPromise, aidenPromise])
+      } else {
+        listTasksResult = await withTimeout(
+          options.controlPlane.listTasks({ limit: DEFAULT_LIST_LIMIT }),
+          budget,
+          'restart-auto-resume listTasks',
+        )
+      }
     } catch (error) {
       diagnostic?.({
         event: 'restart-auto-resume-capture-failed',
@@ -489,82 +557,156 @@ export function createRestartAutoResumeController(
       })
       return
     }
-    if (!listResult.ok) {
+    if (!listTasksResult.ok) {
       diagnostic?.({
         event: 'restart-auto-resume-capture-failed',
-        code: listResult.error.code,
-        message: listResult.error.message,
+        code: listTasksResult.error.code,
+        message: listTasksResult.error.message,
       })
       return
     }
 
+    const mergedSummaries: ControlPlaneTaskSummaryV1[] = [...listTasksResult.tasks]
+    if (aidenTasksResult?.ok) mergedSummaries.push(...aidenTasksResult.tasks)
+
     const realtimeStatuses = snapshotRealtimeStatuses(options.getRealtimeHub?.())
     const entries: RestartResumeCheckpointEntryV1[] = []
     const seen = new Set<string>()
+    const highPriorityProbes: { providerId: string; sessionId: string; priorAttemptCount: number }[] = []
+    const recentFallbackProbes: { providerId: string; sessionId: string; priorAttemptCount: number }[] = []
 
-    for (const summary of listResult.tasks) {
-      if (summary.state !== 'active') continue
+    for (const summary of mergedSummaries) {
+      if (summary.state !== 'active' || isRemoteMeshProviderId(summary.providerId)) continue
       const key = sessionKey(summary.providerId, summary.sessionId)
       if (seen.has(key)) continue
       seen.add(key)
 
-      const realtimeStatus = realtimeStatuses.get(key)
+      const realtimeStatus = realtimeStatuses.get(key)?.status
       if (realtimeStatus === 'awaiting-approval') continue
 
       const priorAttemptCount = existingHistory.get(key)?.attemptCount ?? 0
       if (priorAttemptCount >= config.restartAutoResumeMaxAttempts) continue
 
-      let interruptedTurnId = hasSummaryActiveTurn(summary)
-      if (!interruptedTurnId && summary.turnState === undefined && realtimeStatus === 'running') {
+      const interruptedTurnId = hasSummaryActiveTurn(summary)
+      if (interruptedTurnId) {
+        if (options.readPendingQuestions && summary.runtimeId !== 'aiden') {
+          const budget = remainingMs(deadlineMs)
+          if (budget <= 0) break
+          try {
+            const hasPendingQuestions = await withTimeout(
+              options.readPendingQuestions({
+                providerId: summary.providerId,
+                sessionId: summary.sessionId,
+              }),
+              budget,
+              'restart-auto-resume readPendingQuestions',
+            )
+            if (hasPendingQuestions) continue
+          } catch {
+            continue
+          }
+        }
+        entries.push({
+          providerId: summary.providerId,
+          sessionId: summary.sessionId,
+          runtime: summary.runtimeId,
+          interruptedTurnId,
+          interruptedAt: nowIso,
+          expiresAt,
+          attemptCount: priorAttemptCount,
+          reason: CHECKPOINT_REASON,
+          sourceGeneration: options.generation,
+        })
+        continue
+      }
+
+      if (summary.turnState !== undefined) continue
+
+      if (realtimeStatus === 'running') {
+        highPriorityProbes.push({
+          providerId: summary.providerId,
+          sessionId: summary.sessionId,
+          priorAttemptCount,
+        })
+        continue
+      }
+
+      if (realtimeStatus === undefined && recentFallbackProbes.length < recentProbeLimit) {
+        const updatedAtMs = asValidIsoTimestamp(summary.updatedAt)
+        if (updatedAtMs === undefined || nowMs - updatedAtMs <= recentProbeWindowMs) {
+          recentFallbackProbes.push({
+            providerId: summary.providerId,
+            sessionId: summary.sessionId,
+            priorAttemptCount,
+          })
+        }
+      }
+    }
+
+    for (const [key, rt] of realtimeStatuses) {
+      if (rt.status !== 'running' || isRemoteMeshProviderId(rt.providerId) || seen.has(key)) continue
+      seen.add(key)
+      const priorAttemptCount = existingHistory.get(key)?.attemptCount ?? 0
+      if (priorAttemptCount >= config.restartAutoResumeMaxAttempts) continue
+      highPriorityProbes.push({
+        providerId: rt.providerId,
+        sessionId: rt.sessionId,
+        priorAttemptCount,
+      })
+    }
+
+    const allProbes = [...highPriorityProbes, ...recentFallbackProbes]
+    for (let offset = 0; offset < allProbes.length; offset += PROBE_CONCURRENCY) {
+      if (remainingMs(deadlineMs) <= 0) break
+      const chunk = allProbes.slice(offset, offset + PROBE_CONCURRENCY)
+      const probed = await Promise.all(chunk.map(async candidate => {
         const budget = remainingMs(deadlineMs)
-        if (budget <= 0) break
+        if (budget <= 0) return undefined
         try {
           const detail = await withTimeout(
             options.controlPlane.getTask({
-              providerId: summary.providerId,
-              sessionId: summary.sessionId,
+              providerId: candidate.providerId,
+              sessionId: candidate.sessionId,
             }),
             budget,
             'restart-auto-resume getTask',
           )
-          if (detail.ok && detail.task.turnState === 'in-progress') {
-            interruptedTurnId = asNonEmptyString(detail.task.activeTurnId)
+          if (!detail.ok || detail.task.state !== 'active' || detail.task.turnState !== 'in-progress') {
+            return undefined
           }
+          const interruptedTurnId = asNonEmptyString(detail.task.activeTurnId)
+          if (!interruptedTurnId) return undefined
+          if (options.readPendingQuestions && detail.task.runtimeId !== 'aiden') {
+            const qBudget = remainingMs(deadlineMs)
+            if (qBudget <= 0) return undefined
+            const hasPendingQuestions = await withTimeout(
+              options.readPendingQuestions({
+                providerId: candidate.providerId,
+                sessionId: candidate.sessionId,
+              }),
+              qBudget,
+              'restart-auto-resume readPendingQuestions',
+            )
+            if (hasPendingQuestions) return undefined
+          }
+          return {
+            providerId: candidate.providerId,
+            sessionId: candidate.sessionId,
+            runtime: detail.task.runtimeId,
+            interruptedTurnId,
+            interruptedAt: nowIso,
+            expiresAt,
+            attemptCount: candidate.priorAttemptCount,
+            reason: CHECKPOINT_REASON,
+            sourceGeneration: options.generation,
+          } satisfies RestartResumeCheckpointEntryV1
         } catch {
-          continue
+          return undefined
         }
+      }))
+      for (const entry of probed) {
+        if (entry) entries.push(entry)
       }
-      if (!interruptedTurnId) continue
-
-      if (options.readPendingQuestions && summary.runtimeId !== 'aiden') {
-        const budget = remainingMs(deadlineMs)
-        if (budget <= 0) break
-        try {
-          const hasPendingQuestions = await withTimeout(
-            options.readPendingQuestions({
-              providerId: summary.providerId,
-              sessionId: summary.sessionId,
-            }),
-            budget,
-            'restart-auto-resume readPendingQuestions',
-          )
-          if (hasPendingQuestions) continue
-        } catch {
-          continue
-        }
-      }
-
-      entries.push({
-        providerId: summary.providerId,
-        sessionId: summary.sessionId,
-        runtime: summary.runtimeId,
-        interruptedTurnId,
-        interruptedAt: nowIso,
-        expiresAt,
-        attemptCount: priorAttemptCount,
-        reason: CHECKPOINT_REASON,
-        sourceGeneration: options.generation,
-      })
     }
 
     const attemptHistory = [...existingHistory.values()]
@@ -623,6 +765,14 @@ export function createRestartAutoResumeController(
     const seen = new Set<string>()
 
     for (const entry of checkpoint.entries) {
+      if (isRemoteMeshProviderId(entry.providerId)) {
+        diagnostic?.({
+          event: 'restart-auto-resume-skipped',
+          sessionId: entry.sessionId,
+          reason: 'remote-mesh-provider',
+        })
+        continue
+      }
       const expiresAtMs = asValidIsoTimestamp(entry.expiresAt)
       if (expiresAtMs === undefined || expiresAtMs <= nowMs) continue
       const key = sessionKey(entry.providerId, entry.sessionId)
@@ -696,7 +846,7 @@ export function createRestartAutoResumeController(
       }
 
       const key = sessionKey(entry.providerId, entry.sessionId)
-      const check = isTaskEligibleForResume(detail.task, entry, realtimeStatuses.get(key))
+      const check = isTaskEligibleForResume(detail.task, entry, realtimeStatuses.get(key)?.status)
       if (!check.eligible) {
         diagnostic?.({
           event: 'restart-auto-resume-skipped',
