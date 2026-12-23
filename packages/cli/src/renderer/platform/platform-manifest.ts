@@ -103,9 +103,11 @@ export function validText(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== ''
 }
 
+export const MAX_PLATFORM_PROVIDER_IDS = 256
+
 export function validProviderIds(value: unknown): value is readonly string[] {
   return Array.isArray(value)
-    && value.length <= 32
+    && value.length <= MAX_PLATFORM_PROVIDER_IDS
     && value.every(validText)
     && new Set(value).size === value.length
 }

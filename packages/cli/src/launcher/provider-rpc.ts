@@ -1,5 +1,6 @@
 import { validQuestionAnswer } from '../platform-question.js'
 import { isConfigureIdleModel, isFastModeChange, validCreationSettings } from '../platform-creation-settings.js'
+import { MAX_PLATFORM_PROVIDER_IDS } from '../renderer/platform/platform-manifest.js'
 import type { ProviderFleet } from '../providers/fleet.js'
 
 export const PROVIDER_BINDING = '__cordisxProviderRequestV1'
@@ -82,7 +83,7 @@ function text(value: unknown, label: string, maximum = 4096): string {
 function providerIds(value: unknown): void {
   if (value === undefined) return
   if (
-    !Array.isArray(value) || value.length > 32
+    !Array.isArray(value) || value.length > MAX_PLATFORM_PROVIDER_IDS
     || value.some(item => typeof item !== 'string' || item.length === 0 || item.length > 128)
   ) {
     throw new Error('providerIds is invalid')
