@@ -104,10 +104,18 @@ export function validText(value: unknown): value is string {
 }
 
 export const MAX_PLATFORM_PROVIDER_IDS = 256
+export const MAX_PLATFORM_NODE_IDS = 64
 
 export function validProviderIds(value: unknown): value is readonly string[] {
   return Array.isArray(value)
     && value.length <= MAX_PLATFORM_PROVIDER_IDS
+    && value.every(validText)
+    && new Set(value).size === value.length
+}
+
+export function validNodeIds(value: unknown): value is readonly string[] {
+  return Array.isArray(value)
+    && value.length <= MAX_PLATFORM_NODE_IDS
     && value.every(validText)
     && new Set(value).size === value.length
 }

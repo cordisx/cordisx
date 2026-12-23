@@ -583,6 +583,7 @@ export function UnifiedProviderCard({
   modelPreferences,
   searching = false,
   quota,
+  deviceBadge,
 }: {
   readonly provider: ModelProviderSnapshot['providers'][number]
   readonly sharedService?: ModelServiceView | undefined
@@ -603,6 +604,7 @@ export function UnifiedProviderCard({
   readonly modelPreferences?: ProviderModelPreferencesHandle | undefined
   readonly searching?: boolean | undefined
   readonly quota?: QuotaEntry | undefined
+  readonly deviceBadge?: ReactNode
 }) {
   const [showHidden, setShowHidden] = useState(false)
   const copy = modelProviderCopy(locale)
@@ -778,6 +780,7 @@ export function UnifiedProviderCard({
                       ? null
                       : <code>{provider.providerId}</code>}
                     {showPlanPill ? <span className="cxr-quota-plan-pill">{quota!.planLabel!.trim()}</span> : null}
+                    {deviceBadge}
                   </span>
                   <ProviderMetaRow
                     providerId={provider.providerId}
@@ -807,6 +810,7 @@ export function UnifiedProviderCard({
                     ? null
                     : <code>{provider.providerId}</code>}
                   {showPlanPill ? <span className="cxr-quota-plan-pill">{quota!.planLabel!.trim()}</span> : null}
+                  {deviceBadge}
                 </span>
                 <ProviderMetaRow
                   providerId={provider.providerId}

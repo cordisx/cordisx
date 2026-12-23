@@ -18,6 +18,7 @@ import type { SessionRealtimeHub } from '../launcher/session-realtime-hub.js'
 import { decodePrincipalAssertionHeader } from './auth.js'
 import { handleMeshCapabilityLocalManagerRoutes } from './http-routes-capabilities.js'
 import { handleMeshChannelLocalManagerRoutes } from './http-routes-channels.js'
+import { handleMeshModelServicesLocalManagerRoutes } from './http-routes-model-services.js'
 import { handleMeshPhase2LocalManagerRoutes } from './http-routes-phase2.js'
 import {
   handleMeshDiscoveryLocalManagerRoutes,
@@ -522,6 +523,20 @@ export async function handleMeshLocalManagerApiRoutes(input: {
       ...(rawBody ? { rawBody } : {}),
       ...(contentType ? { contentType } : {}),
       principal,
+      response,
+      service,
+    })
+  ) {
+    return true
+  }
+
+  if (
+    await handleMeshModelServicesLocalManagerRoutes({
+      method,
+      pathname,
+      ...(body ? { body } : {}),
+      principal,
+      ...(input.canManageMesh !== undefined ? { canManageMesh: input.canManageMesh } : {}),
       response,
       service,
     })

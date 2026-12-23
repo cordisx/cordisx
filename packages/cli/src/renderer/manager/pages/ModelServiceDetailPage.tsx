@@ -19,7 +19,11 @@ import pageCss from './model-services.css?inline'
 import catalogCss from './model-catalog/model-catalog.css?inline'
 import editorCss from './model-catalog/model-service-editor.css?inline'
 import detailCss from './model-service-detail.css?inline'
+import devicesCss from './model-catalog/model-service-devices.css?inline'
 import { CatalogBinding, catalogQuery, catalogTime } from './model-catalog/CatalogBinding.js'
+import { ModelServiceDevicesTab } from './model-catalog/ModelServiceDevicesTab.js'
+import { useMeshModelServices } from './model-catalog/useMeshModelServices.js'
+import { useManagerPermissions } from '../model/rbac-client.js'
 import { ServiceEditor } from './model-catalog/SharedModelServices.js'
 import { ProviderQuotaCard } from './model-catalog/ProviderQuotaCard.js'
 import { useProviderQuotas } from './model-catalog/RuntimeSubscriptionsSection.js'
@@ -207,9 +211,13 @@ function DefaultModelServiceDetail({
 
   const hostView = rootRef.current?.ownerDocument.defaultView ?? (typeof window !== 'undefined' ? window : null)
   const providerQuotas = useProviderQuotas({ view: hostView })
+  const meshServices = useMeshModelServices({ view: hostView })
+  const managerPolicy = useManagerPermissions(hostView)
+  const canManageDevices = managerPolicy.can('host.mesh.manage') || managerPolicy.can('host.models.manage')
+  const serviceDeviceSummary = meshServices.getServiceSummary(providerId)
   const hasLiveQuota = hasLiveProviderQuota(providerQuotas.get(providerId))
   const userSelectedTabRef = useRef(false)
-  const [activeTab, setActiveTab] = useState<'quota' | 'models'>(() => (hasLiveQuota ? 'quota' : 'models'))
+  const [activeTab, setActiveTab] = useState<'quota' | 'models' | 'devices'>(() => (hasLiveQuota ? 'quota' : 'models'))
 
   useEffect(() => {
     userSelectedTabRef.current = false
@@ -387,7 +395,7 @@ function DefaultModelServiceDetail({
     return { label: zh ? '已就绪' : 'Ready', tone: 'accent' as const }
   })()
 
-  const tabOrder: readonly ('quota' | 'models')[] = ['quota', 'models']
+  const tabOrder: readonly ('quota' | 'models' | 'devices')[] = ['quota', 'models', 'devices']
 
   return (
     <div
@@ -397,7 +405,7 @@ function DefaultModelServiceDetail({
       data-model-service-detail-mode="default"
       data-model-service-detail-id={providerId}
     >
-      <style>{`${css}\n${pageCss}\n${catalogCss}\n${editorCss}\n${detailCss}`}</style>
+      <style>{`${css}\n${pageCss}\n${catalogCss}\n${editorCss}\n${detailCss}\n${devicesCss}`}</style>
       <section className="cxr-page cxmsd-page">
         <header className="cxmsd-hero">
           <div className="cxmsd-hero-top">
@@ -553,10 +561,16 @@ function DefaultModelServiceDetail({
                 }}
               >
                 <span>
-                  {tabId === 'quota' ? (zh ? '消耗与额度' : 'Usage & Quota') : (zh ? '模型列表' : 'Models')}
+                  {tabId === 'quota'
+                    ? (zh ? '消耗与额度' : 'Usage & Quota')
+                    : tabId === 'models'
+                    ? (zh ? '模型列表' : 'Models')
+                    : (zh ? '设备' : 'Devices')}
                 </span>
                 {tabId === 'models' && totalModels > 0
                   ? <span className="cxmsd-tab-count">{totalModels}</span>
+                  : tabId === 'devices' && serviceDeviceSummary && serviceDeviceSummary.devices.length > 0
+                  ? <span className="cxmsd-tab-count">{serviceDeviceSummary.devices.length}</span>
                   : null}
               </button>
             )
@@ -572,6 +586,23 @@ function DefaultModelServiceDetail({
               data-detail-tabpanel="quota"
             >
               <ProviderQuotaCard providerId={providerId} locale={locale} embedded />
+            </div>
+          )
+          : activeTab === 'devices'
+          ? (
+            <div
+              role="tabpanel"
+              id="cxmsd-panel-devices"
+              aria-labelledby="cxmsd-tab-devices"
+            >
+              <ModelServiceDevicesTab
+                serviceId={providerId}
+                summary={serviceDeviceSummary}
+                allDevices={meshServices.devices}
+                canManage={canManageDevices}
+                zh={zh}
+                onSave={meshServices.saveServiceDevices}
+              />
             </div>
           )
           : (

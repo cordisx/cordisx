@@ -46,7 +46,11 @@ import {
   materializeRuntimeExactScope,
   normalizeAbsoluteCwd,
 } from '../renderer/platform/platform-runtime-exact-scope.js'
-import { MAX_PLATFORM_PROVIDER_IDS, normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
+import {
+  MAX_PLATFORM_NODE_IDS,
+  MAX_PLATFORM_PROVIDER_IDS,
+  normalizePluginManifest,
+} from '../renderer/platform/platform-manifest.js'
 import { scopeAllows } from '../renderer/platform/platform-permission-types.js'
 import { withDeclaredRuntimeAskPolicies } from './permission-decision-history.js'
 
@@ -147,6 +151,7 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
   if (kind === undefined || kind === 'list') {
     only(input, [
       'providerIds',
+      'nodeIds',
       'cwd',
       'searchTerm',
       'cursor',
@@ -161,6 +166,11 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
       input.providerIds !== undefined
       && (!Array.isArray(input.providerIds) || input.providerIds.length > MAX_PLATFORM_PROVIDER_IDS
         || input.providerIds.some(id => !provider(id)) || new Set(input.providerIds).size !== input.providerIds.length)
+    ) invalid()
+    if (
+      input.nodeIds !== undefined
+      && (!Array.isArray(input.nodeIds) || input.nodeIds.length > MAX_PLATFORM_NODE_IDS
+        || input.nodeIds.some(id => !provider(id)) || new Set(input.nodeIds).size !== input.nodeIds.length)
     ) invalid()
     if (
       input.cwd !== undefined && (typeof input.cwd !== 'string' || input.cwd.length > 4096

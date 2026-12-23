@@ -63,6 +63,7 @@ import {
   safeAdapterFailure,
   sameSession,
   validModelRef,
+  validNodeIds,
   validProviderIds,
   validSessionRef,
   validText,
@@ -534,6 +535,9 @@ export class CordisXPlatformService extends Service implements CordisXPlatform {
   ): Promise<CordisXPlatformResult<CordisXSessionPage>> {
     if (input.providerIds !== undefined && !validProviderIds(input.providerIds)) {
       return failure('invalid-request', 'providerIds must be a unique string array')
+    }
+    if (input.nodeIds !== undefined && !validNodeIds(input.nodeIds)) {
+      return failure('invalid-request', 'nodeIds must be a unique string array')
     }
     if (input.cwd !== undefined && (!validText(input.cwd) || !absolutePath(input.cwd))) {
       return failure('invalid-request', 'cwd must be an absolute path')

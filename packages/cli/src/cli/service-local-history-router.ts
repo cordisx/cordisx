@@ -128,24 +128,53 @@ export async function listTasksViaLocalHistory(input: {
   readonly fallbackList: (query: CordisXTasksListInput) => Promise<CordisXPlatformResult<CordisXSessionPage>>
 }): Promise<CordisXPlatformResult<CordisXSessionPage>> {
   const requestedProviderIds = input.query.providerIds
-  const requestedMeshOnly = requestedProviderIds !== undefined
+  const requestedNodeIds = input.query.nodeIds
+  const hasNodeFilter = requestedNodeIds !== undefined && requestedNodeIds.length > 0
+  const nodeIncludeLocal = hasNodeFilter && requestedNodeIds.includes('local')
+  const nodeRemoteSet = hasNodeFilter
+    ? new Set(requestedNodeIds.filter(id => id !== 'local'))
+    : undefined
+  const requestedMeshOnly = (requestedProviderIds !== undefined
     && requestedProviderIds.length > 0
-    && requestedProviderIds.every(id => parseMeshProviderId(id) !== null)
+    && requestedProviderIds.every(id => parseMeshProviderId(id) !== null))
+    || (hasNodeFilter && !nodeIncludeLocal && (nodeRemoteSet?.size ?? 0) > 0)
   if (requestedMeshOnly) {
     const activeMeshIds = input.activeMeshProviderIds?.() ?? []
     if (activeMeshIds.length > 0) {
       const activeMeshSet = new Set(activeMeshIds)
       const meshStatuses = activeMeshIds.map(providerId => ({ providerId, state: 'ready' }))
+      const baseMeshCandidates = requestedProviderIds?.length
+        ? requestedProviderIds
+          .map(id => resolveMeshReadProviderId(id, meshStatuses))
+          .filter(id => activeMeshSet.has(id))
+        : activeMeshIds
       const resolvedActiveIds = [
         ...new Set(
-          requestedProviderIds
-            .map(id => resolveMeshReadProviderId(id, meshStatuses))
-            .filter(id => activeMeshSet.has(id)),
+          baseMeshCandidates.filter(id => {
+            if (!nodeRemoteSet) return true
+            const peerNodeId = parseMeshProviderId(id)?.nodeId
+            return peerNodeId !== undefined && nodeRemoteSet.has(peerNodeId)
+          }),
         ),
       ]
       if (resolvedActiveIds.length > 0) {
-        return await input.fallbackList({ ...input.query, providerIds: resolvedActiveIds })
+        const { nodeIds: _n, ...restQuery } = input.query
+        return await input.fallbackList({ ...restQuery, providerIds: resolvedActiveIds })
       }
+      const { cursor: _cursor, ...queryWithoutCursor } = input.query
+      return {
+        ok: true,
+        value: {
+          contract: 'cordisx.platform-session-page/v1',
+          schemaVersion: 1,
+          query: queryWithoutCursor,
+          snapshotId: randomUUID(),
+          sessions: [],
+          totalCount: 0,
+        },
+      }
+    }
+    if (hasNodeFilter && !nodeIncludeLocal) {
       const { cursor: _cursor, ...queryWithoutCursor } = input.query
       return {
         ok: true,
@@ -167,7 +196,16 @@ export async function listTasksViaLocalHistory(input: {
   const requestedResolved = input.query.providerIds?.length
     ? new Set(input.query.providerIds.map(id => resolveMeshReadProviderId(id, meshStatuses)))
     : undefined
-  const meshProviderIds = activeMeshIds.filter(id => !requestedResolved || requestedResolved.has(id))
+  const meshProviderIds = hasNodeFilter && nodeIncludeLocal && (nodeRemoteSet?.size ?? 0) === 0
+    ? []
+    : activeMeshIds.filter(id => {
+      if (requestedResolved && !requestedResolved.has(id)) return false
+      if (nodeRemoteSet) {
+        const peerNodeId = parseMeshProviderId(id)?.nodeId
+        if (!peerNodeId || !nodeRemoteSet.has(peerNodeId)) return false
+      }
+      return true
+    })
   let meshSummaries: readonly CordisXSessionSummary[] = []
   if (meshProviderIds.length > 0 && input.query.cursor === undefined) {
     const byPeer = new Map<string, string[]>()

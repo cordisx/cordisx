@@ -31,9 +31,21 @@ export function validRuntimeCatalog(value: unknown): value is CordisXRuntimeMode
   for (const target of value.targets) {
     if (
       !object(target)
-      || !exact(target, ['runtimeId', 'runtimeLabel', 'serviceId', 'serviceLabel', 'model', 'workspace'])
+      || !exact(target, [
+        'runtimeId',
+        'runtimeLabel',
+        'serviceId',
+        'serviceLabel',
+        'canonicalServiceId',
+        'nodeId',
+        'model',
+        'workspace',
+      ])
       || !id(target.runtimeId) || !text(target.runtimeLabel, 256) || !id(target.serviceId)
-      || !text(target.serviceLabel, 256) || !object(target.model)
+      || !text(target.serviceLabel, 256)
+      || target.canonicalServiceId !== undefined && !id(target.canonicalServiceId)
+      || target.nodeId !== undefined && !id(target.nodeId)
+      || !object(target.model)
     ) return false
     if (
       target.workspace !== undefined && (!object(target.workspace) || !exact(target.workspace, ['kind', 'cwd'])

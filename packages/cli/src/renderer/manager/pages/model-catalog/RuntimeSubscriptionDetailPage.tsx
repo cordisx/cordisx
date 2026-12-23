@@ -33,6 +33,8 @@ import {
   quotaStatusTone,
 } from '../../components/quota-format.js'
 import { useManagerPermissions } from '../../model/rbac-client.js'
+import { ModelServiceDevicesTab } from './ModelServiceDevicesTab.js'
+import { useMeshModelServices } from './useMeshModelServices.js'
 
 function WindowProjectionCard({
   win,
@@ -241,7 +243,9 @@ export function RuntimeSubscriptionDetailPage({
   const [busyKey, setBusyKey] = useState<string | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
   const [loginJobs, setLoginJobs] = useState<Readonly<Record<string, RuntimeProfileLoginJob>>>({})
-  const [activeTab, setActiveTab] = useState<'usage' | 'models' | 'profiles'>('usage')
+  const [activeTab, setActiveTab] = useState<'usage' | 'models' | 'profiles' | 'devices'>('usage')
+  const meshServices = useMeshModelServices({ view: typeof window !== 'undefined' ? window : null })
+  const deviceSummary = meshServices.getServiceSummary(profile.runtime)
   const [modelQuery, setModelQuery] = useState('')
 
   const initialGroupKey = (initialGroupedProfiles ?? [initialProfile]).map(p => `${p.runtime}:${p.id}`).join(',')
@@ -562,7 +566,7 @@ export function RuntimeSubscriptionDetailPage({
   }, [modelQuery, models])
 
   const detailTabs: readonly {
-    readonly id: 'usage' | 'models' | 'profiles'
+    readonly id: 'usage' | 'models' | 'profiles' | 'devices'
     readonly label: string
     readonly count?: number
   }[] = [
@@ -571,6 +575,11 @@ export function RuntimeSubscriptionDetailPage({
     ...(hasAssociatedProfiles
       ? [{ id: 'profiles' as const, label: zh ? '关联配置' : 'Profiles', count: groupProfiles.length }]
       : []),
+    {
+      id: 'devices',
+      label: zh ? '设备' : 'Devices',
+      ...(deviceSummary && deviceSummary.devices.length > 0 ? { count: deviceSummary.devices.length } : {}),
+    },
   ]
   const resolvedTab = activeTab === 'profiles' && !hasAssociatedProfiles ? 'usage' : activeTab
 
@@ -932,6 +941,19 @@ export function RuntimeSubscriptionDetailPage({
                     )}
                 </>
               )}
+          </div>
+        )
+        : resolvedTab === 'devices'
+        ? (
+          <div role="tabpanel" id="cxmsd-panel-devices" aria-labelledby="cxmsd-tab-devices">
+            <ModelServiceDevicesTab
+              serviceId={profile.runtime}
+              summary={deviceSummary}
+              allDevices={meshServices.devices}
+              canManage={canManage}
+              zh={zh}
+              onSave={meshServices.saveServiceDevices}
+            />
           </div>
         )
         : (

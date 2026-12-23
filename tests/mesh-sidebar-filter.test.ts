@@ -288,7 +288,7 @@ describe('Host mesh:device conversation sidebar filter contribution', () => {
     dispose()
   })
 
-  it('exposes toServerQuery returning matching providerIds for selected local and remote devices', () => {
+  it('exposes toServerQuery returning orthogonal nodeIds for selected local and remote devices', () => {
     let contribution!: ConversationSidebarFilterContribution<readonly string[]>
     const hostGlobal: Record<string, unknown> = {
       [CONVERSATION_SIDEBAR_FILTER_REGISTRY_GLOBAL]: {
@@ -319,12 +319,12 @@ describe('Host mesh:device conversation sidebar filter contribution', () => {
     })
 
     expect(contribution.toServerQuery?.([], ctx)).toEqual({})
-    expect(contribution.toServerQuery?.(['local'], ctx)).toEqual({ providerIds: ['openai'] })
+    expect(contribution.toServerQuery?.(['local'], ctx)).toEqual({ nodeIds: ['local'] })
     expect(contribution.toServerQuery?.([`node:${PEER_A_NODE_ID}`], ctx)).toEqual({
-      providerIds: [`mesh:${PEER_A_NODE_ID}:agy-local`, `mesh:${PEER_A_NODE_ID}:fm-aiden`],
+      nodeIds: [PEER_A_NODE_ID],
     })
     expect(contribution.toServerQuery?.(['local', `node:${PEER_B_NODE_ID}`], ctx)).toEqual({
-      providerIds: [`mesh:${PEER_B_NODE_ID}:openai`, 'openai'],
+      nodeIds: ['local', PEER_B_NODE_ID],
     })
 
     dispose()

@@ -1,6 +1,6 @@
 import { validQuestionAnswer } from '../platform-question.js'
 import { isConfigureIdleModel, isFastModeChange, validCreationSettings } from '../platform-creation-settings.js'
-import { MAX_PLATFORM_PROVIDER_IDS } from '../renderer/platform/platform-manifest.js'
+import { MAX_PLATFORM_NODE_IDS, MAX_PLATFORM_PROVIDER_IDS } from '../renderer/platform/platform-manifest.js'
 import type { ProviderFleet } from '../providers/fleet.js'
 
 export const PROVIDER_BINDING = '__cordisxProviderRequestV1'
@@ -89,6 +89,17 @@ function providerIds(value: unknown): void {
     throw new Error('providerIds is invalid')
   }
   if (new Set(value).size !== value.length) throw new Error('providerIds contains duplicates')
+}
+
+function nodeIds(value: unknown): void {
+  if (value === undefined) return
+  if (
+    !Array.isArray(value) || value.length > MAX_PLATFORM_NODE_IDS
+    || value.some(item => typeof item !== 'string' || item.length === 0 || item.length > 128)
+  ) {
+    throw new Error('nodeIds is invalid')
+  }
+  if (new Set(value).size !== value.length) throw new Error('nodeIds contains duplicates')
 }
 
 function sessionRef(value: unknown): void {
@@ -205,8 +216,9 @@ function validateInput(operation: ProviderRpcOperation, value: unknown): void {
     return
   }
   if (operation === 'tasks.list') {
-    const input = exact(value, ['providerIds', 'cwd', 'searchTerm', 'cursor', 'limit'], 'input')
+    const input = exact(value, ['providerIds', 'nodeIds', 'cwd', 'searchTerm', 'cursor', 'limit'], 'input')
     providerIds(input.providerIds)
+    nodeIds(input.nodeIds)
     if (input.cwd !== undefined) text(input.cwd, 'input.cwd')
     if (input.searchTerm !== undefined) text(input.searchTerm, 'input.searchTerm', 1024)
     if (input.cursor !== undefined) text(input.cursor, 'input.cursor', 512)
