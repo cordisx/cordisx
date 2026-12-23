@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { ATTACHMENT_MAX_FILE_BYTES } from '../platform-attachments.js'
 import type { CordisXTaskImageRolloutRef } from '../platform-contracts.js'
+import { readZstdLineAtOffset } from '../local-history/zstd-jsonl-scanner.js'
 import {
   attachmentStagingRoot,
   PROFILE_ID_PATTERN,
@@ -176,8 +177,11 @@ async function findCodexRolloutFile(
   }
   const exactSuffixDash = `-${sessionId}.jsonl`
   const exactName = `${sessionId}.jsonl`
+  const exactSuffixDashZst = `-${sessionId}.jsonl.zst`
+  const exactNameZst = `${sessionId}.jsonl.zst`
   const stack: { dir: string; depth: number }[] = [{ dir: canonicalRoot, depth: 0 }]
   let visited = 0
+  let zstFallback: { readonly canonicalRoot: string; readonly canonicalFile: string } | undefined
 
   while (stack.length > 0 && visited < MAX_WALK_ENTRIES) {
     const current = stack.pop()!
@@ -189,7 +193,7 @@ async function findCodexRolloutFile(
     }
     for (const entry of entries) {
       visited += 1
-      if (visited > MAX_WALK_ENTRIES) return undefined
+      if (visited > MAX_WALK_ENTRIES) return zstFallback
       const fullPath = path.join(current.dir, entry.name)
       if (entry.isDirectory()) {
         if (current.depth < MAX_WALK_DEPTH) {
@@ -198,7 +202,9 @@ async function findCodexRolloutFile(
         continue
       }
       if (!entry.isFile()) continue
-      if (!entry.name.endsWith(exactSuffixDash) && entry.name !== exactName) continue
+      const isPlain = entry.name.endsWith(exactSuffixDash) || entry.name === exactName
+      const isZst = !isPlain && (entry.name.endsWith(exactSuffixDashZst) || entry.name === exactNameZst)
+      if (!isPlain && !isZst) continue
       let linkStat
       try {
         linkStat = await lstat(fullPath)
@@ -213,13 +219,17 @@ async function findCodexRolloutFile(
         continue
       }
       if (!canonicalFile.startsWith(`${canonicalRoot}${path.sep}`)) continue
-      return { canonicalRoot, canonicalFile }
+      if (isPlain) return { canonicalRoot, canonicalFile }
+      if (!zstFallback) zstFallback = { canonicalRoot, canonicalFile }
     }
   }
-  return undefined
+  return zstFallback
 }
 
 async function readSingleJsonlLineAtOffset(filePath: string, lineOffset: number): Promise<string | undefined> {
+  if (filePath.toLowerCase().endsWith('.zst')) {
+    return await readZstdLineAtOffset(filePath, lineOffset, MAX_ROLLOUT_IMAGE_LINE_BYTES)
+  }
   const fileInfo = await stat(filePath).catch(() => undefined)
   if (!fileInfo || !fileInfo.isFile() || lineOffset < 0 || lineOffset >= fileInfo.size) return undefined
   const handle = await open(filePath, 'r').catch(() => undefined)

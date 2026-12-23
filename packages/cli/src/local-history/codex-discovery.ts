@@ -13,7 +13,7 @@ import {
 } from './types.js'
 
 const VALID_PROVIDER_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
-const ROLLOUT_UUID_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/iu
+const ROLLOUT_UUID_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$/iu
 const SCRATCH_CODEX_CWD_RE = /\/Documents\/Codex\/\d{4}-\d{2}-\d{2}(?:\/|$)/u
 const WORKTREE_REPO_RE = /\/(?:\.codex|\.gemini\/antigravity)\/worktrees\/[^/]+\/([^/]+)/u
 
@@ -181,6 +181,16 @@ async function statSignature(filePath: string): Promise<string> {
   }
 }
 
+export function resolveExistingCodexRolloutPath(candidatePath: string | undefined): string | undefined {
+  if (!candidatePath) return undefined
+  if (existsSync(candidatePath)) return candidatePath
+  if (candidatePath.toLowerCase().endsWith('.jsonl')) {
+    const zstPath = `${candidatePath}.zst`
+    if (existsSync(zstPath)) return zstPath
+  }
+  return undefined
+}
+
 async function walkRolloutFiles(dir: string, maxDepth = 4): Promise<string[]> {
   if (maxDepth < 0) return []
   let entries
@@ -189,13 +199,24 @@ async function walkRolloutFiles(dir: string, maxDepth = 4): Promise<string[]> {
   } catch {
     return []
   }
+  const plainBasenames = new Set<string>()
+  for (const entry of entries) {
+    if (entry.isFile() && entry.name.toLowerCase().endsWith('.jsonl')) {
+      plainBasenames.add(entry.name.toLowerCase())
+    }
+  }
   const results: string[] = []
   for (const entry of entries) {
     const full = path.join(dir, entry.name)
     if (entry.isDirectory()) {
       results.push(...await walkRolloutFiles(full, maxDepth - 1))
-    } else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
-      results.push(full)
+    } else if (entry.isFile()) {
+      const lower = entry.name.toLowerCase()
+      if (lower.endsWith('.jsonl')) {
+        results.push(full)
+      } else if (lower.endsWith('.jsonl.zst') && !plainBasenames.has(lower.slice(0, -'.zst'.length))) {
+        results.push(full)
+      }
     }
   }
   return results
@@ -649,7 +670,15 @@ export class CodexLocalDiscovery {
 
   async findRolloutFileById(sessionId: string): Promise<string | undefined> {
     if (!/^[A-Za-z0-9._-]{4,128}$/u.test(sessionId)) return undefined
-    const files = await walkRolloutFiles(path.join(this.codexHome, 'sessions'))
-    return files.find(f => path.basename(f).includes(sessionId))
+    let zstFallback: string | undefined
+    for (const root of [path.join(this.codexHome, 'sessions'), path.join(this.codexHome, 'archived_sessions')]) {
+      const files = await walkRolloutFiles(root)
+      for (const file of files) {
+        if (!path.basename(file).includes(sessionId)) continue
+        if (!file.toLowerCase().endsWith('.zst')) return file
+        if (!zstFallback) zstFallback = file
+      }
+    }
+    return zstFallback
   }
 }

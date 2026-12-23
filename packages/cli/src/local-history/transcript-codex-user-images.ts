@@ -8,7 +8,8 @@ const STRAY_CODEX_IMAGE_CLOSE_RE = /(?:^|\n)[ \t]*<\/image>[ \t]*(?=\n|$)/giu
 const CODEX_IMAGE_ATTR_RE = /\b(?:name|path|url|src)\s*=/iu
 const PATH_ATTR_RE = /\bpath\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/iu
 const CODE_SEGMENT_RE = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/gu
-const ROLLOUT_FILENAME_SESSION_ID_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/iu
+const ROLLOUT_FILENAME_SESSION_ID_RE =
+  /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$/iu
 const SAFE_USER_IMAGE_KEY_EMPTY_PREFIX = '__images_only__'
 const SYNTHETIC_USER_ID_RE = /^(?:msg|user)-\d+$/u
 

@@ -1,5 +1,5 @@
 import { open } from 'node:fs/promises'
-import { scanZstdJsonLinesForward } from './zstd-jsonl-scanner.js'
+import { readZstdHeadJsonLines, scanZstdJsonLinesBackward, scanZstdJsonLinesForward } from './zstd-jsonl-scanner.js'
 
 export interface JsonLineWithOffsets {
   readonly record: Record<string, unknown>
@@ -88,6 +88,9 @@ export async function readHeadJsonLines(
   filePath: string,
   options: HeadScanOptions = {},
 ): Promise<{ readonly fileSize: number; readonly records: readonly JsonLineWithOffsets[] }> {
+  if (filePath.toLowerCase().endsWith('.zst')) {
+    return await readZstdHeadJsonLines(filePath, options)
+  }
   const maxLines = options.maxLines ?? 48
   const maxBytes = options.maxBytes ?? 512 * 1024
   const maxLineBytes = options.maxLineBytes ?? 4 * 1024 * 1024
@@ -172,6 +175,9 @@ export async function scanJsonLinesBackward(
   filePath: string,
   options: BackwardScanOptions,
 ): Promise<BackwardScanSummary> {
+  if (filePath.toLowerCase().endsWith('.zst')) {
+    return await scanZstdJsonLinesBackward(filePath, options)
+  }
   const chunkBytes = options.chunkBytes ?? 512 * 1024
   const maxLineBytes = options.maxLineBytes ?? 8 * 1024 * 1024
   const maxScannedBytes = options.maxScannedBytes ?? 2 * 1024 * 1024 * 1024

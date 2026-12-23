@@ -15,7 +15,7 @@ import type {
   CordisXTasksListInput,
 } from '../platform-contracts.js'
 import { normalizedPath } from '../renderer/platform/platform-permission-types.js'
-import { CodexLocalDiscovery } from './codex-discovery.js'
+import { CodexLocalDiscovery, resolveExistingCodexRolloutPath } from './codex-discovery.js'
 import {
   AGY_LOCAL_PROVIDER_ID,
   AIDEN_LOCAL_PROVIDER_ID,
@@ -758,16 +758,28 @@ export class LocalMultiRuntimeHistoryCatalog {
       return undefined
     }
 
+    const resolveTranscriptPath = (
+      format: LocalIndexedSession['transcriptFormat'] | undefined,
+      candidatePath: string | undefined,
+    ): string | undefined => {
+      if (format === 'codex-rollout') return resolveExistingCodexRolloutPath(candidatePath)
+      return candidatePath && existsSync(candidatePath) ? candidatePath : undefined
+    }
+
     let entry = options?.skipEnsureFresh ? lookupEntry() : undefined
-    if (!options?.skipEnsureFresh || !entry || (entry.transcriptPath && !existsSync(entry.transcriptPath))) {
+    if (
+      !options?.skipEnsureFresh
+      || !entry
+      || (entry.transcriptPath && !resolveTranscriptPath(entry.transcriptFormat, entry.transcriptPath))
+    ) {
       await this.ensureFresh()
       entry = lookupEntry()
     }
 
     let transcriptFormat = entry?.transcriptFormat
-    let transcriptPath = entry?.transcriptPath
+    let transcriptPath = resolveTranscriptPath(transcriptFormat, entry?.transcriptPath)
 
-    if (!transcriptPath || !existsSync(transcriptPath)) {
+    if (!transcriptPath) {
       if (this.codex) {
         const foundRollout = await this.codex.findRolloutFileById(remoteSessionId)
         if (foundRollout) {
@@ -883,8 +895,10 @@ export class LocalMultiRuntimeHistoryCatalog {
   async readContextSources(ref: CordisXPlatformSessionRef): Promise<readonly CordisXContextSourceItem[] | undefined> {
     const entry = this.byCompositeKey.get(`${ref.providerId}\0${ref.remoteSessionId}`)
       ?? this.bySessionId.get(ref.remoteSessionId)?.[0]
-    let transcriptPath = entry?.transcriptFormat === 'codex-rollout' ? entry.transcriptPath : undefined
-    if ((!transcriptPath || !existsSync(transcriptPath)) && this.codex) {
+    let transcriptPath = entry?.transcriptFormat === 'codex-rollout'
+      ? resolveExistingCodexRolloutPath(entry.transcriptPath)
+      : undefined
+    if (!transcriptPath && this.codex) {
       transcriptPath = await this.codex.findRolloutFileById(ref.remoteSessionId)
     }
     if (!transcriptPath || !existsSync(transcriptPath)) return undefined
@@ -903,9 +917,10 @@ export class LocalMultiRuntimeHistoryCatalog {
       ?? this.bySessionId.get(ref.remoteSessionId)?.[0]
     if (!entry) return false
     if (entry.runtime !== 'codex') return true
-    if (!entry.transcriptPath) return false
+    const resolvedPath = resolveExistingCodexRolloutPath(entry.transcriptPath)
+    if (!resolvedPath) return false
     try {
-      return statSync(entry.transcriptPath).size >= thresholdBytes
+      return statSync(resolvedPath).size >= thresholdBytes
     } catch {
       return false
     }
