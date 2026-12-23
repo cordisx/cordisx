@@ -327,8 +327,18 @@ export class MeshPeerProviderConnection implements ProviderConnection {
       state: raw.state === 'archived' || raw.state === 'deleted' || raw.state === 'unknown' ? raw.state : 'active',
       ...(typeof raw.title === 'string' ? { title: raw.title } : {}),
       ...(typeof raw.preview === 'string' ? { preview: raw.preview } : {}),
+      ...(raw.pinned === true ? { pinned: true } : {}),
+      ...(typeof raw.pinnedOrder === 'number' && Number.isFinite(raw.pinnedOrder)
+        ? { pinnedOrder: raw.pinnedOrder }
+        : {}),
+      ...(raw.archived === true ? { archived: true } : {}),
+      ...(typeof raw.projectId === 'string' && raw.projectId ? { projectId: raw.projectId } : {}),
       ...(typeof raw.projectName === 'string' ? { projectName: raw.projectName } : {}),
+      ...(typeof raw.groupId === 'string' && raw.groupId ? { groupId: raw.groupId } : {}),
       ...(typeof raw.groupName === 'string' ? { groupName: raw.groupName } : {}),
+      ...(typeof raw.groupOrder === 'number' && Number.isFinite(raw.groupOrder)
+        ? { groupOrder: raw.groupOrder }
+        : {}),
       ...(typeof raw.updatedAt === 'string' ? { updatedAt: raw.updatedAt } : {}),
       ...(typeof raw.createdAt === 'string' ? { createdAt: raw.createdAt } : {}),
     }
@@ -525,6 +535,12 @@ export class MeshPeerProviderConnection implements ProviderConnection {
       value: {
         sessions,
         ...(!usePeerCache && res.data.nextCursor ? { nextCursor: res.data.nextCursor } : {}),
+        ...(Array.isArray(res.data.nativeGroups) && res.data.nativeGroups.length > 0
+          ? { nativeGroups: res.data.nativeGroups }
+          : {}),
+        ...(Array.isArray(res.data.nativeProjects) && res.data.nativeProjects.length > 0
+          ? { nativeProjects: res.data.nativeProjects }
+          : {}),
       },
     }
   }

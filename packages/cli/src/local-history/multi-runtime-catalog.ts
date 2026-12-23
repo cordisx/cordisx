@@ -460,6 +460,10 @@ export class LocalMultiRuntimeHistoryCatalog {
     input: CordisXTasksListInput = {},
     extraLiveSummaries: readonly CordisXSessionSummary[] = [],
     shadowedAgyNativeIds?: ReadonlySet<string>,
+    extraNativeMeta?: {
+      readonly nativeGroups?: readonly CordisXNativeGroupSummary[]
+      readonly nativeProjects?: readonly CordisXNativeProjectSummary[]
+    },
   ): Promise<CordisXPlatformResult<CordisXSessionPage>> {
     if (input.limit !== undefined && (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 500)) {
       return { ok: false, error: { code: 'invalid-request', message: 'Task page limit is invalid' } }
@@ -591,8 +595,9 @@ export class LocalMultiRuntimeHistoryCatalog {
       projectedByKey.set(`${s.ref.providerId}\0${s.ref.remoteSessionId}`, s)
     }
 
-    // Merge any live in-memory summaries not yet flushed to disk.
+    // Merge any live in-memory summaries not yet flushed to disk (including Mesh peer sessions).
     const liveExtras: CordisXSessionSummary[] = []
+    const livePinnedExtras: CordisXSessionSummary[] = []
     for (const live of extraLiveSummaries) {
       const k = `${live.ref.providerId}\0${live.ref.remoteSessionId}`
       if (projectedByKey.has(k) || this.byCompositeKey.has(k)) continue
@@ -617,15 +622,23 @@ export class LocalMultiRuntimeHistoryCatalog {
           .toLocaleLowerCase()
         if (!blob.includes(needle)) continue
       }
-      liveExtras.push({
+      const normalized: CordisXSessionSummary = {
         ...live,
         runtime: live.runtime ?? live.runtimeId ?? 'codex',
         pinned: live.pinned === true,
         archived: live.state === 'archived',
-      })
+      }
+      if (includePinnedFirst && live.pinned === true) livePinnedExtras.push(normalized)
+      else liveExtras.push(normalized)
     }
 
-    const pinnedSummaries = [...projectedByKey.values()]
+    livePinnedExtras.sort((a, b) => {
+      const ao = typeof a.pinnedOrder === 'number' ? a.pinnedOrder : Number.MAX_SAFE_INTEGER
+      const bo = typeof b.pinnedOrder === 'number' ? b.pinnedOrder : Number.MAX_SAFE_INTEGER
+      if (ao !== bo) return ao - bo
+      return (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')
+    })
+    const pinnedSummaries = [...projectedByKey.values(), ...livePinnedExtras]
     const page1RegularCount = Math.max(limit, 1)
     const totalRegularCount = liveExtras.length + regularMatches.length
     const firstPageRegular: CordisXSessionSummary[] = []
@@ -654,9 +667,24 @@ export class LocalMultiRuntimeHistoryCatalog {
       }
     }
 
+    const mergedGroupsByName = new Map<string, CordisXNativeGroupSummary>()
+    for (const g of [...this.groups, ...(extraNativeMeta?.nativeGroups ?? [])]) {
+      const key = g.name.trim().toLocaleLowerCase()
+      if (key && !mergedGroupsByName.has(key)) mergedGroupsByName.set(key, g)
+    }
+    const mergedProjectsByName = new Map<string, CordisXNativeProjectSummary>()
+    for (const p of [...this.projects, ...(extraNativeMeta?.nativeProjects ?? [])]) {
+      const key = p.name.trim().toLocaleLowerCase()
+      if (!key) continue
+      const existing = mergedProjectsByName.get(key)
+      if (!existing) mergedProjectsByName.set(key, p)
+      else if (p.pinned === true && existing.pinned !== true) {
+        mergedProjectsByName.set(key, { ...existing, pinned: true })
+      }
+    }
     const firstLevelMeta = buildFirstLevelCatalogMeta({
-      baseGroups: this.groups,
-      baseProjects: this.projects,
+      baseGroups: [...mergedGroupsByName.values()],
+      baseProjects: [...mergedProjectsByName.values()],
       indexedRegular: regularMatches,
       liveExtras,
     })
