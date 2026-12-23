@@ -5,6 +5,7 @@ import {
   extractRecordTiming,
   TurnTimingTracker,
 } from '../local-history/transcript-telemetry.js'
+import { extractStagedAttachmentRefFromPath } from '../launcher/attachment-preview.js'
 import { extractMcpAppToolHint, isValidMcpAppResourceUri } from '../platform-mcp-apps.js'
 import { formatToolCallText } from './tool-call-projection.js'
 
@@ -127,12 +128,31 @@ export function projectItem(value: unknown, fallback: number): CordisXTaskConten
       const clientId = typeof item.clientId === 'string' && /^[A-Za-z0-9._:-]{1,160}$/u.test(item.clientId)
         ? item.clientId
         : undefined
-      const images = Array.isArray(item.content)
-        ? item.content.filter(entry => {
-          const type = object(entry)?.type
-          return type === 'image' || type === 'localImage'
-        }).length
-        : 0
+      const imageAttachments: NonNullable<CordisXTaskContentItem['imageAttachments']>[number][] = []
+      const seenStagedKeys = new Set<string>()
+      let images = 0
+      if (Array.isArray(item.content)) {
+        for (const entry of item.content) {
+          const obj = object(entry)
+          const type = typeof obj?.type === 'string' ? obj.type : undefined
+          if (type === 'image' || type === 'localImage' || type === 'local_image' || type === 'input_image') {
+            images += 1
+            const staged = extractStagedAttachmentRefFromPath(string(obj?.path))
+            if (staged) {
+              const key = `${staged.stagedProfileId}/${staged.stagedId}`
+              if (!seenStagedKeys.has(key)) {
+                seenStagedKeys.add(key)
+                imageAttachments.push({
+                  id: `staged:${key}`,
+                  stagedId: staged.stagedId,
+                  stagedProfileId: staged.stagedProfileId,
+                  alt: staged.alt,
+                })
+              }
+            }
+          }
+        }
+      }
       return {
         id,
         kind: 'user-message',
@@ -147,6 +167,7 @@ export function projectItem(value: unknown, fallback: number): CordisXTaskConten
           }
           : {}),
         ...(images ? { attachmentSummary: { images } } : {}),
+        ...(imageAttachments.length > 0 ? { imageAttachments } : {}),
         ...timing,
       }
     }
