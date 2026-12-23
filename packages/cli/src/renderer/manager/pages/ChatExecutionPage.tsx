@@ -8,6 +8,7 @@ import { EmptyState } from '../../host-ui/EmptyState.js'
 import { RuntimeApprovalsPanel } from './RuntimeApprovalsPanel.js'
 import { ChannelTaskDefaultsPanel } from './ChannelTaskDefaultsPanel.js'
 import { PluginSkillsPanel } from './PluginSkillsPanel.js'
+import { RestartAutoResumePanel } from './RestartAutoResumePanel.js'
 
 /** Profile defaults stay Host-owned; plugin settings destinations cannot replace this page. */
 export function ChatExecutionPage(
@@ -93,6 +94,7 @@ export function ChatExecutionPage(
       </section>
       {model.runtimeApprovals && <RuntimeApprovalsPanel run={model.runtimeApprovals} locale={locale} />}
       {model.channelTaskDefaults && <ChannelTaskDefaultsPanel run={model.channelTaskDefaults} locale={locale} />}
+      <RestartAutoResumePanel locale={locale} />
       <PluginSkillsPanel locale={locale} />
     </section>
   )

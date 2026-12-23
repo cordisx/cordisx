@@ -25,6 +25,7 @@ const preservedRendererStyles = [
   'renderer/host-ui/split-workbench.css',
   'renderer/host-ui/account-identity.css',
   'renderer/host-ui/brand-loader.css',
+  'renderer/host-ui/resource-viewer.css',
   'renderer/host-ui/host-form.css',
   'renderer/host-ui/host-form-layered.css',
   'renderer/model-providers.css',

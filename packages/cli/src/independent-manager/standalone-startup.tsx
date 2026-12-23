@@ -15,6 +15,7 @@ import {
 import { StandaloneNavigation, standaloneRailOnly } from '../renderer/manager/components/StandaloneNavigation.js'
 import { useManagerRouter } from '../renderer/manager/hooks/useManagerRouter.js'
 import type { ManagerRoute } from '../renderer/manager/model/routes.js'
+import { type ManagerNavRailPosition, readManagerUiPreferences } from '../renderer/manager/model/ui-preferences.js'
 import {
   type StandaloneStartupFailure,
   type StandaloneStartupSurface,
@@ -113,6 +114,10 @@ function StartingManager({ document, state, shellProjection, reportRoute }: {
   const principal = (document.defaultView as PrincipalWindow | null)?.__cordisxSessionPrincipalV1
   const isGuestReadOnly = principal?.mode === 'guest-readonly' || router.route.kind === 'guest-share'
   const isAppRoute = router.route.kind === 'manager-content'
+  let navPosition: ManagerNavRailPosition = 'left'
+  try {
+    navPosition = readManagerUiPreferences(document.defaultView?.localStorage).appRailPosition
+  } catch { /* Storage may be restricted; default to left rail. */ }
   useLayoutEffect(() => reportRoute(router.route), [reportRoute, router.route])
   const browsePage = startingBrowsePage(router.route)
   const skeleton = (
@@ -202,6 +207,7 @@ function StartingManager({ document, state, shellProjection, reportRoute }: {
     <ManagerFrame
       standaloneMode
       standaloneApplication={standaloneRailOnly(snapshot, router.route)}
+      navPosition={navPosition}
       workspaceMode={false}
       open
       surface="modal"

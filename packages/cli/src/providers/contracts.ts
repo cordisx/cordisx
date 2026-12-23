@@ -1,5 +1,7 @@
 import type {
   CordisXModelDescriptor,
+  CordisXNativeGroupSummary,
+  CordisXNativeProjectSummary,
   CordisXPlatformDiagnostic,
   CordisXPlatformModelRef,
   CordisXPlatformResult,
@@ -110,6 +112,8 @@ export interface ProviderConnection {
     CordisXPlatformResult<{
       readonly sessions: readonly CordisXSessionSummary[]
       readonly nextCursor?: string
+      readonly nativeGroups?: readonly CordisXNativeGroupSummary[]
+      readonly nativeProjects?: readonly CordisXNativeProjectSummary[]
     }>
   >
   readSession(

@@ -67,6 +67,7 @@ export class MeshSessionZoneIndex {
       readonly groupName?: string
     },
     resolver?: MeshNodeServiceOptions['resolveSessionZones'],
+    defaultSingleZoneId?: MeshZoneId,
   ): readonly string[] {
     const out = new Set<string>(session.remoteSessionId ? (this.bySession.get(session.remoteSessionId) ?? []) : [])
     if (resolver) {
@@ -75,6 +76,9 @@ export class MeshSessionZoneIndex {
       }
     }
     if (session.groupName?.startsWith('zone:') && isValidMeshZoneId(session.groupName)) out.add(session.groupName)
+    if (out.size === 0 && defaultSingleZoneId && isValidMeshZoneId(defaultSingleZoneId)) {
+      out.add(defaultSingleZoneId)
+    }
     return [...out]
   }
 }
@@ -278,6 +282,7 @@ interface PublishedPeerProviders {
   publication?: ProviderFleetPublication
   suspended: boolean
   observedStateHash: string
+  discoveredFromFallback: boolean
 }
 
 interface PeerDiscoveryBackoff {
@@ -363,9 +368,10 @@ export class MeshPeerFleetCoordinator {
   ): Promise<{
     readonly providers: readonly MeshRemoteProviderCatalogEntry[]
     readonly models: readonly CordisXModelDescriptor[]
+    readonly fromFallback: boolean
   }> {
     const zoneAuth = zoneRt?.auth ?? this.host.getDefaultAuth()
-    if (!zoneAuth || peer.health === 'offline') return { providers: [], models: [] }
+    if (!zoneAuth || peer.health === 'offline') return { providers: [], models: [], fromFallback: false }
     const zoneId = zoneRt && !zoneRt.isLegacyDefault ? zoneRt.zoneId : undefined
     const assertion = zoneAuth.signPrincipalAssertion(
       {
@@ -383,16 +389,20 @@ export class MeshPeerFleetCoordinator {
       pathAndQuery: query,
       principalAssertion: assertion,
       authOverride: zoneAuth,
-      timeoutMs: 5_000,
+      timeoutMs: 10_000,
     })
     if (res.ok && res.data) {
       const models = Array.isArray(res.data.models) ? res.data.models : []
       if (Array.isArray(res.data.providers) && res.data.providers.length > 0) {
-        return { providers: res.data.providers, models }
+        return { providers: res.data.providers, models, fromFallback: false }
       }
       if (models.length > 0) {
         const ids = [...new Set(models.map(m => m.ref.providerId))]
-        return { providers: ids.map(providerId => ({ providerId, displayName: providerId })), models }
+        return {
+          providers: ids.map(providerId => ({ providerId, displayName: providerId })),
+          models,
+          fromFallback: false,
+        }
       }
     }
     const advertised = peer.capabilities.installedRuntimes.filter(rt => rt.available)
@@ -404,9 +414,10 @@ export class MeshPeerFleetCoordinator {
           runtimeId: rt.runtime,
         })),
         models: [],
+        fromFallback: true,
       }
     }
-    return { providers: [], models: [] }
+    return { providers: [], models: [], fromFallback: false }
   }
 
   async syncFleetProviders(explicitFleet?: ProviderFleet): Promise<void> {
@@ -450,6 +461,24 @@ export class MeshPeerFleetCoordinator {
         fleet.providerStatuses().filter(s => s.state === 'ready').map(s => s.providerId),
       )
       const nowMs = this.now()
+      const scheduleBackoff = (nodeId: string, observedStateHash: string) => {
+        const backoff = this.discoveryBackoffs.get(nodeId)
+        const attempts = (backoff && backoff.observedStateHash === observedStateHash ? backoff.attempts : 0) + 1
+        const delay = Math.min(this.maxBackoffMs, this.baseBackoffMs * (2 ** Math.min(attempts - 1, 5)))
+        this.discoveryBackoffs.set(nodeId, {
+          attempts,
+          nextRetryAtMs: nowMs + delay,
+          observedStateHash,
+        })
+      }
+
+      const toDiscover: {
+        readonly peer: MeshNodeDescriptor
+        readonly rt: MeshZoneRuntime
+        readonly existing: PublishedPeerProviders | undefined
+        readonly hasActiveConnections: boolean
+      }[] = []
+
       for (const { peer, rt } of activePeerMap.values()) {
         const existing = this.publishedByPeer.get(peer.nodeId)
         if (peer.health === 'offline') {
@@ -481,7 +510,7 @@ export class MeshPeerFleetCoordinator {
           for (const conn of existing.connections.values()) {
             conn.updatePeerState(peer)
           }
-          if (existing.observedStateHash === peer.observedStateHash) {
+          if (!existing.discoveredFromFallback && existing.observedStateHash === peer.observedStateHash) {
             continue
           }
         }
@@ -495,15 +524,20 @@ export class MeshPeerFleetCoordinator {
           continue
         }
 
-        const { providers: remoteProviders, models: discoveredModels } = await this.discoverPeerProviders(peer, rt)
+        toDiscover.push({ peer, rt, existing, hasActiveConnections })
+      }
+
+      const discoveredResults = await Promise.all(
+        toDiscover.map(async item => ({
+          ...item,
+          discovered: await this.discoverPeerProviders(item.peer, item.rt),
+        })),
+      )
+
+      for (const { peer, rt, existing, hasActiveConnections, discovered } of discoveredResults) {
+        const { providers: remoteProviders, models: discoveredModels, fromFallback } = discovered
         if (remoteProviders.length === 0) {
-          const attempts = (backoff && backoff.observedStateHash === peer.observedStateHash ? backoff.attempts : 0) + 1
-          const delay = Math.min(this.maxBackoffMs, this.baseBackoffMs * (2 ** Math.min(attempts - 1, 5)))
-          this.discoveryBackoffs.set(peer.nodeId, {
-            attempts,
-            nextRetryAtMs: nowMs + delay,
-            observedStateHash: peer.observedStateHash,
-          })
+          scheduleBackoff(peer.nodeId, peer.observedStateHash)
           continue
         }
 
@@ -515,7 +549,15 @@ export class MeshPeerFleetCoordinator {
           uniqueRemoteProviders.push(remote)
         }
 
-        this.discoveryBackoffs.delete(peer.nodeId)
+        if (fromFallback) {
+          scheduleBackoff(peer.nodeId, peer.observedStateHash)
+          if (hasActiveConnections && existing && existing.discoveredFromFallback) {
+            existing.observedStateHash = peer.observedStateHash
+            continue
+          }
+        } else {
+          this.discoveryBackoffs.delete(peer.nodeId)
+        }
 
         const zoneId = rt.isLegacyDefault ? undefined : rt.zoneId
         if (hasActiveConnections && existing) {
@@ -526,6 +568,7 @@ export class MeshPeerFleetCoordinator {
             && currentIds.every((id, index) => id === nextIds[index])
           ) {
             existing.observedStateHash = peer.observedStateHash
+            existing.discoveredFromFallback = fromFallback
             if (discoveredModels.length > 0) existing.peerCache.seedModels(zoneId ?? rt.auth.zoneId, discoveredModels)
             continue
           }
@@ -581,6 +624,7 @@ export class MeshPeerFleetCoordinator {
             publication,
             suspended: false,
             observedStateHash: peer.observedStateHash,
+            discoveredFromFallback: fromFallback,
           })
           if (firstProviderId) {
             hub?.notifyCatalogChanged({ providerId: firstProviderId, sessionId: peer.nodeId, reason: 'updated' })

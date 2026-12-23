@@ -141,7 +141,7 @@ describe('Mesh fleet sync resilience and alias read routing', () => {
     expect(readyIds()).toEqual(expect.arrayContaining([meshFmAiden, meshOpenai]))
   })
 
-  it('deduplicates duplicate remoteProviders and uses 5_000ms discovery timeout', async () => {
+  it('deduplicates duplicate remoteProviders and uses 10_000ms discovery timeout', async () => {
     const fleet = await ProviderFleet.create([])
     closeFns.push(() => fleet.close())
     const peerNodeId = 'node_0123456789abcdef01234567'
@@ -212,7 +212,7 @@ describe('Mesh fleet sync resilience and alias read routing', () => {
     await coordinator.syncFleetProviders(fleet)
     expect(requestPeerJson).toHaveBeenCalledWith(expect.objectContaining({
       pathAndQuery: '/mesh/v1/tasks/models',
-      timeoutMs: 5_000,
+      timeoutMs: 10_000,
     }))
     const readyIds = fleet.providerStatuses().filter(s => s.state === 'ready').map(s => s.providerId)
     expect(readyIds).toEqual([

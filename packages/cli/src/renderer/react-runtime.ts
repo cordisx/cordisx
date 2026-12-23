@@ -30,6 +30,8 @@ import { Popover } from './host-ui/Popover.js'
 import { PublicSearchableMenu } from './host-ui/SearchableMenu.js'
 import searchableMenuCss from './host-ui/searchable-menu.css?inline'
 import { PanZoomCanvas } from './host-ui/PanZoomCanvas.js'
+import { ResourceViewer, ResourceViewerProvider, useResourceViewer } from './host-ui/ResourceViewer.js'
+import resourceViewerCss from './host-ui/resource-viewer.css?inline'
 import {
   FilterToolbar,
   NavTree,
@@ -173,6 +175,7 @@ ${navTreeCss}
 ${actionGroupCss}
 ${identityCss}
 ${brandLoaderCss}
+${resourceViewerCss}
 .cxr-ui-identity-visual{display:inline-flex;width:40px;height:40px;flex:0 0 40px}
 .cxr-ui-identity-visual[data-size="32"]{width:32px;height:32px;flex-basis:32px}
 .cxr-ui-filter-toolbar__filters{display:flex;min-width:0;align-items:center;gap:6px}
@@ -717,6 +720,9 @@ export interface SharedReactRuntime {
     Popover: typeof Popover
     SearchableMenu: typeof PublicSearchableMenu
     PanZoomCanvas: typeof PanZoomCanvas
+    ResourceViewer: typeof ResourceViewer
+    ResourceViewerProvider: typeof ResourceViewerProvider
+    useResourceViewer: typeof useResourceViewer
     BrandIcon: typeof PublicBrandIconComponent
     Icon: typeof Icon
     MarkdownEditor: typeof PublicMarkdownEditorComponent
@@ -809,7 +815,7 @@ export function installSharedReactRuntime(
         root.render(React.createElement(
           SharedReactErrorBoundary,
           undefined,
-          React.createElement(ReactivePage, route),
+          React.createElement(ResourceViewerProvider, undefined, React.createElement(ReactivePage, route)),
         ))
       }
     }
@@ -854,6 +860,9 @@ export function installSharedReactRuntime(
       Popover,
       SearchableMenu: PublicSearchableMenu,
       PanZoomCanvas,
+      ResourceViewer,
+      ResourceViewerProvider,
+      useResourceViewer,
       BrandIcon: LazyPublicBrandIcon,
       Icon,
       MarkdownEditor: LazyPublicMarkdownEditor,

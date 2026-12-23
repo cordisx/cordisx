@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type {
+  CordisXNativeGroupSummary,
+  CordisXNativeProjectSummary,
   CordisXPlatformResult,
   CordisXSessionPage,
   CordisXSessionSummary,
@@ -23,6 +25,8 @@ interface FleetCursorState {
   readonly snapshotId: string
   readonly query: Omit<CordisXTasksListInput, 'cursor'>
   readonly providers: ProviderPageState[]
+  readonly nativeGroups: Map<string, CordisXNativeGroupSummary>
+  readonly nativeProjects: Map<string, CordisXNativeProjectSummary>
   readonly expiresAt: number
 }
 
@@ -42,7 +46,39 @@ function queryFingerprint(query: Omit<CordisXTasksListInput, 'cursor'>): string 
   return JSON.stringify(query)
 }
 
+function mergeNativeGroups(
+  target: Map<string, CordisXNativeGroupSummary>,
+  incoming: readonly CordisXNativeGroupSummary[] | undefined,
+): void {
+  if (!incoming?.length) return
+  for (const group of incoming) {
+    const key = group.name.trim().toLocaleLowerCase()
+    if (key && !target.has(key)) target.set(key, group)
+  }
+}
+
+function mergeNativeProjects(
+  target: Map<string, CordisXNativeProjectSummary>,
+  incoming: readonly CordisXNativeProjectSummary[] | undefined,
+): void {
+  if (!incoming?.length) return
+  for (const project of incoming) {
+    const key = project.name.trim().toLocaleLowerCase()
+    if (!key) continue
+    const existing = target.get(key)
+    if (!existing) target.set(key, project)
+    else if (project.pinned === true && existing.pinned !== true) target.set(key, { ...existing, pinned: true })
+  }
+}
+
 function sessionCompare(left: CordisXSessionSummary, right: CordisXSessionSummary): number {
+  const pinDiff = Number(right.pinned === true) - Number(left.pinned === true)
+  if (pinDiff !== 0) return pinDiff
+  if (left.pinned === true && right.pinned === true) {
+    const leftOrder = typeof left.pinnedOrder === 'number' ? left.pinnedOrder : Number.MAX_SAFE_INTEGER
+    const rightOrder = typeof right.pinnedOrder === 'number' ? right.pinnedOrder : Number.MAX_SAFE_INTEGER
+    if (leftOrder !== rightOrder) return leftOrder - rightOrder
+  }
   const updated = (right.updatedAt ?? '').localeCompare(left.updatedAt ?? '')
   if (updated !== 0) return updated
   return `${left.ref.providerId}\0${left.ref.remoteSessionId}`.localeCompare(
@@ -99,6 +135,8 @@ export class FleetTaskPagination {
           }
           return { providerId, generation, cursor: undefined, buffer: [], done: false }
         }),
+        nativeGroups: new Map(),
+        nativeProjects: new Map(),
         expiresAt: this.now() + 10 * 60_000,
       }
     }
@@ -111,7 +149,7 @@ export class FleetTaskPagination {
       const ready = await Promise.all(
         state.providers.map(async provider => {
           const alreadyFinished = provider.done || provider.buffer.length > 0
-          const result = await this.ensureBuffer(provider, query)
+          const result = await this.ensureBuffer(provider, query, state)
           return { provider, alreadyFinished, result }
         }),
       )
@@ -154,6 +192,8 @@ export class FleetTaskPagination {
         query: copy(query),
         snapshotId: state.snapshotId,
         ...(nextCursor === undefined ? {} : { nextCursor }),
+        ...(state.nativeGroups.size > 0 ? { nativeGroups: copy([...state.nativeGroups.values()]) } : {}),
+        ...(state.nativeProjects.size > 0 ? { nativeProjects: copy([...state.nativeProjects.values()]) } : {}),
         sessions: copy(output),
       },
     }
@@ -162,6 +202,7 @@ export class FleetTaskPagination {
   private async ensureBuffer(
     provider: ProviderPageState,
     query: Omit<CordisXTasksListInput, 'cursor'>,
+    state: FleetCursorState,
   ): Promise<CordisXPlatformResult<true>> {
     if (provider.done || provider.buffer.length > 0) return { ok: true, value: true }
     const page = await this.withProvider(provider.providerId, async adapter =>
@@ -172,6 +213,8 @@ export class FleetTaskPagination {
         ...(query.limit === undefined ? {} : { limit: query.limit }),
       }), provider.generation)
     if (!page.ok) return page
+    mergeNativeGroups(state.nativeGroups, page.value.nativeGroups)
+    mergeNativeProjects(state.nativeProjects, page.value.nativeProjects)
     provider.buffer.push(...[...page.value.sessions].sort(sessionCompare))
     provider.cursor = page.value.nextCursor
     provider.done = page.value.nextCursor === undefined

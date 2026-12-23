@@ -1,4 +1,9 @@
-import type { CordisXModelDescriptor, CordisXSessionSummary } from '../contracts.js'
+import type {
+  CordisXModelDescriptor,
+  CordisXNativeGroupSummary,
+  CordisXNativeProjectSummary,
+  CordisXSessionSummary,
+} from '../contracts.js'
 import type { MeshHttpResponse } from '../mesh/http-client.js'
 import type { MeshTaskListResponse, MeshTaskSummary } from '../mesh/protocol-v1.js'
 import type { MeshTasksModelsWireResponse } from './mesh-peer-provider.js'
@@ -13,6 +18,8 @@ export const MESH_PEER_SESSIONS_ERROR_COOLDOWN_MS = 30_000
 
 export type MeshPeerListWireResponse = MeshTaskListResponse & {
   readonly fullSessions?: readonly CordisXSessionSummary[]
+  readonly nativeGroups?: readonly CordisXNativeGroupSummary[]
+  readonly nativeProjects?: readonly CordisXNativeProjectSummary[]
 }
 
 export interface MeshPeerReadCacheOptions {
@@ -54,7 +61,9 @@ function sessionsFingerprint(items: readonly (CordisXSessionSummary | MeshTaskSu
     const updatedAt = asSummary.updatedAt ?? asTask.updatedAt ?? ''
     const title = asSummary.title ?? asTask.title ?? ''
     const state = asSummary.state ?? asTask.status ?? ''
-    parts.push(`${providerId}\0${remoteSessionId}\0${updatedAt}\0${title}\0${state}`)
+    const pinned = asSummary.pinned === true ? '1' : '0'
+    const pinnedOrder = typeof asSummary.pinnedOrder === 'number' ? String(asSummary.pinnedOrder) : ''
+    parts.push(`${providerId}\0${remoteSessionId}\0${updatedAt}\0${title}\0${state}\0${pinned}\0${pinnedOrder}`)
   }
   parts.sort()
   return parts.join('\n')

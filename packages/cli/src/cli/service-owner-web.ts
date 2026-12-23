@@ -20,6 +20,7 @@ import type { ProviderFleet } from '../providers/fleet.js'
 import { createLocalMeshChannelBridge, type CreateLocalMeshChannelBridgeInput } from './local-mesh-channel-bridge.js'
 import { createManagerRendererModelServicesChannel } from './manager-renderer-model-services.js'
 import { createManagerRendererNativeCatalogChannel } from './manager-renderer-native-catalog.js'
+import { createRestartAutoResumeController } from './restart-auto-resume.js'
 import { detectLocalMeshInstalledRuntimes } from './service-codex-platform-providers.js'
 import type { createSupervisorRuntime } from './supervisor-runtime.js'
 
@@ -40,7 +41,12 @@ export async function startOwnerControlPlane(input: {
   readonly environment: NodeJS.ProcessEnv
   readonly modelApiUrl?: string
   readonly managedCatalog?: () => Promise<readonly NativeModelProviderCatalogEntry[]>
-  readonly platform: () => (ControlPlanePlatformSource & { readonly realtimeHub?: SessionRealtimeHub }) | undefined
+  readonly platform: () =>
+    | (ControlPlanePlatformSource & {
+      readonly realtimeHub?: SessionRealtimeHub
+      readonly providerStatuses?: () => readonly { readonly providerId: string; readonly state: string }[]
+    })
+    | undefined
   readonly pluginManagement: () => PluginManagementService | undefined
 }): Promise<RunningOwnerControlPlane> {
   const configuredPortRaw = input.environment.CORDISX_CONTROL_PLANE_PORT?.trim()
@@ -72,12 +78,37 @@ export async function startOwnerControlPlane(input: {
       port: Number.isInteger(port) && port >= 0 && port <= 65535 ? port : 0,
       service,
     })
+    const restartAutoResume = createRestartAutoResumeController({
+      homeDir: input.homeDir,
+      profileId: input.profileId,
+      generation: input.generation,
+      controlPlane: service,
+      getRealtimeHub: () => input.platform()?.realtimeHub,
+      getLocalProviderIds: () => {
+        const statuses = input.platform?.()?.providerStatuses?.()
+        if (!statuses) return undefined
+        const local = statuses
+          .filter(item => item.state === 'ready' && !item.providerId.startsWith('mesh:'))
+          .map(item => item.providerId)
+        return local.length > 0 ? local : undefined
+      },
+      readPendingQuestions: async ({ providerId, sessionId }) => {
+        const platform = input.platform?.()
+        if (!platform) return true
+        const read = await platform.readTask({ session: { providerId, remoteSessionId: sessionId } })
+        if (!read.ok) return true
+        return Array.isArray(read.value.pendingQuestions) && read.value.pendingQuestions.length > 0
+      },
+    })
+    restartAutoResume.schedulePostRestartResume()
     return {
       baseUrl: server.baseUrl,
       port: server.port,
       tokenFile: server.tokenFile,
       service,
       async close() {
+        restartAutoResume.cancelScheduledResume()
+        await restartAutoResume.captureBeforeShutdown().catch(() => undefined)
         try {
           if (forwardSub?.ok) forwardSub.close()
           await server.close()
