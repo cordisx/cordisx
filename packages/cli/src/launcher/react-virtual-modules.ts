@@ -77,6 +77,7 @@ const UI_EXPORTS = [
   'IdentityVisual',
   'HorizontalSplitPane',
   'WorkspaceColumns',
+  'SplitWorkbench',
   'HoverCard',
   'Popover',
   'SearchableMenu',

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { CORDISX_UI_MODULE, cordisXSharedModuleSource } from '../packages/cli/src/launcher/react-virtual-modules.js'
 import {
   closeWorkbenchPane,
   computeDropZoneInRect,
@@ -147,5 +148,10 @@ describe('split-workbench-model', () => {
     if (valid.root.kind === 'split') {
       expect(valid.root.weights).toEqual([0.5, 0.5])
     }
+  })
+
+  it('exports SplitWorkbench from the cordisx/ui virtual module', () => {
+    const source = cordisXSharedModuleSource(CORDISX_UI_MODULE)
+    expect(source).toContain('export const SplitWorkbench = runtime.ui.SplitWorkbench;')
   })
 })
