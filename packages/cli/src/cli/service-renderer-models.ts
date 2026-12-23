@@ -2,6 +2,7 @@ import { attachmentEqual } from '../launcher/renderer-lifecycle-peer.js'
 import { loadStagedPluginPackage } from '../launcher/plugin-package.js'
 import { isPermissionPolicyRecordV2, persistedPermissionRecordKey } from '../permission-persistence.js'
 import { ownerDeclaredRuntimePolicy } from './owner-adapter-runtime-declaration.js'
+import { MAX_PLATFORM_PROVIDER_IDS } from '../renderer/platform/platform-manifest.js'
 import { withDeclaredRuntimeAskPolicies } from './permission-decision-history.js'
 import type { ManagerRendererChannel } from './manager-renderer-sessions.js'
 import type { ServiceRendererBootstrap } from './service-renderer-bootstrap.js'
@@ -43,7 +44,7 @@ export function createServiceRendererModels(input: {
 }): ManagerRendererChannel {
   return {
     prepare(payload, context) {
-      if (typeof payload !== 'string' || Buffer.byteLength(payload) > 8 * 1024) {
+      if (typeof payload !== 'string' || Buffer.byteLength(payload) > 32 * 1024) {
         throw new Error('renderer-models-unavailable')
       }
       const raw: unknown = JSON.parse(payload)
@@ -59,7 +60,7 @@ export function createServiceRendererModels(input: {
         || typeof request.authorizationRequestId !== 'string'
         || !/^[A-Za-z0-9-]{1,96}$/u.test(request.authorizationRequestId)
         || request.providerIds !== undefined && (
-            !Array.isArray(request.providerIds) || request.providerIds.length > 32
+            !Array.isArray(request.providerIds) || request.providerIds.length > MAX_PLATFORM_PROVIDER_IDS
             || request.providerIds.some(id =>
               typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(id)
             )

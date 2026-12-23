@@ -46,7 +46,7 @@ import {
   materializeRuntimeExactScope,
   normalizeAbsoluteCwd,
 } from '../renderer/platform/platform-runtime-exact-scope.js'
-import { normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
+import { MAX_PLATFORM_PROVIDER_IDS, normalizePluginManifest } from '../renderer/platform/platform-manifest.js'
 import { scopeAllows } from '../renderer/platform/platform-permission-types.js'
 import { withDeclaredRuntimeAskPolicies } from './permission-decision-history.js'
 
@@ -132,7 +132,8 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
   if (kind === 'models') {
     only(input, ['providerIds'])
     if (
-      input.providerIds !== undefined && (!Array.isArray(input.providerIds) || input.providerIds.length > 32
+      input.providerIds !== undefined
+      && (!Array.isArray(input.providerIds) || input.providerIds.length > MAX_PLATFORM_PROVIDER_IDS
         || input.providerIds.some(id => !provider(id)) || new Set(input.providerIds).size !== input.providerIds.length)
     ) invalid()
     const list = input as CordisXModelsListInput
@@ -157,7 +158,8 @@ export function parseServiceTaskRequest(kind: unknown, value: unknown): ServiceT
       'ungroupedOnly',
     ])
     if (
-      input.providerIds !== undefined && (!Array.isArray(input.providerIds) || input.providerIds.length > 32
+      input.providerIds !== undefined
+      && (!Array.isArray(input.providerIds) || input.providerIds.length > MAX_PLATFORM_PROVIDER_IDS
         || input.providerIds.some(id => !provider(id)) || new Set(input.providerIds).size !== input.providerIds.length)
     ) invalid()
     if (
