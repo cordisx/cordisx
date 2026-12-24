@@ -3,25 +3,37 @@ import { randomUUID } from 'node:crypto'
 export const CONVERSATIONS_PLUGIN_ID = 'conversations'
 export const CONVERSATIONS_DEFAULT_SOURCE = 'https://github.com/cordisx/plugin-conversations'
 export const CONVERSATIONS_ORG_DOC_ID = 'conversations-org-v1'
+export const GLOBAL_RULES_SCOPE = '__global__'
 export const PINNED_SECTION_ID = '__pinned__'
 export const CUSTOM_UNGROUPED_SECTION_ID = 'custom:'
-export const MAX_SECTION_HIDE_RULES = 30
-export const MAX_SECTION_HIDE_RULE_PATTERN_LENGTH = 200
-export const MAX_SECTION_HIDE_RULE_ID_LENGTH = 80
-export const MAX_SECTION_HIDE_RULE_SECTIONS = 128
+export const MAX_SIDEBAR_RULES = 100
+export const MAX_SIDEBAR_RULE_PATTERN_LENGTH = 200
+export const MAX_SIDEBAR_RULE_ID_LENGTH = 80
+export const MAX_SIDEBAR_RULE_SCOPE_LENGTH = 512
 
-export type SectionHideRuleTarget = 'device' | 'title' | 'cwd' | 'runtime' | 'provider' | 'model'
-export type SectionHideRuleMatch = 'contains' | 'prefix' | 'exact' | 'regex' | 'remote' | 'local'
+export type SidebarRuleMode = 'blacklist' | 'whitelist'
+export type SidebarRuleTarget = 'group' | 'device' | 'title' | 'cwd' | 'runtime' | 'provider' | 'model'
+export type SidebarRuleMatch = 'contains' | 'prefix' | 'exact' | 'regex' | 'remote' | 'local'
+export type SidebarRuleAction = 'subgroup' | 'hide' | 'only'
 
-export interface SectionHideRule {
+export interface SidebarRule {
   readonly id: string
   readonly enabled: boolean
-  readonly target: SectionHideRuleTarget
-  readonly match: SectionHideRuleMatch
+  readonly scope: string
+  readonly target: SidebarRuleTarget
+  readonly match: SidebarRuleMatch
   readonly pattern: string
+  readonly action: SidebarRuleAction
 }
 
-export const SECTION_HIDE_RULE_TARGETS: readonly SectionHideRuleTarget[] = [
+export interface SidebarRulesState {
+  readonly mode: SidebarRuleMode
+  readonly rules: SidebarRule[]
+}
+
+export const SIDEBAR_RULE_MODES: readonly SidebarRuleMode[] = ['blacklist', 'whitelist']
+export const SIDEBAR_RULE_TARGETS: readonly SidebarRuleTarget[] = [
+  'group',
   'device',
   'title',
   'cwd',
@@ -29,8 +41,7 @@ export const SECTION_HIDE_RULE_TARGETS: readonly SectionHideRuleTarget[] = [
   'provider',
   'model',
 ]
-
-export const SECTION_HIDE_RULE_MATCHES: readonly SectionHideRuleMatch[] = [
+export const SIDEBAR_RULE_MATCHES: readonly SidebarRuleMatch[] = [
   'remote',
   'local',
   'contains',
@@ -38,32 +49,51 @@ export const SECTION_HIDE_RULE_MATCHES: readonly SectionHideRuleMatch[] = [
   'exact',
   'regex',
 ]
+export const SIDEBAR_RULE_ACTIONS: readonly SidebarRuleAction[] = ['subgroup', 'hide', 'only']
 
-const VALID_TARGETS = new Set<string>(SECTION_HIDE_RULE_TARGETS)
-const VALID_MATCHES = new Set<string>(SECTION_HIDE_RULE_MATCHES)
+const VALID_MODES = new Set<string>(SIDEBAR_RULE_MODES)
+const VALID_TARGETS = new Set<string>(SIDEBAR_RULE_TARGETS)
+const VALID_MATCHES = new Set<string>(SIDEBAR_RULE_MATCHES)
+const VALID_ACTIONS = new Set<string>(SIDEBAR_RULE_ACTIONS)
 const DEVICE_ONLY_MATCHES = new Set<string>(['remote', 'local'])
 
 export function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-export function isDevicePresenceMatch(match: SectionHideRuleMatch): boolean {
+export function isDevicePresenceMatch(match: SidebarRuleMatch): boolean {
   return DEVICE_ONLY_MATCHES.has(match)
 }
 
-export function validateSectionHideRule(
-  rule: Pick<SectionHideRule, 'target' | 'match' | 'pattern'>,
+export function validateSidebarRule(
+  rule: Pick<SidebarRule, 'scope' | 'target' | 'match' | 'pattern' | 'action'>,
 ): { readonly valid: true } | { readonly valid: false; readonly reason: string } {
+  const cleanScope = rule.scope.trim()
+  if (!cleanScope) return { valid: false, reason: 'Rule scope cannot be empty.' }
   if (!VALID_TARGETS.has(rule.target)) {
     return {
       valid: false,
-      reason: `Invalid target "${rule.target}". Expected one of: ${SECTION_HIDE_RULE_TARGETS.join(', ')}`,
+      reason: `Invalid target "${rule.target}". Expected one of: ${SIDEBAR_RULE_TARGETS.join(', ')}`,
     }
   }
   if (!VALID_MATCHES.has(rule.match)) {
     return {
       valid: false,
-      reason: `Invalid match "${rule.match}". Expected one of: ${SECTION_HIDE_RULE_MATCHES.join(', ')}`,
+      reason: `Invalid match "${rule.match}". Expected one of: ${SIDEBAR_RULE_MATCHES.join(', ')}`,
+    }
+  }
+  if (!VALID_ACTIONS.has(rule.action)) {
+    return {
+      valid: false,
+      reason: `Invalid action "${rule.action}". Expected one of: ${SIDEBAR_RULE_ACTIONS.join(', ')}`,
+    }
+  }
+  if (rule.target === 'group') {
+    if (cleanScope !== GLOBAL_RULES_SCOPE) {
+      return { valid: false, reason: 'Target "group" is only valid with --global scope.' }
+    }
+    if (rule.action === 'subgroup') {
+      return { valid: false, reason: 'Action "subgroup" is not valid for target "group". Use "hide" or "only".' }
     }
   }
   if (DEVICE_ONLY_MATCHES.has(rule.match)) {
@@ -72,11 +102,9 @@ export function validateSectionHideRule(
       : { valid: false, reason: `Match "${rule.match}" is only valid when --target is "device".` }
   }
   const trimmed = rule.pattern.trim()
-  if (!trimmed) {
-    return { valid: false, reason: `Pattern is required for match "${rule.match}".` }
-  }
-  if (trimmed.length > MAX_SECTION_HIDE_RULE_PATTERN_LENGTH) {
-    return { valid: false, reason: `Pattern must be at most ${MAX_SECTION_HIDE_RULE_PATTERN_LENGTH} characters.` }
+  if (!trimmed) return { valid: false, reason: `Pattern is required for match "${rule.match}".` }
+  if (trimmed.length > MAX_SIDEBAR_RULE_PATTERN_LENGTH) {
+    return { valid: false, reason: `Pattern must be at most ${MAX_SIDEBAR_RULE_PATTERN_LENGTH} characters.` }
   }
   if (rule.match === 'regex') {
     try {
@@ -91,56 +119,76 @@ export function validateSectionHideRule(
   return { valid: true }
 }
 
-export function normalizeSectionHideRule(raw: unknown): SectionHideRule | undefined {
+export function normalizeSidebarRule(raw: unknown): SidebarRule | undefined {
   if (!isPlainRecord(raw)) return undefined
   if (typeof raw.id !== 'string' || !raw.id.trim()) return undefined
   if (typeof raw.enabled !== 'boolean') return undefined
+  if (typeof raw.scope !== 'string' || !raw.scope.trim()) return undefined
   if (typeof raw.target !== 'string' || !VALID_TARGETS.has(raw.target)) return undefined
   if (typeof raw.match !== 'string' || !VALID_MATCHES.has(raw.match)) return undefined
-  const target = raw.target as SectionHideRuleTarget
-  const match = raw.match as SectionHideRuleMatch
+  const scope = raw.scope.trim().slice(0, MAX_SIDEBAR_RULE_SCOPE_LENGTH)
+  const target = raw.target as SidebarRuleTarget
+  const match = raw.match as SidebarRuleMatch
+  const action = typeof raw.action === 'string' && VALID_ACTIONS.has(raw.action)
+    ? (raw.action as SidebarRuleAction)
+    : (target === 'group' ? 'hide' : 'subgroup')
+  if (target === 'group' && (scope !== GLOBAL_RULES_SCOPE || action === 'subgroup')) return undefined
   if (DEVICE_ONLY_MATCHES.has(match) && target !== 'device') return undefined
   const pattern = typeof raw.pattern === 'string'
-    ? (DEVICE_ONLY_MATCHES.has(match) ? '' : raw.pattern.trim().slice(0, MAX_SECTION_HIDE_RULE_PATTERN_LENGTH))
+    ? (DEVICE_ONLY_MATCHES.has(match) ? '' : raw.pattern.trim().slice(0, MAX_SIDEBAR_RULE_PATTERN_LENGTH))
     : ''
   if (!DEVICE_ONLY_MATCHES.has(match) && !pattern) return undefined
   return {
-    id: raw.id.trim().slice(0, MAX_SECTION_HIDE_RULE_ID_LENGTH),
+    id: raw.id.trim().slice(0, MAX_SIDEBAR_RULE_ID_LENGTH),
     enabled: raw.enabled,
+    scope,
     target,
     match,
     pattern,
+    action,
   }
 }
 
-export function normalizeSectionHideRules(raw: unknown): SectionHideRule[] {
-  if (!Array.isArray(raw)) return []
+export function normalizeSidebarRulesState(
+  rawSidebarRules: unknown,
+  legacySectionHideRules?: unknown,
+): SidebarRulesState {
+  let mode: SidebarRuleMode = 'blacklist'
+  const rules: SidebarRule[] = []
   const seen = new Set<string>()
-  const out: SectionHideRule[] = []
-  for (const item of raw) {
-    const rule = normalizeSectionHideRule(item)
-    if (!rule || seen.has(rule.id)) continue
-    seen.add(rule.id)
-    out.push(rule)
-    if (out.length >= MAX_SECTION_HIDE_RULES) break
+  const pushRule = (candidate: SidebarRule | undefined) => {
+    if (!candidate || seen.has(candidate.id) || rules.length >= MAX_SIDEBAR_RULES) return
+    seen.add(candidate.id)
+    rules.push(candidate)
   }
-  return out
+  if (isPlainRecord(rawSidebarRules)) {
+    if (typeof rawSidebarRules.mode === 'string' && VALID_MODES.has(rawSidebarRules.mode)) {
+      mode = rawSidebarRules.mode as SidebarRuleMode
+    }
+    if (Array.isArray(rawSidebarRules.rules)) {
+      for (const item of rawSidebarRules.rules) pushRule(normalizeSidebarRule(item))
+    }
+  }
+  if (isPlainRecord(legacySectionHideRules)) {
+    for (const [sectionId, list] of Object.entries(legacySectionHideRules)) {
+      const cleanScope = sectionId.trim()
+      if (!cleanScope || !Array.isArray(list)) continue
+      for (const item of list) {
+        if (!isPlainRecord(item)) continue
+        pushRule(normalizeSidebarRule({ ...item, scope: cleanScope, action: 'subgroup' }))
+      }
+    }
+  }
+  return { mode, rules }
 }
 
-export function normalizeSectionHideRulesMap(raw: unknown): Record<string, SectionHideRule[]> {
-  if (!isPlainRecord(raw)) return {}
-  const out: Record<string, SectionHideRule[]> = {}
-  let count = 0
-  for (const [sectionId, list] of Object.entries(raw)) {
-    const cleanId = sectionId.trim()
-    if (!cleanId || cleanId.length > 512) continue
-    const rules = normalizeSectionHideRules(list)
-    if (rules.length === 0) continue
-    out[cleanId] = rules
-    count += 1
-    if (count >= MAX_SECTION_HIDE_RULE_SECTIONS) break
+function writeSidebarRulesToDoc(doc: Record<string, unknown>, state: SidebarRulesState): void {
+  delete doc.sectionHideRules
+  if (state.rules.length === 0 && state.mode === 'blacklist') {
+    delete doc.sidebarRules
+  } else {
+    doc.sidebarRules = { mode: state.mode, rules: state.rules }
   }
-  return out
 }
 
 export function defaultOrganizationDocValue(): Record<string, unknown> {
@@ -173,24 +221,13 @@ export function parseSessionSelector(
   if (sep > 0 && sep < trimmed.length - 2) {
     const providerId = trimmed.slice(0, sep)
     const remoteSessionId = trimmed.slice(sep + 2)
-    return {
-      canonicalKey: canonicalSessionKey(providerId, remoteSessionId),
-      providerId,
-      remoteSessionId,
-    }
+    return { canonicalKey: canonicalSessionKey(providerId, remoteSessionId), providerId, remoteSessionId }
   }
   if (explicitProvider && explicitProvider.trim()) {
     const providerId = explicitProvider.trim()
-    return {
-      canonicalKey: canonicalSessionKey(providerId, trimmed),
-      providerId,
-      remoteSessionId: trimmed,
-    }
+    return { canonicalKey: canonicalSessionKey(providerId, trimmed), providerId, remoteSessionId: trimmed }
   }
-  return {
-    canonicalKey: trimmed,
-    remoteSessionId: trimmed,
-  }
+  return { canonicalKey: trimmed, remoteSessionId: trimmed }
 }
 
 function resolveSessionRecordKey(
@@ -200,15 +237,11 @@ function resolveSessionRecordKey(
   if (isPlainRecord(sessions[selector.canonicalKey])) {
     return { key: selector.canonicalKey, existing: sessions[selector.canonicalKey] as Record<string, unknown> }
   }
-  if (selector.providerId) {
-    return { key: selector.canonicalKey }
-  }
+  if (selector.providerId) return { key: selector.canonicalKey }
   const matches: [string, Record<string, unknown>][] = []
   for (const [k, v] of Object.entries(sessions)) {
     if (!isPlainRecord(v) || !isPlainRecord(v.ref)) continue
-    if (v.ref.remoteSessionId === selector.remoteSessionId) {
-      matches.push([k, v])
-    }
+    if (v.ref.remoteSessionId === selector.remoteSessionId) matches.push([k, v])
   }
   if (matches.length === 1) return { key: matches[0]![0], existing: matches[0]![1] }
   if (matches.length > 1) {
@@ -239,16 +272,11 @@ export function applySessionHiddenFlag(
   const sessions = isPlainRecord(nextDoc.sessions) ? nextDoc.sessions : {}
   const selector = parseSessionSelector(selectorInput, explicitProvider)
   const resolved = resolveSessionRecordKey(sessions, selector)
-  const existing: Record<string, unknown> = resolved.existing ? { ...resolved.existing } : {
-    ref: {
-      providerId: selector.providerId!,
-      remoteSessionId: selector.remoteSessionId,
-    },
-  }
+  const existing: Record<string, unknown> = resolved.existing
+    ? { ...resolved.existing }
+    : { ref: { providerId: selector.providerId!, remoteSessionId: selector.remoteSessionId } }
   const prev = typeof existing.hidden === 'boolean' ? existing.hidden : undefined
-  if (prev === hidden) {
-    return { nextDoc, sessionKey: resolved.key, changed: false }
-  }
+  if (prev === hidden) return { nextDoc, sessionKey: resolved.key, changed: false }
   if (hidden === undefined) {
     delete existing.hidden
     if (hasKnownSessionFields(existing)) sessions[resolved.key] = existing
@@ -289,110 +317,188 @@ export function applyUnhideAll(
   return { nextDoc, clearedCount }
 }
 
-export function applyAddSectionHideRule(
+export function applySetRulesMode(
   doc: Record<string, unknown>,
-  sectionId: string,
+  mode: SidebarRuleMode,
+): { readonly nextDoc: Record<string, unknown>; readonly mode: SidebarRuleMode; readonly updatedFilterRules: number } {
+  if (!VALID_MODES.has(mode)) {
+    throw new Error(`Invalid mode "${mode}". Expected one of: ${SIDEBAR_RULE_MODES.join(', ')}`)
+  }
+  const nextDoc = cloneOrgDoc(doc)
+  const state = normalizeSidebarRulesState(nextDoc.sidebarRules, nextDoc.sectionHideRules)
+  const nextAction: SidebarRuleAction = mode === 'whitelist' ? 'only' : 'hide'
+  let updatedFilterRules = 0
+  const rules = state.rules.map(rule => {
+    if (
+      rule.scope === GLOBAL_RULES_SCOPE && (rule.action === 'hide' || rule.action === 'only')
+      && rule.action !== nextAction
+    ) {
+      updatedFilterRules += 1
+      return { ...rule, action: nextAction }
+    }
+    return rule
+  })
+  writeSidebarRulesToDoc(nextDoc, { mode, rules })
+  return { nextDoc, mode, updatedFilterRules }
+}
+
+export function applyToggleGroupRule(
+  doc: Record<string, unknown>,
+  groupLabel: string,
+): {
+  readonly nextDoc: Record<string, unknown>
+  readonly mode: SidebarRuleMode
+  readonly action: 'added' | 'removed' | 'enabled'
+  readonly rule?: SidebarRule
+} {
+  const clean = groupLabel.trim().slice(0, MAX_SIDEBAR_RULE_PATTERN_LENGTH)
+  if (!clean) throw new Error('Group label cannot be empty.')
+  const nextDoc = cloneOrgDoc(doc)
+  const state = normalizeSidebarRulesState(nextDoc.sidebarRules, nextDoc.sectionHideRules)
+  const desiredAction: SidebarRuleAction = state.mode === 'whitelist' ? 'only' : 'hide'
+  const lower = clean.toLowerCase()
+  const idx = state.rules.findIndex(
+    rule =>
+      rule.scope === GLOBAL_RULES_SCOPE
+      && rule.target === 'group'
+      && rule.match === 'exact'
+      && rule.pattern.toLowerCase() === lower,
+  )
+  if (idx >= 0) {
+    if (state.mode === 'whitelist') {
+      const removed = state.rules[idx]!
+      writeSidebarRulesToDoc(nextDoc, { mode: state.mode, rules: state.rules.filter((_, i) => i !== idx) })
+      return { nextDoc, mode: state.mode, action: 'removed', rule: removed }
+    }
+    const updated: SidebarRule = { ...state.rules[idx]!, enabled: true, action: desiredAction }
+    writeSidebarRulesToDoc(nextDoc, { mode: state.mode, rules: state.rules.map((r, i) => (i === idx ? updated : r)) })
+    return { nextDoc, mode: state.mode, action: 'enabled', rule: updated }
+  }
+  const created: SidebarRule = {
+    id: randomUUID(),
+    enabled: true,
+    scope: GLOBAL_RULES_SCOPE,
+    target: 'group',
+    match: 'exact',
+    pattern: clean,
+    action: desiredAction,
+  }
+  writeSidebarRulesToDoc(nextDoc, {
+    mode: state.mode,
+    rules: [...state.rules.slice(0, MAX_SIDEBAR_RULES - 1), created],
+  })
+  return { nextDoc, mode: state.mode, action: 'added', rule: created }
+}
+
+export function applyAddSidebarRule(
+  doc: Record<string, unknown>,
   input: {
     readonly id?: string
     readonly enabled: boolean
-    readonly target: SectionHideRuleTarget
-    readonly match: SectionHideRuleMatch
+    readonly scope: string
+    readonly target: SidebarRuleTarget
+    readonly match: SidebarRuleMatch
     readonly pattern: string
+    readonly action?: SidebarRuleAction
   },
-): { readonly nextDoc: Record<string, unknown>; readonly rule: SectionHideRule; readonly replacedExisting: boolean } {
-  const cleanSection = sectionId.trim()
-  if (!cleanSection) throw new Error('--section cannot be empty.')
-  const validation = validateSectionHideRule(input)
+): { readonly nextDoc: Record<string, unknown>; readonly rule: SidebarRule; readonly replacedExisting: boolean } {
+  const cleanScope = input.scope.trim()
+  if (!cleanScope) throw new Error('Rule scope cannot be empty.')
+  const nextDoc = cloneOrgDoc(doc)
+  const state = normalizeSidebarRulesState(nextDoc.sidebarRules, nextDoc.sectionHideRules)
+  const resolvedAction: SidebarRuleAction = input.action
+    ?? (input.target === 'group'
+      ? (state.mode === 'whitelist' ? 'only' : 'hide')
+      : (cleanScope === GLOBAL_RULES_SCOPE && state.mode === 'whitelist' ? 'only' : 'subgroup'))
+  const validation = validateSidebarRule({
+    scope: cleanScope,
+    target: input.target,
+    match: input.match,
+    pattern: input.pattern,
+    action: resolvedAction,
+  })
   if (!validation.valid) throw new Error(validation.reason)
   const cleanPattern = isDevicePresenceMatch(input.match) ? '' : input.pattern.trim()
 
-  const nextDoc = cloneOrgDoc(doc)
-  const map = normalizeSectionHideRulesMap(nextDoc.sectionHideRules)
-  const current = map[cleanSection] ?? []
-  const dupIdx = current.findIndex(
+  const dupIdx = state.rules.findIndex(
     rule =>
-      rule.target === input.target
+      rule.scope === cleanScope
+      && rule.target === input.target
       && rule.match === input.match
+      && rule.action === resolvedAction
       && rule.pattern.toLowerCase() === cleanPattern.toLowerCase(),
   )
-  let nextRules: SectionHideRule[]
-  let savedRule: SectionHideRule
+  let nextRules: SidebarRule[]
+  let savedRule: SidebarRule
   let replacedExisting = false
   if (dupIdx >= 0) {
     replacedExisting = true
-    savedRule = { ...current[dupIdx]!, enabled: input.enabled }
-    nextRules = current.map((rule, idx) => (idx === dupIdx ? savedRule : rule))
+    savedRule = { ...state.rules[dupIdx]!, enabled: input.enabled }
+    nextRules = state.rules.map((rule, idx) => (idx === dupIdx ? savedRule : rule))
   } else {
-    if (current.length >= MAX_SECTION_HIDE_RULES) {
-      throw new Error(`Section "${cleanSection}" already has the maximum of ${MAX_SECTION_HIDE_RULES} hide rules.`)
+    if (state.rules.length >= MAX_SIDEBAR_RULES) {
+      throw new Error(`Maximum of ${MAX_SIDEBAR_RULES} sidebar rules reached.`)
     }
     savedRule = {
-      id: (input.id?.trim() || randomUUID()).slice(0, MAX_SECTION_HIDE_RULE_ID_LENGTH),
+      id: (input.id?.trim() || randomUUID()).slice(0, MAX_SIDEBAR_RULE_ID_LENGTH),
       enabled: input.enabled,
+      scope: cleanScope,
       target: input.target,
       match: input.match,
       pattern: cleanPattern,
+      action: resolvedAction,
     }
-    nextRules = [...current, savedRule]
+    nextRules = [...state.rules, savedRule]
   }
-  map[cleanSection] = nextRules
-  nextDoc.sectionHideRules = map
+  writeSidebarRulesToDoc(nextDoc, { mode: state.mode, rules: nextRules })
   return { nextDoc, rule: savedRule, replacedExisting }
 }
 
-export function applySetSectionHideRuleEnabled(
+export function applySetSidebarRuleEnabled(
   doc: Record<string, unknown>,
-  sectionId: string,
   ruleId: string,
   enabled: boolean,
-): { readonly nextDoc: Record<string, unknown>; readonly rule: SectionHideRule } {
-  const cleanSection = sectionId.trim()
+  scopeFilter?: string,
+): { readonly nextDoc: Record<string, unknown>; readonly rule: SidebarRule } {
   const nextDoc = cloneOrgDoc(doc)
-  const map = normalizeSectionHideRulesMap(nextDoc.sectionHideRules)
-  const current = map[cleanSection] ?? []
-  const idx = current.findIndex(rule => rule.id === ruleId)
-  if (idx < 0) throw new Error(`Hide rule "${ruleId}" not found in section "${cleanSection}".`)
-  const updated: SectionHideRule = { ...current[idx]!, enabled }
-  map[cleanSection] = current.map((rule, i) => (i === idx ? updated : rule))
-  nextDoc.sectionHideRules = map
+  const state = normalizeSidebarRulesState(nextDoc.sidebarRules, nextDoc.sectionHideRules)
+  const idx = state.rules.findIndex(rule => rule.id === ruleId && (!scopeFilter || rule.scope === scopeFilter))
+  if (idx < 0) {
+    throw new Error(`Rule "${ruleId}" not found${scopeFilter ? ` in scope "${scopeFilter}"` : ''}.`)
+  }
+  const updated: SidebarRule = { ...state.rules[idx]!, enabled }
+  writeSidebarRulesToDoc(nextDoc, { mode: state.mode, rules: state.rules.map((r, i) => (i === idx ? updated : r)) })
   return { nextDoc, rule: updated }
 }
 
-export function applyRemoveSectionHideRule(
+export function applyRemoveSidebarRule(
   doc: Record<string, unknown>,
-  sectionId: string,
   ruleId: string,
+  scopeFilter?: string,
 ): { readonly nextDoc: Record<string, unknown>; readonly removed: boolean } {
-  const cleanSection = sectionId.trim()
   const nextDoc = cloneOrgDoc(doc)
-  const map = normalizeSectionHideRulesMap(nextDoc.sectionHideRules)
-  const current = map[cleanSection] ?? []
-  const filtered = current.filter(rule => rule.id !== ruleId)
-  if (filtered.length === current.length) return { nextDoc, removed: false }
-  if (filtered.length > 0) map[cleanSection] = filtered
-  else delete map[cleanSection]
-  if (Object.keys(map).length > 0) nextDoc.sectionHideRules = map
-  else delete nextDoc.sectionHideRules
+  const state = normalizeSidebarRulesState(nextDoc.sidebarRules, nextDoc.sectionHideRules)
+  const filtered = state.rules.filter(rule => !(rule.id === ruleId && (!scopeFilter || rule.scope === scopeFilter)))
+  if (filtered.length === state.rules.length) return { nextDoc, removed: false }
+  writeSidebarRulesToDoc(nextDoc, { mode: state.mode, rules: filtered })
   return { nextDoc, removed: true }
 }
 
-export function applyClearSectionHideRules(
+export function applyClearSidebarRules(
   doc: Record<string, unknown>,
-  sectionId: string,
+  options: { readonly scope?: string; readonly all?: boolean },
 ): { readonly nextDoc: Record<string, unknown>; readonly removedCount: number } {
-  const cleanSection = sectionId.trim()
   const nextDoc = cloneOrgDoc(doc)
-  const map = normalizeSectionHideRulesMap(nextDoc.sectionHideRules)
-  const removedCount = map[cleanSection]?.length ?? 0
+  const state = normalizeSidebarRulesState(nextDoc.sidebarRules, nextDoc.sectionHideRules)
+  const filtered = options.all ? [] : state.rules.filter(rule => rule.scope !== options.scope)
+  const removedCount = state.rules.length - filtered.length
   if (removedCount === 0) return { nextDoc, removedCount: 0 }
-  delete map[cleanSection]
-  if (Object.keys(map).length > 0) nextDoc.sectionHideRules = map
-  else delete nextDoc.sectionHideRules
+  writeSidebarRulesToDoc(nextDoc, { mode: state.mode, rules: filtered })
   return { nextDoc, removedCount }
 }
 
 export function summarizeConversationsOrg(doc: Record<string, unknown>) {
-  const rulesBySection = normalizeSectionHideRulesMap(doc.sectionHideRules)
+  const sidebarRules = normalizeSidebarRulesState(doc.sidebarRules, doc.sectionHideRules)
   const groups = Array.isArray(doc.groups)
     ? doc.groups.filter(isPlainRecord).map(g => ({
       id: typeof g.id === 'string' ? g.id : '',
@@ -408,16 +514,22 @@ export function summarizeConversationsOrg(doc: Record<string, unknown>) {
     if (raw.hidden === true) manuallyHidden.push(k)
     else if (raw.hidden === false) manuallyShown.push(k)
   }
-  const totalRules = Object.values(rulesBySection).reduce((sum, list) => sum + list.length, 0)
+  const countsByScope: Record<string, number> = {}
+  for (const rule of sidebarRules.rules) {
+    countsByScope[rule.scope] = (countsByScope[rule.scope] ?? 0) + 1
+  }
   return {
     groupMode: typeof doc.groupMode === 'string' ? doc.groupMode : 'custom',
+    rulesMode: sidebarRules.mode,
     groups,
     manuallyHiddenCount: manuallyHidden.length,
     manuallyHidden,
     manuallyShownCount: manuallyShown.length,
     manuallyShown,
-    ruleSectionCount: Object.keys(rulesBySection).length,
-    totalRules,
-    sectionHideRules: rulesBySection,
+    ruleScopeCount: Object.keys(countsByScope).length,
+    globalRuleCount: countsByScope[GLOBAL_RULES_SCOPE] ?? 0,
+    totalRules: sidebarRules.rules.length,
+    countsByScope,
+    sidebarRules,
   }
 }

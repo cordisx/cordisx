@@ -10,9 +10,10 @@ import {
   CONVERSATIONS_DEFAULT_SOURCE,
   CONVERSATIONS_ORG_DOC_ID,
   CONVERSATIONS_PLUGIN_ID,
+  GLOBAL_RULES_SCOPE,
 } from './conversations-org-rules.js'
 
-test('cordisx conversations CLI manages hide flags and per-group rules while preserving unknown fields', async () => {
+test('cordisx conversations CLI manages unified sidebarRules, legacy migration, and hide flags', async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'cordisx-conv-cli-'))
   try {
     const scope = {
@@ -39,40 +40,68 @@ test('cordisx conversations CLI manages hide flags and per-group rules while pre
         },
         order: {},
         collapsedSections: {},
+        sectionHideRules: {
+          __pinned__: [{ id: 'legacy-1', enabled: true, target: 'device', match: 'remote', pattern: '' }],
+        },
       },
     })
 
-    // status
+    // status auto-reads legacy sectionHideRules as unified sidebarRules
     const status1 = JSON.parse((await executeConversationsCommand(['status', '--json'], { homeDir: tempRoot })).output)
     assert.equal(status1.revision, 1)
-    assert.equal(status1.manuallyHiddenCount, 0)
-    assert.equal(status1.totalRules, 0)
+    assert.equal(status1.rulesMode, 'blacklist')
+    assert.equal(status1.totalRules, 1)
+    assert.equal(status1.sidebarRules.rules[0].scope, '__pinned__')
+    assert.equal(status1.sidebarRules.rules[0].action, 'subgroup')
 
-    // sections
+    // sections includes __global__ + pinned + custom + recent
     const sections = JSON.parse(
       (await executeConversationsCommand(['sections', '--json'], { homeDir: tempRoot })).output,
     )
+    assert.ok(sections.sections.some((s: { id: string }) => s.id === GLOBAL_RULES_SCOPE))
     assert.ok(sections.sections.some((s: { id: string }) => s.id === '__pinned__'))
     assert.ok(sections.sections.some((s: { id: string }) => s.id === 'custom:grp-work'))
     assert.ok(sections.sections.some((s: { id: string }) => s.id === 'custom:'))
 
-    // hide by bare remoteSessionId
+    // hide & unhide --override
     const hideOut = JSON.parse(
       (await executeConversationsCommand(['hide', 'sess-1', '--json'], { homeDir: tempRoot })).output,
     )
     assert.equal(hideOut.ok, true)
-    assert.equal(hideOut.sessionKey, 'openai::sess-1')
     assert.equal(hideOut.hidden, true)
-
-    // unhide with --override (sets hidden=false)
     const unhideOverride = JSON.parse(
       (await executeConversationsCommand(['unhide', 'openai::sess-1', '--override', '--json'], { homeDir: tempRoot }))
         .output,
     )
     assert.equal(unhideOverride.hidden, false)
 
-    // rules add (device remote)
-    const addRemote = JSON.parse(
+    // hide-group adds a global exact group hide rule and removes legacy sectionHideRules
+    const hideGrp = JSON.parse(
+      (await executeConversationsCommand(['hide-group', 'tmp', '--json'], { homeDir: tempRoot })).output,
+    )
+    assert.equal(hideGrp.action, 'added')
+    assert.equal(hideGrp.rule.scope, GLOBAL_RULES_SCOPE)
+    assert.equal(hideGrp.rule.target, 'group')
+    assert.equal(hideGrp.rule.action, 'hide')
+
+    // rules mode switch flips global filter rules while preserving subgroup rules
+    const modeOut = JSON.parse(
+      (await executeConversationsCommand(['rules', 'mode', 'whitelist', '--json'], { homeDir: tempRoot })).output,
+    )
+    assert.equal(modeOut.mode, 'whitelist')
+    assert.equal(modeOut.updatedFilterRules, 1)
+
+    const listed = JSON.parse(
+      (await executeConversationsCommand(['rules', 'list', '--json'], { homeDir: tempRoot })).output,
+    )
+    assert.equal(listed.mode, 'whitelist')
+    assert.equal(listed.rules.length, 2)
+    assert.equal(listed.rules.find((r: { id: string }) => r.id === 'legacy-1').action, 'subgroup')
+    assert.equal(listed.rules.find((r: { target: string }) => r.target === 'group').action, 'only')
+
+    // switch back to blacklist and add scoped device exact rule
+    await executeConversationsCommand(['rules', 'mode', 'blacklist', '--json'], { homeDir: tempRoot })
+    const added = JSON.parse(
       (await executeConversationsCommand(
         [
           'rules',
@@ -82,65 +111,78 @@ test('cordisx conversations CLI manages hide flags and per-group rules while pre
           '--target',
           'device',
           '--match',
-          'remote',
+          'exact',
+          '--pattern',
+          'yijie-mac',
+          '--action',
+          'subgroup',
           '--id',
-          'r-remote',
+          'r-yijie',
           '--json',
         ],
         { homeDir: tempRoot },
       )).output,
     )
-    assert.equal(addRemote.ok, true)
-    assert.equal(addRemote.rule.id, 'r-remote')
-    assert.equal(addRemote.rule.pattern, '')
+    assert.equal(added.rule.id, 'r-yijie')
+    assert.equal(added.rule.scope, '__pinned__')
 
-    // rules add (device exact yijie-mac)
-    await executeConversationsCommand(
-      [
-        'rules',
-        'add',
-        '--section',
-        '__pinned__',
-        '--target',
-        'device',
-        '--match',
-        'exact',
-        '--pattern',
-        'yijie-mac',
-        '--id',
-        'r-yijie',
-        '--json',
-      ],
-      { homeDir: tempRoot },
-    )
-
-    // rules disable & enable
+    // disable / enable / remove / clear
     const disabled = JSON.parse(
-      (await executeConversationsCommand(
-        ['rules', 'disable', '--section', '__pinned__', '--id', 'r-remote', '--json'],
-        { homeDir: tempRoot },
-      )).output,
+      (await executeConversationsCommand(['rules', 'disable', '--id', 'r-yijie', '--json'], { homeDir: tempRoot }))
+        .output,
     )
     assert.equal(disabled.rule.enabled, false)
 
-    // rules list
-    const listed = JSON.parse(
-      (await executeConversationsCommand(['rules', 'list', '--section', '__pinned__', '--json'], { homeDir: tempRoot }))
-        .output,
-    )
-    assert.equal(listed.sectionHideRules.__pinned__.length, 2)
-
-    // invalid regex rejected
+    // validation rejects invalid combos
     await assert.rejects(
       () =>
-        executeConversationsCommand(
-          ['rules', 'add', '--section', 'custom:', '--target', 'title', '--match', 'regex', '--pattern', '[bad'],
-          { homeDir: tempRoot },
-        ),
+        executeConversationsCommand([
+          'rules',
+          'add',
+          '--section',
+          '__pinned__',
+          '--target',
+          'group',
+          '--match',
+          'exact',
+          '--pattern',
+          'x',
+        ], { homeDir: tempRoot }),
       CordisXConversationsCommandError,
     )
-
-    // invalid match for non-device target rejected
+    await assert.rejects(
+      () =>
+        executeConversationsCommand([
+          'rules',
+          'add',
+          '--global',
+          '--target',
+          'group',
+          '--match',
+          'exact',
+          '--pattern',
+          'x',
+          '--action',
+          'subgroup',
+        ], { homeDir: tempRoot }),
+      CordisXConversationsCommandError,
+    )
+    await assert.rejects(
+      () =>
+        executeConversationsCommand([
+          'rules',
+          'add',
+          '--section',
+          'custom:',
+          '--target',
+          'title',
+          '--match',
+          'regex',
+          '--pattern',
+          '[bad',
+        ], { homeDir: tempRoot }),
+      CordisXConversationsCommandError,
+    )
     await assert.rejects(
       () =>
         executeConversationsCommand(
@@ -150,20 +192,13 @@ test('cordisx conversations CLI manages hide flags and per-group rules while pre
       CordisXConversationsCommandError,
     )
 
-    // rules remove & clear
-    await executeConversationsCommand(
-      ['rules', 'remove', '--section', '__pinned__', '--id', 'r-yijie', '--json'],
-      { homeDir: tempRoot },
-    )
+    await executeConversationsCommand(['rules', 'remove', '--id', 'r-yijie', '--json'], { homeDir: tempRoot })
     const cleared = JSON.parse(
-      (await executeConversationsCommand(['rules', 'clear', '--section', '__pinned__', '--json'], {
-        homeDir: tempRoot,
-      }))
-        .output,
+      (await executeConversationsCommand(['rules', 'clear', '--all', '--json'], { homeDir: tempRoot })).output,
     )
-    assert.equal(cleared.removedCount, 1)
+    assert.equal(cleared.removedCount, 2)
 
-    // Verify unknown fields preserved intact
+    // Unknown fields preserved, legacy sectionHideRules removed, empty sidebarRules omitted
     const loaded = await store.load(scope, CONVERSATIONS_ORG_DOC_ID)
     assert.equal(loaded.status, 'loaded')
     const val = loaded.snapshot.value as Record<string, unknown>
@@ -171,6 +206,7 @@ test('cordisx conversations CLI manages hide flags and per-group rules while pre
     assert.equal((val.groups as Array<Record<string, unknown>>)[0]!.groupExtra, 42)
     assert.equal(((val.sessions as Record<string, Record<string, unknown>>)['openai::sess-1']!).sessionExtra, 'keep')
     assert.equal(val.sectionHideRules, undefined)
+    assert.equal(val.sidebarRules, undefined)
   } finally {
     await rm(tempRoot, { recursive: true, force: true })
   }
@@ -193,7 +229,7 @@ test('reconcilePluginSkills discovers and installs conversations plugin skill', 
     )
     await writeFile(
       path.join(skillDir, 'SKILL.md'),
-      '---\nname: conversations\ndescription: Manage Conversations sidebar hiding and per-group rules.\n---\n# Conversations\n',
+      '---\nname: conversations\ndescription: Manage unified Conversations sidebar rules.\n---\n# Conversations\n',
       'utf8',
     )
     await writeFile(

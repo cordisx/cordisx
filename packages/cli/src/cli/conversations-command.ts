@@ -3,23 +3,30 @@ import path from 'node:path'
 import { resolveHomeConfigPath } from '../config/home-config.js'
 import { OwnerDocumentStore, type OwnerDocumentStoreScope } from '../launcher/owner-document-store.js'
 import {
-  applyAddSectionHideRule,
-  applyClearSectionHideRules,
-  applyRemoveSectionHideRule,
+  applyAddSidebarRule,
+  applyClearSidebarRules,
+  applyRemoveSidebarRule,
   applySessionHiddenFlag,
-  applySetSectionHideRuleEnabled,
+  applySetRulesMode,
+  applySetSidebarRuleEnabled,
+  applyToggleGroupRule,
   applyUnhideAll,
   CONVERSATIONS_DEFAULT_SOURCE,
   CONVERSATIONS_ORG_DOC_ID,
   CONVERSATIONS_PLUGIN_ID,
   CUSTOM_UNGROUPED_SECTION_ID,
   defaultOrganizationDocValue,
-  normalizeSectionHideRulesMap,
+  GLOBAL_RULES_SCOPE,
+  normalizeSidebarRulesState,
   PINNED_SECTION_ID,
-  SECTION_HIDE_RULE_MATCHES,
-  SECTION_HIDE_RULE_TARGETS,
-  type SectionHideRuleMatch,
-  type SectionHideRuleTarget,
+  SIDEBAR_RULE_ACTIONS,
+  SIDEBAR_RULE_MATCHES,
+  SIDEBAR_RULE_MODES,
+  SIDEBAR_RULE_TARGETS,
+  type SidebarRuleAction,
+  type SidebarRuleMatch,
+  type SidebarRuleMode,
+  type SidebarRuleTarget,
   summarizeConversationsOrg,
 } from './conversations-org-rules.js'
 import type { CordisXCliRuntime } from './run-runtime.js'
@@ -33,25 +40,19 @@ export const CONVERSATIONS_COMMAND_HELP = `Usage:
   cordisx conversations hide <sessionKey|remoteSessionId> [--provider <id>] [--profile <id>] [--source <url>] [--json]
   cordisx conversations unhide <sessionKey|remoteSessionId> [--provider <id>] [--override] [--profile <id>] [--source <url>] [--json]
   cordisx conversations unhide-all (--section <id> | --all) [--profile <id>] [--source <url>] [--json]
-  cordisx conversations rules list [--section <id>] [--profile <id>] [--source <url>] [--json]
-  cordisx conversations rules add --section <id> --target <target> --match <match> [--pattern <text>] [--disabled] [--id <ruleId>] [--profile <id>] [--source <url>] [--json]
-  cordisx conversations rules enable --section <id> --id <ruleId> [--profile <id>] [--source <url>] [--json]
-  cordisx conversations rules disable --section <id> --id <ruleId> [--profile <id>] [--source <url>] [--json]
-  cordisx conversations rules remove --section <id> --id <ruleId> [--profile <id>] [--source <url>] [--json]
-  cordisx conversations rules clear --section <id> [--profile <id>] [--source <url>] [--json]
+  cordisx conversations hide-group <groupLabel> [--profile <id>] [--source <url>] [--json]
+  cordisx conversations rules mode <blacklist|whitelist> [--profile <id>] [--source <url>] [--json]
+  cordisx conversations rules list [--global | --section <id> | --scope <id>] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations rules add (--global | --section <id> | --scope <id>) --target <target> --match <match> [--pattern <text>] [--action <action>] [--disabled] [--id <ruleId>] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations rules enable --id <ruleId> [--section <id> | --scope <id>] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations rules disable --id <ruleId> [--section <id> | --scope <id>] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations rules remove --id <ruleId> [--section <id> | --scope <id>] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations rules clear (--global | --section <id> | --scope <id> | --all) [--profile <id>] [--source <url>] [--json]
 
-Targets: ${SECTION_HIDE_RULE_TARGETS.join(' | ')}
-Matches: ${SECTION_HIDE_RULE_MATCHES.join(' | ')} (remote/local valid only for --target device)
-
-Section IDs:
-  __pinned__                           Pinned (置顶)
-  custom:<groupId>                     Custom group
-  custom:                              Recent / ungrouped (最近)
-  native-group:<lowercase-name>        Native folder/group
-  project:<lowercase-name>             Project group
-  runtime:<runtimeId>                  Runtime group
-  model:["<providerId>","<modelId>"]   Model group
-  tag:<tagName>                        Tag group`
+Scopes: __global__ (or --global) | <sectionId> (e.g. __pinned__, custom:<id>, custom:, project:<name>)
+Targets: ${SIDEBAR_RULE_TARGETS.join(' | ')} (group valid only for --global)
+Matches: ${SIDEBAR_RULE_MATCHES.join(' | ')} (remote/local valid only for --target device)
+Actions: ${SIDEBAR_RULE_ACTIONS.join(' | ')} (modes: ${SIDEBAR_RULE_MODES.join(' | ')})`
 
 export class CordisXConversationsCommandError extends Error {
   readonly code: string
@@ -84,17 +85,14 @@ function parseCommonFlags(argv: readonly string[]): ParsedCommonFlags {
   const rest: string[] = []
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!
-    if (arg === '--json') {
-      json = true
-    } else if (arg === '--profile') {
+    if (arg === '--json') json = true
+    else if (arg === '--profile') {
       profileId = takeFlagValue(argv, i, '--profile')
       i += 1
     } else if (arg === '--source') {
       source = takeFlagValue(argv, i, '--source')
       i += 1
-    } else {
-      rest.push(arg)
-    }
+    } else rest.push(arg)
   }
   return { profileId, ...(source ? { source } : {}), json, rest }
 }
@@ -125,12 +123,8 @@ async function loadCurrentOrgDoc(
   scope: OwnerDocumentStoreScope,
 ): Promise<{ readonly revision: number; readonly schemaVersion: number; readonly doc: Record<string, unknown> }> {
   const result = await store.load(scope, CONVERSATIONS_ORG_DOC_ID)
-  if (result.status === 'unavailable') {
-    throw new CordisXConversationsCommandError(result.diagnostic, result.code)
-  }
-  if (result.status === 'missing') {
-    return { revision: 0, schemaVersion: 1, doc: defaultOrganizationDocValue() }
-  }
+  if (result.status === 'unavailable') throw new CordisXConversationsCommandError(result.diagnostic, result.code)
+  if (result.status === 'missing') return { revision: 0, schemaVersion: 1, doc: defaultOrganizationDocValue() }
   if (result.snapshot.schemaVersion !== 1) {
     throw new CordisXConversationsCommandError(
       `Unsupported conversations-org-v1 schemaVersion: ${result.snapshot.schemaVersion}.`,
@@ -159,12 +153,8 @@ async function mutateOrgDocWithRetry<T>(
       schemaVersion: current.schemaVersion,
       value: nextDoc,
     })
-    if (replaceResult.status === 'accepted') {
-      return { revision: replaceResult.snapshot.revision, result }
-    }
-    if (replaceResult.status === 'conflict' && attempt < MAX_CONFLICT_RETRIES) {
-      continue
-    }
+    if (replaceResult.status === 'accepted') return { revision: replaceResult.snapshot.revision, result }
+    if (replaceResult.status === 'conflict' && attempt < MAX_CONFLICT_RETRIES) continue
     if (replaceResult.status === 'unavailable') {
       throw new CordisXConversationsCommandError(replaceResult.diagnostic, replaceResult.code)
     }
@@ -177,6 +167,20 @@ export interface ExecuteConversationsCommandOptions {
   readonly homeDir?: string
   readonly env?: NodeJS.ProcessEnv
   readonly homedir?: string
+}
+
+function formatRuleLine(r: {
+  enabled: boolean
+  id: string
+  scope: string
+  target: string
+  match: string
+  pattern: string
+  action: string
+}): string {
+  return `  - [${r.enabled ? 'on' : 'off'}] ${r.id}: (${r.scope}) ${r.target} ${r.match}${
+    r.pattern ? ` "${r.pattern}"` : ''
+  } -> ${r.action}`
 }
 
 export async function executeConversationsCommand(
@@ -214,10 +218,10 @@ export async function executeConversationsCommand(
     const summary = summarizeConversationsOrg(doc)
     const payload = { profileId: common.profileId, source, revision, ...summary }
     const text = [
-      `Conversations org (profile=${common.profileId}, revision=${revision}, mode=${summary.groupMode})`,
+      `Conversations org (profile=${common.profileId}, revision=${revision}, groupMode=${summary.groupMode}, rulesMode=${summary.rulesMode})`,
       `  Manually hidden: ${summary.manuallyHiddenCount}`,
       `  Explicitly shown (rule override): ${summary.manuallyShownCount}`,
-      `  Hide rules: ${summary.totalRules} across ${summary.ruleSectionCount} section(s)`,
+      `  Unified rules: ${summary.totalRules} (${summary.globalRuleCount} global, ${summary.ruleScopeCount} scope(s))`,
     ].join('\n')
     return emit(payload, text)
   }
@@ -227,34 +231,42 @@ export async function executeConversationsCommand(
     const summary = summarizeConversationsOrg(doc)
     const sections = [
       {
+        id: GLOBAL_RULES_SCOPE,
+        kind: 'global',
+        label: 'Global (全局)',
+        ruleCount: summary.countsByScope[GLOBAL_RULES_SCOPE] ?? 0,
+      },
+      {
         id: PINNED_SECTION_ID,
         kind: 'pinned',
         label: 'Pinned (置顶)',
-        ruleCount: summary.sectionHideRules[PINNED_SECTION_ID]?.length ?? 0,
+        ruleCount: summary.countsByScope[PINNED_SECTION_ID] ?? 0,
       },
       ...summary.groups.map(group => ({
         id: group.sectionId,
         kind: 'custom',
         label: group.name,
         groupId: group.id,
-        ruleCount: summary.sectionHideRules[group.sectionId]?.length ?? 0,
+        ruleCount: summary.countsByScope[group.sectionId] ?? 0,
       })),
       {
         id: CUSTOM_UNGROUPED_SECTION_ID,
         kind: 'ungrouped',
         label: 'Recent (最近)',
-        ruleCount: summary.sectionHideRules[CUSTOM_UNGROUPED_SECTION_ID]?.length ?? 0,
+        ruleCount: summary.countsByScope[CUSTOM_UNGROUPED_SECTION_ID] ?? 0,
       },
-      ...Object.entries(summary.sectionHideRules)
+      ...Object.entries(summary.countsByScope)
         .filter(([id]) =>
-          id !== PINNED_SECTION_ID && id !== CUSTOM_UNGROUPED_SECTION_ID
+          id !== GLOBAL_RULES_SCOPE
+          && id !== PINNED_SECTION_ID
+          && id !== CUSTOM_UNGROUPED_SECTION_ID
           && !summary.groups.some(g => g.sectionId === id)
         )
-        .map(([id, rules]) => ({ id, kind: 'rule-only', label: id, ruleCount: rules.length })),
+        .map(([id, ruleCount]) => ({ id, kind: 'rule-only', label: id, ruleCount })),
     ]
-    const payload = { profileId: common.profileId, revision, sections }
+    const payload = { profileId: common.profileId, revision, rulesMode: summary.rulesMode, sections }
     const text = sections.map(s => `  - ${s.id} (${s.label}, rules=${s.ruleCount})`).join('\n')
-    return emit(payload, `Known sections (${sections.length}):\n${text}`)
+    return emit(payload, `Known scopes (${sections.length}):\n${text}`)
   }
 
   if (subcommand === 'hide' || subcommand === 'unhide') {
@@ -266,16 +278,11 @@ export async function executeConversationsCommand(
       if (arg === '--provider') {
         provider = takeFlagValue(args, i, '--provider')
         i += 1
-      } else if (arg === '--override' && subcommand === 'unhide') {
-        override = true
-      } else {
-        positionals.push(arg)
-      }
+      } else if (arg === '--override' && subcommand === 'unhide') override = true
+      else positionals.push(arg)
     }
     const selector = positionals[0]
-    if (!selector) {
-      throw new CordisXConversationsCommandError(`Missing session identifier for "${subcommand}".`)
-    }
+    if (!selector) throw new CordisXConversationsCommandError(`Missing session identifier for "${subcommand}".`)
     const hiddenValue = subcommand === 'hide' ? true : (override ? false : undefined)
     const outcome = await mutateOrgDocWithRetry(store, scope, doc => {
       try {
@@ -285,17 +292,16 @@ export async function executeConversationsCommand(
         throw new CordisXConversationsCommandError(error instanceof Error ? error.message : String(error))
       }
     })
-    const payload = {
-      ok: true,
-      profileId: common.profileId,
-      revision: outcome.revision,
-      action: subcommand,
-      sessionKey: outcome.result.sessionKey,
-      hidden: hiddenValue ?? null,
-      changed: outcome.result.changed,
-    }
     return emit(
-      payload,
+      {
+        ok: true,
+        profileId: common.profileId,
+        revision: outcome.revision,
+        action: subcommand,
+        sessionKey: outcome.result.sessionKey,
+        hidden: hiddenValue ?? null,
+        changed: outcome.result.changed,
+      },
       `[conversations] ${subcommand} ${outcome.result.sessionKey} (hidden=${
         String(hiddenValue ?? 'default')
       }, revision=${outcome.revision})`,
@@ -310,72 +316,105 @@ export async function executeConversationsCommand(
       if (arg === '--section') {
         sectionId = takeFlagValue(args, i, '--section')
         i += 1
-      } else if (arg === '--all') {
-        all = true
-      }
+      } else if (arg === '--all') all = true
     }
-    if (!all && !sectionId) {
-      throw new CordisXConversationsCommandError('Specify either --section <sectionId> or --all.')
-    }
+    if (!all && !sectionId) throw new CordisXConversationsCommandError('Specify either --section <sectionId> or --all.')
     const outcome = await mutateOrgDocWithRetry(store, scope, doc => {
       const applied = applyUnhideAll(doc, { ...(sectionId ? { sectionId } : {}), all })
       return { nextDoc: applied.nextDoc, result: applied.clearedCount }
     })
-    const payload = {
-      ok: true,
-      profileId: common.profileId,
-      revision: outcome.revision,
-      ...(sectionId ? { sectionId } : { all: true }),
-      clearedCount: outcome.result,
-    }
     return emit(
-      payload,
+      {
+        ok: true,
+        profileId: common.profileId,
+        revision: outcome.revision,
+        ...(sectionId ? { sectionId } : { all: true }),
+        clearedCount: outcome.result,
+      },
       `[conversations] unhide-all cleared ${outcome.result} session(s) (revision=${outcome.revision})`,
+    )
+  }
+
+  if (subcommand === 'hide-group') {
+    const label = args[0]
+    if (!label) throw new CordisXConversationsCommandError('Missing group label for "hide-group".')
+    const outcome = await mutateOrgDocWithRetry(store, scope, doc => {
+      try {
+        const applied = applyToggleGroupRule(doc, label)
+        return { nextDoc: applied.nextDoc, result: { mode: applied.mode, action: applied.action, rule: applied.rule } }
+      } catch (error) {
+        throw new CordisXConversationsCommandError(error instanceof Error ? error.message : String(error))
+      }
+    })
+    return emit(
+      { ok: true, profileId: common.profileId, revision: outcome.revision, ...outcome.result },
+      `[conversations] hide-group "${label}" ${outcome.result.action} (mode=${outcome.result.mode}, revision=${outcome.revision})`,
     )
   }
 
   if (subcommand === 'rules') {
     const [action, ...ruleArgs] = args
+    if (action === 'mode') {
+      const nextMode = ruleArgs[0]
+      if (!nextMode) {
+        throw new CordisXConversationsCommandError(`rules mode requires one of: ${SIDEBAR_RULE_MODES.join(', ')}`)
+      }
+      const outcome = await mutateOrgDocWithRetry(store, scope, doc => {
+        try {
+          const applied = applySetRulesMode(doc, nextMode as SidebarRuleMode)
+          return {
+            nextDoc: applied.nextDoc,
+            result: { mode: applied.mode, updatedFilterRules: applied.updatedFilterRules },
+          }
+        } catch (error) {
+          throw new CordisXConversationsCommandError(error instanceof Error ? error.message : String(error))
+        }
+      })
+      return emit(
+        { ok: true, profileId: common.profileId, revision: outcome.revision, ...outcome.result },
+        `[conversations] rules mode set to ${outcome.result.mode} (updated ${outcome.result.updatedFilterRules} rule(s))`,
+      )
+    }
+
     if (!action || action === 'list') {
-      let sectionId: string | undefined
+      let scopeFilter: string | undefined
       for (let i = 0; i < ruleArgs.length; i += 1) {
-        if (ruleArgs[i] === '--section') {
-          sectionId = takeFlagValue(ruleArgs, i, '--section')
+        const arg = ruleArgs[i]!
+        if (arg === '--global') scopeFilter = GLOBAL_RULES_SCOPE
+        else if (arg === '--section' || arg === '--scope') {
+          scopeFilter = takeFlagValue(ruleArgs, i, arg)
           i += 1
         }
       }
       const { revision, doc } = await loadCurrentOrgDoc(store, scope)
-      const map = normalizeSectionHideRulesMap(doc.sectionHideRules)
-      const filtered = sectionId ? (map[sectionId] ? { [sectionId]: map[sectionId] } : {}) : map
+      const state = normalizeSidebarRulesState(doc.sidebarRules, doc.sectionHideRules)
+      const rules = scopeFilter ? state.rules.filter(r => r.scope === scopeFilter) : state.rules
       const payload = {
         profileId: common.profileId,
         revision,
-        ...(sectionId ? { sectionId } : {}),
-        sectionHideRules: filtered,
+        ...(scopeFilter ? { scope: scopeFilter } : {}),
+        mode: state.mode,
+        rules,
       }
-      const entries = Object.entries(filtered)
-      const text = entries.length === 0
-        ? 'No section hide rules configured.'
-        : entries.map(([sec, rules]) =>
-          `Section ${sec}:\n`
-          + (rules ?? []).map(r =>
-            `  - [${r.enabled ? 'on' : 'off'}] ${r.id}: ${r.target} ${r.match}${r.pattern ? ` "${r.pattern}"` : ''}`
-          ).join('\n')
-        ).join('\n')
+      const text = rules.length === 0
+        ? `No sidebar rules configured (mode=${state.mode}).`
+        : `Sidebar rules (mode=${state.mode}, count=${rules.length}):\n${rules.map(formatRuleLine).join('\n')}`
       return emit(payload, text)
     }
 
     if (action === 'add') {
-      let sectionId = ''
+      let ruleScope = ''
       let target = ''
       let match = ''
       let pattern = ''
+      let ruleAction: SidebarRuleAction | undefined
       let id: string | undefined
       let enabled = true
       for (let i = 0; i < ruleArgs.length; i += 1) {
         const arg = ruleArgs[i]!
-        if (arg === '--section') {
-          sectionId = takeFlagValue(ruleArgs, i, '--section')
+        if (arg === '--global') ruleScope = GLOBAL_RULES_SCOPE
+        else if (arg === '--section' || arg === '--scope') {
+          ruleScope = takeFlagValue(ruleArgs, i, arg)
           i += 1
         } else if (arg === '--target') {
           target = takeFlagValue(ruleArgs, i, '--target')
@@ -386,24 +425,29 @@ export async function executeConversationsCommand(
         } else if (arg === '--pattern') {
           pattern = takeFlagValue(ruleArgs, i, '--pattern')
           i += 1
+        } else if (arg === '--action') {
+          ruleAction = takeFlagValue(ruleArgs, i, '--action') as SidebarRuleAction
+          i += 1
         } else if (arg === '--id') {
           id = takeFlagValue(ruleArgs, i, '--id')
           i += 1
-        } else if (arg === '--disabled') {
-          enabled = false
-        }
+        } else if (arg === '--disabled') enabled = false
       }
-      if (!sectionId || !target || !match) {
-        throw new CordisXConversationsCommandError('rules add requires --section, --target, and --match.')
+      if (!ruleScope || !target || !match) {
+        throw new CordisXConversationsCommandError(
+          'rules add requires (--global | --section <id> | --scope <id>), --target, and --match.',
+        )
       }
       const outcome = await mutateOrgDocWithRetry(store, scope, doc => {
         try {
-          const applied = applyAddSectionHideRule(doc, sectionId, {
+          const applied = applyAddSidebarRule(doc, {
             ...(id ? { id } : {}),
             enabled,
-            target: target as SectionHideRuleTarget,
-            match: match as SectionHideRuleMatch,
+            scope: ruleScope,
+            target: target as SidebarRuleTarget,
+            match: match as SidebarRuleMatch,
             pattern,
+            ...(ruleAction ? { action: ruleAction } : {}),
           })
           return {
             nextDoc: applied.nextDoc,
@@ -413,103 +457,104 @@ export async function executeConversationsCommand(
           throw new CordisXConversationsCommandError(error instanceof Error ? error.message : String(error))
         }
       })
-      const payload = {
-        ok: true,
-        profileId: common.profileId,
-        revision: outcome.revision,
-        sectionId,
-        rule: outcome.result.rule,
-        replacedExisting: outcome.result.replacedExisting,
-      }
       const r = outcome.result.rule
       return emit(
-        payload,
-        `[conversations] rule saved in ${sectionId}: ${r.id} (${r.target} ${r.match}${
-          r.pattern ? ` "${r.pattern}"` : ''
-        }, enabled=${r.enabled})`,
+        {
+          ok: true,
+          profileId: common.profileId,
+          revision: outcome.revision,
+          scope: r.scope,
+          rule: r,
+          replacedExisting: outcome.result.replacedExisting,
+        },
+        `[conversations] rule saved: ${formatRuleLine(r).trim()}`,
       )
     }
 
     if (action === 'enable' || action === 'disable') {
-      let sectionId = ''
+      let scopeFilter: string | undefined
       let ruleId = ''
       for (let i = 0; i < ruleArgs.length; i += 1) {
         const arg = ruleArgs[i]!
-        if (arg === '--section') {
-          sectionId = takeFlagValue(ruleArgs, i, '--section')
+        if (arg === '--global') scopeFilter = GLOBAL_RULES_SCOPE
+        else if (arg === '--section' || arg === '--scope') {
+          scopeFilter = takeFlagValue(ruleArgs, i, arg)
           i += 1
         } else if (arg === '--id') {
           ruleId = takeFlagValue(ruleArgs, i, '--id')
           i += 1
         }
       }
-      if (!sectionId || !ruleId) {
-        throw new CordisXConversationsCommandError(`rules ${action} requires --section and --id.`)
-      }
+      if (!ruleId) throw new CordisXConversationsCommandError(`rules ${action} requires --id.`)
       const enabled = action === 'enable'
       const outcome = await mutateOrgDocWithRetry(store, scope, doc => {
         try {
-          const applied = applySetSectionHideRuleEnabled(doc, sectionId, ruleId, enabled)
+          const applied = applySetSidebarRuleEnabled(doc, ruleId, enabled, scopeFilter)
           return { nextDoc: applied.nextDoc, result: applied.rule }
         } catch (error) {
           throw new CordisXConversationsCommandError(error instanceof Error ? error.message : String(error))
         }
       })
       return emit(
-        { ok: true, profileId: common.profileId, revision: outcome.revision, sectionId, rule: outcome.result },
-        `[conversations] rule ${action}d: ${sectionId} / ${ruleId}`,
+        { ok: true, profileId: common.profileId, revision: outcome.revision, rule: outcome.result },
+        `[conversations] rule ${action}d: ${outcome.result.scope} / ${ruleId}`,
       )
     }
 
     if (action === 'remove') {
-      let sectionId = ''
+      let scopeFilter: string | undefined
       let ruleId = ''
       for (let i = 0; i < ruleArgs.length; i += 1) {
         const arg = ruleArgs[i]!
-        if (arg === '--section') {
-          sectionId = takeFlagValue(ruleArgs, i, '--section')
+        if (arg === '--global') scopeFilter = GLOBAL_RULES_SCOPE
+        else if (arg === '--section' || arg === '--scope') {
+          scopeFilter = takeFlagValue(ruleArgs, i, arg)
           i += 1
         } else if (arg === '--id') {
           ruleId = takeFlagValue(ruleArgs, i, '--id')
           i += 1
         }
       }
-      if (!sectionId || !ruleId) {
-        throw new CordisXConversationsCommandError('rules remove requires --section and --id.')
+      if (!ruleId) throw new CordisXConversationsCommandError('rules remove requires --id.')
+      const outcome = await mutateOrgDocWithRetry(store, scope, doc => {
+        const applied = applyRemoveSidebarRule(doc, ruleId, scopeFilter)
+        return { nextDoc: applied.nextDoc, result: applied.removed }
+      })
+      return emit(
+        { ok: true, profileId: common.profileId, revision: outcome.revision, id: ruleId, removed: outcome.result },
+        `[conversations] rule ${outcome.result ? 'removed' : 'not found'}: ${ruleId}`,
+      )
+    }
+
+    if (action === 'clear') {
+      let scopeFilter: string | undefined
+      let all = false
+      for (let i = 0; i < ruleArgs.length; i += 1) {
+        const arg = ruleArgs[i]!
+        if (arg === '--global') scopeFilter = GLOBAL_RULES_SCOPE
+        else if (arg === '--section' || arg === '--scope') {
+          scopeFilter = takeFlagValue(ruleArgs, i, arg)
+          i += 1
+        } else if (arg === '--all') all = true
+      }
+      if (!all && !scopeFilter) {
+        throw new CordisXConversationsCommandError(
+          'rules clear requires --global, --section <id>, --scope <id>, or --all.',
+        )
       }
       const outcome = await mutateOrgDocWithRetry(store, scope, doc => {
-        const applied = applyRemoveSectionHideRule(doc, sectionId, ruleId)
-        return { nextDoc: applied.nextDoc, result: applied.removed }
+        const applied = applyClearSidebarRules(doc, { ...(scopeFilter ? { scope: scopeFilter } : {}), all })
+        return { nextDoc: applied.nextDoc, result: applied.removedCount }
       })
       return emit(
         {
           ok: true,
           profileId: common.profileId,
           revision: outcome.revision,
-          sectionId,
-          id: ruleId,
-          removed: outcome.result,
+          ...(all ? { all: true } : { scope: scopeFilter }),
+          removedCount: outcome.result,
         },
-        `[conversations] rule ${outcome.result ? 'removed' : 'not found'}: ${sectionId} / ${ruleId}`,
-      )
-    }
-
-    if (action === 'clear') {
-      let sectionId = ''
-      for (let i = 0; i < ruleArgs.length; i += 1) {
-        if (ruleArgs[i] === '--section') {
-          sectionId = takeFlagValue(ruleArgs, i, '--section')
-          i += 1
-        }
-      }
-      if (!sectionId) throw new CordisXConversationsCommandError('rules clear requires --section.')
-      const outcome = await mutateOrgDocWithRetry(store, scope, doc => {
-        const applied = applyClearSectionHideRules(doc, sectionId)
-        return { nextDoc: applied.nextDoc, result: applied.removedCount }
-      })
-      return emit(
-        { ok: true, profileId: common.profileId, revision: outcome.revision, sectionId, removedCount: outcome.result },
-        `[conversations] cleared ${outcome.result} rule(s) from ${sectionId}`,
+        `[conversations] cleared ${outcome.result} rule(s)`,
       )
     }
 
