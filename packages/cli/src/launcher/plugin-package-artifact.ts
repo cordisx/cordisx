@@ -4,6 +4,7 @@ import { lstat, readdir, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import type { StagedPluginServiceModule } from './plugin-package-types.js'
 import type { ManagedServicePackageResource } from './managed-service-package-resources.js'
+import type { PluginPackageSkillFile } from './plugin-package-skills.js'
 import type { BuiltPluginGenerationArtifact } from './production-plugin-build.js'
 import { type PluginGenerationArtifactV1, readPluginGenerationArtifactV1 } from './plugin-generation-artifact-server.js'
 import { assertPluginGenerationArtifactFileReferences } from './plugin-generation-artifact-validation.js'
@@ -23,6 +24,7 @@ export function artifactDigest(
   browserArtifact?: BuiltPluginGenerationArtifact,
   documentsText?: string,
   agentToolsText?: string,
+  skillFiles: readonly PluginPackageSkillFile[] = [],
 ): `sha256:${string}` {
   const digest = createHash('sha256')
     .update(manifestText)
@@ -51,6 +53,16 @@ export function artifactDigest(
   if (entityTemplatesText !== undefined) digest.update('\0entity-templates\0').update(entityTemplatesText)
   if (documentsText !== undefined) digest.update('\0plugin-documents\0').update(documentsText)
   if (agentToolsText !== undefined) digest.update('\0agent-tools\0').update(agentToolsText)
+  if (skillFiles.length > 0) {
+    for (const file of [...skillFiles].sort((left, right) => left.path.localeCompare(right.path))) {
+      digest.update('\0plugin-skill-file\0')
+        .update(file.path)
+        .update('\0')
+        .update(file.executable ? '1' : '0')
+        .update('\0')
+        .update(file.contents)
+    }
+  }
   if (browserArtifact !== undefined) {
     digest.update('\0browser-artifact\0').update(`${JSON.stringify(browserArtifact.manifest, null, 2)}\n`)
     for (const [file, contents] of [...browserArtifact.files].sort(([left], [right]) => left.localeCompare(right))) {

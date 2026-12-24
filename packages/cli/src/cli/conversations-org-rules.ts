@@ -278,7 +278,7 @@ export function parseSessionSelector(
   return { canonicalKey: trimmed, remoteSessionId: trimmed }
 }
 
-function resolveSessionRecordKey(
+export function resolveSessionRecordKey(
   sessions: Record<string, unknown>,
   selector: ReturnType<typeof parseSessionSelector>,
 ): { readonly key: string; readonly existing?: Record<string, unknown> } {
@@ -302,7 +302,7 @@ function resolveSessionRecordKey(
   )
 }
 
-function hasKnownSessionFields(entry: Record<string, unknown>): boolean {
+export function hasKnownSessionFields(entry: Record<string, unknown>): boolean {
   for (const [k, v] of Object.entries(entry)) {
     if (k === 'ref') continue
     if (v !== undefined) return true
@@ -560,11 +560,27 @@ export function summarizeConversationsOrg(doc: Record<string, unknown>) {
   const sessions = isPlainRecord(doc.sessions) ? doc.sessions : {}
   const manuallyHidden: string[] = []
   const manuallyShown: string[] = []
+  let pinnedSessionCount = 0
+  let groupedSessionCount = 0
+  const tagMap = new Map<string, string>()
   for (const [k, raw] of Object.entries(sessions)) {
     if (!isPlainRecord(raw)) continue
     if (raw.hidden === true) manuallyHidden.push(k)
     else if (raw.hidden === false) manuallyShown.push(k)
+    if (raw.pinned === true) pinnedSessionCount += 1
+    if (typeof raw.groupId === 'string' && raw.groupId.trim()) groupedSessionCount += 1
+    if (Array.isArray(raw.tags)) {
+      for (const t of raw.tags) {
+        if (typeof t !== 'string' || !t.trim()) continue
+        const lower = t.trim().toLocaleLowerCase()
+        if (!tagMap.has(lower)) tagMap.set(lower, t.trim())
+      }
+    }
   }
+  const tags = [...tagMap.values()].sort((a, b) => a.localeCompare(b))
+  const pinnedProjects = Array.isArray(doc.pinnedProjects)
+    ? doc.pinnedProjects.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    : []
   const countsByScope: Record<string, number> = {}
   for (const rule of sidebarRules.rules) {
     countsByScope[rule.scope] = (countsByScope[rule.scope] ?? 0) + 1
@@ -573,6 +589,11 @@ export function summarizeConversationsOrg(doc: Record<string, unknown>) {
     groupMode: typeof doc.groupMode === 'string' ? doc.groupMode : 'custom',
     rulesMode: sidebarRules.mode,
     groups,
+    pinnedProjects,
+    pinnedSessionCount,
+    groupedSessionCount,
+    tagCount: tags.length,
+    tags,
     manuallyHiddenCount: manuallyHidden.length,
     manuallyHidden,
     manuallyShownCount: manuallyShown.length,

@@ -22,7 +22,18 @@ export class PluginPackageReadbackProof {
   }
 
   verify(expected: Digest, inputs: Inputs): (() => void) | undefined {
-    const [manifest, module, artifact, services = [], resources = [], entities, browser, documents, agentTools] = inputs
+    const [
+      manifest,
+      module,
+      artifact,
+      services = [],
+      resources = [],
+      entities,
+      browser,
+      documents,
+      agentTools,
+      skillFiles = [],
+    ] = inputs
     const graph = browser === undefined ? undefined : graphKey(browser.manifest)
     // The graph reader checked the exact current file set, sizes, and per-file SHA-256.
     // The resource reader also checked each current byte digest against its service declaration.
@@ -37,6 +48,13 @@ export class PluginPackageReadbackProof {
       graph,
       documents === undefined ? null : hash(documents),
       agentTools === undefined ? null : hash(agentTools),
+      skillFiles.length === 0
+        ? null
+        : skillFiles.map(file => [
+          file.path,
+          file.executable,
+          createHash('sha256').update(file.contents).digest('hex'),
+        ]),
     ]))
     if (this.verified?.digest === expected && this.verified.fingerprint === fingerprint) return () => {}
     if (artifactDigest(...inputs) !== expected) return undefined
