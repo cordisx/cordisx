@@ -17,6 +17,7 @@ export const HELP = `Usage:
   cordisx dev [plugin-path | --config path] [options] [-- host-arguments...]
   cordisx model export [options]
   cordisx task <list|get|create|send|steer|interrupt|resume> [options]
+  cordisx conversations <status|sections|hide|unhide|unhide-all|rules> [options]
   cordisx codex <command> [options]
   cordisx models services <list|save> [options]
   cordisx cli [runtime] [options] [-- client-arguments...]
@@ -60,6 +61,7 @@ Options:
   feedback --help          Show local, privacy-filtered feedback commands
   pane-activity --help     Inspect user sidebar UI actions, recordings, and storage config
   pane --help              Show AI Conversations right-pane orchestration commands
+  conversations --help     Manage Conversations sidebar hidden items and per-group hide rules
   browser --help           Show CDP browser discovery, session, and sidebar launch commands
   device --help            Show physical & abstract Mesh device discovery/connection commands
   --create-shortcut        Create/update a macOS launch entry after readiness
