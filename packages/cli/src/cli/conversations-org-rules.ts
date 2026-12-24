@@ -581,6 +581,7 @@ export function summarizeConversationsOrg(doc: Record<string, unknown>) {
   const pinnedProjects = Array.isArray(doc.pinnedProjects)
     ? doc.pinnedProjects.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
     : []
+  const archivedCount = isPlainRecord(doc.archivedSessions) ? Object.keys(doc.archivedSessions).length : 0
   const countsByScope: Record<string, number> = {}
   for (const rule of sidebarRules.rules) {
     countsByScope[rule.scope] = (countsByScope[rule.scope] ?? 0) + 1
@@ -594,6 +595,7 @@ export function summarizeConversationsOrg(doc: Record<string, unknown>) {
     groupedSessionCount,
     tagCount: tags.length,
     tags,
+    archivedCount,
     manuallyHiddenCount: manuallyHidden.length,
     manuallyHidden,
     manuallyShownCount: manuallyShown.length,

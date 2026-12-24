@@ -17,7 +17,7 @@ export const HELP = `Usage:
   cordisx dev [plugin-path | --config path] [options] [-- host-arguments...]
   cordisx model export [options]
   cordisx task <list|get|create|send|steer|interrupt|resume> [options]
-  cordisx conversations <status|sections|group-mode|group|move|tag|pin|unpin|pin-project|unpin-project|rename|hide|unhide|unhide-all|hide-group|rules> [options]
+  cordisx conversations <status|sections|group-mode|group|move|tag|pin|unpin|pin-project|unpin-project|rename|collapse|expand|collapse-all|expand-all|reorder|archive|restore|archived|hide|unhide|unhide-all|hide-group|rules> [options]
   cordisx codex <command> [options]
   cordisx models services <list|save> [options]
   cordisx cli [runtime] [options] [-- client-arguments...]

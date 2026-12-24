@@ -494,4 +494,136 @@ describe('cordisx conversations CLI', () => {
       await rm(tempRoot, { recursive: true, force: true })
     }
   })
+
+  it('supports collapse/expand, collapse-all/expand-all, reorder, and local archive/restore', async () => {
+    const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'cordisx-conv-parity-'))
+    try {
+      const scope = {
+        profileId: 'default',
+        identity: { pluginId: CONVERSATIONS_PLUGIN_ID, source: CONVERSATIONS_DEFAULT_SOURCE },
+      }
+      const store = new OwnerDocumentStore(tempRoot)
+      await store.replace({
+        scope,
+        documentId: CONVERSATIONS_ORG_DOC_ID,
+        expectedRevision: 0,
+        schemaVersion: 1,
+        value: {
+          groupMode: 'custom',
+          listCollapsed: false,
+          groups: [{ id: 'grp-a', name: 'Alpha' }],
+          sessions: {
+            'openai::s1': { ref: { providerId: 'openai', remoteSessionId: 's1' }, groupId: 'grp-a' },
+            'openai::s2': { ref: { providerId: 'openai', remoteSessionId: 's2' }, groupId: 'grp-a' },
+            'openai::s3': { ref: { providerId: 'openai', remoteSessionId: 's3' }, groupId: 'grp-a' },
+          },
+          order: {},
+          collapsedSections: {},
+        },
+      })
+
+      // collapse / expand custom group, built-in section, and hidden subgroup
+      await executeConversationsCommand(['collapse', 'custom:grp-a', '--json'], { homeDir: tempRoot })
+      await executeConversationsCommand(['collapse', '__pinned__', '--json'], { homeDir: tempRoot })
+      await executeConversationsCommand(['expand', '__pinned__::__hidden__', '--json'], { homeDir: tempRoot })
+      let doc = await store.load(scope, CONVERSATIONS_ORG_DOC_ID)
+      assert.equal(doc.status, 'loaded')
+      if (doc.status === 'loaded') {
+        const val = doc.snapshot.value as Record<string, unknown>
+        assert.equal((val.groups as Array<Record<string, unknown>>)[0]!.collapsed, true)
+        const cs = val.collapsedSections as Record<string, boolean>
+        assert.equal(cs.__pinned__, true)
+        assert.equal(cs['__pinned__::__hidden__'], false)
+      }
+      await executeConversationsCommand(['expand', 'custom:grp-a', '--json'], { homeDir: tempRoot })
+      await executeConversationsCommand(['collapse', '__pinned__::__hidden__', '--json'], { homeDir: tempRoot })
+      await executeConversationsCommand(['collapse-all', '--json'], { homeDir: tempRoot })
+      doc = await store.load(scope, CONVERSATIONS_ORG_DOC_ID)
+      if (doc.status === 'loaded') {
+        const val = doc.snapshot.value as Record<string, unknown>
+        assert.equal(val.defaultCollapsed, true)
+        assert.equal((val.groups as Array<Record<string, unknown>>)[0]!.collapsed, true)
+      }
+      await executeConversationsCommand(['expand-all', '--json'], { homeDir: tempRoot })
+      doc = await store.load(scope, CONVERSATIONS_ORG_DOC_ID)
+      if (doc.status === 'loaded') {
+        const val = doc.snapshot.value as Record<string, unknown>
+        assert.equal(val.defaultCollapsed, undefined)
+        assert.equal((val.groups as Array<Record<string, unknown>>)[0]!.collapsed, false)
+      }
+
+      // reorder: explicit sequence + directional moves + replace
+      const r1 = JSON.parse(
+        (await executeConversationsCommand(
+          ['reorder', '--section', 'custom:grp-a', 's1', 's2', 's3', '--json'],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.deepEqual(r1.order, ['openai::s1', 'openai::s2', 'openai::s3'])
+      const rUp = JSON.parse(
+        (await executeConversationsCommand(
+          ['reorder', '--section', 'custom:grp-a', 's2', '--up', '--json'],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.deepEqual(rUp.order, ['openai::s2', 'openai::s1', 'openai::s3'])
+      const rDown = JSON.parse(
+        (await executeConversationsCommand(
+          ['reorder', '--section', 'custom:grp-a', 's2', '--down', '--json'],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.deepEqual(rDown.order, ['openai::s1', 'openai::s2', 'openai::s3'])
+      const rTop = JSON.parse(
+        (await executeConversationsCommand(
+          ['reorder', '--section', 'custom:grp-a', 's3', '--top', '--json'],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.deepEqual(rTop.order, ['openai::s3', 'openai::s1', 'openai::s2'])
+      const rBot = JSON.parse(
+        (await executeConversationsCommand(
+          ['reorder', '--section', 'custom:grp-a', 's3', '--bottom', '--json'],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.deepEqual(rBot.order, ['openai::s1', 'openai::s2', 'openai::s3'])
+      const rRep = JSON.parse(
+        (await executeConversationsCommand(
+          ['reorder', '--section', 'custom:grp-a', 's3', 's1', '--replace', '--json'],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.deepEqual(rRep.order, ['openai::s3', 'openai::s1'])
+
+      // local archive / archived list / status archivedCount / restore
+      const arch = JSON.parse(
+        (await executeConversationsCommand(
+          ['archive', 's1', '--title', 'Done chat', '--cwd', '/tmp/demo', '--json'],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.equal(arch.localOnly, true)
+      assert.deepEqual(arch.archivedKeys, ['openai::s1'])
+      const archList = JSON.parse(
+        (await executeConversationsCommand(['archived', 'list', '--json'], { homeDir: tempRoot })).output,
+      )
+      assert.equal(archList.count, 1)
+      assert.equal(archList.archived[0].title, 'Done chat')
+      assert.equal(archList.archived[0].localOnly, true)
+      const st = JSON.parse((await executeConversationsCommand(['status', '--json'], { homeDir: tempRoot })).output)
+      assert.equal(st.archivedCount, 1)
+
+      const rest = JSON.parse(
+        (await executeConversationsCommand(['restore', 's1', '--json'], { homeDir: tempRoot })).output,
+      )
+      assert.deepEqual(rest.restoredKeys, ['openai::s1'])
+      const archAfter = JSON.parse(
+        (await executeConversationsCommand(['archived', 'list', '--json'], { homeDir: tempRoot })).output,
+      )
+      assert.equal(archAfter.count, 0)
+    } finally {
+      await rm(tempRoot, { recursive: true, force: true })
+    }
+  })
 })

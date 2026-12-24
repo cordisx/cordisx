@@ -3,6 +3,7 @@ import {
   cloneOrgDoc,
   CUSTOM_UNGROUPED_SECTION_ID,
   hasKnownSessionFields,
+  isHiddenSubgroupSectionId,
   isPlainRecord,
   normalizeSidebarRulesState,
   parseSessionSelector,
@@ -19,6 +20,7 @@ export const MAX_PINNED_PROJECTS = 64
 export const MAX_TAG_LENGTH = 32
 export const MAX_TAGS_PER_SESSION = 12
 export const MAX_CUSTOM_TITLE_LENGTH = 80
+export const MAX_ARCHIVED_SESSIONS = 200
 
 const VALID_GROUP_MODES = new Set<string>(GROUP_MODES)
 
@@ -462,4 +464,258 @@ export function listAllTagsFromDoc(doc: Record<string, unknown>): { readonly tag
     }
   }
   return [...buckets.values()].sort((a, b) => a.tag.localeCompare(b.tag))
+}
+
+export function applySetSectionCollapsed(
+  doc: Record<string, unknown>,
+  sectionId: string,
+  collapsed: boolean,
+): { readonly nextDoc: Record<string, unknown>; readonly sectionId: string; readonly collapsed: boolean } {
+  const cleanSectionId = sectionId.trim()
+  if (!cleanSectionId) throw new Error('Section identifier cannot be empty.')
+  const nextDoc = cloneOrgDoc(doc)
+  if (
+    cleanSectionId.startsWith('custom:')
+    && cleanSectionId !== CUSTOM_UNGROUPED_SECTION_ID
+    && !isHiddenSubgroupSectionId(cleanSectionId)
+  ) {
+    const groupId = cleanSectionId.slice('custom:'.length)
+    const groups = readRawGroups(nextDoc)
+    const idx = groups.findIndex(g => g.id === groupId)
+    if (idx < 0) throw new Error(`Group "${groupId}" not found.`)
+    groups[idx] = { ...groups[idx]!, collapsed }
+    nextDoc.groups = groups
+    return { nextDoc, sectionId: cleanSectionId, collapsed }
+  }
+  const defaultVal = isHiddenSubgroupSectionId(cleanSectionId) ? true : nextDoc.defaultCollapsed === true
+  const collapsedSections = isPlainRecord(nextDoc.collapsedSections) ? { ...nextDoc.collapsedSections } : {}
+  if (collapsed === defaultVal) delete collapsedSections[cleanSectionId]
+  else collapsedSections[cleanSectionId] = collapsed
+  nextDoc.collapsedSections = collapsedSections
+  return { nextDoc, sectionId: cleanSectionId, collapsed }
+}
+
+export function applySetAllSectionsCollapsed(
+  doc: Record<string, unknown>,
+  collapsed: boolean,
+): { readonly nextDoc: Record<string, unknown>; readonly collapsed: boolean; readonly updatedGroups: number } {
+  const nextDoc = cloneOrgDoc(doc)
+  const groups = readRawGroups(nextDoc).map(group => ({ ...group, collapsed }))
+  nextDoc.groups = groups
+  if (collapsed) nextDoc.defaultCollapsed = true
+  else delete nextDoc.defaultCollapsed
+  nextDoc.collapsedSections = {}
+  return { nextDoc, collapsed, updatedGroups: groups.length }
+}
+
+export type ReorderDirection = 'up' | 'down' | 'top' | 'bottom'
+
+function resolveOrderKey(
+  sessions: Record<string, unknown>,
+  existingList: readonly string[],
+  selectorInput: string,
+  explicitProvider?: string,
+): string {
+  const selector = parseSessionSelector(selectorInput, explicitProvider)
+  if (selector.providerId) return selector.canonicalKey
+  if (isPlainRecord(sessions[selector.canonicalKey]) || existingList.includes(selector.canonicalKey)) {
+    return selector.canonicalKey
+  }
+  const matchedOrder = existingList.filter(k => k.endsWith(`::${selector.remoteSessionId}`))
+  if (matchedOrder.length === 1) return matchedOrder[0]!
+  return resolveSessionRecordKey(sessions, selector).key
+}
+
+export function applyReorderSection(
+  doc: Record<string, unknown>,
+  sectionId: string,
+  selectors: readonly string[],
+  options: { readonly direction?: ReorderDirection; readonly replace?: boolean; readonly provider?: string } = {},
+): { readonly nextDoc: Record<string, unknown>; readonly sectionId: string; readonly order: string[] } {
+  const cleanSectionId = sectionId.trim()
+  if (!cleanSectionId) throw new Error('Section identifier cannot be empty.')
+  if (selectors.length === 0) throw new Error('Specify at least one session identifier.')
+  const nextDoc = cloneOrgDoc(doc)
+  const sessions = isPlainRecord(nextDoc.sessions) ? nextDoc.sessions : {}
+  const orderMap = readOrderMap(nextDoc)
+  const existing = [...(orderMap[cleanSectionId] ?? [])]
+
+  let nextList: string[]
+  if (options.direction) {
+    if (selectors.length !== 1) {
+      throw new Error(`Directional reorder (--${options.direction}) requires exactly one session identifier.`)
+    }
+    const targetKey = resolveOrderKey(sessions, existing, selectors[0]!, options.provider)
+    nextList = [...existing]
+    let idx = nextList.indexOf(targetKey)
+    if (idx < 0) {
+      nextList.push(targetKey)
+      idx = nextList.length - 1
+    }
+    if (options.direction === 'up' && idx > 0) {
+      ;[nextList[idx - 1], nextList[idx]] = [nextList[idx]!, nextList[idx - 1]!]
+    } else if (options.direction === 'down' && idx < nextList.length - 1) {
+      ;[nextList[idx + 1], nextList[idx]] = [nextList[idx]!, nextList[idx + 1]!]
+    } else if (options.direction === 'top') {
+      nextList.splice(idx, 1)
+      nextList.unshift(targetKey)
+    } else if (options.direction === 'bottom') {
+      nextList.splice(idx, 1)
+      nextList.push(targetKey)
+    }
+  } else {
+    const resolvedKeys: string[] = []
+    const seen = new Set<string>()
+    for (const sel of selectors) {
+      const k = resolveOrderKey(sessions, existing, sel, options.provider)
+      if (seen.has(k)) continue
+      seen.add(k)
+      resolvedKeys.push(k)
+    }
+    nextList = options.replace
+      ? resolvedKeys
+      : [...resolvedKeys, ...existing.filter(k => !seen.has(k))]
+  }
+
+  if (nextList.length > 0) orderMap[cleanSectionId] = nextList
+  else delete orderMap[cleanSectionId]
+  nextDoc.order = orderMap
+  return { nextDoc, sectionId: cleanSectionId, order: nextList }
+}
+
+export function applyArchiveSessions(
+  doc: Record<string, unknown>,
+  selectors: readonly string[],
+  options: {
+    readonly provider?: string
+    readonly hostId?: string
+    readonly modelId?: string
+    readonly cwd?: string
+    readonly title?: string
+  } = {},
+): { readonly nextDoc: Record<string, unknown>; readonly archivedKeys: string[] } {
+  if (selectors.length === 0) throw new Error('Specify at least one session identifier.')
+  const nextDoc = cloneOrgDoc(doc)
+  const sessions = isPlainRecord(nextDoc.sessions) ? nextDoc.sessions : {}
+  const archivedSessions = isPlainRecord(nextDoc.archivedSessions) ? { ...nextDoc.archivedSessions } : {}
+  const now = new Date().toISOString()
+  const archivedKeys: string[] = []
+
+  for (const selectorInput of selectors) {
+    const selector = parseSessionSelector(selectorInput, options.provider)
+    const existingSession = resolveSessionRecordKey(sessions, selector)
+    const canonicalKey = existingSession.key
+    const existingRef = isPlainRecord(existingSession.existing?.ref) ? existingSession.existing!.ref : undefined
+    const providerId = typeof existingRef?.providerId === 'string' && existingRef.providerId
+      ? existingRef.providerId
+      : selector.providerId
+    const remoteSessionId = typeof existingRef?.remoteSessionId === 'string' && existingRef.remoteSessionId
+      ? existingRef.remoteSessionId
+      : selector.remoteSessionId
+    if (!providerId) {
+      throw new Error(`Session "${selectorInput}" requires --provider <id> or "<providerId>::<remoteSessionId>".`)
+    }
+    const existingArchived = isPlainRecord(archivedSessions[canonicalKey])
+      ? archivedSessions[canonicalKey]!
+      : undefined
+    if (!existingArchived && Object.keys(archivedSessions).length >= MAX_ARCHIVED_SESSIONS) {
+      throw new Error(`Archived recovery list is full (${MAX_ARCHIVED_SESSIONS} sessions).`)
+    }
+    const existingModel = isPlainRecord(existingArchived?.model) ? existingArchived!.model : undefined
+    const hostId = (options.hostId?.trim()
+      || (typeof existingArchived?.hostId === 'string' ? existingArchived.hostId : '')
+      || providerId).slice(0, 256)
+    const modelId = (options.modelId?.trim()
+      || (typeof existingModel?.modelId === 'string' ? existingModel.modelId : '')
+      || 'unknown').slice(0, 256)
+    const cwd = (options.cwd
+      ?? (typeof existingArchived?.cwd === 'string' ? existingArchived.cwd : '')).slice(0, 4096)
+    const title = (options.title?.trim()
+      || (typeof existingSession.existing?.customTitle === 'string' ? existingSession.existing.customTitle : '')
+      || (typeof existingArchived?.title === 'string' ? existingArchived.title : '')).slice(0, 512)
+
+    archivedSessions[canonicalKey] = {
+      ...(existingArchived ?? {}),
+      ref: { providerId, remoteSessionId },
+      hostId,
+      model: { providerId, modelId },
+      cwd,
+      ...(title ? { title } : {}),
+      archivedAt: now,
+      status: 'archived',
+      localOnly: true,
+    }
+    archivedKeys.push(canonicalKey)
+  }
+
+  nextDoc.archivedSessions = archivedSessions
+  return { nextDoc, archivedKeys }
+}
+
+export function applyRestoreArchivedSessions(
+  doc: Record<string, unknown>,
+  selectors: readonly string[],
+  explicitProvider?: string,
+): { readonly nextDoc: Record<string, unknown>; readonly restoredKeys: string[]; readonly notFoundKeys: string[] } {
+  if (selectors.length === 0) throw new Error('Specify at least one session identifier.')
+  const nextDoc = cloneOrgDoc(doc)
+  const archivedSessions = isPlainRecord(nextDoc.archivedSessions) ? { ...nextDoc.archivedSessions } : {}
+  const restoredKeys: string[] = []
+  const notFoundKeys: string[] = []
+
+  for (const selectorInput of selectors) {
+    const selector = parseSessionSelector(selectorInput, explicitProvider)
+    if (isPlainRecord(archivedSessions[selector.canonicalKey])) {
+      delete archivedSessions[selector.canonicalKey]
+      restoredKeys.push(selector.canonicalKey)
+      continue
+    }
+    if (!selector.providerId) {
+      const matches = Object.entries(archivedSessions).filter(([, raw]) => {
+        if (!isPlainRecord(raw) || !isPlainRecord(raw.ref)) return false
+        return raw.ref.remoteSessionId === selector.remoteSessionId
+      })
+      if (matches.length > 1) {
+        throw new Error(
+          `Multiple archived sessions match "${selector.remoteSessionId}". Specify "<providerId>::<remoteSessionId>" or --provider <id>.`,
+        )
+      }
+      if (matches.length === 1) {
+        const key = matches[0]![0]
+        delete archivedSessions[key]
+        restoredKeys.push(key)
+        continue
+      }
+    }
+    notFoundKeys.push(selector.canonicalKey)
+  }
+
+  if (Object.keys(archivedSessions).length > 0) nextDoc.archivedSessions = archivedSessions
+  else delete nextDoc.archivedSessions
+  return { nextDoc, restoredKeys, notFoundKeys }
+}
+
+export function listArchivedFromDoc(doc: Record<string, unknown>): {
+  readonly sessionKey: string
+  readonly title?: string
+  readonly cwd: string
+  readonly archivedAt: string
+  readonly localOnly: boolean
+  readonly status: string
+}[] {
+  const archivedSessions = isPlainRecord(doc.archivedSessions) ? doc.archivedSessions : {}
+  const items = Object.entries(archivedSessions)
+    .filter(([, raw]) => isPlainRecord(raw))
+    .map(([sessionKey, raw]) => {
+      const rec = raw as Record<string, unknown>
+      return {
+        sessionKey,
+        ...(typeof rec.title === 'string' && rec.title ? { title: rec.title } : {}),
+        cwd: typeof rec.cwd === 'string' ? rec.cwd : '',
+        archivedAt: typeof rec.archivedAt === 'string' ? rec.archivedAt : '',
+        localOnly: rec.localOnly === true,
+        status: typeof rec.status === 'string' ? rec.status : 'archived',
+      }
+    })
+  return items.sort((a, b) => b.archivedAt.localeCompare(a.archivedAt))
 }

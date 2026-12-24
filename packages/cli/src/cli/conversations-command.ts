@@ -42,6 +42,7 @@ import {
   GROUP_MODES,
   listAllTagsFromDoc,
 } from './conversations-org-mutations.js'
+import { tryHandleConversationsViewCommand } from './conversations-view-commands.js'
 import type { CordisXCliRuntime } from './run-runtime.js'
 import { rootFromConfigPath } from './run-support.js'
 
@@ -65,6 +66,14 @@ export const CONVERSATIONS_COMMAND_HELP = `Usage:
   cordisx conversations pin-project <project> [--profile <id>] [--source <url>] [--json]
   cordisx conversations unpin-project <project> [--profile <id>] [--source <url>] [--json]
   cordisx conversations rename <session> (<title> | --clear) [--provider <id>] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations collapse <sectionId> [--profile <id>] [--source <url>] [--json]
+  cordisx conversations expand <sectionId> [--profile <id>] [--source <url>] [--json]
+  cordisx conversations collapse-all [--profile <id>] [--source <url>] [--json]
+  cordisx conversations expand-all [--profile <id>] [--source <url>] [--json]
+  cordisx conversations reorder --section <sectionId> <session>... [--up | --down | --top | --bottom | --replace] [--provider <id>] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations archive <session>... [--provider <id>] [--host-id <id>] [--model <id>] [--cwd <path>] [--title <text>] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations restore <session>... [--provider <id>] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations archived [list] [--profile <id>] [--source <url>] [--json]
   cordisx conversations hide <sessionKey|remoteSessionId> [--provider <id>] [--profile <id>] [--source <url>] [--json]
   cordisx conversations unhide <sessionKey|remoteSessionId> [--provider <id>] [--source <url>] [--json]
   cordisx conversations unhide-all (--section <id> | --all) [--profile <id>] [--source <url>] [--json]
@@ -247,7 +256,7 @@ export async function executeConversationsCommand(
     const payload = { profileId: common.profileId, source, revision, ...summary }
     const text = [
       `Conversations org (profile=${common.profileId}, revision=${revision}, groupMode=${summary.groupMode}, rulesMode=${summary.rulesMode})`,
-      `  Groups: ${summary.groups.length}, Pinned projects: ${summary.pinnedProjects.length}, Pinned chats: ${summary.pinnedSessionCount}, Grouped chats: ${summary.groupedSessionCount}, Tags: ${summary.tagCount}`,
+      `  Groups: ${summary.groups.length}, Pinned projects: ${summary.pinnedProjects.length}, Pinned chats: ${summary.pinnedSessionCount}, Grouped chats: ${summary.groupedSessionCount}, Tags: ${summary.tagCount}, Archived: ${summary.archivedCount}`,
       `  Manually hidden: ${summary.manuallyHiddenCount}`,
       `  Explicitly shown (rule override): ${summary.manuallyShownCount}`,
       `  Unified rules: ${summary.totalRules} (${summary.globalRuleCount} global, ${summary.ruleScopeCount} scope(s))`,
@@ -538,6 +547,21 @@ export async function executeConversationsCommand(
       `[conversations] renamed ${outcome.result.sessionKey} -> ${outcome.result.customTitle ?? '(cleared)'}`,
     )
   }
+
+  const viewResult = await tryHandleConversationsViewCommand({
+    subcommand,
+    args,
+    profileId: common.profileId,
+    store,
+    scope,
+    helpText: CONVERSATIONS_COMMAND_HELP,
+    takeFlagValue,
+    emit,
+    loadCurrentOrgDoc: () => loadCurrentOrgDoc(store, scope),
+    mutateOrgDocWithRetry: edit => mutateOrgDocWithRetry(store, scope, edit),
+    makeError: message => new CordisXConversationsCommandError(message),
+  })
+  if (viewResult) return viewResult
 
   if (subcommand === 'sections') {
     const { revision, doc } = await loadCurrentOrgDoc(store, scope)
