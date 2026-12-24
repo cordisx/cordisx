@@ -17,6 +17,7 @@ import {
   CUSTOM_UNGROUPED_SECTION_ID,
   defaultOrganizationDocValue,
   GLOBAL_RULES_SCOPE,
+  MAX_ACTIVITY_RULE_DAYS,
   normalizeSidebarRulesState,
   PINNED_SECTION_ID,
   SIDEBAR_RULE_ACTIONS,
@@ -87,9 +88,19 @@ export const CONVERSATIONS_COMMAND_HELP = `Usage:
   cordisx conversations rules clear (--global | --section <id> | --scope <id> | --all) [--profile <id>] [--source <url>] [--json]
 
 Scopes: __global__ (or --global) | <sectionId> (e.g. __pinned__, custom:<id>, custom:, project:<name>)
-Targets: ${SIDEBAR_RULE_TARGETS.join(' | ')} (group valid only for --global)
-Matches: ${SIDEBAR_RULE_MATCHES.join(' | ')} (remote/local valid only for --target device)
-Actions: ${SIDEBAR_RULE_ACTIONS.join(' | ')} (modes: ${SIDEBAR_RULE_MODES.join(' | ')})`
+Targets: ${
+  SIDEBAR_RULE_TARGETS.join(' | ')
+} (group valid only for --global; activity uses days 1-${MAX_ACTIVITY_RULE_DAYS})
+Matches: ${
+  SIDEBAR_RULE_MATCHES.join(' | ')
+} (remote/local valid only for --target device; within_days/older_than_days valid only for --target activity)
+Actions: ${SIDEBAR_RULE_ACTIONS.join(' | ')} (modes: ${
+  SIDEBAR_RULE_MODES.join(' | ')
+}; only allowed globally and on scoped rules)
+
+Activity rule examples:
+  cordisx conversations rules add --global --target activity --match within_days --pattern 7 --action only
+  cordisx conversations rules add --scope custom:<groupId> --target activity --match older_than_days --pattern 14 --action subgroup`
 
 export class CordisXConversationsCommandError extends Error {
   readonly code: string

@@ -11,10 +11,19 @@ export const MAX_SIDEBAR_RULES = 100
 export const MAX_SIDEBAR_RULE_PATTERN_LENGTH = 200
 export const MAX_SIDEBAR_RULE_ID_LENGTH = 80
 export const MAX_SIDEBAR_RULE_SCOPE_LENGTH = 512
+export const MAX_ACTIVITY_RULE_DAYS = 3650
 
 export type SidebarRuleMode = 'blacklist' | 'whitelist'
-export type SidebarRuleTarget = 'group' | 'device' | 'title' | 'cwd' | 'runtime' | 'provider' | 'model'
-export type SidebarRuleMatch = 'contains' | 'prefix' | 'exact' | 'regex' | 'remote' | 'local'
+export type SidebarRuleTarget = 'group' | 'device' | 'title' | 'cwd' | 'runtime' | 'provider' | 'model' | 'activity'
+export type ActivityRuleMatch = 'within_days' | 'older_than_days'
+export type SidebarRuleMatch =
+  | 'contains'
+  | 'prefix'
+  | 'exact'
+  | 'regex'
+  | 'remote'
+  | 'local'
+  | ActivityRuleMatch
 export type SidebarRuleAction = 'subgroup' | 'hide' | 'only'
 
 export interface SidebarRule {
@@ -41,10 +50,13 @@ export const SIDEBAR_RULE_TARGETS: readonly SidebarRuleTarget[] = [
   'runtime',
   'provider',
   'model',
+  'activity',
 ]
 export const SIDEBAR_RULE_MATCHES: readonly SidebarRuleMatch[] = [
   'remote',
   'local',
+  'within_days',
+  'older_than_days',
   'contains',
   'prefix',
   'exact',
@@ -57,6 +69,7 @@ const VALID_TARGETS = new Set<string>(SIDEBAR_RULE_TARGETS)
 const VALID_MATCHES = new Set<string>(SIDEBAR_RULE_MATCHES)
 const VALID_ACTIONS = new Set<string>(SIDEBAR_RULE_ACTIONS)
 const DEVICE_ONLY_MATCHES = new Set<string>(['remote', 'local'])
+const ACTIVITY_ONLY_MATCHES = new Set<string>(['within_days', 'older_than_days'])
 const NON_HIDEABLE_GROUP_NAMES = new Set<string>([
   '置顶',
   'pinned',
@@ -102,6 +115,18 @@ export function isDevicePresenceMatch(match: SidebarRuleMatch): boolean {
   return DEVICE_ONLY_MATCHES.has(match)
 }
 
+export function isActivityRuleMatch(match: SidebarRuleMatch): match is ActivityRuleMatch {
+  return ACTIVITY_ONLY_MATCHES.has(match)
+}
+
+export function parseActivityRuleDays(pattern: string): number | undefined {
+  const trimmed = pattern.trim()
+  if (!/^[1-9]\d*$/u.test(trimmed)) return undefined
+  const days = Number(trimmed)
+  if (!Number.isSafeInteger(days) || days < 1 || days > MAX_ACTIVITY_RULE_DAYS) return undefined
+  return days
+}
+
 export function validateSidebarRule(
   rule: Pick<SidebarRule, 'scope' | 'target' | 'match' | 'pattern' | 'action'>,
 ): { readonly valid: true } | { readonly valid: false; readonly reason: string } {
@@ -142,6 +167,24 @@ export function validateSidebarRule(
       }
     }
   }
+  if (rule.target === 'activity') {
+    if (!ACTIVITY_ONLY_MATCHES.has(rule.match)) {
+      return {
+        valid: false,
+        reason: `Target "activity" requires --match "within_days" or "older_than_days" (got "${rule.match}").`,
+      }
+    }
+    if (parseActivityRuleDays(rule.pattern) === undefined) {
+      return {
+        valid: false,
+        reason: `Activity rule pattern must be a whole number of days from 1 to ${MAX_ACTIVITY_RULE_DAYS}.`,
+      }
+    }
+    return { valid: true }
+  }
+  if (ACTIVITY_ONLY_MATCHES.has(rule.match)) {
+    return { valid: false, reason: `Match "${rule.match}" is only valid when --target is "activity".` }
+  }
   if (DEVICE_ONLY_MATCHES.has(rule.match)) {
     return rule.target === 'device'
       ? { valid: true }
@@ -180,11 +223,18 @@ export function normalizeSidebarRule(raw: unknown): SidebarRule | undefined {
     : (target === 'group' ? 'hide' : 'subgroup')
   if (isHiddenSubgroupSectionId(scope)) return undefined
   if (target === 'group' && (scope !== GLOBAL_RULES_SCOPE || action === 'subgroup')) return undefined
+  if (target === 'activity' && !ACTIVITY_ONLY_MATCHES.has(match)) return undefined
+  if (ACTIVITY_ONLY_MATCHES.has(match) && target !== 'activity') return undefined
   if (DEVICE_ONLY_MATCHES.has(match) && target !== 'device') return undefined
-  const pattern = typeof raw.pattern === 'string'
+  let pattern = typeof raw.pattern === 'string'
     ? (DEVICE_ONLY_MATCHES.has(match) ? '' : raw.pattern.trim().slice(0, MAX_SIDEBAR_RULE_PATTERN_LENGTH))
     : ''
   if (!DEVICE_ONLY_MATCHES.has(match) && !pattern) return undefined
+  if (target === 'activity') {
+    const days = parseActivityRuleDays(pattern)
+    if (days === undefined) return undefined
+    pattern = String(days)
+  }
   if (target === 'group' && match === 'exact' && isNonHideableGroupName(pattern)) return undefined
   return {
     id: raw.id.trim().slice(0, MAX_SIDEBAR_RULE_ID_LENGTH),
@@ -421,7 +471,8 @@ export function applySetRulesMode(
   let updatedFilterRules = 0
   const rules = state.rules.map(rule => {
     if (
-      rule.scope === GLOBAL_RULES_SCOPE && (rule.action === 'hide' || rule.action === 'only')
+      rule.scope === GLOBAL_RULES_SCOPE && rule.target !== 'activity'
+      && (rule.action === 'hide' || rule.action === 'only')
       && rule.action !== nextAction
     ) {
       updatedFilterRules += 1
@@ -512,7 +563,11 @@ export function applyAddSidebarRule(
     action: resolvedAction,
   })
   if (!validation.valid) throw new Error(validation.reason)
-  const cleanPattern = isDevicePresenceMatch(input.match) ? '' : input.pattern.trim()
+  const cleanPattern = isDevicePresenceMatch(input.match)
+    ? ''
+    : isActivityRuleMatch(input.match)
+    ? String(parseActivityRuleDays(input.pattern)!)
+    : input.pattern.trim()
 
   const dupIdx = state.rules.findIndex(
     rule =>

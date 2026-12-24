@@ -11,6 +11,13 @@ import {
   CONVERSATIONS_ORG_DOC_ID,
   CONVERSATIONS_PLUGIN_ID,
   GLOBAL_RULES_SCOPE,
+  isActivityRuleMatch,
+  MAX_ACTIVITY_RULE_DAYS,
+  normalizeSidebarRule,
+  parseActivityRuleDays,
+  SIDEBAR_RULE_MATCHES,
+  SIDEBAR_RULE_TARGETS,
+  validateSidebarRule,
 } from './conversations-org-rules.js'
 
 describe('cordisx conversations CLI', () => {
@@ -627,6 +634,273 @@ describe('cordisx conversations CLI', () => {
         (await executeConversationsCommand(['archived', 'list', '--json'], { homeDir: tempRoot })).output,
       )
       assert.equal(archAfter.count, 0)
+    } finally {
+      await rm(tempRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('supports global and scoped activity recency rules and rejects invalid inputs', async () => {
+    const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'cordisx-conv-activity-'))
+    try {
+      assert.equal(MAX_ACTIVITY_RULE_DAYS, 3650)
+      assert.ok(SIDEBAR_RULE_TARGETS.includes('activity'))
+      assert.ok(SIDEBAR_RULE_MATCHES.includes('within_days'))
+      assert.ok(SIDEBAR_RULE_MATCHES.includes('older_than_days'))
+      assert.equal(isActivityRuleMatch('within_days'), true)
+      assert.equal(isActivityRuleMatch('older_than_days'), true)
+      assert.equal(isActivityRuleMatch('contains'), false)
+      assert.equal(parseActivityRuleDays('1'), 1)
+      assert.equal(parseActivityRuleDays('3650'), 3650)
+      assert.equal(parseActivityRuleDays(' 7 '), 7)
+      for (const badDays of ['0', '07', '-1', 'abc', '9999', '3.5', '7d', '']) {
+        assert.equal(parseActivityRuleDays(badDays), undefined, `expected "${badDays}" to be rejected`)
+      }
+
+      // Valid global & scoped activity rules across within_days / older_than_days / only / subgroup / hide
+      const globalWithinOnly = JSON.parse(
+        (await executeConversationsCommand(
+          [
+            'rules',
+            'add',
+            '--global',
+            '--target',
+            'activity',
+            '--match',
+            'within_days',
+            '--pattern',
+            '7',
+            '--action',
+            'only',
+            '--id',
+            'act-global-only',
+            '--json',
+          ],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.equal(globalWithinOnly.rule.scope, GLOBAL_RULES_SCOPE)
+      assert.equal(globalWithinOnly.rule.target, 'activity')
+      assert.equal(globalWithinOnly.rule.match, 'within_days')
+      assert.equal(globalWithinOnly.rule.pattern, '7')
+      assert.equal(globalWithinOnly.rule.action, 'only')
+
+      const scopedWithinOnly = JSON.parse(
+        (await executeConversationsCommand(
+          [
+            'rules',
+            'add',
+            '--scope',
+            'custom:grp-work',
+            '--target',
+            'activity',
+            '--match',
+            'within_days',
+            '--pattern',
+            '3',
+            '--action',
+            'only',
+            '--id',
+            'act-scoped-only',
+            '--json',
+          ],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.equal(scopedWithinOnly.rule.scope, 'custom:grp-work')
+      assert.equal(scopedWithinOnly.rule.action, 'only')
+      assert.equal(scopedWithinOnly.rule.pattern, '3')
+
+      const scopedOlderSubgroup = JSON.parse(
+        (await executeConversationsCommand(
+          [
+            'rules',
+            'add',
+            '--section',
+            'custom:grp-work',
+            '--target',
+            'activity',
+            '--match',
+            'older_than_days',
+            '--pattern',
+            '14',
+            '--action',
+            'subgroup',
+            '--id',
+            'act-scoped-subgroup',
+            '--json',
+          ],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.equal(scopedOlderSubgroup.rule.match, 'older_than_days')
+      assert.equal(scopedOlderSubgroup.rule.action, 'subgroup')
+
+      const globalOlderHide = JSON.parse(
+        (await executeConversationsCommand(
+          [
+            'rules',
+            'add',
+            '--global',
+            '--target',
+            'activity',
+            '--match',
+            'older_than_days',
+            '--pattern',
+            '30',
+            '--action',
+            'hide',
+            '--id',
+            'act-global-hide',
+            '--json',
+          ],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.equal(globalOlderHide.rule.match, 'older_than_days')
+      assert.equal(globalOlderHide.rule.action, 'hide')
+      assert.equal(globalOlderHide.rule.pattern, '30')
+
+      // Invalid day values rejected
+      for (const badDays of ['0', '-1', 'abc', '9999']) {
+        await assert.rejects(
+          () =>
+            executeConversationsCommand(
+              [
+                'rules',
+                'add',
+                '--global',
+                '--target',
+                'activity',
+                '--match',
+                'within_days',
+                '--pattern',
+                badDays,
+              ],
+              { homeDir: tempRoot },
+            ),
+          CordisXConversationsCommandError,
+        )
+        assert.equal(
+          normalizeSidebarRule({
+            id: 'bad',
+            enabled: true,
+            scope: GLOBAL_RULES_SCOPE,
+            target: 'activity',
+            match: 'within_days',
+            pattern: badDays,
+            action: 'only',
+          }),
+          undefined,
+        )
+      }
+
+      // Wrong match on activity rejected
+      for (const badMatch of ['contains', 'prefix', 'exact', 'regex', 'remote', 'local']) {
+        await assert.rejects(
+          () =>
+            executeConversationsCommand(
+              [
+                'rules',
+                'add',
+                '--global',
+                '--target',
+                'activity',
+                '--match',
+                badMatch,
+                '--pattern',
+                '7',
+              ],
+              { homeDir: tempRoot },
+            ),
+          CordisXConversationsCommandError,
+        )
+      }
+
+      // Activity match on non-activity target rejected
+      for (const badMatch of ['within_days', 'older_than_days']) {
+        await assert.rejects(
+          () =>
+            executeConversationsCommand(
+              [
+                'rules',
+                'add',
+                '--section',
+                'custom:grp-work',
+                '--target',
+                'title',
+                '--match',
+                badMatch,
+                '--pattern',
+                '7',
+              ],
+              { homeDir: tempRoot },
+            ),
+          CordisXConversationsCommandError,
+        )
+        assert.equal(
+          validateSidebarRule({
+            scope: GLOBAL_RULES_SCOPE,
+            target: 'title',
+            match: badMatch as 'within_days' | 'older_than_days',
+            pattern: '7',
+            action: 'hide',
+          }).valid,
+          false,
+        )
+        assert.equal(
+          normalizeSidebarRule({
+            id: 'bad-target',
+            enabled: true,
+            scope: GLOBAL_RULES_SCOPE,
+            target: 'title',
+            match: badMatch,
+            pattern: '7',
+            action: 'hide',
+          }),
+          undefined,
+        )
+      }
+
+      const listed = JSON.parse(
+        (await executeConversationsCommand(['rules', 'list', '--json'], { homeDir: tempRoot })).output,
+      )
+      assert.equal(listed.rules.length, 4)
+
+      // Leading-zero integer rejected (strict /^[1-9]\d*$/u parity with plugin-engine)
+      assert.equal(
+        normalizeSidebarRule({
+          id: 'act-leading-zero',
+          enabled: true,
+          scope: 'custom:grp-work',
+          target: 'activity',
+          match: 'within_days',
+          pattern: '07',
+          action: 'only',
+        }),
+        undefined,
+      )
+
+      // Switching rules mode preserves explicit action on global activity rules
+      await executeConversationsCommand(['rules', 'mode', 'whitelist', '--json'], { homeDir: tempRoot })
+      const afterWhitelist = JSON.parse(
+        (await executeConversationsCommand(['rules', 'list', '--json'], { homeDir: tempRoot })).output,
+      )
+      assert.equal(
+        afterWhitelist.rules.find((r: { id: string }) => r.id === 'act-global-hide').action,
+        'hide',
+      )
+      assert.equal(
+        afterWhitelist.rules.find((r: { id: string }) => r.id === 'act-global-only').action,
+        'only',
+      )
+      await executeConversationsCommand(['rules', 'mode', 'blacklist', '--json'], { homeDir: tempRoot })
+      const afterBlacklist = JSON.parse(
+        (await executeConversationsCommand(['rules', 'list', '--json'], { homeDir: tempRoot })).output,
+      )
+      assert.equal(
+        afterBlacklist.rules.find((r: { id: string }) => r.id === 'act-global-only').action,
+        'only',
+      )
     } finally {
       await rm(tempRoot, { recursive: true, force: true })
     }
