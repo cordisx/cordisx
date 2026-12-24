@@ -62,6 +62,9 @@ Options:
   pane-activity --help     Inspect user sidebar UI actions, recordings, and storage config
   pane --help              Show AI Conversations right-pane orchestration commands
   conversations --help     Organize Conversations groups/tags/pins and manage sidebar display rules
+                           Activity rules (global / per-group):
+                             cordisx conversations rules add --global --target activity --match within_days --pattern 7 --action only
+                             cordisx conversations rules add --scope custom:<id> --target activity --match older_than_days --pattern 14 --action subgroup
   browser --help           Show CDP browser discovery, session, and sidebar launch commands
   device --help            Show physical & abstract Mesh device discovery/connection commands
   --create-shortcut        Create/update a macOS launch entry after readiness
