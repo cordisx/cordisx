@@ -253,6 +253,72 @@ describe('automatic Channel provider continuation', () => {
     })
   })
 
+  it('reconciles an unknown in-flight settings change when native readback matches requested', async () => {
+    const f = await fixture()
+    const pending = await f.tasks.request(event, 'source', { providerId: 'target', model: 'new', projectId: 'repo' })
+    await f.tasks.pump()
+    const target = f.store.snapshot().bindings.one!.sessionId
+    await f.store.mutate(state => {
+      const setting = state.taskSettings[target]!
+      setting.application = 'unknown'
+      setting.code = 'NATIVE_EFFECT_UNCERTAIN'
+      setting.requested = { ...setting.pending! }
+      delete setting.pending
+      delete setting.pendingPatch
+      state.taskRequests[pending.requestId!]!.state = 'unknown'
+      state.taskRequests[pending.requestId!]!.code = 'NATIVE_EFFECT_UNCERTAIN'
+    })
+    expect(f.tasks.ready(target)).toBe(false)
+    f.native.taskSelection.mockResolvedValue({
+      ...f.selections[target],
+      projectId: 'repo',
+    })
+    await f.tasks.pump()
+    expect(f.native.applyTaskSelection).not.toHaveBeenCalled()
+    expect(f.store.snapshot().taskSettings[target]).toMatchObject({
+      application: 'applied',
+      settings: { providerId: 'target', model: 'new', projectId: 'repo' },
+    })
+    expect(f.store.snapshot().taskSettings[target]?.code).toBeUndefined()
+    expect(f.store.snapshot().taskRequests[pending.requestId!]).toMatchObject({
+      state: 'applied',
+    })
+    expect(f.store.snapshot().taskRequests[pending.requestId!]?.code).toBeUndefined()
+    expect(f.tasks.ready(target)).toBe(true)
+  })
+
+  it('keeps an unknown in-flight settings change fenced when native readback does not match requested', async () => {
+    const f = await fixture()
+    const pending = await f.tasks.request(event, 'source', { providerId: 'target', model: 'new', projectId: 'repo' })
+    await f.tasks.pump()
+    const target = f.store.snapshot().bindings.one!.sessionId
+    await f.store.mutate(state => {
+      const setting = state.taskSettings[target]!
+      setting.application = 'unknown'
+      setting.code = 'NATIVE_EFFECT_UNCERTAIN'
+      setting.requested = { ...setting.pending! }
+      delete setting.pending
+      delete setting.pendingPatch
+      state.taskRequests[pending.requestId!]!.state = 'unknown'
+      state.taskRequests[pending.requestId!]!.code = 'NATIVE_EFFECT_UNCERTAIN'
+    })
+    f.native.taskSelection.mockResolvedValue({
+      providerId: 'target',
+      model: 'new',
+    })
+    await f.tasks.pump()
+    expect(f.native.applyTaskSelection).not.toHaveBeenCalled()
+    expect(f.store.snapshot().taskSettings[target]).toMatchObject({
+      application: 'unknown',
+      code: 'NATIVE_EFFECT_UNCERTAIN',
+    })
+    expect(f.store.snapshot().taskRequests[pending.requestId!]).toMatchObject({
+      state: 'unknown',
+      code: 'NATIVE_EFFECT_UNCERTAIN',
+    })
+    expect(f.tasks.ready(target)).toBe(false)
+  })
+
   it('waits while busy, then applies the requested effort and Fast setting to the new thread', async () => {
     const f = await fixture()
     f.busy(true)

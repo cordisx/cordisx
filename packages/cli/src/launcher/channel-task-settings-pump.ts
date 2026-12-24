@@ -1,5 +1,5 @@
 import type { ChannelEventRef } from '@cordisx/channel-runtime'
-import type { ChannelConversationStore, ChannelTaskRequest } from './channel-conversation-store.js'
+import { ChannelConversationStore, type ChannelTaskRequest } from './channel-conversation-store.js'
 import type { ChannelNativeSessions } from './channel-native-sessions.js'
 import type { ChannelTaskPatch } from './channel-task-config.js'
 import { channelTaskIntentObserved, channelTaskSelectionMatches } from './channel-task-selection.js'
@@ -80,7 +80,13 @@ export class ChannelTaskSettingsPump {
       if (!native) return
       const settings = this.input.store.read(state =>
         Object.entries(state.taskSettings)
-          .filter(([, record]) => ['saved', 'submitted'].includes(record.application))
+          .filter(([threadId, record]) =>
+            ['saved', 'submitted'].includes(record.application)
+            || record.application === 'unknown'
+              && record.code === 'NATIVE_EFFECT_UNCERTAIN'
+              && record.requested !== undefined
+              && !ChannelConversationStore.logicalSourceFenced(state, threadId)
+          )
           .map(([threadId, record]) => [threadId, structuredClone(record)] as const)
       )
       const start = settings.length ? this.offset % settings.length : 0
@@ -88,16 +94,19 @@ export class ChannelTaskSettingsPump {
       this.offset = start + selected.length
       await Promise.all(selected.map(async ([threadId, record]) => {
         const request = this.input.store.read(state => {
-          const found = taskProviderRequest(state, threadId, record.revision)
+          const found = taskProviderRequest(state, threadId, record.revision, record.application === 'unknown')
           return found ? structuredClone(found) : undefined
         })
-        if (record.application === 'submitted') {
+        if (record.application === 'submitted' || record.application === 'unknown') {
           try {
             const actual = await native.taskSelection(threadId)
             if (!record.requested) return
             if (channelTaskIntentObserved(record.requested, actual)) {
               await this.finish(threadId, record.revision, actual, 'applied', request)
-            } else if (actual.providerId !== record.requested.providerId || actual.model !== record.requested.model) {
+            } else if (
+              record.application === 'submitted'
+              && (actual.providerId !== record.requested.providerId || actual.model !== record.requested.model)
+            ) {
               await this.finish(threadId, record.revision, actual, 'unknown', request, 'NATIVE_SELECTION_CHANGED')
             }
           } catch { /* No native readback means no claim of application. */ }
@@ -310,6 +319,7 @@ export class ChannelTaskSettingsPump {
       if (request && state.taskRequests[request.id]) {
         state.taskRequests[request.id]!.state = requestState ?? application
         if (code) state.taskRequests[request.id]!.code = code
+        else delete state.taskRequests[request.id]!.code
       }
       updated = true
     })

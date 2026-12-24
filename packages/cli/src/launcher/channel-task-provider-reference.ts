@@ -19,9 +19,12 @@ export function taskProviderRequest(
   state: ChannelConversationState,
   threadId: string,
   revision: number,
+  includeUnknown = false,
 ): ChannelTaskRequest | undefined {
   return Object.values(state.taskRequests).find(request =>
-    ['queued', 'submitted'].includes(request.state) && request.expectedRevision + 1 === revision
+    (['queued', 'submitted'].includes(request.state)
+      || includeUnknown && request.state === 'unknown' && request.code === 'NATIVE_EFFECT_UNCERTAIN')
+    && request.expectedRevision + 1 === revision
     && (request.threadId === threadId || taskProviderDestination(state, request) === threadId)
   )
 }
