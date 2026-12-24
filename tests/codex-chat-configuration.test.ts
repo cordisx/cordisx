@@ -776,6 +776,7 @@ test('project switching aligns membership, cwd and strict writable roots even ag
     sandboxPolicy: {
       type: 'workspaceWrite',
       writableRoots: [f.directory],
+      networkAccess: true,
       excludeTmpdirEnvVar: true,
       excludeSlashTmp: true,
     },

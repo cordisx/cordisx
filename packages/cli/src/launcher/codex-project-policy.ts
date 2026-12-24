@@ -34,7 +34,7 @@ export function projectSandbox(project: ProjectSelection, value: unknown, auxili
   return {
     type: 'workspaceWrite',
     writableRoots: [...project.roots, ...(auxiliaryRoot ? [auxiliaryRoot] : [])],
-    networkAccess: sandbox.networkAccess === true,
+    networkAccess: sandbox.type === 'dangerFullAccess' || sandbox.networkAccess === true,
     excludeTmpdirEnvVar: true,
     excludeSlashTmp: true,
   }
