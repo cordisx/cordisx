@@ -192,6 +192,68 @@ test('cordisx conversations CLI manages unified sidebarRules, legacy migration, 
       CordisXConversationsCommandError,
     )
 
+    // Built-in default groups and hidden subgroups cannot be hidden or targeted as rule scopes
+    for (const protectedName of ['置顶', '项目', '最近', '已隐藏']) {
+      await assert.rejects(
+        () => executeConversationsCommand(['hide-group', protectedName], { homeDir: tempRoot }),
+        CordisXConversationsCommandError,
+      )
+    }
+    await assert.rejects(
+      () =>
+        executeConversationsCommand([
+          'rules',
+          'add',
+          '--global',
+          '--target',
+          'group',
+          '--match',
+          'exact',
+          '--pattern',
+          '置顶',
+        ], { homeDir: tempRoot }),
+      CordisXConversationsCommandError,
+    )
+    await assert.rejects(
+      () =>
+        executeConversationsCommand([
+          'rules',
+          'add',
+          '--section',
+          '__pinned__::__hidden__',
+          '--target',
+          'title',
+          '--match',
+          'contains',
+          '--pattern',
+          'x',
+        ], { homeDir: tempRoot }),
+      CordisXConversationsCommandError,
+    )
+    // Scoped session rules inside __pinned__ still succeed
+    const pinnedRuleOut = JSON.parse(
+      (await executeConversationsCommand(
+        [
+          'rules',
+          'add',
+          '--section',
+          '__pinned__',
+          '--target',
+          'device',
+          '--match',
+          'remote',
+          '--action',
+          'subgroup',
+          '--id',
+          'r-pinned-remote',
+          '--json',
+        ],
+        { homeDir: tempRoot },
+      )).output,
+    )
+    assert.equal(pinnedRuleOut.rule.scope, '__pinned__')
+    await executeConversationsCommand(['rules', 'remove', '--id', 'r-pinned-remote', '--json'], { homeDir: tempRoot })
+
     await executeConversationsCommand(['rules', 'remove', '--id', 'r-yijie', '--json'], { homeDir: tempRoot })
     const cleared = JSON.parse(
       (await executeConversationsCommand(['rules', 'clear', '--all', '--json'], { homeDir: tempRoot })).output,

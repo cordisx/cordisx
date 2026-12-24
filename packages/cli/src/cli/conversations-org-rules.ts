@@ -4,6 +4,7 @@ export const CONVERSATIONS_PLUGIN_ID = 'conversations'
 export const CONVERSATIONS_DEFAULT_SOURCE = 'https://github.com/cordisx/plugin-conversations'
 export const CONVERSATIONS_ORG_DOC_ID = 'conversations-org-v1'
 export const GLOBAL_RULES_SCOPE = '__global__'
+export const HIDDEN_SUBGROUP_SUFFIX = '::__hidden__'
 export const PINNED_SECTION_ID = '__pinned__'
 export const CUSTOM_UNGROUPED_SECTION_ID = 'custom:'
 export const MAX_SIDEBAR_RULES = 100
@@ -56,6 +57,42 @@ const VALID_TARGETS = new Set<string>(SIDEBAR_RULE_TARGETS)
 const VALID_MATCHES = new Set<string>(SIDEBAR_RULE_MATCHES)
 const VALID_ACTIONS = new Set<string>(SIDEBAR_RULE_ACTIONS)
 const DEVICE_ONLY_MATCHES = new Set<string>(['remote', 'local'])
+const NON_HIDEABLE_GROUP_NAMES = new Set<string>([
+  '置顶',
+  'pinned',
+  '__pinned__',
+  '项目',
+  'project',
+  '__projects_root__',
+  '最近',
+  'recent',
+  '未分组',
+  'no group',
+  'custom:',
+  '无标签',
+  'untagged',
+  'tag:',
+  '其他项目',
+  'other project',
+  'project:',
+  '其他运行时',
+  'other runtime',
+  'runtime:',
+  '其他模型',
+  'other model',
+  '已隐藏',
+  'hidden',
+])
+
+export function isHiddenSubgroupSectionId(sectionId: string): boolean {
+  return sectionId.endsWith(HIDDEN_SUBGROUP_SUFFIX) && sectionId.length > HIDDEN_SUBGROUP_SUFFIX.length
+}
+
+export function isNonHideableGroupName(name: string): boolean {
+  const trimmed = name.trim()
+  if (!trimmed) return false
+  return isHiddenSubgroupSectionId(trimmed) || NON_HIDEABLE_GROUP_NAMES.has(trimmed.toLowerCase())
+}
 
 export function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -70,6 +107,9 @@ export function validateSidebarRule(
 ): { readonly valid: true } | { readonly valid: false; readonly reason: string } {
   const cleanScope = rule.scope.trim()
   if (!cleanScope) return { valid: false, reason: 'Rule scope cannot be empty.' }
+  if (isHiddenSubgroupSectionId(cleanScope)) {
+    return { valid: false, reason: 'Hidden subgroup scopes cannot have sidebar rules.' }
+  }
   if (!VALID_TARGETS.has(rule.target)) {
     return {
       valid: false,
@@ -94,6 +134,12 @@ export function validateSidebarRule(
     }
     if (rule.action === 'subgroup') {
       return { valid: false, reason: 'Action "subgroup" is not valid for target "group". Use "hide" or "only".' }
+    }
+    if (rule.match === 'exact' && isNonHideableGroupName(rule.pattern)) {
+      return {
+        valid: false,
+        reason: 'Built-in default groups (Pinned/Project/Recent) and the Hidden subgroup cannot be hidden.',
+      }
     }
   }
   if (DEVICE_ONLY_MATCHES.has(rule.match)) {
@@ -132,12 +178,14 @@ export function normalizeSidebarRule(raw: unknown): SidebarRule | undefined {
   const action = typeof raw.action === 'string' && VALID_ACTIONS.has(raw.action)
     ? (raw.action as SidebarRuleAction)
     : (target === 'group' ? 'hide' : 'subgroup')
+  if (isHiddenSubgroupSectionId(scope)) return undefined
   if (target === 'group' && (scope !== GLOBAL_RULES_SCOPE || action === 'subgroup')) return undefined
   if (DEVICE_ONLY_MATCHES.has(match) && target !== 'device') return undefined
   const pattern = typeof raw.pattern === 'string'
     ? (DEVICE_ONLY_MATCHES.has(match) ? '' : raw.pattern.trim().slice(0, MAX_SIDEBAR_RULE_PATTERN_LENGTH))
     : ''
   if (!DEVICE_ONLY_MATCHES.has(match) && !pattern) return undefined
+  if (target === 'group' && match === 'exact' && isNonHideableGroupName(pattern)) return undefined
   return {
     id: raw.id.trim().slice(0, MAX_SIDEBAR_RULE_ID_LENGTH),
     enabled: raw.enabled,
@@ -353,6 +401,9 @@ export function applyToggleGroupRule(
 } {
   const clean = groupLabel.trim().slice(0, MAX_SIDEBAR_RULE_PATTERN_LENGTH)
   if (!clean) throw new Error('Group label cannot be empty.')
+  if (isNonHideableGroupName(clean)) {
+    throw new Error(`Group "${clean}" is a built-in default or hidden group and cannot be hidden.`)
+  }
   const nextDoc = cloneOrgDoc(doc)
   const state = normalizeSidebarRulesState(nextDoc.sidebarRules, nextDoc.sectionHideRules)
   const desiredAction: SidebarRuleAction = state.mode === 'whitelist' ? 'only' : 'hide'
