@@ -5,6 +5,7 @@ import {
   hasKnownSessionFields,
   isHiddenSubgroupSectionId,
   isPlainRecord,
+  legacySessionKey,
   normalizeSidebarRulesState,
   parseSessionSelector,
   PINNED_SECTION_ID,
@@ -96,6 +97,7 @@ function ensureSessionRecord(
 ): { readonly key: string; readonly entry: Record<string, unknown> } {
   const selector = parseSessionSelector(selectorInput, explicitProvider)
   const resolved = resolveSessionRecordKey(sessions, selector)
+  if (resolved.legacyKey) delete sessions[resolved.legacyKey]
   const entry: Record<string, unknown> = resolved.existing
     ? { ...resolved.existing }
     : { ref: { providerId: selector.providerId!, remoteSessionId: selector.remoteSessionId } }
@@ -510,6 +512,19 @@ export function applySetAllSectionsCollapsed(
 
 export type ReorderDirection = 'up' | 'down' | 'top' | 'bottom'
 
+function orderKeyMatchesRemoteId(candidateKey: string, remoteSessionId: string): boolean {
+  if (candidateKey.endsWith(`::${remoteSessionId}`)) return true
+  if (candidateKey.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(candidateKey) as unknown
+      return Array.isArray(parsed) && parsed.length === 2 && parsed[1] === remoteSessionId
+    } catch {
+      return false
+    }
+  }
+  return false
+}
+
 function resolveOrderKey(
   sessions: Record<string, unknown>,
   existingList: readonly string[],
@@ -521,7 +536,7 @@ function resolveOrderKey(
   if (isPlainRecord(sessions[selector.canonicalKey]) || existingList.includes(selector.canonicalKey)) {
     return selector.canonicalKey
   }
-  const matchedOrder = existingList.filter(k => k.endsWith(`::${selector.remoteSessionId}`))
+  const matchedOrder = existingList.filter(k => orderKeyMatchesRemoteId(k, selector.remoteSessionId))
   if (matchedOrder.length === 1) return matchedOrder[0]!
   return resolveSessionRecordKey(sessions, selector).key
 }
@@ -613,11 +628,19 @@ export function applyArchiveSessions(
       ? existingRef.remoteSessionId
       : selector.remoteSessionId
     if (!providerId) {
-      throw new Error(`Session "${selectorInput}" requires --provider <id> or "<providerId>::<remoteSessionId>".`)
+      throw new Error(
+        `Session "${selectorInput}" requires --provider <id>, '["<providerId>","<remoteSessionId>"]', or "<providerId>::<remoteSessionId>".`,
+      )
     }
+    const oldArchivedKey = legacySessionKey(providerId, remoteSessionId)
     const existingArchived = isPlainRecord(archivedSessions[canonicalKey])
       ? archivedSessions[canonicalKey]!
+      : isPlainRecord(archivedSessions[oldArchivedKey])
+      ? archivedSessions[oldArchivedKey]!
       : undefined
+    if (existingArchived && archivedSessions[oldArchivedKey] && oldArchivedKey !== canonicalKey) {
+      delete archivedSessions[oldArchivedKey]
+    }
     if (!existingArchived && Object.keys(archivedSessions).length >= MAX_ARCHIVED_SESSIONS) {
       throw new Error(`Archived recovery list is full (${MAX_ARCHIVED_SESSIONS} sessions).`)
     }
@@ -670,14 +693,30 @@ export function applyRestoreArchivedSessions(
       restoredKeys.push(selector.canonicalKey)
       continue
     }
-    if (!selector.providerId) {
+    if (selector.providerId) {
+      const oldKey = legacySessionKey(selector.providerId, selector.remoteSessionId)
+      if (isPlainRecord(archivedSessions[oldKey])) {
+        delete archivedSessions[oldKey]
+        restoredKeys.push(selector.canonicalKey)
+        continue
+      }
+      const exactMatch = Object.entries(archivedSessions).find(([, raw]) => {
+        if (!isPlainRecord(raw) || !isPlainRecord(raw.ref)) return false
+        return raw.ref.providerId === selector.providerId && raw.ref.remoteSessionId === selector.remoteSessionId
+      })
+      if (exactMatch) {
+        delete archivedSessions[exactMatch[0]]
+        restoredKeys.push(selector.canonicalKey)
+        continue
+      }
+    } else {
       const matches = Object.entries(archivedSessions).filter(([, raw]) => {
         if (!isPlainRecord(raw) || !isPlainRecord(raw.ref)) return false
         return raw.ref.remoteSessionId === selector.remoteSessionId
       })
       if (matches.length > 1) {
         throw new Error(
-          `Multiple archived sessions match "${selector.remoteSessionId}". Specify "<providerId>::<remoteSessionId>" or --provider <id>.`,
+          `Multiple archived sessions match "${selector.remoteSessionId}". Specify '["<providerId>","<remoteSessionId>"]', "<providerId>::<remoteSessionId>", or --provider <id>.`,
         )
       }
       if (matches.length === 1) {

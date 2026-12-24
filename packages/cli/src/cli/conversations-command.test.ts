@@ -269,7 +269,11 @@ describe('cordisx conversations CLI', () => {
       const val = loaded.snapshot.value as Record<string, unknown>
       assert.equal(val.futureField, 'preserve-me')
       assert.equal((val.groups as Array<Record<string, unknown>>)[0]!.groupExtra, 42)
-      assert.equal(((val.sessions as Record<string, Record<string, unknown>>)['openai::sess-1']!).sessionExtra, 'keep')
+      assert.equal(
+        ((val.sessions as Record<string, Record<string, unknown>>)['["openai","sess-1"]']!).sessionExtra,
+        'keep',
+      )
+      assert.equal((val.sessions as Record<string, unknown>)['openai::sess-1'], undefined)
       assert.equal(val.sectionHideRules, undefined)
       assert.equal(val.sidebarRules, undefined)
     } finally {
@@ -397,12 +401,12 @@ describe('cordisx conversations CLI', () => {
       // batch move with --create-group
       const moved = JSON.parse(
         (await executeConversationsCommand(
-          ['move', 's1', 'openai::s2', '--group', 'Backend', '--create-group', '--json'],
+          ['move', 's1', '["openai","s2"]', '--group', 'Backend', '--create-group', '--json'],
           { homeDir: tempRoot },
         )).output,
       )
       assert.equal(moved.createdGroup, true)
-      assert.deepEqual(moved.movedKeys, ['openai::s1', 'openai::s2'])
+      assert.deepEqual(moved.movedKeys, ['["openai","s1"]', '["openai","s2"]'])
       const backendId = moved.targetGroup.id
 
       // add scoped rule & collapsed state so delete cascades cleanly
@@ -482,8 +486,9 @@ describe('cordisx conversations CLI', () => {
       const val = loaded.snapshot.value as Record<string, unknown>
       assert.equal(val.futureTop, 'keep-top')
       assert.equal((val.groups as Array<Record<string, unknown>>).find(g => g.id === 'grp-existing')!.groupExtra, 7)
-      const s1 = (val.sessions as Record<string, Record<string, unknown>>)['openai::s1']!
+      const s1 = (val.sessions as Record<string, Record<string, unknown>>)['["openai","s1"]']!
       assert.equal(s1.sessionExtra, 'keep-s1')
+      assert.equal((val.sessions as Record<string, unknown>)['openai::s1'], undefined)
       assert.equal(s1.groupId, undefined)
       assert.deepEqual(s1.tags, ['release'])
       assert.equal(s1.pinned, false)
@@ -559,42 +564,42 @@ describe('cordisx conversations CLI', () => {
           { homeDir: tempRoot },
         )).output,
       )
-      assert.deepEqual(r1.order, ['openai::s1', 'openai::s2', 'openai::s3'])
+      assert.deepEqual(r1.order, ['["openai","s1"]', '["openai","s2"]', '["openai","s3"]'])
       const rUp = JSON.parse(
         (await executeConversationsCommand(
           ['reorder', '--section', 'custom:grp-a', 's2', '--up', '--json'],
           { homeDir: tempRoot },
         )).output,
       )
-      assert.deepEqual(rUp.order, ['openai::s2', 'openai::s1', 'openai::s3'])
+      assert.deepEqual(rUp.order, ['["openai","s2"]', '["openai","s1"]', '["openai","s3"]'])
       const rDown = JSON.parse(
         (await executeConversationsCommand(
           ['reorder', '--section', 'custom:grp-a', 's2', '--down', '--json'],
           { homeDir: tempRoot },
         )).output,
       )
-      assert.deepEqual(rDown.order, ['openai::s1', 'openai::s2', 'openai::s3'])
+      assert.deepEqual(rDown.order, ['["openai","s1"]', '["openai","s2"]', '["openai","s3"]'])
       const rTop = JSON.parse(
         (await executeConversationsCommand(
           ['reorder', '--section', 'custom:grp-a', 's3', '--top', '--json'],
           { homeDir: tempRoot },
         )).output,
       )
-      assert.deepEqual(rTop.order, ['openai::s3', 'openai::s1', 'openai::s2'])
+      assert.deepEqual(rTop.order, ['["openai","s3"]', '["openai","s1"]', '["openai","s2"]'])
       const rBot = JSON.parse(
         (await executeConversationsCommand(
           ['reorder', '--section', 'custom:grp-a', 's3', '--bottom', '--json'],
           { homeDir: tempRoot },
         )).output,
       )
-      assert.deepEqual(rBot.order, ['openai::s1', 'openai::s2', 'openai::s3'])
+      assert.deepEqual(rBot.order, ['["openai","s1"]', '["openai","s2"]', '["openai","s3"]'])
       const rRep = JSON.parse(
         (await executeConversationsCommand(
-          ['reorder', '--section', 'custom:grp-a', 's3', 's1', '--replace', '--json'],
+          ['reorder', '--section', 'custom:grp-a', '["openai","s3"]', 'openai::s1', '--replace', '--json'],
           { homeDir: tempRoot },
         )).output,
       )
-      assert.deepEqual(rRep.order, ['openai::s3', 'openai::s1'])
+      assert.deepEqual(rRep.order, ['["openai","s3"]', '["openai","s1"]'])
 
       // local archive / archived list / status archivedCount / restore
       const arch = JSON.parse(
@@ -604,7 +609,7 @@ describe('cordisx conversations CLI', () => {
         )).output,
       )
       assert.equal(arch.localOnly, true)
-      assert.deepEqual(arch.archivedKeys, ['openai::s1'])
+      assert.deepEqual(arch.archivedKeys, ['["openai","s1"]'])
       const archList = JSON.parse(
         (await executeConversationsCommand(['archived', 'list', '--json'], { homeDir: tempRoot })).output,
       )
@@ -617,7 +622,7 @@ describe('cordisx conversations CLI', () => {
       const rest = JSON.parse(
         (await executeConversationsCommand(['restore', 's1', '--json'], { homeDir: tempRoot })).output,
       )
-      assert.deepEqual(rest.restoredKeys, ['openai::s1'])
+      assert.deepEqual(rest.restoredKeys, ['["openai","s1"]'])
       const archAfter = JSON.parse(
         (await executeConversationsCommand(['archived', 'list', '--json'], { homeDir: tempRoot })).output,
       )
