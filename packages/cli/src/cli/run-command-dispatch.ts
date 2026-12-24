@@ -134,6 +134,11 @@ export async function prepareCliCommand(
     await runSshWorkspaceCommand(argv.slice(1), runtime)
     return
   }
+  if (argv[0] === 'conversations') {
+    const { runConversationsCommand } = await import('./conversations-command.js')
+    await runConversationsCommand(argv.slice(1), runtime)
+    return
+  }
   if (argv[0] === 'task') {
     const { runTaskCommand } = await import('./task-command.js')
     await runTaskCommand(argv.slice(1), runtime)

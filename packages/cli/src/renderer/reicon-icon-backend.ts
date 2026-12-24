@@ -33,6 +33,8 @@ import DiagramTree from 'reicon/icons/DiagramTree'
 import DocumentText from 'reicon/icons/DocumentText'
 import Edit from 'reicon/icons/Edit'
 import Export from 'reicon/icons/Export'
+import Eye from 'reicon/icons/Eye'
+import EyeOff from 'reicon/icons/EyeOff'
 import File from 'reicon/icons/File'
 import Filter from 'reicon/icons/Filter'
 import Floppy from 'reicon/icons/Floppy'
@@ -179,6 +181,8 @@ export const BUILTIN_HOST_SURFACE_ICON_KEYS = [
   'host:delete',
   'host:dice',
   'host:edit',
+  'host:eye',
+  'host:eye-off',
   'host:file',
   'host:filter',
   'host:fit',
@@ -251,6 +255,8 @@ const HOST_SURFACE_GLYPHS = Object.freeze(
     'host:delete': Trash2,
     'host:dice': Dice,
     'host:edit': Edit,
+    'host:eye': Eye,
+    'host:eye-off': EyeOff,
     'host:file': File,
     'host:filter': Filter,
     'host:fit': Frame,
