@@ -269,7 +269,11 @@ describe('cordisx conversations CLI', () => {
       const val = loaded.snapshot.value as Record<string, unknown>
       assert.equal(val.futureField, 'preserve-me')
       assert.equal((val.groups as Array<Record<string, unknown>>)[0]!.groupExtra, 42)
-      assert.equal(((val.sessions as Record<string, Record<string, unknown>>)['openai::sess-1']!).sessionExtra, 'keep')
+      assert.equal(
+        ((val.sessions as Record<string, Record<string, unknown>>)['["openai","sess-1"]']!).sessionExtra,
+        'keep',
+      )
+      assert.equal((val.sessions as Record<string, unknown>)['openai::sess-1'], undefined)
       assert.equal(val.sectionHideRules, undefined)
       assert.equal(val.sidebarRules, undefined)
     } finally {
@@ -331,6 +335,298 @@ describe('cordisx conversations CLI', () => {
       assert.equal(items[0]!.key, 'conversations:conversations')
       assert.equal(items[0]!.status, 'installed')
       assert.equal(items[0]!.targetPath, path.join(userHome, '.agents', 'skills', 'conversations'))
+    } finally {
+      await rm(tempRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('manages group-mode, groups, move, tags, pins, project pins, and local rename with cascade cleanup', async () => {
+    const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'cordisx-conv-org-'))
+    try {
+      const scope = {
+        profileId: 'default',
+        identity: { pluginId: CONVERSATIONS_PLUGIN_ID, source: CONVERSATIONS_DEFAULT_SOURCE },
+      }
+      const store = new OwnerDocumentStore(tempRoot)
+      await store.replace({
+        scope,
+        documentId: CONVERSATIONS_ORG_DOC_ID,
+        expectedRevision: 0,
+        schemaVersion: 1,
+        value: {
+          groupMode: 'custom',
+          listCollapsed: false,
+          futureTop: 'keep-top',
+          groups: [{ id: 'grp-existing', name: 'Existing', groupExtra: 7 }],
+          sessions: {
+            'openai::s1': { ref: { providerId: 'openai', remoteSessionId: 's1' }, sessionExtra: 'keep-s1' },
+          },
+          order: {},
+          collapsedSections: {},
+        },
+      })
+
+      // group-mode
+      const gm = JSON.parse(
+        (await executeConversationsCommand(['group-mode', 'project', '--json'], { homeDir: tempRoot })).output,
+      )
+      assert.equal(gm.groupMode, 'project')
+      assert.equal(gm.changed, true)
+      await assert.rejects(
+        () => executeConversationsCommand(['group-mode', 'invalid'], { homeDir: tempRoot }),
+        CordisXConversationsCommandError,
+      )
+
+      // group create (+ --if-not-exists) & rename
+      const g1 = JSON.parse(
+        (await executeConversationsCommand(['group', 'create', 'Frontend', '--id', 'grp-fe', '--json'], {
+          homeDir: tempRoot,
+        })).output,
+      )
+      assert.equal(g1.created, true)
+      assert.equal(g1.group.id, 'grp-fe')
+      const g1Dup = JSON.parse(
+        (await executeConversationsCommand(['group', 'create', 'frontend', '--if-not-exists', '--json'], {
+          homeDir: tempRoot,
+        })).output,
+      )
+      assert.equal(g1Dup.created, false)
+      assert.equal(g1Dup.group.id, 'grp-fe')
+      const renamed = JSON.parse(
+        (await executeConversationsCommand(['group', 'rename', 'grp-fe', 'Web UI', '--json'], { homeDir: tempRoot }))
+          .output,
+      )
+      assert.equal(renamed.group.name, 'Web UI')
+
+      // batch move with --create-group
+      const moved = JSON.parse(
+        (await executeConversationsCommand(
+          ['move', 's1', '["openai","s2"]', '--group', 'Backend', '--create-group', '--json'],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.equal(moved.createdGroup, true)
+      assert.deepEqual(moved.movedKeys, ['["openai","s1"]', '["openai","s2"]'])
+      const backendId = moved.targetGroup.id
+
+      // add scoped rule & collapsed state so delete cascades cleanly
+      await executeConversationsCommand(
+        [
+          'rules',
+          'add',
+          '--section',
+          `custom:${backendId}`,
+          '--target',
+          'device',
+          '--match',
+          'remote',
+          '--action',
+          'subgroup',
+          '--json',
+        ],
+        { homeDir: tempRoot },
+      )
+
+      // move --ungrouped --override-native
+      const ungrouped = JSON.parse(
+        (await executeConversationsCommand(['move', 'openai::s2', '--ungrouped', '--override-native', '--json'], {
+          homeDir: tempRoot,
+        })).output,
+      )
+      assert.equal(ungrouped.ungrouped, true)
+
+      // tags add / list / remove / set --clear
+      await executeConversationsCommand(
+        ['tag', 'add', 'openai::s1', 'openai::s2', '--tag', 'release', '--tag', 'Urgent', '--json'],
+        { homeDir: tempRoot },
+      )
+      const tagList = JSON.parse(
+        (await executeConversationsCommand(['tag', 'list', '--json'], { homeDir: tempRoot })).output,
+      )
+      assert.deepEqual(tagList.tags, [{ tag: 'release', count: 2 }, { tag: 'Urgent', count: 2 }])
+      await executeConversationsCommand(['tag', 'remove', 'openai::s1', '--tag', 'urgent', '--json'], {
+        homeDir: tempRoot,
+      })
+      const tagSet = JSON.parse(
+        (await executeConversationsCommand(['tag', 'set', 'openai::s2', '--clear', '--json'], { homeDir: tempRoot }))
+          .output,
+      )
+      assert.deepEqual(tagSet.updated[0].tags, [])
+
+      // pin / unpin --override-native & pin-project / unpin-project
+      await executeConversationsCommand(['pin', 'openai::s1', '--json'], { homeDir: tempRoot })
+      await executeConversationsCommand(['pin-project', 'project:CordisXMono', '--json'], { homeDir: tempRoot })
+      const st = JSON.parse((await executeConversationsCommand(['status', '--json'], { homeDir: tempRoot })).output)
+      assert.equal(st.pinnedSessionCount, 1)
+      assert.deepEqual(st.pinnedProjects, ['cordisxmono'])
+      await executeConversationsCommand(['unpin', 'openai::s1', '--override-native', '--json'], { homeDir: tempRoot })
+      await executeConversationsCommand(['unpin-project', 'cordisxmono', '--json'], { homeDir: tempRoot })
+
+      // rename / --clear
+      const ren = JSON.parse(
+        (await executeConversationsCommand(['rename', 'openai::s1', 'Release Prep', '--json'], { homeDir: tempRoot }))
+          .output,
+      )
+      assert.equal(ren.customTitle, 'Release Prep')
+      const renClear = JSON.parse(
+        (await executeConversationsCommand(['rename', 'openai::s1', '--clear', '--json'], { homeDir: tempRoot }))
+          .output,
+      )
+      assert.equal(renClear.customTitle, null)
+
+      // delete Backend group cascades sessions, order, and sidebarRules
+      const del = JSON.parse(
+        (await executeConversationsCommand(['group', 'delete', backendId, '--json'], { homeDir: tempRoot })).output,
+      )
+      assert.equal(del.clearedSessions, 1)
+      assert.equal(del.removedRules, 1)
+
+      const loaded = await store.load(scope, CONVERSATIONS_ORG_DOC_ID)
+      assert.equal(loaded.status, 'loaded')
+      const val = loaded.snapshot.value as Record<string, unknown>
+      assert.equal(val.futureTop, 'keep-top')
+      assert.equal((val.groups as Array<Record<string, unknown>>).find(g => g.id === 'grp-existing')!.groupExtra, 7)
+      const s1 = (val.sessions as Record<string, Record<string, unknown>>)['["openai","s1"]']!
+      assert.equal(s1.sessionExtra, 'keep-s1')
+      assert.equal((val.sessions as Record<string, unknown>)['openai::s1'], undefined)
+      assert.equal(s1.groupId, undefined)
+      assert.deepEqual(s1.tags, ['release'])
+      assert.equal(s1.pinned, false)
+      assert.equal(s1.customTitle, undefined)
+      assert.equal((val.order as Record<string, unknown>)[`custom:${backendId}`], undefined)
+      assert.equal(val.sidebarRules, undefined)
+    } finally {
+      await rm(tempRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('supports collapse/expand, collapse-all/expand-all, reorder, and local archive/restore', async () => {
+    const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'cordisx-conv-parity-'))
+    try {
+      const scope = {
+        profileId: 'default',
+        identity: { pluginId: CONVERSATIONS_PLUGIN_ID, source: CONVERSATIONS_DEFAULT_SOURCE },
+      }
+      const store = new OwnerDocumentStore(tempRoot)
+      await store.replace({
+        scope,
+        documentId: CONVERSATIONS_ORG_DOC_ID,
+        expectedRevision: 0,
+        schemaVersion: 1,
+        value: {
+          groupMode: 'custom',
+          listCollapsed: false,
+          groups: [{ id: 'grp-a', name: 'Alpha' }],
+          sessions: {
+            'openai::s1': { ref: { providerId: 'openai', remoteSessionId: 's1' }, groupId: 'grp-a' },
+            'openai::s2': { ref: { providerId: 'openai', remoteSessionId: 's2' }, groupId: 'grp-a' },
+            'openai::s3': { ref: { providerId: 'openai', remoteSessionId: 's3' }, groupId: 'grp-a' },
+          },
+          order: {},
+          collapsedSections: {},
+        },
+      })
+
+      // collapse / expand custom group, built-in section, and hidden subgroup
+      await executeConversationsCommand(['collapse', 'custom:grp-a', '--json'], { homeDir: tempRoot })
+      await executeConversationsCommand(['collapse', '__pinned__', '--json'], { homeDir: tempRoot })
+      await executeConversationsCommand(['expand', '__pinned__::__hidden__', '--json'], { homeDir: tempRoot })
+      let doc = await store.load(scope, CONVERSATIONS_ORG_DOC_ID)
+      assert.equal(doc.status, 'loaded')
+      if (doc.status === 'loaded') {
+        const val = doc.snapshot.value as Record<string, unknown>
+        assert.equal((val.groups as Array<Record<string, unknown>>)[0]!.collapsed, true)
+        const cs = val.collapsedSections as Record<string, boolean>
+        assert.equal(cs.__pinned__, true)
+        assert.equal(cs['__pinned__::__hidden__'], false)
+      }
+      await executeConversationsCommand(['expand', 'custom:grp-a', '--json'], { homeDir: tempRoot })
+      await executeConversationsCommand(['collapse', '__pinned__::__hidden__', '--json'], { homeDir: tempRoot })
+      await executeConversationsCommand(['collapse-all', '--json'], { homeDir: tempRoot })
+      doc = await store.load(scope, CONVERSATIONS_ORG_DOC_ID)
+      if (doc.status === 'loaded') {
+        const val = doc.snapshot.value as Record<string, unknown>
+        assert.equal(val.defaultCollapsed, true)
+        assert.equal((val.groups as Array<Record<string, unknown>>)[0]!.collapsed, true)
+      }
+      await executeConversationsCommand(['expand-all', '--json'], { homeDir: tempRoot })
+      doc = await store.load(scope, CONVERSATIONS_ORG_DOC_ID)
+      if (doc.status === 'loaded') {
+        const val = doc.snapshot.value as Record<string, unknown>
+        assert.equal(val.defaultCollapsed, undefined)
+        assert.equal((val.groups as Array<Record<string, unknown>>)[0]!.collapsed, false)
+      }
+
+      // reorder: explicit sequence + directional moves + replace
+      const r1 = JSON.parse(
+        (await executeConversationsCommand(
+          ['reorder', '--section', 'custom:grp-a', 's1', 's2', 's3', '--json'],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.deepEqual(r1.order, ['["openai","s1"]', '["openai","s2"]', '["openai","s3"]'])
+      const rUp = JSON.parse(
+        (await executeConversationsCommand(
+          ['reorder', '--section', 'custom:grp-a', 's2', '--up', '--json'],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.deepEqual(rUp.order, ['["openai","s2"]', '["openai","s1"]', '["openai","s3"]'])
+      const rDown = JSON.parse(
+        (await executeConversationsCommand(
+          ['reorder', '--section', 'custom:grp-a', 's2', '--down', '--json'],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.deepEqual(rDown.order, ['["openai","s1"]', '["openai","s2"]', '["openai","s3"]'])
+      const rTop = JSON.parse(
+        (await executeConversationsCommand(
+          ['reorder', '--section', 'custom:grp-a', 's3', '--top', '--json'],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.deepEqual(rTop.order, ['["openai","s3"]', '["openai","s1"]', '["openai","s2"]'])
+      const rBot = JSON.parse(
+        (await executeConversationsCommand(
+          ['reorder', '--section', 'custom:grp-a', 's3', '--bottom', '--json'],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.deepEqual(rBot.order, ['["openai","s1"]', '["openai","s2"]', '["openai","s3"]'])
+      const rRep = JSON.parse(
+        (await executeConversationsCommand(
+          ['reorder', '--section', 'custom:grp-a', '["openai","s3"]', 'openai::s1', '--replace', '--json'],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.deepEqual(rRep.order, ['["openai","s3"]', '["openai","s1"]'])
+
+      // local archive / archived list / status archivedCount / restore
+      const arch = JSON.parse(
+        (await executeConversationsCommand(
+          ['archive', 's1', '--title', 'Done chat', '--cwd', '/tmp/demo', '--json'],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.equal(arch.localOnly, true)
+      assert.deepEqual(arch.archivedKeys, ['["openai","s1"]'])
+      const archList = JSON.parse(
+        (await executeConversationsCommand(['archived', 'list', '--json'], { homeDir: tempRoot })).output,
+      )
+      assert.equal(archList.count, 1)
+      assert.equal(archList.archived[0].title, 'Done chat')
+      assert.equal(archList.archived[0].localOnly, true)
+      const st = JSON.parse((await executeConversationsCommand(['status', '--json'], { homeDir: tempRoot })).output)
+      assert.equal(st.archivedCount, 1)
+
+      const rest = JSON.parse(
+        (await executeConversationsCommand(['restore', 's1', '--json'], { homeDir: tempRoot })).output,
+      )
+      assert.deepEqual(rest.restoredKeys, ['["openai","s1"]'])
+      const archAfter = JSON.parse(
+        (await executeConversationsCommand(['archived', 'list', '--json'], { homeDir: tempRoot })).output,
+      )
+      assert.equal(archAfter.count, 0)
     } finally {
       await rm(tempRoot, { recursive: true, force: true })
     }

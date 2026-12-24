@@ -81,6 +81,12 @@ import {
 } from './plugin-package-resource-modes.js'
 import { readStoredServiceModules } from './stored-plugin-services.js'
 import { buildAgentToolPackage } from './plugin-agent-tool-package.js'
+import {
+  collectPluginPackageSkillFiles,
+  collectPluginSkillDirectories,
+  type PluginPackageSkillFile,
+  readStoredPluginSkillFiles,
+} from './plugin-package-skills.js'
 const PLUGIN_ID = /^[a-z0-9][a-z0-9._-]{0,95}$/
 const SEMANTIC_VERSION =
   /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
@@ -430,6 +436,7 @@ async function publishPackage(
   browserArtifact?: BuiltPluginGenerationArtifact,
   documentsText?: string,
   agentToolsText?: string,
+  skillFiles: readonly PluginPackageSkillFile[] = [],
 ): Promise<void> {
   const parent = path.join(homeDir, 'packages', 'sha256')
   await mkdir(parent, { recursive: true, mode: 0o700 })
@@ -441,24 +448,25 @@ async function publishPackage(
       throw new Error('existing plugin package target is not a real directory')
     }
     const storedServices = await readStoredServiceModules(destination)
+    const storedManagedResources = await readStoredManagedServicePackageResources(destination, storedServices)
     const [
       storedManifest,
       storedModule,
       storedArtifact,
-      storedManagedResources,
       storedEntityTemplates,
       storedBrowserArtifact,
       storedDocumentsText,
       storedAgentToolsText,
+      storedSkillFiles,
     ] = await Promise.all([
       readFile(path.join(destination, 'manifest.json'), 'utf8'),
       readFile(path.join(destination, 'module.js'), 'utf8'),
       readFile(path.join(destination, 'artifact.js'), 'utf8'),
-      readStoredManagedServicePackageResources(destination, storedServices),
       readOptionalFile(path.join(destination, 'entity-templates.json')),
       readStoredBrowserArtifact(path.join(destination, 'browser')),
       readStoredPluginDocumentText(destination),
       readOptionalFile(path.join(destination, 'agent-tools.json')),
+      readStoredPluginSkillFiles(destination, storedManagedResources),
     ])
     if (
       artifactDigest(
@@ -471,6 +479,7 @@ async function publishPackage(
         storedBrowserArtifact,
         storedDocumentsText,
         storedAgentToolsText,
+        storedSkillFiles,
       ) !== digest
     ) {
       throw new Error('existing plugin package failed integrity readback')
@@ -487,6 +496,10 @@ async function publishPackage(
     const managedResourceDirectories = collectManagedResourceDirectories(managedServiceResources)
     for (const directory of [...managedResourceDirectories].sort((left, right) => left.length - right.length)) {
       await mkdir(path.join(temporary, directory), { mode: 0o700 })
+    }
+    const skillDirectories = collectPluginSkillDirectories(skillFiles)
+    for (const directory of [...skillDirectories].sort((left, right) => left.length - right.length)) {
+      await mkdir(path.join(temporary, directory), { recursive: true, mode: 0o700 })
     }
     const browserDirectories = new Set<string>()
     if (browserArtifact !== undefined) {
@@ -552,6 +565,7 @@ async function publishPackage(
           )
         ),
       ]),
+      ...skillFiles.map(file => writeFileSynced(path.join(temporary, file.path.slice(2)), file.contents)),
     ])
     await rename(temporary, destination)
     published = true
@@ -592,6 +606,13 @@ async function publishPackage(
             )
           ),
           chmod(path.join(destination, 'services'), 0o555),
+        ]),
+        ...(skillFiles.length === 0 ? [] : [
+          ...skillFiles.map(file => chmod(path.join(destination, file.path.slice(2)), file.executable ? 0o500 : 0o444)),
+          ...[...skillDirectories]
+            .filter(directory => !managedResourceDirectories.has(directory))
+            .sort((left, right) => right.length - left.length)
+            .map(directory => chmod(path.join(destination, directory), 0o555)),
         ]),
       ])
       await chmod(destination, 0o555)
@@ -652,6 +673,10 @@ export async function stageResolvedPluginPackage(
     service.declaration.kind === 'managed-backend' ? [service.declaration.runtimeResources] : []
   )
   const managedServiceResources = await collectManagedServicePackageResources(root, resourceDeclarations)
+  const skillFiles = await collectPluginPackageSkillFiles(
+    root,
+    new Set(managedServiceResources.map(resource => resource.path)),
+  )
   const entityTemplates = await Promise.all((resolved.packageManifest.entityTemplates ?? []).map(async declaration => (
     await readEntityTemplatePayload(root, declaration)
   )))
@@ -691,6 +716,7 @@ export async function stageResolvedPluginPackage(
     browserArtifact,
     documentsText,
     agentToolsText,
+    skillFiles,
   )
   await publishPackage(
     homeDir,
@@ -706,6 +732,7 @@ export async function stageResolvedPluginPackage(
     browserArtifact,
     documentsText,
     agentToolsText,
+    skillFiles,
   )
   return await loadStagedPluginPackage(homeDir, digest)
 }
@@ -736,6 +763,7 @@ export async function stageLocalPluginPackage(homeDir: string, sourceDirectory: 
   ])
   const documentsText = pluginDocumentPayload((await readPluginDocuments(entry, manifest.id, root)).documents)
   const agentToolsText = await buildAgentToolPackage(entry)
+  const skillFiles = await collectPluginPackageSkillFiles(root)
   const manifestText = `${JSON.stringify(manifest, null, 2)}\n`
   const digest = artifactDigest(
     manifestText,
@@ -747,6 +775,7 @@ export async function stageLocalPluginPackage(homeDir: string, sourceDirectory: 
     built.browserArtifact,
     documentsText,
     agentToolsText,
+    skillFiles,
   )
   await publishPackage(
     homeDir,
@@ -762,6 +791,7 @@ export async function stageLocalPluginPackage(homeDir: string, sourceDirectory: 
     built.browserArtifact,
     documentsText,
     agentToolsText,
+    skillFiles,
   )
   return await loadStagedPluginPackage(homeDir, digest)
 }
@@ -798,6 +828,7 @@ export async function loadStagedPluginPackage(
     readStoredPluginDocumentText(directory),
     readOptionalFile(path.join(directory, 'agent-tools.json')),
   ])
+  const skillFiles = await readStoredPluginSkillFiles(directory, managedServiceResources)
   const inputs: Parameters<typeof artifactDigest> = [
     manifestText,
     moduleSource,
@@ -808,6 +839,7 @@ export async function loadStagedPluginPackage(
     browserArtifact,
     documentsText,
     agentToolsText,
+    skillFiles,
   ]
   const acceptProof = proof?.verify(digest, inputs)
   if (proof ? !acceptProof : artifactDigest(...inputs) !== digest) {

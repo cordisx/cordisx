@@ -256,6 +256,10 @@ export function cloneOrgDoc(value: unknown): Record<string, unknown> {
 }
 
 export function canonicalSessionKey(providerId: string, remoteSessionId: string): string {
+  return JSON.stringify([providerId, remoteSessionId])
+}
+
+export function legacySessionKey(providerId: string, remoteSessionId: string): string {
   return `${providerId}::${remoteSessionId}`
 }
 
@@ -265,6 +269,25 @@ export function parseSessionSelector(
 ): { readonly canonicalKey: string; readonly providerId?: string; readonly remoteSessionId: string } {
   const trimmed = selector.trim()
   if (!trimmed) throw new Error('Session identifier cannot be empty.')
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown
+      if (
+        Array.isArray(parsed)
+        && parsed.length === 2
+        && typeof parsed[0] === 'string'
+        && typeof parsed[1] === 'string'
+        && parsed[0].trim()
+        && parsed[1].trim()
+      ) {
+        const providerId = parsed[0]
+        const remoteSessionId = parsed[1]
+        return { canonicalKey: canonicalSessionKey(providerId, remoteSessionId), providerId, remoteSessionId }
+      }
+    } catch {
+      // Fall through to shorthand/bare selector handling.
+    }
+  }
   const sep = trimmed.indexOf('::')
   if (sep > 0 && sep < trimmed.length - 2) {
     const providerId = trimmed.slice(0, sep)
@@ -278,31 +301,50 @@ export function parseSessionSelector(
   return { canonicalKey: trimmed, remoteSessionId: trimmed }
 }
 
-function resolveSessionRecordKey(
+export function resolveSessionRecordKey(
   sessions: Record<string, unknown>,
   selector: ReturnType<typeof parseSessionSelector>,
-): { readonly key: string; readonly existing?: Record<string, unknown> } {
+): { readonly key: string; readonly existing?: Record<string, unknown>; readonly legacyKey?: string } {
   if (isPlainRecord(sessions[selector.canonicalKey])) {
     return { key: selector.canonicalKey, existing: sessions[selector.canonicalKey] as Record<string, unknown> }
   }
-  if (selector.providerId) return { key: selector.canonicalKey }
+  if (selector.providerId) {
+    const oldKey = legacySessionKey(selector.providerId, selector.remoteSessionId)
+    if (isPlainRecord(sessions[oldKey])) {
+      return { key: selector.canonicalKey, existing: sessions[oldKey] as Record<string, unknown>, legacyKey: oldKey }
+    }
+    for (const [k, v] of Object.entries(sessions)) {
+      if (!isPlainRecord(v) || !isPlainRecord(v.ref)) continue
+      if (v.ref.providerId === selector.providerId && v.ref.remoteSessionId === selector.remoteSessionId) {
+        return { key: selector.canonicalKey, existing: v, ...(k !== selector.canonicalKey ? { legacyKey: k } : {}) }
+      }
+    }
+    return { key: selector.canonicalKey }
+  }
   const matches: [string, Record<string, unknown>][] = []
   for (const [k, v] of Object.entries(sessions)) {
     if (!isPlainRecord(v) || !isPlainRecord(v.ref)) continue
     if (v.ref.remoteSessionId === selector.remoteSessionId) matches.push([k, v])
   }
-  if (matches.length === 1) return { key: matches[0]![0], existing: matches[0]![1] }
+  if (matches.length === 1) {
+    const [foundKey, foundEntry] = matches[0]!
+    const ref = isPlainRecord(foundEntry.ref) ? foundEntry.ref : undefined
+    const canonical = typeof ref?.providerId === 'string' && ref.providerId
+      ? canonicalSessionKey(ref.providerId, selector.remoteSessionId)
+      : foundKey
+    return { key: canonical, existing: foundEntry, ...(foundKey !== canonical ? { legacyKey: foundKey } : {}) }
+  }
   if (matches.length > 1) {
     throw new Error(
-      `Multiple sessions match "${selector.remoteSessionId}". Specify "<providerId>::<remoteSessionId>" or --provider <id>.`,
+      `Multiple sessions match "${selector.remoteSessionId}". Specify '["<providerId>","<remoteSessionId>"]', "<providerId>::<remoteSessionId>", or --provider <id>.`,
     )
   }
   throw new Error(
-    `Session "${selector.remoteSessionId}" not found in conversations-org-v1. Specify "<providerId>::<remoteSessionId>" or --provider <id>.`,
+    `Session "${selector.remoteSessionId}" not found in conversations-org-v1. Specify '["<providerId>","<remoteSessionId>"]', "<providerId>::<remoteSessionId>", or --provider <id>.`,
   )
 }
 
-function hasKnownSessionFields(entry: Record<string, unknown>): boolean {
+export function hasKnownSessionFields(entry: Record<string, unknown>): boolean {
   for (const [k, v] of Object.entries(entry)) {
     if (k === 'ref') continue
     if (v !== undefined) return true
@@ -324,7 +366,8 @@ export function applySessionHiddenFlag(
     ? { ...resolved.existing }
     : { ref: { providerId: selector.providerId!, remoteSessionId: selector.remoteSessionId } }
   const prev = typeof existing.hidden === 'boolean' ? existing.hidden : undefined
-  if (prev === hidden) return { nextDoc, sessionKey: resolved.key, changed: false }
+  if (prev === hidden && !resolved.legacyKey) return { nextDoc, sessionKey: resolved.key, changed: false }
+  if (resolved.legacyKey) delete sessions[resolved.legacyKey]
   if (hidden === undefined) {
     delete existing.hidden
     if (hasKnownSessionFields(existing)) sessions[resolved.key] = existing
@@ -560,11 +603,28 @@ export function summarizeConversationsOrg(doc: Record<string, unknown>) {
   const sessions = isPlainRecord(doc.sessions) ? doc.sessions : {}
   const manuallyHidden: string[] = []
   const manuallyShown: string[] = []
+  let pinnedSessionCount = 0
+  let groupedSessionCount = 0
+  const tagMap = new Map<string, string>()
   for (const [k, raw] of Object.entries(sessions)) {
     if (!isPlainRecord(raw)) continue
     if (raw.hidden === true) manuallyHidden.push(k)
     else if (raw.hidden === false) manuallyShown.push(k)
+    if (raw.pinned === true) pinnedSessionCount += 1
+    if (typeof raw.groupId === 'string' && raw.groupId.trim()) groupedSessionCount += 1
+    if (Array.isArray(raw.tags)) {
+      for (const t of raw.tags) {
+        if (typeof t !== 'string' || !t.trim()) continue
+        const lower = t.trim().toLocaleLowerCase()
+        if (!tagMap.has(lower)) tagMap.set(lower, t.trim())
+      }
+    }
   }
+  const tags = [...tagMap.values()].sort((a, b) => a.localeCompare(b))
+  const pinnedProjects = Array.isArray(doc.pinnedProjects)
+    ? doc.pinnedProjects.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    : []
+  const archivedCount = isPlainRecord(doc.archivedSessions) ? Object.keys(doc.archivedSessions).length : 0
   const countsByScope: Record<string, number> = {}
   for (const rule of sidebarRules.rules) {
     countsByScope[rule.scope] = (countsByScope[rule.scope] ?? 0) + 1
@@ -573,6 +633,12 @@ export function summarizeConversationsOrg(doc: Record<string, unknown>) {
     groupMode: typeof doc.groupMode === 'string' ? doc.groupMode : 'custom',
     rulesMode: sidebarRules.mode,
     groups,
+    pinnedProjects,
+    pinnedSessionCount,
+    groupedSessionCount,
+    tagCount: tags.length,
+    tags,
+    archivedCount,
     manuallyHiddenCount: manuallyHidden.length,
     manuallyHidden,
     manuallyShownCount: manuallyShown.length,

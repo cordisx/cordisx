@@ -29,6 +29,20 @@ import {
   type SidebarRuleTarget,
   summarizeConversationsOrg,
 } from './conversations-org-rules.js'
+import {
+  applyCreateGroup,
+  applyDeleteGroup,
+  applyMoveSessionsToGroup,
+  applyProjectPin,
+  applyRenameGroup,
+  applyRenameSession,
+  applySessionPin,
+  applySessionTags,
+  applySetGroupMode,
+  GROUP_MODES,
+  listAllTagsFromDoc,
+} from './conversations-org-mutations.js'
+import { tryHandleConversationsViewCommand } from './conversations-view-commands.js'
 import type { CordisXCliRuntime } from './run-runtime.js'
 import { rootFromConfigPath } from './run-support.js'
 
@@ -37,8 +51,31 @@ const MAX_CONFLICT_RETRIES = 4
 export const CONVERSATIONS_COMMAND_HELP = `Usage:
   cordisx conversations status [--profile <id>] [--source <url>] [--json]
   cordisx conversations sections [--profile <id>] [--source <url>] [--json]
+  cordisx conversations group-mode <${GROUP_MODES.join('|')}> [--profile <id>] [--source <url>] [--json]
+  cordisx conversations group list [--profile <id>] [--source <url>] [--json]
+  cordisx conversations group create <name> [--id <id>] [--if-not-exists] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations group rename <id|name> <newName> [--profile <id>] [--source <url>] [--json]
+  cordisx conversations group delete <id|name> [--profile <id>] [--source <url>] [--json]
+  cordisx conversations move <session>... (--group <id|name> [--create-group] | --ungrouped [--override-native]) [--provider <id>] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations tag list [--profile <id>] [--source <url>] [--json]
+  cordisx conversations tag add <session>... --tag <tag> [--tag <tag2>...] [--provider <id>] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations tag remove <session>... --tag <tag> [--tag <tag2>...] [--provider <id>] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations tag set <session>... [--tag <tag>...] [--clear] [--provider <id>] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations pin <session>... [--provider <id>] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations unpin <session>... [--override-native] [--provider <id>] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations pin-project <project> [--profile <id>] [--source <url>] [--json]
+  cordisx conversations unpin-project <project> [--profile <id>] [--source <url>] [--json]
+  cordisx conversations rename <session> (<title> | --clear) [--provider <id>] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations collapse <sectionId> [--profile <id>] [--source <url>] [--json]
+  cordisx conversations expand <sectionId> [--profile <id>] [--source <url>] [--json]
+  cordisx conversations collapse-all [--profile <id>] [--source <url>] [--json]
+  cordisx conversations expand-all [--profile <id>] [--source <url>] [--json]
+  cordisx conversations reorder --section <sectionId> <session>... [--up | --down | --top | --bottom | --replace] [--provider <id>] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations archive <session>... [--provider <id>] [--host-id <id>] [--model <id>] [--cwd <path>] [--title <text>] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations restore <session>... [--provider <id>] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations archived [list] [--profile <id>] [--source <url>] [--json]
   cordisx conversations hide <sessionKey|remoteSessionId> [--provider <id>] [--profile <id>] [--source <url>] [--json]
-  cordisx conversations unhide <sessionKey|remoteSessionId> [--provider <id>] [--override] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations unhide <sessionKey|remoteSessionId> [--provider <id>] [--source <url>] [--json]
   cordisx conversations unhide-all (--section <id> | --all) [--profile <id>] [--source <url>] [--json]
   cordisx conversations hide-group <groupLabel> [--profile <id>] [--source <url>] [--json]
   cordisx conversations rules mode <blacklist|whitelist> [--profile <id>] [--source <url>] [--json]
@@ -219,12 +256,312 @@ export async function executeConversationsCommand(
     const payload = { profileId: common.profileId, source, revision, ...summary }
     const text = [
       `Conversations org (profile=${common.profileId}, revision=${revision}, groupMode=${summary.groupMode}, rulesMode=${summary.rulesMode})`,
+      `  Groups: ${summary.groups.length}, Pinned projects: ${summary.pinnedProjects.length}, Pinned chats: ${summary.pinnedSessionCount}, Grouped chats: ${summary.groupedSessionCount}, Tags: ${summary.tagCount}, Archived: ${summary.archivedCount}`,
       `  Manually hidden: ${summary.manuallyHiddenCount}`,
       `  Explicitly shown (rule override): ${summary.manuallyShownCount}`,
       `  Unified rules: ${summary.totalRules} (${summary.globalRuleCount} global, ${summary.ruleScopeCount} scope(s))`,
     ].join('\n')
     return emit(payload, text)
   }
+
+  if (subcommand === 'group-mode') {
+    const mode = args[0]
+    if (!mode) throw new CordisXConversationsCommandError(`group-mode requires one of: ${GROUP_MODES.join(', ')}`)
+    const outcome = await mutateOrgDocWithRetry(store, scope, doc => {
+      try {
+        const applied = applySetGroupMode(doc, mode)
+        return { nextDoc: applied.nextDoc, result: { groupMode: applied.groupMode, changed: applied.changed } }
+      } catch (error) {
+        throw new CordisXConversationsCommandError(error instanceof Error ? error.message : String(error))
+      }
+    })
+    return emit(
+      { ok: true, profileId: common.profileId, revision: outcome.revision, ...outcome.result },
+      `[conversations] group-mode set to ${outcome.result.groupMode} (revision=${outcome.revision})`,
+    )
+  }
+
+  if (subcommand === 'group') {
+    const [action, ...groupArgs] = args
+    if (!action || action === 'list') {
+      const { revision, doc } = await loadCurrentOrgDoc(store, scope)
+      const summary = summarizeConversationsOrg(doc)
+      const text = summary.groups.length === 0
+        ? 'No custom groups configured.'
+        : `Custom groups (${summary.groups.length}):\n${summary.groups.map(g => `  - ${g.id} (${g.name})`).join('\n')}`
+      return emit({ profileId: common.profileId, revision, groups: summary.groups }, text)
+    }
+    if (action === 'create') {
+      let id: string | undefined
+      let ifNotExists = false
+      const positionals: string[] = []
+      for (let i = 0; i < groupArgs.length; i += 1) {
+        const arg = groupArgs[i]!
+        if (arg === '--id') {
+          id = takeFlagValue(groupArgs, i, '--id')
+          i += 1
+        } else if (arg === '--if-not-exists') ifNotExists = true
+        else positionals.push(arg)
+      }
+      const name = positionals[0]
+      if (!name) throw new CordisXConversationsCommandError('group create requires <name>.')
+      const outcome = await mutateOrgDocWithRetry(store, scope, doc => {
+        try {
+          const applied = applyCreateGroup(doc, name, { ...(id ? { id } : {}), ifNotExists })
+          return { nextDoc: applied.nextDoc, result: { group: applied.group, created: applied.created } }
+        } catch (error) {
+          throw new CordisXConversationsCommandError(error instanceof Error ? error.message : String(error))
+        }
+      })
+      return emit(
+        { ok: true, profileId: common.profileId, revision: outcome.revision, ...outcome.result },
+        `[conversations] group ${
+          outcome.result.created ? 'created' : 'exists'
+        }: ${outcome.result.group.id} (${outcome.result.group.name})`,
+      )
+    }
+    if (action === 'rename') {
+      const [selector, newName] = groupArgs
+      if (!selector || !newName) {
+        throw new CordisXConversationsCommandError('group rename requires <id|name> <newName>.')
+      }
+      const outcome = await mutateOrgDocWithRetry(store, scope, doc => {
+        try {
+          const applied = applyRenameGroup(doc, selector, newName)
+          return { nextDoc: applied.nextDoc, result: { group: applied.group, changed: applied.changed } }
+        } catch (error) {
+          throw new CordisXConversationsCommandError(error instanceof Error ? error.message : String(error))
+        }
+      })
+      return emit(
+        { ok: true, profileId: common.profileId, revision: outcome.revision, ...outcome.result },
+        `[conversations] group renamed: ${outcome.result.group.id} -> ${outcome.result.group.name}`,
+      )
+    }
+    if (action === 'delete') {
+      const selector = groupArgs[0]
+      if (!selector) throw new CordisXConversationsCommandError('group delete requires <id|name>.')
+      const outcome = await mutateOrgDocWithRetry(store, scope, doc => {
+        try {
+          const applied = applyDeleteGroup(doc, selector)
+          return {
+            nextDoc: applied.nextDoc,
+            result: {
+              deleted: applied.deleted,
+              clearedSessions: applied.clearedSessions,
+              removedRules: applied.removedRules,
+            },
+          }
+        } catch (error) {
+          throw new CordisXConversationsCommandError(error instanceof Error ? error.message : String(error))
+        }
+      })
+      return emit(
+        { ok: true, profileId: common.profileId, revision: outcome.revision, ...outcome.result },
+        `[conversations] group deleted: ${outcome.result.deleted.id} (cleared=${outcome.result.clearedSessions} session(s), removed=${outcome.result.removedRules} rule(s))`,
+      )
+    }
+    throw new CordisXConversationsCommandError(`Unknown group subcommand: ${action}\n\n${CONVERSATIONS_COMMAND_HELP}`)
+  }
+
+  if (subcommand === 'move') {
+    let groupSelector: string | undefined
+    let createGroup = false
+    let ungrouped = false
+    let overrideNative = false
+    let provider: string | undefined
+    const selectors: string[] = []
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i]!
+      if (arg === '--group') {
+        groupSelector = takeFlagValue(args, i, '--group')
+        i += 1
+      } else if (arg === '--create-group') createGroup = true
+      else if (arg === '--ungrouped') ungrouped = true
+      else if (arg === '--override-native') overrideNative = true
+      else if (arg === '--provider') {
+        provider = takeFlagValue(args, i, '--provider')
+        i += 1
+      } else selectors.push(arg)
+    }
+    const outcome = await mutateOrgDocWithRetry(store, scope, doc => {
+      try {
+        const applied = applyMoveSessionsToGroup(doc, selectors, {
+          ...(groupSelector ? { groupSelector } : {}),
+          createGroup,
+          ungrouped,
+          overrideNative,
+          ...(provider ? { provider } : {}),
+        })
+        return {
+          nextDoc: applied.nextDoc,
+          result: {
+            ...(applied.targetGroup ? { targetGroup: applied.targetGroup } : { ungrouped: true }),
+            createdGroup: applied.createdGroup,
+            movedKeys: applied.movedKeys,
+          },
+        }
+      } catch (error) {
+        throw new CordisXConversationsCommandError(error instanceof Error ? error.message : String(error))
+      }
+    })
+    const targetLabel = 'targetGroup' in outcome.result && outcome.result.targetGroup
+      ? `${outcome.result.targetGroup.id} (${outcome.result.targetGroup.name})`
+      : 'ungrouped'
+    return emit(
+      { ok: true, profileId: common.profileId, revision: outcome.revision, ...outcome.result },
+      `[conversations] moved ${outcome.result.movedKeys.length} session(s) -> ${targetLabel}`,
+    )
+  }
+
+  if (subcommand === 'tag') {
+    const [action, ...tagArgs] = args
+    if (!action || action === 'list') {
+      const { revision, doc } = await loadCurrentOrgDoc(store, scope)
+      const tags = listAllTagsFromDoc(doc)
+      const text = tags.length === 0
+        ? 'No tags configured.'
+        : `Tags (${tags.length}):\n${tags.map(t => `  - ${t.tag} (${t.count})`).join('\n')}`
+      return emit({ profileId: common.profileId, revision, tags }, text)
+    }
+    if (action === 'add' || action === 'remove' || action === 'set') {
+      const rawTags: string[] = []
+      let provider: string | undefined
+      let clear = false
+      const selectors: string[] = []
+      for (let i = 0; i < tagArgs.length; i += 1) {
+        const arg = tagArgs[i]!
+        if (arg === '--tag') {
+          rawTags.push(takeFlagValue(tagArgs, i, '--tag'))
+          i += 1
+        } else if (arg === '--provider') {
+          provider = takeFlagValue(tagArgs, i, '--provider')
+          i += 1
+        } else if (arg === '--clear' && action === 'set') clear = true
+        else selectors.push(arg)
+      }
+      if (action === 'set' && !clear && rawTags.length === 0) {
+        throw new CordisXConversationsCommandError('tag set requires at least one --tag value or --clear.')
+      }
+      const outcome = await mutateOrgDocWithRetry(store, scope, doc => {
+        try {
+          const applied = applySessionTags(doc, selectors, action, clear ? [] : rawTags, provider)
+          return { nextDoc: applied.nextDoc, result: applied.updated }
+        } catch (error) {
+          throw new CordisXConversationsCommandError(error instanceof Error ? error.message : String(error))
+        }
+      })
+      return emit(
+        { ok: true, profileId: common.profileId, revision: outcome.revision, action, updated: outcome.result },
+        `[conversations] tag ${action} updated ${outcome.result.length} session(s)`,
+      )
+    }
+    throw new CordisXConversationsCommandError(`Unknown tag subcommand: ${action}\n\n${CONVERSATIONS_COMMAND_HELP}`)
+  }
+
+  if (subcommand === 'pin' || subcommand === 'unpin') {
+    let provider: string | undefined
+    let overrideNative = false
+    const selectors: string[] = []
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i]!
+      if (arg === '--provider') {
+        provider = takeFlagValue(args, i, '--provider')
+        i += 1
+      } else if (arg === '--override-native' && subcommand === 'unpin') overrideNative = true
+      else selectors.push(arg)
+    }
+    const pinnedValue = subcommand === 'pin' ? true : (overrideNative ? false : undefined)
+    const outcome = await mutateOrgDocWithRetry(store, scope, doc => {
+      try {
+        const applied = applySessionPin(doc, selectors, pinnedValue, provider)
+        return { nextDoc: applied.nextDoc, result: applied.updatedKeys }
+      } catch (error) {
+        throw new CordisXConversationsCommandError(error instanceof Error ? error.message : String(error))
+      }
+    })
+    return emit(
+      {
+        ok: true,
+        profileId: common.profileId,
+        revision: outcome.revision,
+        action: subcommand,
+        pinned: pinnedValue ?? null,
+        updatedKeys: outcome.result,
+      },
+      `[conversations] ${subcommand} updated ${outcome.result.length} session(s)`,
+    )
+  }
+
+  if (subcommand === 'pin-project' || subcommand === 'unpin-project') {
+    const projectInput = args[0]
+    if (!projectInput) throw new CordisXConversationsCommandError(`${subcommand} requires <project>.`)
+    const pinned = subcommand === 'pin-project'
+    const outcome = await mutateOrgDocWithRetry(store, scope, doc => {
+      try {
+        const applied = applyProjectPin(doc, projectInput, pinned)
+        return {
+          nextDoc: applied.nextDoc,
+          result: { projectKey: applied.projectKey, pinnedProjects: applied.pinnedProjects },
+        }
+      } catch (error) {
+        throw new CordisXConversationsCommandError(error instanceof Error ? error.message : String(error))
+      }
+    })
+    return emit(
+      { ok: true, profileId: common.profileId, revision: outcome.revision, pinned, ...outcome.result },
+      `[conversations] ${subcommand} "${outcome.result.projectKey}" (total=${outcome.result.pinnedProjects.length})`,
+    )
+  }
+
+  if (subcommand === 'rename') {
+    let provider: string | undefined
+    let clear = false
+    const positionals: string[] = []
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i]!
+      if (arg === '--provider') {
+        provider = takeFlagValue(args, i, '--provider')
+        i += 1
+      } else if (arg === '--clear') clear = true
+      else positionals.push(arg)
+    }
+    const [selector, title] = positionals
+    if (!selector) throw new CordisXConversationsCommandError('rename requires <session> (<title> | --clear).')
+    if (!clear && title === undefined) {
+      throw new CordisXConversationsCommandError('rename requires <title> or --clear.')
+    }
+    const outcome = await mutateOrgDocWithRetry(store, scope, doc => {
+      try {
+        const applied = applyRenameSession(doc, selector, clear ? undefined : title, provider)
+        return {
+          nextDoc: applied.nextDoc,
+          result: { sessionKey: applied.sessionKey, customTitle: applied.customTitle },
+        }
+      } catch (error) {
+        throw new CordisXConversationsCommandError(error instanceof Error ? error.message : String(error))
+      }
+    })
+    return emit(
+      { ok: true, profileId: common.profileId, revision: outcome.revision, ...outcome.result },
+      `[conversations] renamed ${outcome.result.sessionKey} -> ${outcome.result.customTitle ?? '(cleared)'}`,
+    )
+  }
+
+  const viewResult = await tryHandleConversationsViewCommand({
+    subcommand,
+    args,
+    profileId: common.profileId,
+    store,
+    scope,
+    helpText: CONVERSATIONS_COMMAND_HELP,
+    takeFlagValue,
+    emit,
+    loadCurrentOrgDoc: () => loadCurrentOrgDoc(store, scope),
+    mutateOrgDocWithRetry: edit => mutateOrgDocWithRetry(store, scope, edit),
+    makeError: message => new CordisXConversationsCommandError(message),
+  })
+  if (viewResult) return viewResult
 
   if (subcommand === 'sections') {
     const { revision, doc } = await loadCurrentOrgDoc(store, scope)
