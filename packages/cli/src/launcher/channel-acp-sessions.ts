@@ -88,6 +88,7 @@ export class ChannelAcpSessions {
       readonly platformApprovalReady?: () => boolean
       readonly platformTarget?: { readonly runtime: ChannelExternalRuntime; readonly providerId: string }
       readonly agyAppDataDir?: string
+      readonly agySkipPermissions?: () => Promise<boolean> | boolean
       readonly managed?: (id: string) => boolean
       readonly connect?: ChannelMemoryModelConnection
       readonly tools?: {
@@ -503,10 +504,13 @@ export class ChannelAcpSessions {
         ) throw Error('CONTINUATION_RECEIVER_CHANGED')
       }
       const ephemeralKey = apiKeyEnv !== undefined && projection.ephemeralKeyEnvs.has(apiKeyEnv)
+      const agySkipPermissions = session.runtime === 'agy' && !this.input.platformToolPolicy
+        && Boolean(await this.input.agySkipPermissions?.())
       const fingerprintService = ephemeralKey ? { ...service, apiKeyEnv: '<managed-selected-key>' } : service
       const fingerprint = createHash('sha256').update(JSON.stringify({
         service: fingerprintService,
         ...(nativeAgy ? { nativeAgy: agyNativeEnvironment(environment) } : {}),
+        ...(agySkipPermissions ? { agySkipPermissions: true } : {}),
         ephemeralKey,
         continuationPolicy: session.continuationPolicy,
         model: session.model,
@@ -577,6 +581,7 @@ export class ChannelAcpSessions {
           ? { agyAppDataDir: session.agyAppDataDir ?? this.input.agyAppDataDir }
           : {}),
         ...(this.input.platformToolPolicy ? { isolatedPlatform: true } : {}),
+        ...(agySkipPermissions ? { agySkipPermissions: true } : {}),
         handlers: {
           update: event => {
             const live = this.active.get(id)

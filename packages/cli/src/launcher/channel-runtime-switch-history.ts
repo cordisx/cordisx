@@ -45,6 +45,8 @@ export function channelRuntimeSwitchHistory(
   const steeredParents = new Set(Object.values(state.jobs).flatMap(job => job.steerParent ? [job.steerParent] : []))
   const bySequence = new Map<number, {
     job: ChannelConversationJob
+    prior: ChannelEventRef
+    mode: 'auto' | 'agent'
     text: string
     inputTruncated: boolean
     attachmentsOmitted: boolean
@@ -53,22 +55,28 @@ export function channelRuntimeSwitchHistory(
     const record = state.inputs[job.recordId], prior = record?.input.source.event, target = job.replyTarget
     if (
       job.bindingId !== intent.sourceBindingId || job.sessionId !== intent.sourceSessionId || job.state !== 'completed'
-      || !job.turnId || job.steeredInto || steeredParents.has(job.id) || job.terminalDelivery
-      || job.finalDeliveryEnabled !== true || !target || !record?.persisted || !record.accepted || !record.routed
+      || !job.turnId || job.steeredInto || steeredParents.has(job.id)
+      || !record?.persisted || !record.accepted || !record.routed
       || record.sequence < binding.fromSequence || record.sequence >= Number(before)
       || record.input.contract !== 'cordisx.channel-user-input/v1' || record.input.schemaVersion !== 1
       || record.input.role !== 'user' || record.input.source.kind !== 'channel'
       || !prior?.actor?.userId || prior.eventId.startsWith('reaction:')
       || prior.actor.adapterId !== prior.adapterId || prior.actor.accountId !== prior.accountId
       || prior.actor.tenantId !== prior.tenantId || !sameChannelPrincipal(source.input.source.event, prior)
-      || !sameConversation(target, prior) || target.kind !== prior.kind || !channelDispatchAllowed(state, prior)
+      || !channelDispatchAllowed(state, prior)
     ) continue
+    const autoReplyMode = job.finalDeliveryEnabled === true && !job.terminalDelivery && !!target
+      && sameConversation(target, prior) && target.kind === prior.kind
+    const agentReplyMode = job.finalDeliveryEnabled === false && ['direct', 'group'].includes(prior.kind)
+    if (!autoReplyMode && !agentReplyMode) continue
     const text = record.input.content.filter(part => part.type === 'text').map(part => part.text).join('\n')
       .replace(/\0/gu, '')
     if (!text) continue
     const rows = bySequence.get(record.sequence) ?? []
     rows.push({
       job,
+      prior,
+      mode: autoReplyMode ? 'auto' : 'agent',
       text: text.slice(0, 2048),
       inputTruncated: text.length > 2048,
       attachmentsOmitted: record.input.content.some(part => part.type !== 'text'),
@@ -79,13 +87,29 @@ export function channelRuntimeSwitchHistory(
     .map(([sequence, rows]) => ({ sequence, ...rows[0]! }))
     .sort((left, right) => right.sequence - left.sequence)
   const scanned = candidates.slice(0, 64)
-  const replies = access.runtime.confirmedDeliveryTexts(
-    scanned.map(({ job }) => ({
-      id: `delivery:${identity([job.id, state.inputs[job.recordId]!.input.source.event])}`,
-      target: job.replyTarget!,
-    })),
-    CALLER,
-  )
+  const autoItems = scanned.filter(item => item.mode === 'auto')
+  const agentItems = scanned.filter(item => item.mode === 'agent')
+  const autoReplies = autoItems.length
+    ? access.runtime.confirmedDeliveryTexts(
+      autoItems.map(({ job }) => ({
+        id: `delivery:${identity([job.id, state.inputs[job.recordId]!.input.source.event])}`,
+        target: job.replyTarget!,
+      })),
+      CALLER,
+    )
+    : []
+  const agentReplies = agentItems.length
+    ? access.runtime.confirmedSessionDeliveryTexts?.(
+      agentItems.map(({ job, prior }) => ({
+        sessionId: intent.sourceSessionId,
+        turnId: job.turnId!,
+        target: prior,
+      })),
+    ) ?? []
+    : []
+  let autoIndex = 0
+  let agentIndex = 0
+  const replies = scanned.map(item => item.mode === 'auto' ? autoReplies[autoIndex++] : agentReplies[agentIndex++])
   const entries: {
     sequence: number
     user: string

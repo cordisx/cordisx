@@ -154,3 +154,83 @@ export function confirmedGroupDeliveryText(
   ) return undefined
   return state.outbox[id]?.text.slice(0, 4_096)
 }
+
+export interface ConfirmedSessionDeliveryTextRequest {
+  readonly sessionId: string
+  readonly turnId: string
+  readonly target: import('./types.js').ChannelConversationRef
+}
+
+function readableOutboxText(record: import('./store.js').StoredOutboxRecord): string | undefined {
+  if (record.kind !== 'reply') return undefined
+  let raw: string | undefined
+  if (!record.content) raw = record.text
+  else if (record.content.type === 'text') raw = record.content.text || record.text
+  else if (record.content.type === 'richtext' && Array.isArray(record.content.blocks)) {
+    const lines: string[] = []
+    for (const block of record.content.blocks) {
+      if (!block || typeof block !== 'object') continue
+      if ('text' in block && typeof block.text === 'string') {
+        if (block.text) lines.push(block.text)
+      } else if ('type' in block && block.type === 'paragraph' && 'nodes' in block && Array.isArray(block.nodes)) {
+        const line = block.nodes
+          .map((node: unknown) =>
+            node && typeof node === 'object' && 'text' in node && typeof node.text === 'string' ? node.text : ''
+          )
+          .join('')
+        if (line) lines.push(line)
+      }
+    }
+    raw = lines.join('\n')
+  }
+  if (typeof raw !== 'string') return undefined
+  const cleaned = raw.replace(/\0/gu, '')
+  return cleaned.trim() ? cleaned : undefined
+}
+
+/** Launcher-only, bounded readback of confirmed agent-mode host-channel-tools text/richtext replies. */
+export function confirmedSessionDeliveryTexts(
+  state: ChannelStoreState,
+  requests: readonly ConfirmedSessionDeliveryTextRequest[],
+): readonly ({ readonly text: string; readonly truncated: boolean } | undefined)[] {
+  if (requests.length > 64) throw new Error('INVALID_REQUEST')
+  const keyOf = (
+    sessionId: string,
+    turnId: string,
+    target: import('./types.js').ChannelConversationRef,
+  ) =>
+    JSON.stringify([
+      sessionId,
+      turnId,
+      target.adapterId,
+      target.accountId,
+      target.tenantId,
+      target.conversationId,
+      target.kind,
+    ])
+  const grouped = new Map<string, { createdAt: string; text: string }[]>()
+  for (const record of Object.values(state.outbox)) {
+    const sessionId = record.sourceSession?.sessionId
+    const turnId = record.sourceSession?.turnId
+    if (
+      record.status !== 'sent' || !record.externalMessageId
+      || record.caller.source !== 'cordisx:native-channel' || record.caller.pluginId !== 'host-channel-tools'
+      || typeof sessionId !== 'string' || !sessionId || typeof turnId !== 'string' || !turnId
+      || !['direct', 'group'].includes(record.target.kind)
+    ) continue
+    const text = readableOutboxText(record)
+    if (!text) continue
+    const groupKey = keyOf(sessionId, turnId, record.target)
+    const list = grouped.get(groupKey) ?? []
+    list.push({ createdAt: String(record.createdAt), text })
+    grouped.set(groupKey, list)
+  }
+  return requests.map(request => {
+    const list = grouped.get(keyOf(request.sessionId, request.turnId, request.target))
+    if (!list?.length) return undefined
+    const combined = [...list].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map(item => item.text).join(
+      '\n\n',
+    )
+    return { text: combined.slice(0, 2048), truncated: combined.length > 2048 }
+  })
+}

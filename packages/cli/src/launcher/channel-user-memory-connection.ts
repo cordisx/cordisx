@@ -86,3 +86,20 @@ export function channelMemoryRuntimeConnection(input: {
     }
   }
 }
+
+/** Route owner-admitted managed providers through managedRuntime and others through configured services. */
+export function composeHeadlessManagedMemoryConnection(
+  config: Pick<HomeConfig, 'providers' | 'environmentVariables'>,
+  environment: NodeJS.ProcessEnv,
+  managedRuntime?: {
+    readonly owns: (id: string) => boolean
+    readonly connect: ChannelMemoryModelConnection
+  },
+): ChannelMemoryModelConnection {
+  const fallback = channelMemoryServiceConnection(config, environment)
+  if (!managedRuntime) return fallback
+  return (providerId, model, signal) =>
+    managedRuntime.owns(providerId)
+      ? managedRuntime.connect(providerId, model, signal)
+      : fallback(providerId, model, signal)
+}

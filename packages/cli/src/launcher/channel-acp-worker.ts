@@ -68,6 +68,7 @@ export class ChannelAcpWorker {
     readonly env: NodeJS.ProcessEnv
     readonly handlers: AcpTransportHandlers
     readonly isolatedPlatform?: boolean
+    readonly agySkipPermissions?: boolean
     readonly agyAppDataDir?: string
     readonly previousSelection?: { readonly providerId: string; readonly model: string }
     readonly additionalMcp?: McpServer
@@ -271,6 +272,8 @@ export class ChannelAcpWorker {
             '--stdio',
             ...(input.isolatedPlatform
               ? ['--sandbox', '--include-default-customizations=false', '--disable-telemetry']
+              : input.agySkipPermissions
+              ? ['--dangerously-skip-permissions']
               : []),
             ...(!nativeAgy && input.agyAppDataDir ? ['--app-data-dir', input.agyAppDataDir] : []),
           ]

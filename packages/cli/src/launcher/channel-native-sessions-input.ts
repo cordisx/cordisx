@@ -58,6 +58,34 @@ export interface ChannelNativeSessionsInput {
   readonly realtimeHub?: import('./session-realtime-hub.js').SessionRealtimeHub
 }
 
+/** Grant AGY --dangerously-skip-permissions only when both runtime-managed and full-access/never are active. */
+export function channelExternalAgySkipPermissions(
+  store: import('./channel-conversation-store.js').ChannelConversationStore,
+  execution: ChatExecutionPreferences | undefined,
+): { readonly agySkipPermissions?: () => Promise<boolean> } {
+  if (!execution) return {}
+  return {
+    agySkipPermissions: async () => {
+      if (store.snapshot().taskConfig.externalRuntimePermissions !== 'runtime-managed') return false
+      const settings = (await execution.defaults()).settings
+      return settings.execution === 'full-access' && settings.approval === 'never'
+    },
+  }
+}
+
+/** Combined realtime and AGY permission hooks for Channel-owned external ACP sessions. */
+export function channelExternalHooks(
+  store: import('./channel-conversation-store.js').ChannelConversationStore,
+  input: Pick<ChannelNativeSessionsInput, 'realtimeHub' | 'execution' | 'report'>,
+  onObservedDispatch: (operationId: string, sessionId: string, turnId: string) => void,
+) {
+  return {
+    ...channelExternalRealtimeHooks(store, input.realtimeHub, onObservedDispatch),
+    ...channelExternalAgySkipPermissions(store, input.execution),
+    ...(input.report ? { report: input.report } : {}),
+  }
+}
+
 /** Forward Channel-owned external ACP session lifecycle events into the realtime hub. */
 export function channelExternalRealtimeHooks(
   store: import('./channel-conversation-store.js').ChannelConversationStore,
