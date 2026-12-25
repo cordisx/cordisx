@@ -60,6 +60,7 @@ import { agentBridgeBindingPath, codexLaunchRecordPath } from './agent-bridge-pa
 import { createIntegrationStatus } from './integration-status.js'
 import { configuredSecret } from './agent-bridge-secret.js'
 import {
+  channelAutoCreateProjectExecution,
   type ChannelCodexPrepare,
   type ChannelPreparedCodexRequest,
   type ChannelProjectBind,
@@ -79,29 +80,10 @@ export { threadEntries, threadTranscript } from './agent-bridge-codex-history.js
 export { agentBridgeBindingPath, codexLaunchRecordPath } from './agent-bridge-paths.js'
 
 /**
- * The CordisX agent bridge: one owner-only HTTP endpoint on a Unix socket that
- * lets Codex Desktop and Claude Desktop act on each other's conversations.
- *
- * Both apps get the same tools (`list_sessions`, `read_session`, `start_session`,
- * `send_message`, `check_operation`) with an `app` argument naming the target,
- * so a new app is a new `app` value rather than new tool names.
- *
- * - `app: "codex"` runs on the Codex desktop's own app-server, so threads it
- *   reads or starts are the ones the Codex window shows.
- * - `app: "claude"` runs here, on the Claude profile `cordisx start claude`
- *   launched, with no Claude session open (see claude-host-sessions.ts). Only a
- *   message to a session the app has open right now waits in a queue until a
- *   Claude Code session's plugin polls `/claude/poll`, sends it with Claude's
- *   own session tools, and posts `/claude/result`.
- *
- * Every answer is the same wire shape on both sides (agent-bridge-contract.ts):
- * a result, or a failure carrying `status`, `reason`, `retryable` and
- * `howToContinue`, so an agent can recover without reading prose. A start or a
- * send returns an `operationId`; the same id answers with the same session
- * instead of starting a second one, and `check_operation` reports progress.
- *
- * The token binding lives in `<CORDISX_HOME>/run`; its socket uses a short,
- * owner-only temporary directory. Requests carry the token; nothing here accepts an endpoint or secret.
+ * Owner-only HTTP endpoint on a Unix socket letting Codex Desktop and Claude Desktop
+ * act on each other's conversations with shared wire shapes (`agent-bridge-contract.ts`).
+ * Operations carry an `operationId` for idempotency and `check_operation` for progress.
+ * The token binding lives in `<CORDISX_HOME>/run`; the socket lives in an owner-only tmp dir.
  */
 
 export interface AgentBridgeCodexAuthority {
@@ -446,10 +428,18 @@ export function createCodexBridgeHandler(
           turn.uncertain()
           const executionStart = nativeExecutionStart(execution)
           if (permissions !== undefined) delete executionStart.sandbox
+          const projectExec = channelAutoCreateProjectExecution(
+            executionStart,
+            projectStart,
+            projectId,
+            execution,
+            permissions,
+          )
           const started = object(
             await codex.nativeRequest('thread/start', {
               ...executionStart,
               ...projectStart,
+              ...projectExec.startOverride,
               cwd,
               ...(codex.preparationTools?.(String(args.operationId))
                 ? { dynamicTools: codex.preparationTools(String(args.operationId)) }
@@ -467,7 +457,11 @@ export function createCodexBridgeHandler(
           const link = codexThreadLink(threadId)
           turn.effected(threadId, link)
           codex.observedDispatch?.(String(args.operationId), threadId)
-          if (projectId && !await codex.bindCreatedProject!(threadId, projectId)) {
+          if (
+            projectId && !(projectExec.fullAccessProject
+              ? await codex.bindCreatedProject!(threadId, projectId, undefined, true)
+              : await codex.bindCreatedProject!(threadId, projectId))
+          ) {
             return turn.failed({
               status: 'failed',
               sessionId: threadId,

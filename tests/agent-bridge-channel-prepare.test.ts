@@ -2,7 +2,10 @@ import { expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { prepareChannelCodexSession } from '../packages/cli/src/launcher/agent-bridge-channel-prepare.js'
+import {
+  channelAutoCreateProjectExecution,
+  prepareChannelCodexSession,
+} from '../packages/cli/src/launcher/agent-bridge-channel-prepare.js'
 import { startAgentBridge } from '../packages/cli/src/launcher/agent-bridge.js'
 
 const request = {
@@ -148,4 +151,49 @@ it('exposes the same idle preparation through the desktop bridge owner', async (
     await bridge.close()
     await rm(root, { recursive: true, force: true })
   }
+})
+
+it('preserves full-access and networkAccess when auto-creating a project-bound Codex thread', () => {
+  const projectStart = {
+    cwd: '/project',
+    sandbox: 'workspace-write',
+    config: { 'sandbox_workspace_write.network_access': false, 'sandbox_workspace_write.writable_roots': ['/project'] },
+  }
+  const full = channelAutoCreateProjectExecution(
+    { sandbox: 'danger-full-access', config: { 'sandbox_workspace_write.network_access': true } },
+    projectStart,
+    'project-1',
+    { execution: 'full-access', approval: 'never', networkAccess: true },
+    undefined,
+  )
+  expect(full).toEqual({
+    fullAccessProject: true,
+    startOverride: { sandbox: 'danger-full-access', config: { 'sandbox_workspace_write.network_access': true } },
+  })
+
+  const netOnly = channelAutoCreateProjectExecution(
+    { sandbox: 'workspace-write', config: {} },
+    projectStart,
+    'project-1',
+    { execution: 'workspace-write', networkAccess: true },
+    undefined,
+  )
+  expect(netOnly).toEqual({
+    fullAccessProject: false,
+    startOverride: {
+      config: {
+        'sandbox_workspace_write.writable_roots': ['/project'],
+        'sandbox_workspace_write.network_access': true,
+      },
+    },
+  })
+
+  const restricted = channelAutoCreateProjectExecution(
+    { sandbox: 'workspace-write', config: {} },
+    projectStart,
+    'project-1',
+    { execution: 'workspace-write', networkAccess: false },
+    undefined,
+  )
+  expect(restricted).toEqual({ fullAccessProject: false, startOverride: {} })
 })
