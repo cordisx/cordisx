@@ -325,6 +325,7 @@ export function createNativeAgentModelsHandler(authority: NativeAgentModelsAutho
         app: _app,
         callerSessionId: _caller,
         callerSummary: _summary,
+        fullAccessProject: _fullAccessProject,
         verifyExecutionBeforeFirstTurn: _verified,
         ...rest
       } = args

@@ -7,6 +7,7 @@ import {
   prepareChannelCodexSession,
 } from '../packages/cli/src/launcher/agent-bridge-channel-prepare.js'
 import { startAgentBridge } from '../packages/cli/src/launcher/agent-bridge.js'
+import { channelAutoCreateExecutionArgs } from '../packages/cli/src/launcher/channel-native-sessions-input.js'
 
 const request = {
   operationId: 'channel:switch:operation',
@@ -153,7 +154,7 @@ it('exposes the same idle preparation through the desktop bridge owner', async (
   }
 })
 
-it('preserves full-access and networkAccess when auto-creating a project-bound Codex thread', () => {
+it('preserves full-access and networkAccess only for opted-in Channel project creation', () => {
   const projectStart = {
     cwd: '/project',
     sandbox: 'workspace-write',
@@ -165,11 +166,51 @@ it('preserves full-access and networkAccess when auto-creating a project-bound C
     'project-1',
     { execution: 'full-access', approval: 'never', networkAccess: true },
     undefined,
+    true,
+    'channel:1',
   )
   expect(full).toEqual({
     fullAccessProject: true,
     startOverride: { sandbox: 'danger-full-access', config: { 'sandbox_workspace_write.network_access': true } },
   })
+
+  expect(channelAutoCreateProjectExecution(
+    { sandbox: 'danger-full-access', config: { 'sandbox_workspace_write.network_access': true } },
+    projectStart,
+    'project-1',
+    { execution: 'full-access', approval: 'never', networkAccess: true },
+    undefined,
+    true,
+    'project-first',
+  )).toEqual({ fullAccessProject: false, startOverride: {} })
+
+  expect(channelAutoCreateProjectExecution(
+    { sandbox: 'danger-full-access', config: { 'sandbox_workspace_write.network_access': true } },
+    projectStart,
+    'project-1',
+    { execution: 'full-access', approval: 'never', networkAccess: true },
+    undefined,
+    false,
+    'channel:1',
+  )).toEqual({
+    fullAccessProject: false,
+    startOverride: {
+      config: {
+        'sandbox_workspace_write.writable_roots': ['/project'],
+        'sandbox_workspace_write.network_access': true,
+      },
+    },
+  })
+
+  expect(channelAutoCreateProjectExecution(
+    { sandbox: 'danger-full-access', config: {} },
+    projectStart,
+    'project-1',
+    { execution: 'full-access', approval: 'never' },
+    undefined,
+    false,
+    'channel:1',
+  )).toEqual({ fullAccessProject: false, startOverride: {} })
 
   const netOnly = channelAutoCreateProjectExecution(
     { sandbox: 'workspace-write', config: {} },
@@ -177,6 +218,8 @@ it('preserves full-access and networkAccess when auto-creating a project-bound C
     'project-1',
     { execution: 'workspace-write', networkAccess: true },
     undefined,
+    false,
+    'channel:1',
   )
   expect(netOnly).toEqual({
     fullAccessProject: false,
@@ -188,12 +231,60 @@ it('preserves full-access and networkAccess when auto-creating a project-bound C
     },
   })
 
-  const restricted = channelAutoCreateProjectExecution(
+  expect(channelAutoCreateProjectExecution(
+    { sandbox: 'workspace-write', config: {} },
+    projectStart,
+    'project-1',
+    { execution: 'workspace-write', networkAccess: true },
+    undefined,
+    false,
+    'project-first',
+  )).toEqual({ fullAccessProject: false, startOverride: {} })
+
+  expect(channelAutoCreateProjectExecution(
     { sandbox: 'workspace-write', config: {} },
     projectStart,
     'project-1',
     { execution: 'workspace-write', networkAccess: false },
     undefined,
-  )
-  expect(restricted).toEqual({ fullAccessProject: false, startOverride: {} })
+    false,
+    'channel:1',
+  )).toEqual({ fullAccessProject: false, startOverride: {} })
+})
+
+it('builds channelAutoCreateExecutionArgs with explicit fullAccessProject opt-in only when configured', () => {
+  expect(channelAutoCreateExecutionArgs(
+    { execution: 'full-access', approval: 'never', networkAccess: true },
+    undefined,
+    'high',
+    'project-1',
+  )).toEqual({
+    execution: { execution: 'full-access', approval: 'never', networkAccess: true, effort: 'high' },
+    fullAccessProject: true,
+  })
+  expect(channelAutoCreateExecutionArgs(
+    { execution: 'workspace-write', approval: 'never' },
+    { execution: 'full-access', networkAccess: true },
+    undefined,
+    'project-1',
+  )).toEqual({
+    execution: { execution: 'full-access', approval: 'never', networkAccess: true },
+    fullAccessProject: true,
+  })
+  expect(channelAutoCreateExecutionArgs(
+    { execution: 'full-access', approval: 'never' },
+    undefined,
+    undefined,
+    undefined,
+  )).toEqual({
+    execution: { execution: 'full-access', approval: 'never' },
+  })
+  expect(channelAutoCreateExecutionArgs(
+    { execution: 'workspace-write', approval: 'never' },
+    undefined,
+    undefined,
+    'project-1',
+  )).toEqual({
+    execution: { execution: 'workspace-write', approval: 'never' },
+  })
 })

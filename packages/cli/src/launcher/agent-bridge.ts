@@ -434,6 +434,8 @@ export function createCodexBridgeHandler(
             projectId,
             execution,
             permissions,
+            args.fullAccessProject === true,
+            String(args.operationId ?? ''),
           )
           const started = object(
             await codex.nativeRequest('thread/start', {
