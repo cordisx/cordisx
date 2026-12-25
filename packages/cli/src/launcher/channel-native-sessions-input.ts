@@ -2,6 +2,7 @@ import type { AgentBridge } from './agent-bridge.js'
 import type { NativeBridgeMethod } from './native-submission-control-server.js'
 import type { ChannelMemoryModelConnection } from './channel-user-memory-model.js'
 import type { ChannelNativeCliContext } from './channel-cli-context.js'
+import { type ChatExecutionSettings, mergeChatExecutionSettings } from '../chat-execution-settings.js'
 import type { ChatExecutionPreferences } from './chat-execution-preferences.js'
 
 export interface ChannelNativeSessionsInput {
@@ -56,6 +57,27 @@ export interface ChannelNativeSessionsInput {
     decision: 'accept' | 'acceptForSession' | 'decline',
   ) => void
   readonly realtimeHub?: import('./session-realtime-hub.js').SessionRealtimeHub
+}
+
+/** Build start_session execution args and opt into fullAccessProject only when explicitly configured. */
+export function channelAutoCreateExecutionArgs(
+  defaults: ChatExecutionSettings | undefined,
+  creationOverrides: ChatExecutionSettings | undefined,
+  effort: ChatExecutionSettings['effort'] | undefined,
+  projectId: string | undefined,
+): { readonly execution?: ChatExecutionSettings; readonly fullAccessProject?: true } {
+  const execution = mergeChatExecutionSettings(
+    mergeChatExecutionSettings(defaults ?? {}, creationOverrides ?? {}),
+    effort === undefined ? {} : { effort },
+  )
+  const fullAccess = Boolean(
+    projectId && execution.execution === 'full-access'
+      && (defaults?.execution === 'full-access' || creationOverrides?.execution === 'full-access'),
+  )
+  return {
+    ...(Object.keys(execution).length ? { execution } : {}),
+    ...(fullAccess ? { fullAccessProject: true } : {}),
+  }
 }
 
 /** Grant AGY --dangerously-skip-permissions only when both runtime-managed and full-access/never are active. */

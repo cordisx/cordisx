@@ -28,14 +28,14 @@ import {
   channelEventInitialTitleName,
   organizeDispatchedChannelChat,
 } from './channel-chat-organization.js'
-import { channelExternalHooks, type ChannelNativeSessionsInput } from './channel-native-sessions-input.js'
+import {
+  channelAutoCreateExecutionArgs,
+  channelExternalHooks,
+  type ChannelNativeSessionsInput,
+} from './channel-native-sessions-input.js'
 import { configuredChannelApprovalOperation } from './channel-cli-approval.js'
 import type { ChannelMessageContext } from './channel-message-context.js'
-import {
-  type ChatExecutionSettings,
-  mergeChatExecutionSettings,
-  nativeExecutionTurn,
-} from '../chat-execution-settings.js'
+import { type ChatExecutionSettings, nativeExecutionTurn } from '../chat-execution-settings.js'
 import { isDeepStrictEqual } from 'node:util'
 import { type ContinuationPolicy, ContinuationUsage } from './channel-continuation.js'
 import type { ContinuationConfiguration } from './channel-continuation-config.js'
@@ -868,10 +868,12 @@ export class ChannelNativeSessions {
           : undefined
         if (typeof provider?.defaultModelId === 'string') model = provider.defaultModelId
       }
-      const execution = sessionId === undefined && !continuation
-        ? mergeChatExecutionSettings(
-          mergeChatExecutionSettings((await this.input.execution?.defaults())?.settings ?? {}, creationOverrides ?? {}),
-          settings?.effort === undefined ? {} : { effort: settings.effort },
+      const autoExecution = sessionId === undefined && !continuation
+        ? channelAutoCreateExecutionArgs(
+          (await this.input.execution?.defaults())?.settings,
+          creationOverrides,
+          settings?.effort,
+          settings?.projectId,
         )
         : undefined
       let fast = settings?.fast ?? baseSelection.fast
@@ -922,9 +924,7 @@ export class ChannelNativeSessions {
                     ? { permissions: continuation.configuration.permissions }
                     : {}),
                 }
-                : execution === undefined || !Object.keys(execution).length
-                ? {}
-                : { execution }),
+                : autoExecution ?? {}),
             }
             : { sessionId }),
         }, signal),

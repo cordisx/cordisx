@@ -5,6 +5,38 @@ import type { AgentBridgeCodexAuthority } from './agent-bridge.js'
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 
+/** Preserve explicit full-access or networkAccess only for opted-in Channel project creation. */
+export function channelAutoCreateProjectExecution(
+  executionStart: Readonly<Record<string, unknown>>,
+  projectStart: Readonly<Record<string, unknown>>,
+  projectId: string | undefined,
+  execution: ChatExecutionSettings,
+  permissions: unknown,
+  requestedFullAccessProject: boolean,
+  operationId: string,
+): { readonly fullAccessProject: boolean; readonly startOverride: Record<string, unknown> } {
+  const isChannel = operationId.startsWith('channel:')
+  const fullAccessProject = Boolean(
+    isChannel && requestedFullAccessProject && projectId && permissions === undefined
+      && execution.execution === 'full-access',
+  )
+  if (fullAccessProject) {
+    return {
+      fullAccessProject: true,
+      startOverride: { sandbox: executionStart.sandbox, config: object(executionStart.config) },
+    }
+  }
+  if (isChannel && projectId && execution.networkAccess === true) {
+    return {
+      fullAccessProject: false,
+      startOverride: {
+        config: { ...object(projectStart.config), 'sandbox_workspace_write.network_access': true },
+      },
+    }
+  }
+  return { fullAccessProject: false, startOverride: {} }
+}
+
 export interface ChannelPreparedCodexRequest {
   readonly operationId: string
   readonly providerId: string
