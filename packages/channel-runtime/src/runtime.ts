@@ -35,15 +35,7 @@ import type {
 } from '@cordisx/protocol/channel-outbound/v1'
 import type { ChannelAdapterDefinitionV2 } from '@cordisx/protocol/channel-runtime/v2'
 import { type ChannelQuestionCard, validateQuestionCard } from './question-card.js'
-import {
-  type ConfirmedDeliveryTextRequest,
-  confirmedDeliveryTexts,
-  confirmedGroupDeliveryText,
-  deliverySnapshot,
-  inputsSince,
-  latestInputCursor,
-  ownsPlainCard,
-} from './consumer-readback.js'
+import * as readback from './consumer-readback.js'
 import { conversationReadback, localConversationRefs } from './conversation-readback.js'
 import {
   accountKey,
@@ -485,11 +477,15 @@ export class ChannelRuntime {
     return visibleConnections(this.snapshot(), this.#permissions, caller)
   }
   deliverySnapshot(id: string, caller: ChannelPluginIdentity) {
-    return this.#store.read(state => deliverySnapshot(state, id, caller))
+    return this.#store.read(state => readback.deliverySnapshot(state, id, caller))
   }
-  confirmedDeliveryTexts(requests: readonly ConfirmedDeliveryTextRequest[], caller: ChannelPluginIdentity) {
+  confirmedDeliveryTexts(requests: readonly readback.ConfirmedDeliveryTextRequest[], caller: ChannelPluginIdentity) {
     this.#assertRuntimeActive()
-    return this.#store.read(state => confirmedDeliveryTexts(state, requests, caller))
+    return this.#store.read(state => readback.confirmedDeliveryTexts(state, requests, caller))
+  }
+  confirmedSessionDeliveryTexts(requests: readonly readback.ConfirmedSessionDeliveryTextRequest[]) {
+    this.#assertRuntimeActive()
+    return this.#store.read(state => readback.confirmedSessionDeliveryTexts(state, requests))
   }
   confirmedGroupDeliveryText(
     id: string,
@@ -497,14 +493,14 @@ export class ChannelRuntime {
     target: import('./types.js').ChannelConversationRef,
   ) {
     this.#assertRuntimeActive()
-    return this.#store.read(state => confirmedGroupDeliveryText(state, id, caller, target))
+    return this.#store.read(state => readback.confirmedGroupDeliveryText(state, id, caller, target))
   }
   ownsPlainCard(target: import('./types.js').ChannelConversationRef, messageId: string): boolean {
     this.#assertRuntimeActive()
-    return this.#store.read(state => ownsPlainCard(state, target, messageId))
+    return this.#store.read(state => readback.ownsPlainCard(state, target, messageId))
   }
   latestInputCursor(): string {
-    return this.#store.read(latestInputCursor)
+    return this.#store.read(readback.latestInputCursor)
   }
   conversationReadback(ref: import('./types.js').ChannelConversationRef) {
     this.#assertRuntimeActive()
@@ -525,7 +521,7 @@ export class ChannelRuntime {
     limit = 50,
   ) {
     this.#assertRuntimeActive()
-    return inputsSince(this.#store.read(current => current), this.#permissions, caller, filters, cursor, limit)
+    return readback.inputsSince(this.#store.read(current => current), this.#permissions, caller, filters, cursor, limit)
   }
 
   async subscribe(

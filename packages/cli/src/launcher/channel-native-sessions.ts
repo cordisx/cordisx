@@ -28,7 +28,7 @@ import {
   channelEventInitialTitleName,
   organizeDispatchedChannelChat,
 } from './channel-chat-organization.js'
-import { channelExternalRealtimeHooks, type ChannelNativeSessionsInput } from './channel-native-sessions-input.js'
+import { channelExternalHooks, type ChannelNativeSessionsInput } from './channel-native-sessions-input.js'
 import { configuredChannelApprovalOperation } from './channel-cli-approval.js'
 import type { ChannelMessageContext } from './channel-message-context.js'
 import {
@@ -99,8 +99,7 @@ export class ChannelNativeSessions {
       store,
       ...this.input.external,
       ...channelAcpScopedToolAuthority(this.input.external, this.sources),
-      ...channelExternalRealtimeHooks(store, this.input.realtimeHub, (op, s, t) => this.observedDispatch(op, s, t)),
-      ...(this.input.report ? { report: this.input.report } : {}),
+      ...channelExternalHooks(store, this.input, (op, s, t) => this.observedDispatch(op, s, t)),
     })
     this.approvalObservers.attachExternal(listener => this.external!.approvals.subscribe(listener))
     registerChannelExternalTaskAuthority(this, { sessions: this.external, store, input: this.input })

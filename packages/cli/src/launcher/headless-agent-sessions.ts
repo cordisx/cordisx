@@ -26,6 +26,8 @@ export function headlessAgentSessions(input: {
   readonly catalog: () => Promise<
     readonly import('./native-model-provider-catalog.js').NativeModelProviderCatalogEntry[]
   >
+  readonly managed?: ((id: string) => boolean) | undefined
+  readonly connect?: import('./channel-user-memory-model.js').ChannelMemoryModelConnection | undefined
   native(): ChannelNativeSessions | undefined
   tools(): ChannelConversationTools | undefined
   closed(): boolean
@@ -85,6 +87,8 @@ export function headlessAgentSessions(input: {
         external: {
           config: () => loadHomeConfig(input.configPath),
           env: { ...input.environment, CORDISX_HOME: input.home },
+          ...(input.managed ? { managed: input.managed } : {}),
+          ...(input.connect ? { connect: input.connect } : {}),
         },
       }).catch(error => {
         if (pending === created) pending = undefined

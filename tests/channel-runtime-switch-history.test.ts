@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest'
+import { confirmedSessionDeliveryTexts } from '../packages/channel-runtime/src/consumer-readback.js'
 import { channelRuntimeSwitchHistory } from '../packages/cli/src/launcher/channel-runtime-switch-history.js'
 import { identity } from '../packages/cli/src/launcher/channel-conversation-refs.js'
 
@@ -174,4 +175,139 @@ it('reports clipping and advances past a full page of unconfirmed effects', () =
     beforeSequence: page.nextBeforeSequence,
   })
   expect(older.entries).toMatchObject([{ sequence: 1, truncated: true, attachmentsOmitted: false }])
+})
+
+it('reads confirmed agent-mode host-channel-tools replies while preserving isolation', () => {
+  const f = fixture('group')
+  const confirmedSessionDeliveryTextsMock = vi.fn((requests: { turnId: string }[]) =>
+    requests.map(request =>
+      request.turnId === 'turn-agent-1'
+        ? { text: 'richtext reply 1', truncated: false }
+        : undefined
+    )
+  )
+  const access = {
+    runtime: {
+      confirmedDeliveryTexts: f.confirmedDeliveryTexts,
+      confirmedSessionDeliveryTexts: confirmedSessionDeliveryTextsMock,
+    },
+    accounts: f.access.accounts,
+  }
+  const addAgent = (id: string, sequence: number, userId = 'alice') => {
+    const record = {
+      recordId: id,
+      persisted: true,
+      accepted: true,
+      routed: true,
+      sequence,
+      input: {
+        contract: 'cordisx.channel-user-input/v1',
+        schemaVersion: 1,
+        role: 'user',
+        content: [{ type: 'text', text: `agent q ${id}` }],
+        source: { kind: 'channel', event: f.event(id, userId) },
+      },
+    }
+    f.state.inputs[id] = record
+    f.state.jobs[id] = {
+      id,
+      recordId: id,
+      bindingId: 'binding',
+      sessionId: 'source',
+      state: 'completed',
+      turnId: `turn-${id}`,
+      finalDeliveryEnabled: false,
+    }
+  }
+  addAgent('agent-1', 10)
+  addAgent('agent-other-user', 11, 'bob')
+  addAgent('agent-mixed', 12)
+  f.state.jobs['agent-child'] = { id: 'agent-child', steerParent: 'agent-mixed' }
+
+  const page = channelRuntimeSwitchHistory(f.state, access as never, f.event('current'), 'target', { limit: 8 })
+  expect(page.entries).toEqual([{
+    sequence: 10,
+    user: 'agent q agent-1',
+    assistant: 'richtext reply 1',
+    truncated: false,
+    attachmentsOmitted: false,
+  }])
+  expect(f.confirmedDeliveryTexts).not.toHaveBeenCalled()
+  expect(confirmedSessionDeliveryTextsMock).toHaveBeenCalledTimes(1)
+  expect(JSON.stringify(page)).not.toContain('agent-other-user')
+  expect(JSON.stringify(page)).not.toContain('agent-mixed')
+})
+
+it('extracts sent host-channel-tools text and richtext replies and excludes unauthorized entries', () => {
+  const target = {
+    adapterId: 'feishu',
+    accountId: 'account',
+    tenantId: 'tenant',
+    conversationId: 'chat',
+    kind: 'group' as const,
+  }
+  const otherTarget = { ...target, conversationId: 'other-chat' }
+  const toolsCaller = { source: 'cordisx:native-channel', pluginId: 'host-channel-tools', generation: 'g1' }
+  const consumerCaller = {
+    source: 'cordisx:channel-consumer',
+    pluginId: 'host-channel-consumer',
+    generation: 'profile',
+  }
+  const base = {
+    accountKey: 'k',
+    generation: 1,
+    kind: 'reply',
+    status: 'sent',
+    attempts: 1,
+    updatedAt: '2026-12-25T07:00:00.000Z',
+    externalMessageId: 'om_1',
+    sourceSession: { sessionId: 's1', turnId: 't1', origin: 'cli' },
+    target,
+    caller: toolsCaller,
+  }
+  const storeState = {
+    outbox: {
+      a: {
+        ...base,
+        createdAt: '2026-12-25T07:00:02.000Z',
+        text: '',
+        content: {
+          type: 'richtext',
+          blocks: [
+            { text: 'line 1', style: 'plain' },
+            {
+              type: 'paragraph',
+              nodes: [{ type: 'text', text: 'line 2', style: 'plain' }, { type: 'mention', userId: 'u1' }],
+            },
+          ],
+        },
+      },
+      b: { ...base, createdAt: '2026-12-25T07:00:01.000Z', text: 'first reply' },
+      pending: { ...base, createdAt: '2026-12-25T07:00:03.000Z', status: 'queued', text: 'ignore pending' },
+      wrongCaller: { ...base, createdAt: '2026-12-25T07:00:04.000Z', caller: consumerCaller, text: 'ignore caller' },
+      wrongChat: { ...base, createdAt: '2026-12-25T07:00:05.000Z', target: otherTarget, text: 'ignore other chat' },
+      cardOnly: {
+        ...base,
+        createdAt: '2026-12-25T07:00:06.000Z',
+        text: '',
+        content: { type: 'card', title: 't', body: 'ignore card' },
+      },
+      longTurn: {
+        ...base,
+        sourceSession: { sessionId: 's1', turnId: 't2', origin: 'cli' },
+        createdAt: '2026-12-25T07:00:07.000Z',
+        text: 'z'.repeat(2100),
+      },
+    },
+  }
+  const results = confirmedSessionDeliveryTexts(storeState as never, [
+    { sessionId: 's1', turnId: 't1', target },
+    { sessionId: 's1', turnId: 't2', target },
+    { sessionId: 's1', turnId: 'missing', target },
+  ])
+  expect(results).toEqual([
+    { text: 'first reply\n\nline 1\nline 2', truncated: false },
+    { text: 'z'.repeat(2048), truncated: true },
+    undefined,
+  ])
 })

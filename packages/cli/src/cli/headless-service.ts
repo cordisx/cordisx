@@ -31,7 +31,7 @@ import { headlessModelSelection } from '../launcher/headless-model-selection.js'
 import { headlessResumeSelection } from '../launcher/headless-resume-selection.js'
 import { ContextObservations } from '../launcher/context-observations.js'
 import { attachNativeContextObserver, NativeContextObserver } from '../launcher/native-context-observer.js'
-import { channelMemoryServiceConnection } from '../launcher/channel-user-memory-connection.js'
+import { composeHeadlessManagedMemoryConnection } from '../launcher/channel-user-memory-connection.js'
 import { headlessLiveBudgetEnabled, prepareHeadlessStaticCatalog } from '../launcher/headless-static-catalog.js'
 import { CHANNEL_PREPARATION_TOOLS, handlePreparationToolCall } from '../launcher/channel-live-dynamic-tools.js'
 import type { ChannelConversationTools } from '../launcher/channel-conversation-tools.js'
@@ -781,9 +781,13 @@ export async function startHeadlessService(input: {
       },
     })
     cleanup.push(() => chatConfiguration.close())
+    const fallbackEnv = forceNativeOpenAiForRecovery && input.environment.CORDISX_HEADLESS_PROVIDER_ID
+      && input.environment.CORDISX_HEADLESS_MODEL_ID
     const externalHome = channelExternalRuntimeHome(input.homeDir, input.profileId)
+    const memoryConnect = composeHeadlessManagedMemoryConnection(homeConfig, backendEnvironment, input.managedRuntime)
+    const managedExternal = input.managedRuntime ? { managed: input.managedRuntime.owns, connect: memoryConnect } : {}
     native = new ChannelNativeSessions({
-      memoryConnect: channelMemoryServiceConnection(homeConfig, backendEnvironment),
+      memoryConnect,
       codexHome: input.codexHome,
       bridge: () => bridge,
       nativeRequest,
@@ -801,6 +805,7 @@ export async function startHeadlessService(input: {
           CLAUDE_CONFIG_DIR: externalHome.claudeHome,
         },
         agyAppDataDir: externalHome.agyAppDataDir,
+        ...managedExternal,
         channel: (operation, value, metadata) =>
           activeChannelTools()?.call(operation, value, metadata)
             ?? Promise.resolve({ status: 'unavailable', code: 'CHANNEL_UNAVAILABLE' }),
@@ -812,16 +817,10 @@ export async function startHeadlessService(input: {
         return version
       },
       get fallbackProviderId() {
-        return forceNativeOpenAiForRecovery && input.environment.CORDISX_HEADLESS_PROVIDER_ID
-            && input.environment.CORDISX_HEADLESS_MODEL_ID
-          ? input.environment.CORDISX_HEADLESS_PROVIDER_ID
-          : undefined
+        return fallbackEnv ? input.environment.CORDISX_HEADLESS_PROVIDER_ID : undefined
       },
       get fallbackModel() {
-        return forceNativeOpenAiForRecovery && input.environment.CORDISX_HEADLESS_PROVIDER_ID
-            && input.environment.CORDISX_HEADLESS_MODEL_ID
-          ? input.environment.CORDISX_HEADLESS_MODEL_ID
-          : undefined
+        return fallbackEnv ? input.environment.CORDISX_HEADLESS_MODEL_ID : undefined
       },
       get crossProviderForkReady() {
         return configuredRecoveryAvailable ? crossProviderRecoveryReady : undefined
@@ -876,6 +875,7 @@ export async function startHeadlessService(input: {
       nativeRequest,
       events: sessionEvents.events,
       catalog: async () => (await models('list', {})).providers ?? [],
+      ...managedExternal,
       native: () => native,
       tools: activeChannelTools,
       closed: () => closing !== undefined,
