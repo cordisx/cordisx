@@ -384,6 +384,7 @@ describe('QuotaHistoryChart multi-series and single-series rendering', () => {
 
 describe('RuntimeSubscriptionDetailPage compact rows & responsive layout', () => {
   it('collapses idle AGY windows, marks multi-window grid, and omits duplicate remaining text in legend', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-22T08:00:00Z'))
     const fixture = reactManagerFixture()
     try {
       const fetchSpy = vi.fn(async (url: string) => {
