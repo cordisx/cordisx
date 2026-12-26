@@ -608,6 +608,48 @@ describe('cordisx conversations CLI', () => {
       )
       assert.deepEqual(rRep.order, ['["openai","s3"]', '["openai","s1"]'])
 
+      // reorder-sections: explicit order, directional moves, replace, mode isolation, __pinned__ guard, group delete pruning
+      const rs1 = JSON.parse(
+        (await executeConversationsCommand(
+          ['reorder-sections', '--mode', 'custom', 'custom:grp-a', 'native-group:game', 'custom:', '--json'],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.equal(rs1.mode, 'custom')
+      assert.deepEqual(rs1.order, ['custom:grp-a', 'native-group:game', 'custom:'])
+      const rsUp = JSON.parse(
+        (await executeConversationsCommand(
+          ['reorder-sections', 'native-group:game', '--up', '--json'],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.deepEqual(rsUp.order, ['native-group:game', 'custom:grp-a', 'custom:'])
+      const rsBot = JSON.parse(
+        (await executeConversationsCommand(
+          ['reorder-sections', 'native-group:game', '--bottom', '--json'],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.deepEqual(rsBot.order, ['custom:grp-a', 'custom:', 'native-group:game'])
+      const rsRep = JSON.parse(
+        (await executeConversationsCommand(
+          ['reorder-sections', '--mode', 'project', 'project:b', 'project:a', '--replace', '--json'],
+          { homeDir: tempRoot },
+        )).output,
+      )
+      assert.equal(rsRep.mode, 'project')
+      assert.deepEqual(rsRep.order, ['project:b', 'project:a'])
+      await assert.rejects(
+        executeConversationsCommand(['reorder-sections', '__pinned__', '--top', '--json'], { homeDir: tempRoot }),
+        /cannot be reordered/i,
+      )
+      await assert.rejects(
+        executeConversationsCommand(['reorder-sections', '--mode', 'invalid', 'custom:', '--json'], {
+          homeDir: tempRoot,
+        }),
+        /Invalid group mode/i,
+      )
+
       // local archive / archived list / status archivedCount / restore
       const arch = JSON.parse(
         (await executeConversationsCommand(
@@ -634,6 +676,15 @@ describe('cordisx conversations CLI', () => {
         (await executeConversationsCommand(['archived', 'list', '--json'], { homeDir: tempRoot })).output,
       )
       assert.equal(archAfter.count, 0)
+
+      // group delete prunes deleted custom section from sectionOrder.custom without touching other modes
+      await executeConversationsCommand(['group', 'delete', 'grp-a', '--json'], { homeDir: tempRoot })
+      doc = await store.load(scope, CONVERSATIONS_ORG_DOC_ID)
+      if (doc.status === 'loaded') {
+        const so = (doc.snapshot.value as Record<string, unknown>).sectionOrder as Record<string, string[]>
+        assert.deepEqual(so.custom, ['custom:', 'native-group:game'])
+        assert.deepEqual(so.project, ['project:b', 'project:a'])
+      }
     } finally {
       await rm(tempRoot, { recursive: true, force: true })
     }

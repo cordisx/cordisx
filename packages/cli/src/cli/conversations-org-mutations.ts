@@ -22,6 +22,7 @@ export const MAX_TAG_LENGTH = 32
 export const MAX_TAGS_PER_SESSION = 12
 export const MAX_CUSTOM_TITLE_LENGTH = 80
 export const MAX_ARCHIVED_SESSIONS = 200
+export const MAX_SECTION_ORDER_ENTRIES = 256
 
 const VALID_GROUP_MODES = new Set<string>(GROUP_MODES)
 
@@ -73,6 +74,25 @@ function readOrderMap(doc: Record<string, unknown>): Record<string, string[]> {
   const out: Record<string, string[]> = {}
   for (const [k, v] of Object.entries(doc.order)) {
     if (Array.isArray(v)) out[k] = v.filter((item): item is string => typeof item === 'string')
+  }
+  return out
+}
+
+function readSectionOrderMap(doc: Record<string, unknown>): Record<string, string[]> {
+  if (!isPlainRecord(doc.sectionOrder)) return {}
+  const out: Record<string, string[]> = {}
+  for (const [modeKey, list] of Object.entries(doc.sectionOrder)) {
+    if (!VALID_GROUP_MODES.has(modeKey) || !Array.isArray(list)) continue
+    const seen = new Set<string>()
+    const clean: string[] = []
+    for (const item of list) {
+      if (typeof item === 'string' && item && item !== PINNED_SECTION_ID && !seen.has(item)) {
+        seen.add(item)
+        clean.push(item)
+        if (clean.length >= MAX_SECTION_ORDER_ENTRIES) break
+      }
+    }
+    if (clean.length > 0) out[modeKey] = clean
   }
   return out
 }
@@ -237,6 +257,15 @@ export function applyDeleteGroup(
   const order = readOrderMap(nextDoc)
   delete order[removedSectionId]
   nextDoc.order = order
+
+  const sectionOrder = readSectionOrderMap(nextDoc)
+  if (sectionOrder.custom) {
+    const filtered = sectionOrder.custom.filter(id => id !== removedSectionId)
+    if (filtered.length > 0) sectionOrder.custom = filtered
+    else delete sectionOrder.custom
+    if (Object.keys(sectionOrder).length > 0) nextDoc.sectionOrder = sectionOrder
+    else delete nextDoc.sectionOrder
+  }
 
   const collapsedSections = isPlainRecord(nextDoc.collapsedSections) ? { ...nextDoc.collapsedSections } : {}
   delete collapsedSections[removedSectionId]
@@ -596,6 +625,77 @@ export function applyReorderSection(
   else delete orderMap[cleanSectionId]
   nextDoc.order = orderMap
   return { nextDoc, sectionId: cleanSectionId, order: nextList }
+}
+
+export function applyReorderSections(
+  doc: Record<string, unknown>,
+  sectionIds: readonly string[],
+  options: { readonly mode?: string; readonly direction?: ReorderDirection; readonly replace?: boolean } = {},
+): { readonly nextDoc: Record<string, unknown>; readonly mode: GroupMode; readonly order: string[] } {
+  const rawMode = options.mode !== undefined
+    ? options.mode.trim()
+    : (typeof doc.groupMode === 'string' && VALID_GROUP_MODES.has(doc.groupMode) ? doc.groupMode : 'custom')
+  if (!VALID_GROUP_MODES.has(rawMode)) {
+    throw new Error(`Invalid group mode "${rawMode}". Expected one of: ${GROUP_MODES.join(', ')}.`)
+  }
+  const mode = rawMode as GroupMode
+  if (sectionIds.length === 0) throw new Error('Specify at least one section identifier.')
+  const cleanedIds: string[] = []
+  for (const raw of sectionIds) {
+    const id = raw.trim()
+    if (!id) throw new Error('Section identifier cannot be empty.')
+    if (id === PINNED_SECTION_ID) {
+      throw new Error(`Pinned section (${PINNED_SECTION_ID}) stays fixed at the top and cannot be reordered.`)
+    }
+    cleanedIds.push(id)
+  }
+
+  const nextDoc = cloneOrgDoc(doc)
+  const sectionOrderMap = readSectionOrderMap(nextDoc)
+  const existing = [...(sectionOrderMap[mode] ?? [])]
+
+  let nextList: string[]
+  if (options.direction) {
+    if (cleanedIds.length !== 1) {
+      throw new Error(`Directional reorder (--${options.direction}) requires exactly one section identifier.`)
+    }
+    const targetId = cleanedIds[0]!
+    nextList = [...existing]
+    let idx = nextList.indexOf(targetId)
+    if (idx < 0) {
+      nextList.push(targetId)
+      idx = nextList.length - 1
+    }
+    if (options.direction === 'up' && idx > 0) {
+      ;[nextList[idx - 1], nextList[idx]] = [nextList[idx]!, nextList[idx - 1]!]
+    } else if (options.direction === 'down' && idx < nextList.length - 1) {
+      ;[nextList[idx + 1], nextList[idx]] = [nextList[idx]!, nextList[idx + 1]!]
+    } else if (options.direction === 'top') {
+      nextList.splice(idx, 1)
+      nextList.unshift(targetId)
+    } else if (options.direction === 'bottom') {
+      nextList.splice(idx, 1)
+      nextList.push(targetId)
+    }
+  } else {
+    const deduped: string[] = []
+    const seen = new Set<string>()
+    for (const id of cleanedIds) {
+      if (seen.has(id)) continue
+      seen.add(id)
+      deduped.push(id)
+    }
+    nextList = options.replace
+      ? deduped
+      : [...deduped, ...existing.filter(id => !seen.has(id))]
+  }
+
+  nextList = nextList.slice(0, MAX_SECTION_ORDER_ENTRIES)
+  if (nextList.length > 0) sectionOrderMap[mode] = nextList
+  else delete sectionOrderMap[mode]
+  if (Object.keys(sectionOrderMap).length > 0) nextDoc.sectionOrder = sectionOrderMap
+  else delete nextDoc.sectionOrder
+  return { nextDoc, mode, order: nextList }
 }
 
 export function applyArchiveSessions(
