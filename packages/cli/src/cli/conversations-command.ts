@@ -72,6 +72,9 @@ export const CONVERSATIONS_COMMAND_HELP = `Usage:
   cordisx conversations collapse-all [--profile <id>] [--source <url>] [--json]
   cordisx conversations expand-all [--profile <id>] [--source <url>] [--json]
   cordisx conversations reorder --section <sectionId> <session>... [--up | --down | --top | --bottom | --replace] [--provider <id>] [--profile <id>] [--source <url>] [--json]
+  cordisx conversations reorder-sections [--mode <${
+  GROUP_MODES.join('|')
+}>] <sectionId>... [--up | --down | --top | --bottom | --replace] [--profile <id>] [--source <url>] [--json]
   cordisx conversations archive <session>... [--provider <id>] [--host-id <id>] [--model <id>] [--cwd <path>] [--title <text>] [--profile <id>] [--source <url>] [--json]
   cordisx conversations restore <session>... [--provider <id>] [--profile <id>] [--source <url>] [--json]
   cordisx conversations archived [list] [--profile <id>] [--source <url>] [--json]

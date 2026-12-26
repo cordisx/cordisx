@@ -2,6 +2,7 @@ import type { OwnerDocumentStore, OwnerDocumentStoreScope } from '../launcher/ow
 import {
   applyArchiveSessions,
   applyReorderSection,
+  applyReorderSections,
   applyRestoreArchivedSessions,
   applySetAllSectionsCollapsed,
   applySetSectionCollapsed,
@@ -116,6 +117,44 @@ export async function tryHandleConversationsViewCommand(
     return emit(
       { ok: true, profileId, revision: outcome.revision, ...outcome.result },
       `[conversations] reordered ${outcome.result.sectionId} (${outcome.result.order.length} item(s))`,
+    )
+  }
+
+  if (subcommand === 'reorder-sections') {
+    let mode: string | undefined
+    let direction: ReorderDirection | undefined
+    let replace = false
+    const sectionIds: string[] = []
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i]!
+      if (arg === '--mode') {
+        mode = takeFlagValue(args, i, '--mode')
+        i += 1
+      } else if (arg === '--replace') replace = true
+      else if (arg === '--up') direction = 'up'
+      else if (arg === '--down') direction = 'down'
+      else if (arg === '--top') direction = 'top'
+      else if (arg === '--bottom') direction = 'bottom'
+      else sectionIds.push(arg)
+    }
+    const outcome = await mutateOrgDocWithRetry(doc => {
+      try {
+        const applied = applyReorderSections(doc, sectionIds, {
+          ...(mode ? { mode } : {}),
+          ...(direction ? { direction } : {}),
+          replace,
+        })
+        return {
+          nextDoc: applied.nextDoc,
+          result: { mode: applied.mode, order: applied.order },
+        }
+      } catch (error) {
+        throw makeError(error instanceof Error ? error.message : String(error))
+      }
+    })
+    return emit(
+      { ok: true, profileId, revision: outcome.revision, ...outcome.result },
+      `[conversations] reordered sections for mode=${outcome.result.mode} (${outcome.result.order.length} section(s))`,
     )
   }
 
