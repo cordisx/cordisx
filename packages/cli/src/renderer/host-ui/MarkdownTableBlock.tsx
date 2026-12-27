@@ -425,6 +425,7 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
   const [menuOpen, setMenuOpen] = useState(false)
   const [placement, setPlacement] = useState<'outside' | 'inside'>('inside')
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
+  const [isWideTable, setIsWideTable] = useState(false)
   const [dimensions, setDimensions] = useState<{ readonly rows: number; readonly cols: number } | null>(null)
   const titleId = `cxr-md-table-title-${useId().replace(/:/gu, '')}`
 
@@ -510,6 +511,8 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
   useLayoutEffect(() => {
     const resolved = resolveCurrentTableId()
     if (!resolved) return
+    const nextWide = resolved.data.columnCount >= 5
+    setIsWideTable(current => current === nextWide ? current : nextWide)
     const view = resolved.doc.defaultView
     if (!view) return
     const syncHash = (resetDismissed: boolean) => {
@@ -655,6 +658,7 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
         ref={shellRef}
         className="cxr-markdown-table-shell"
         data-markdown-table-shell="true"
+        data-wide-table={isWideTable ? 'true' : undefined}
         data-actions-placement={placement}
         data-actions-active={copiedKind !== null || menuOpen ? 'true' : undefined}
       >

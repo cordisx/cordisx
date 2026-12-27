@@ -92,6 +92,38 @@ export interface PublicMarkdownViewerProps {
   readonly 'aria-label'?: string
 }
 
+type MarkdownComponentProps<Tag extends 'a' | 'code' | 'img' | 'video' | 'table'> =
+  & ComponentPropsWithoutRef<Tag>
+  & { readonly node?: unknown }
+
+function MarkdownLink({ href, children, node: _node, ...props }: MarkdownComponentProps<'a'>) {
+  const external = href?.startsWith('https://') || href?.startsWith('http://')
+  return (
+    <a {...props} href={href} {...(external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>{children}</a>
+  )
+}
+
+function MarkdownCode({ className: codeClassName, children, node: _node, ...props }: MarkdownComponentProps<'code'>) {
+  const language = /(?:^|\s)language-([^\s]+)/u.exec(codeClassName ?? '')?.[1]
+  return (
+    <code {...props} className={codeClassName} {...(language === undefined ? {} : { 'data-language': language })}>
+      {children}
+    </code>
+  )
+}
+
+function MarkdownImg({ node: _node, ...props }: MarkdownComponentProps<'img'>) {
+  return <img {...props} loading="lazy" decoding="async" />
+}
+
+function MarkdownVideo({ node: _node, ...props }: MarkdownComponentProps<'video'>) {
+  return <video {...props} controls preload="metadata" />
+}
+
+function MarkdownTable({ children, node: _node, ...props }: MarkdownComponentProps<'table'>) {
+  return <MarkdownTableBlock {...props}>{children}</MarkdownTableBlock>
+}
+
 /** Public Host-owned Markdown projection with sanitized media and theme-aware code. */
 export function PublicMarkdownViewer({ source, className, 'aria-label': ariaLabel }: PublicMarkdownViewerProps) {
   const article = useRef<HTMLElement>(null)
@@ -101,36 +133,14 @@ export function PublicMarkdownViewer({ source, className, 'aria-label': ariaLabe
     if (element !== null) void highlightSafeMarkdownCodeBlocks(element, theme).catch(() => undefined)
   }, [source, theme])
   const components = useMemo(() => ({
-    a: ({ href, children, node: _node, ...props }: ComponentPropsWithoutRef<'a'> & { readonly node?: unknown }) => {
-      const external = href?.startsWith('https://') || href?.startsWith('http://')
-      return (
-        <a {...props} href={href} {...(external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>{children}</a>
-      )
-    },
-    code: (
-      { className: codeClassName, children, node: _node, ...props }: ComponentPropsWithoutRef<'code'> & {
-        readonly node?: unknown
-      },
-    ) => {
-      const language = /(?:^|\s)language-([^\s]+)/u.exec(codeClassName ?? '')?.[1]
-      return (
-        <code {...props} className={codeClassName} {...(language === undefined ? {} : { 'data-language': language })}>
-          {children}
-        </code>
-      )
-    },
-    img: ({ node: _node, ...props }: ComponentPropsWithoutRef<'img'> & { readonly node?: unknown }) => (
-      <img {...props} loading="lazy" decoding="async" />
-    ),
+    a: MarkdownLink,
+    code: MarkdownCode,
+    img: MarkdownImg,
     picture: (
       { children, node: _node, ...props }: ComponentPropsWithoutRef<'picture'> & { readonly node?: unknown },
     ) => <picture {...props}>{pictureChildren(children, theme)}</picture>,
-    video: ({ node: _node, ...props }: ComponentPropsWithoutRef<'video'> & { readonly node?: unknown }) => (
-      <video {...props} controls preload="metadata" />
-    ),
-    table: ({ children, node: _node, ...props }: ComponentPropsWithoutRef<'table'> & { readonly node?: unknown }) => (
-      <MarkdownTableBlock {...props}>{children}</MarkdownTableBlock>
-    ),
+    video: MarkdownVideo,
+    table: MarkdownTable,
   }), [theme])
   return (
     <article ref={article} className={joinClassName('cxr-ui-markdown', 'cxm-readme', className)} aria-label={ariaLabel}>

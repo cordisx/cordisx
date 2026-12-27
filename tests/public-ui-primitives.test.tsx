@@ -698,6 +698,49 @@ describe('public Host UI primitives', () => {
       })
       expect(viewer?.dataset.scale).toBe('1.00')
 
+      // Zooming out reaches 50% minimum and disables zoom-out button
+      for (let i = 0; i < 5; i += 1) {
+        await act(async () => {
+          zoomOutBtn.click()
+        })
+      }
+      expect(viewer?.dataset.scale).toBe('0.50')
+      expect(viewer?.querySelector('.cxr-markdown-table-viewer__zoom-readout')?.textContent).toBe('50%')
+      expect(zoomOutBtn.disabled).toBe(true)
+      await act(async () => {
+        zoomResetBtn.click()
+      })
+      expect(viewer?.dataset.scale).toBe('1.00')
+
+      // Wide horizontal overflow toggles sticky first-column + scroll-fade frame attributes
+      const frame = viewer!.querySelector<HTMLElement>('.cxr-markdown-table-viewer__surface-frame')!
+      Object.defineProperty(surface, 'scrollWidth', { configurable: true, value: 1800 })
+      Object.defineProperty(surface, 'clientWidth', { configurable: true, value: 900 })
+      Object.defineProperty(surface, 'scrollLeft', { configurable: true, writable: true, value: 0 })
+      await act(async () => {
+        dom.window.dispatchEvent(new dom.window.Event('resize'))
+      })
+      expect(frame.dataset.overflowX).toBe('true')
+      expect(frame.dataset.canScrollRight).toBe('true')
+      expect(frame.dataset.scrolledX).toBeUndefined()
+      await act(async () => {
+        surface.scrollLeft = 120
+        surface.dispatchEvent(new dom.window.Event('scroll'))
+      })
+      expect(frame.dataset.scrolledX).toBe('true')
+
+      // Switching host theme while fullscreen viewer is open must not unmount it
+      await act(async () => {
+        doc.documentElement.dataset.theme = 'light'
+        await new Promise(resolve => dom.window.setTimeout(resolve, 10))
+      })
+      expect(doc.querySelector('.cxr-markdown-table-viewer')).not.toBeNull()
+      await act(async () => {
+        doc.documentElement.dataset.theme = 'dark'
+        await new Promise(resolve => dom.window.setTimeout(resolve, 10))
+      })
+      expect(doc.querySelector('.cxr-markdown-table-viewer')).not.toBeNull()
+
       // Clicking inside surface keeps viewer open; clicking empty stage closes it
       await act(async () => {
         surface.click()
