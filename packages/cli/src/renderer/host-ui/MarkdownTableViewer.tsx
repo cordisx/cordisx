@@ -14,7 +14,7 @@ import { HostThemeProjection } from '../host-theme.js'
 import { HostIcon } from './HostIcon.js'
 import { resolveFullscreenElement } from './portal-target.js'
 
-const MIN_ZOOM = 0.7
+const MIN_ZOOM = 0.5
 const MAX_ZOOM = 1.8
 const ZOOM_STEP = 0.15
 
@@ -165,18 +165,18 @@ export function MarkdownTableViewer({
 }: MarkdownTableViewerProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
+  const surfaceRef = useRef<HTMLDivElement>(null)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null)
   const [zoom, setZoom] = useState(1)
   const [pwaWco, setPwaWco] = useState(false)
+  const [scrollState, setScrollState] = useState({ overflowX: false, scrolledX: false, canScrollRight: false })
 
-  const zoomRef = useRef(zoom)
-  zoomRef.current = zoom
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
-  const applyZoom = useCallback((next: number) => {
-    setZoom(clampZoom(next))
+  const applyZoom = useCallback((next: number | ((current: number) => number)) => {
+    setZoom(current => clampZoom(typeof next === 'function' ? next(current) : next))
   }, [])
 
   useEffect(() => {
@@ -241,10 +241,10 @@ export function MarkdownTableViewer({
       if (isEditableTarget(event.target)) return
       if (event.key === '+' || event.key === '=') {
         event.preventDefault()
-        applyZoom(zoomRef.current + ZOOM_STEP)
+        applyZoom(current => current + ZOOM_STEP)
       } else if (event.key === '-') {
         event.preventDefault()
-        applyZoom(zoomRef.current - ZOOM_STEP)
+        applyZoom(current => current - ZOOM_STEP)
       } else if (event.key === '0') {
         event.preventDefault()
         applyZoom(1)
@@ -278,16 +278,50 @@ export function MarkdownTableViewer({
       event.preventDefault()
       event.stopPropagation()
       const delta = -event.deltaY * 0.002
-      applyZoom(zoomRef.current + delta)
+      applyZoom(current => current + delta)
     }
     stage.addEventListener('wheel', onWheel, { passive: false })
     return () => stage.removeEventListener('wheel', onWheel)
   }, [applyZoom, doc, open, portalTarget])
 
+  useLayoutEffect(() => {
+    if (!open || !doc || !portalTarget) {
+      setScrollState({ overflowX: false, scrolledX: false, canScrollRight: false })
+      return
+    }
+    const surface = surfaceRef.current
+    if (!surface) return
+    const view = doc.defaultView
+    const measure = () => {
+      const overflowX = surface.scrollWidth > surface.clientWidth + 2
+      const scrolledX = overflowX && surface.scrollLeft > 1
+      const canScrollRight = overflowX && surface.scrollLeft + surface.clientWidth < surface.scrollWidth - 2
+      setScrollState(prev =>
+        prev.overflowX === overflowX && prev.scrolledX === scrolledX && prev.canScrollRight === canScrollRight
+          ? prev
+          : { overflowX, scrolledX, canScrollRight }
+      )
+    }
+    measure()
+    surface.addEventListener('scroll', measure, { passive: true })
+    view?.addEventListener('resize', measure)
+    const Observer = view?.ResizeObserver
+    const observer = Observer ? new Observer(measure) : null
+    observer?.observe(surface)
+    const table = surface.querySelector('table')
+    if (table) observer?.observe(table)
+    return () => {
+      surface.removeEventListener('scroll', measure)
+      view?.removeEventListener('resize', measure)
+      observer?.disconnect()
+    }
+  }, [children, doc, open, portalTarget, zoom])
+
   if (!open || !portalTarget || !doc) return null
 
   const zoomPercent = `${Math.round(zoom * 100)}%`
   const surfaceStyle = { '--cx-table-zoom': String(zoom) } as CSSProperties
+  const isWideTable = Boolean(dimensions && dimensions.cols >= 5) || scrollState.overflowX
 
   return createPortal(
     <div
@@ -319,7 +353,7 @@ export function MarkdownTableViewer({
             aria-label={labels.zoomOut}
             title={labels.zoomOut}
             disabled={zoom <= MIN_ZOOM}
-            onClick={() => applyZoom(zoom - ZOOM_STEP)}
+            onClick={() => applyZoom(current => current - ZOOM_STEP)}
           >
             <HostIcon token="control.minus" size={16} />
           </button>
@@ -331,7 +365,7 @@ export function MarkdownTableViewer({
             aria-label={labels.zoomIn}
             title={labels.zoomIn}
             disabled={zoom >= MAX_ZOOM}
-            onClick={() => applyZoom(zoom + ZOOM_STEP)}
+            onClick={() => applyZoom(current => current + ZOOM_STEP)}
           >
             <HostIcon token="control.plus" size={16} />
           </button>
@@ -428,13 +462,22 @@ export function MarkdownTableViewer({
         }}
       >
         <div
-          className="cxr-markdown-table-viewer__surface"
-          style={surfaceStyle}
+          className="cxr-markdown-table-viewer__surface-frame"
+          data-wide-table={isWideTable ? 'true' : undefined}
+          data-overflow-x={scrollState.overflowX ? 'true' : undefined}
+          data-scrolled-x={scrollState.scrolledX ? 'true' : undefined}
+          data-can-scroll-right={scrollState.canScrollRight ? 'true' : undefined}
           onClick={event => event.stopPropagation()}
         >
-          <div className="cxr-ui-markdown cxr-markdown cxr-markdown-table-viewer__content">
-            <div className="cxr-markdown-table-wrap">
-              <table {...tableProps}>{children}</table>
+          <div
+            ref={surfaceRef}
+            className="cxr-markdown-table-viewer__surface"
+            style={surfaceStyle}
+          >
+            <div className="cxr-ui-markdown cxr-markdown cxr-markdown-table-viewer__content">
+              <div className="cxr-markdown-table-wrap">
+                <table {...tableProps}>{children}</table>
+              </div>
             </div>
           </div>
         </div>

@@ -360,10 +360,37 @@
   padding: 12px 48px 28px;
 }
 
+.cxr-markdown-table-viewer__surface-frame {
+  position: relative;
+  display: flex;
+  max-width: calc(100vw - 96px);
+  max-height: calc(100dvh - 104px);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 20px 60px rgb(0 0 0 / 48%);
+}
+
+.cxr-markdown-table-viewer__surface-frame[data-can-scroll-right="true"]::after {
+  content: "";
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  bottom: 1px;
+  width: 28px;
+  pointer-events: none;
+  z-index: 4;
+  border-radius: 0 9px 9px 0;
+  background: linear-gradient(
+    to left,
+    color-mix(in srgb, var(--cx-surface, #16191f) 92%, transparent),
+    transparent
+  );
+}
+
 .cxr-markdown-table-viewer__surface {
   width: fit-content;
   min-width: min(760px, calc(100vw - 96px));
-  max-width: min(1480px, calc(100vw - 96px));
+  max-width: calc(100vw - 96px);
   max-height: calc(100dvh - 104px);
   overflow: auto;
   overscroll-behavior: contain;
@@ -371,7 +398,6 @@
   border-radius: 10px;
   background: var(--cx-surface, #16191f);
   color: var(--cx-text, #edf0f4);
-  box-shadow: 0 20px 60px rgb(0 0 0 / 48%);
   user-select: text;
   -webkit-user-select: text;
 }
@@ -384,22 +410,102 @@
   overflow: visible;
 }
 
-.cxr-markdown-table-viewer__content table {
+.cxr-markdown-table-shell[data-wide-table="true"]
+  .cxr-markdown-table-wrap
+  > table {
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+}
+
+.cxr-markdown-table-shell[data-wide-table="true"] .cxr-markdown-table-wrap td {
+  max-width: 280px;
+}
+
+.cxr-markdown-table-viewer__surface .cxr-markdown-table-viewer__content table {
   font-size: calc(14px * var(--cx-table-zoom, 1));
 }
 
-.cxr-markdown-table-viewer__content th {
+.cxr-markdown-table-viewer__surface .cxr-markdown-table-viewer__content th {
   position: sticky;
   top: 0;
   z-index: 1;
+  font-size: calc(12.5px * var(--cx-table-zoom, 1));
   padding: calc(10px * var(--cx-table-zoom, 1))
     calc(18px * var(--cx-table-zoom, 1));
   background: var(--cx-surface-raised, #20242b);
 }
 
-.cxr-markdown-table-viewer__content td {
+.cxr-markdown-table-viewer__surface .cxr-markdown-table-viewer__content td {
   padding: calc(11px * var(--cx-table-zoom, 1))
     calc(18px * var(--cx-table-zoom, 1));
+}
+
+.cxr-markdown-table-viewer__surface-frame[data-wide-table="true"]
+  .cxr-markdown-table-viewer__content
+  .cxr-markdown-table-wrap
+  > table {
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+}
+
+.cxr-markdown-table-viewer__surface-frame[data-wide-table="true"]
+  .cxr-markdown-table-viewer__content
+  td {
+  max-width: calc(320px * var(--cx-table-zoom, 1));
+}
+
+.cxr-markdown-table-viewer__surface-frame[data-overflow-x="true"]
+  .cxr-markdown-table-viewer__content
+  :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  max-width: min(240px, 28vw);
+}
+
+.cxr-markdown-table-viewer__surface-frame[data-overflow-x="true"]
+  .cxr-markdown-table-viewer__content
+  th:first-child {
+  z-index: 3;
+  background: var(--cx-surface-raised, #20242b);
+}
+
+.cxr-markdown-table-viewer__surface-frame[data-overflow-x="true"]
+  .cxr-markdown-table-viewer__content
+  td:first-child {
+  z-index: 2;
+  background: var(--cx-surface, #16191f);
+}
+
+.cxr-markdown-table-viewer__surface-frame[data-overflow-x="true"]
+  .cxr-markdown-table-viewer__content
+  tbody tr:nth-child(even)
+  td:first-child {
+  background: color-mix(
+    in srgb,
+    var(--cx-surface-raised, #20242b) 24%,
+    var(--cx-surface, #16191f)
+  );
+}
+
+.cxr-markdown-table-viewer__surface-frame[data-overflow-x="true"]
+  .cxr-markdown-table-viewer__content
+  tbody tr:hover
+  td:first-child {
+  background: color-mix(
+    in srgb,
+    var(--cx-surface-raised, #20242b) 72%,
+    var(--cx-surface, #16191f)
+  );
+}
+
+.cxr-markdown-table-viewer__surface-frame[data-scrolled-x="true"]
+  .cxr-markdown-table-viewer__content
+  :is(th, td):first-child {
+  box-shadow:
+    1px 0 0 var(--cx-border, #353a42),
+    8px 0 14px -8px rgb(0 0 0 / 38%);
 }
 
 @media (hover: none), (pointer: coarse) {
@@ -436,6 +542,10 @@
 
   .cxr-markdown-table-viewer__stage {
     padding: 8px 12px 16px;
+  }
+
+  .cxr-markdown-table-viewer__surface-frame {
+    max-width: calc(100vw - 24px);
   }
 
   .cxr-markdown-table-viewer__surface {
