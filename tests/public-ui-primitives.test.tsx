@@ -392,4 +392,40 @@ describe('public Host UI primitives', () => {
       dom.window.close()
     }
   })
+
+  it('wraps GFM Markdown tables in a scroll-safe container and preserves column alignment', async () => {
+    const dom = installDom()
+    const root = createRoot(dom.window.document.getElementById('root')!)
+    try {
+      await act(async () =>
+        root.render(
+          <PublicMarkdownViewer
+            aria-label="Table Markdown"
+            source={[
+              '| Name | Status | Latency |',
+              '| :--- | :---: | ---: |',
+              '| Alpha | Ready | 42ms |',
+              '| Beta | Idle | 18ms |',
+            ].join('\n')}
+          />,
+        )
+      )
+      const document = dom.window.document
+      const wrap = document.querySelector('.cxr-markdown-table-wrap')
+      expect(wrap).not.toBeNull()
+      const table = wrap?.querySelector('table')
+      expect(table).not.toBeNull()
+      const headers = [...(table?.querySelectorAll<HTMLElement>('thead th') ?? [])]
+      expect(headers).toHaveLength(3)
+      expect(headers[1]?.style.textAlign).toBe('center')
+      expect(headers[2]?.style.textAlign).toBe('right')
+      const cells = [...(table?.querySelectorAll<HTMLElement>('tbody tr:first-child td') ?? [])]
+      expect(cells).toHaveLength(3)
+      expect(cells[1]?.style.textAlign).toBe('center')
+      expect(cells[2]?.style.textAlign).toBe('right')
+    } finally {
+      await act(async () => root.unmount())
+      dom.window.close()
+    }
+  })
 })

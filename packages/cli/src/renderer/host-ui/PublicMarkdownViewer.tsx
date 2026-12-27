@@ -127,6 +127,11 @@ export function PublicMarkdownViewer({ source, className, 'aria-label': ariaLabe
     video: ({ node: _node, ...props }: ComponentPropsWithoutRef<'video'> & { readonly node?: unknown }) => (
       <video {...props} controls preload="metadata" />
     ),
+    table: ({ children, node: _node, ...props }: ComponentPropsWithoutRef<'table'> & { readonly node?: unknown }) => (
+      <div className="cxr-markdown-table-wrap">
+        <table {...props}>{children}</table>
+      </div>
+    ),
   }), [theme])
   return (
     <article ref={article} className={joinClassName('cxr-ui-markdown', 'cxm-readme', className)} aria-label={ariaLabel}>

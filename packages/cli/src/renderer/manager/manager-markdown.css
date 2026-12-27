@@ -35,8 +35,7 @@
 .cxr-markdown ul,
 .cxr-markdown ol,
 .cxr-markdown blockquote,
-.cxr-markdown pre,
-.cxr-markdown table {
+.cxr-markdown pre {
   margin: 0 0 1em;
 }
 .cxr-markdown ul, .cxr-markdown ol {
@@ -82,16 +81,107 @@
   padding-left: 12px;
   color: var(--cx-muted, #9ca5b5);
 }
+.cxr-markdown .cxr-markdown-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 0 0 1em;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, #353a42) 85%, transparent);
+  border-radius: 10px;
+  background: color-mix(
+    in srgb,
+    var(--cx-surface-raised, #20242b) 42%,
+    transparent
+  );
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
 .cxr-markdown table {
   display: block;
   max-width: 100%;
   overflow-x: auto;
-  border-collapse: collapse;
+  margin: 0 0 1em;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
 }
-.cxr-markdown th, .cxr-markdown td {
-  border: 1px solid var(--cx-border, #353a42);
-  padding: 6px 9px;
+.cxr-markdown .cxr-markdown-table-wrap > table {
+  display: table;
+  width: 100%;
+  min-width: 100%;
+  margin: 0;
+}
+.cxr-markdown th {
+  padding: 9px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--cx-border, #353a42);
+  background: color-mix(
+    in srgb,
+    var(--cx-surface-raised, #20242b) 88%,
+    var(--cx-hover, rgb(255 255 255 / 4%))
+  );
+  color: var(--cx-muted, #9ca5b5);
+  font-size: 12px;
+  font-weight: 600;
   text-align: left;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.cxr-markdown td {
+  padding: 10px 14px;
+  border: 0;
+  color: var(--cx-text, #edf0f4);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
+  word-break: normal;
+  transition: background-color 120ms ease;
+}
+.cxr-markdown tbody tr + tr td {
+  border-top: 1px solid
+    color-mix(in srgb, var(--cx-border, #353a42) 65%, transparent);
+}
+.cxr-markdown tbody tr:nth-child(even) td {
+  background: color-mix(
+    in srgb,
+    var(--cx-hover, rgb(255 255 255 / 4%)) 28%,
+    transparent
+  );
+}
+.cxr-markdown tbody tr:hover td {
+  background: color-mix(
+    in srgb,
+    var(--cx-hover, rgb(255 255 255 / 6%)) 85%,
+    transparent
+  );
+}
+.cxr-markdown th[align="center"],
+.cxr-markdown td[align="center"],
+.cxr-markdown th[style*="text-align:center"],
+.cxr-markdown td[style*="text-align:center"],
+.cxr-markdown th[style*="text-align: center"],
+.cxr-markdown td[style*="text-align: center"] {
+  text-align: center;
+}
+.cxr-markdown th[align="right"],
+.cxr-markdown td[align="right"],
+.cxr-markdown th[style*="text-align:right"],
+.cxr-markdown td[style*="text-align:right"],
+.cxr-markdown th[style*="text-align: right"],
+.cxr-markdown td[style*="text-align: right"] {
+  text-align: right;
+}
+.cxr-markdown th code,
+.cxr-markdown td code {
+  font-size: 0.88em;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cxr-markdown td {
+    transition: none;
+  }
 }
 .cxr-markdown picture {
   display: block;

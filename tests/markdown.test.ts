@@ -25,9 +25,9 @@ describe('safe manager Markdown renderer', () => {
         '',
         '> A **safe** quote.',
         '',
-        '| Name | State |',
-        '| --- | --- |',
-        '| Demo | Ready |',
+        '| Name | State | Count |',
+        '| --- | :---: | ---: |',
+        '| Demo | Ready | 12 |',
         '',
         '---',
         '',
@@ -45,8 +45,16 @@ describe('safe manager Markdown renderer', () => {
     expect(article.querySelector('ol')?.textContent).toContain('second step')
     expect(article.querySelector('.task-list-item input')?.hasAttribute('disabled')).toBe(true)
     expect(article.querySelector('blockquote strong')?.textContent).toBe('safe')
-    expect(article.querySelectorAll('table th')).toHaveLength(2)
-    expect(article.querySelector('table td')?.textContent).toBe('Demo')
+    const tableWrap = article.querySelector('.cxr-markdown-table-wrap')
+    expect(tableWrap).not.toBeNull()
+    const ths = [...(tableWrap?.querySelectorAll('table th') ?? [])]
+    expect(ths).toHaveLength(3)
+    expect(ths[1]?.getAttribute('align')).toBe('center')
+    expect(ths[2]?.getAttribute('align')).toBe('right')
+    const tds = [...(tableWrap?.querySelectorAll('table td') ?? [])]
+    expect(tds[0]?.textContent).toBe('Demo')
+    expect(tds[1]?.getAttribute('align')).toBe('center')
+    expect(tds[2]?.getAttribute('align')).toBe('right')
     expect(article.querySelector('hr')).not.toBeNull()
     expect(article.querySelector('pre code')?.textContent).toBe('<script>alert(1)</script>')
     expect(article.querySelector('pre code')?.dataset.language).toBe('html')
