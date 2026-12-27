@@ -13,6 +13,7 @@ const bundledSkillNames = ['cordisx', 'cordisx-docs', 'cordisx-qa', 'cordisx-plu
 const preservedRendererStyles = [
   'renderer/host-ui/public-markdown-editor.css',
   'renderer/host-ui/public-markdown.css',
+  'renderer/host-ui/markdown-table-block.css',
   'renderer/host-ui/message-composer.css',
   'renderer/host-ui/search.css',
   'renderer/host-ui/sidebar-search-bar.css',

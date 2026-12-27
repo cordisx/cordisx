@@ -1,11 +1,48 @@
 /** @jsxImportSource react */
-import { type ComponentPropsWithoutRef, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  type ComponentPropsWithoutRef,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { HostThemeProjection } from '../host-theme.js'
 import { HostIcon } from './HostIcon.js'
-import { resolveFullscreenElement } from './portal-target.js'
+import markdownTableBlockCss from './markdown-table-block.css?inline'
+import { resolveFullscreenElement, resolveOverlayPortalTarget } from './portal-target.js'
 
 const COPIED_FEEDBACK_MS = 1600
+const OUTSIDE_GUTTER_MIN_PX = 48
+const MENU_VIEWPORT_EDGE = 8
+const MENU_GAP = 6
+const SAFE_TABLE_ID_RE = /^t_[a-z0-9_-]+$/iu
+const MARKDOWN_TABLE_STYLE_MARKER = 'v1'
+
+function acquireMarkdownTableStyles(doc: Document): () => void {
+  let style = doc.querySelector<HTMLStyleElement>(`style[data-cordisx-markdown-table="${MARKDOWN_TABLE_STYLE_MARKER}"]`)
+  if (style === null) {
+    style = doc.createElement('style')
+    style.dataset.cordisxMarkdownTable = MARKDOWN_TABLE_STYLE_MARKER
+    style.textContent = markdownTableBlockCss
+    ;(doc.head ?? doc.documentElement).append(style)
+  }
+  const retained = style
+  retained.dataset.users = String(Number(retained.dataset.users ?? 0) + 1)
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    const users = Number(retained.dataset.users ?? 1) - 1
+    if (users <= 0) retained.remove()
+    else retained.dataset.users = String(users)
+  }
+}
+
+export const TABLE_DEEP_LINK_HASH_PREFIX = '#cx-table='
 
 export type TableAlignment = 'left' | 'center' | 'right'
 
@@ -17,58 +54,49 @@ export interface ExtractedMarkdownTable {
   readonly rowCount: number
 }
 
-interface TableActionLabels {
-  readonly toolbar: string
-  readonly copyMarkdown: string
-  readonly copiedMarkdown: string
-  readonly copyTable: string
-  readonly copiedTable: string
-  readonly downloadCsv: string
-  readonly fullscreen: string
-  readonly modalTitle: string
-  readonly close: string
-  readonly shortMarkdown: string
-  readonly shortTable: string
-  readonly shortCsv: string
-  readonly copiedShort: string
-  readonly dimensions: (rows: number, cols: number) => string
-}
-
-const ZH_LABELS: TableActionLabels = {
+const ZH_LABELS = {
   toolbar: '表格操作',
   copyMarkdown: '复制 Markdown',
   copiedMarkdown: '已复制 Markdown',
-  copyTable: '复制表格（可粘贴到飞书 / Excel）',
+  copyTable: '复制表格（飞书 / Excel）',
   copiedTable: '已复制表格',
   downloadCsv: '导出 CSV',
+  copyLink: '复制表格链接',
+  copiedLink: '已复制表格链接',
+  moreActions: '更多表格操作',
   fullscreen: '全屏查看',
   modalTitle: '表格视图',
   close: '关闭',
   shortMarkdown: 'Markdown',
   shortTable: '表格',
   shortCsv: 'CSV',
+  shortLink: '复制链接',
   copiedShort: '已复制',
-  dimensions: (rows, cols) => `${rows} 行 × ${cols} 列`,
+  dimensions: (rows: number, cols: number) => `${rows} 行 × ${cols} 列`,
 }
 
-const EN_LABELS: TableActionLabels = {
+const EN_LABELS: typeof ZH_LABELS = {
   toolbar: 'Table actions',
   copyMarkdown: 'Copy Markdown',
   copiedMarkdown: 'Copied Markdown',
   copyTable: 'Copy table (Feishu / Excel)',
   copiedTable: 'Copied table',
   downloadCsv: 'Export CSV',
+  copyLink: 'Copy table link',
+  copiedLink: 'Copied table link',
+  moreActions: 'More table actions',
   fullscreen: 'View fullscreen',
   modalTitle: 'Table view',
   close: 'Close',
   shortMarkdown: 'Markdown',
   shortTable: 'Table',
   shortCsv: 'CSV',
+  shortLink: 'Copy link',
   copiedShort: 'Copied',
   dimensions: (rows, cols) => `${rows} rows × ${cols} cols`,
 }
 
-function resolveLabels(doc: Document | null): TableActionLabels {
+function resolveLabels(doc: Document | null): typeof ZH_LABELS {
   const lang = doc?.documentElement.lang || (typeof navigator !== 'undefined' ? navigator.language : '')
   return /^zh/iu.test(lang) ? ZH_LABELS : EN_LABELS
 }
@@ -181,6 +209,53 @@ export function serializeTableToMarkdown(data: ExtractedMarkdownTable): string {
     `| ${padRow(cells, data.columnCount).map(escapeMarkdownCell).join(' | ')} |`
   const separator = `| ${data.alignments.map(markdownAlignmentMarker).join(' | ')} |`
   return [formatRow(data.headers), separator, ...data.rows.map(formatRow)].join('\n')
+}
+
+function fnv1a32(input: string, seed: number): number {
+  let hash = seed >>> 0
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash >>> 0
+}
+
+/** Compute a deterministic URL-safe deep-link ID for a Markdown table. */
+export function computeTableDeepLinkId(data: ExtractedMarkdownTable, occurrence = 1): string {
+  if (data.columnCount === 0) return ''
+  const canonical = serializeTableToMarkdown(data)
+  if (!canonical) return ''
+  const h1 = fnv1a32(canonical, 0x811c9dc5).toString(36)
+  const h2 = fnv1a32(`v1:${canonical}`, 0x9e3779b1).toString(36)
+  const baseId = `t_${h1}${h2}`
+  return occurrence > 1 ? `${baseId}-${occurrence}` : baseId
+}
+
+/** Parse and validate a `#cx-table=<id>` URL hash fragment. */
+export function parseTableDeepLinkHash(hash: string): string | null {
+  if (!hash.startsWith(TABLE_DEEP_LINK_HASH_PREFIX)) return null
+  const raw = hash.slice(TABLE_DEEP_LINK_HASH_PREFIX.length)
+  if (!raw) return null
+  try {
+    const decoded = decodeURIComponent(raw).trim()
+    return SAFE_TABLE_ID_RE.test(decoded) ? decoded : null
+  } catch {
+    return null
+  }
+}
+
+/** Build a shareable deep-link URL that opens the specified table directly in fullscreen. */
+export function buildTableDeepLinkUrl(doc: Document, tableId: string): string {
+  const view = doc.defaultView
+  const href = view?.location?.href
+  if (!href) return `${TABLE_DEEP_LINK_HASH_PREFIX}${encodeURIComponent(tableId)}`
+  try {
+    const url = new URL(href)
+    url.hash = `${TABLE_DEEP_LINK_HASH_PREFIX}${encodeURIComponent(tableId)}`
+    return url.toString()
+  } catch {
+    return `${TABLE_DEEP_LINK_HASH_PREFIX}${encodeURIComponent(tableId)}`
+  }
 }
 
 function sanitizeTsvCell(value: string): string {
@@ -321,17 +396,87 @@ function downloadTableCsv(doc: Document, data: ExtractedMarkdownTable): void {
   scheduleRevoke(() => urlApi.revokeObjectURL(objectUrl), 0)
 }
 
+function findClippingAncestor(shell: HTMLElement): HTMLElement | null {
+  const doc = shell.ownerDocument
+  const view = doc.defaultView
+  if (!view) return null
+  for (let current = shell.parentElement; current !== null && current !== doc.body; current = current.parentElement) {
+    const overflowX = view.getComputedStyle(current).overflowX
+    if (overflowX === 'hidden' || overflowX === 'auto' || overflowX === 'scroll' || overflowX === 'clip') {
+      return current
+    }
+  }
+  return null
+}
+
+function measureActionsPlacement(shell: HTMLElement): 'outside' | 'inside' {
+  const doc = shell.ownerDocument
+  const view = doc.defaultView
+  if (!view) return 'inside'
+  const shellRect = shell.getBoundingClientRect()
+  if (shellRect.width <= 0) return 'inside'
+  let clipRight = view.innerWidth || doc.documentElement.clientWidth
+  for (let current = shell.parentElement; current !== null && current !== doc.body; current = current.parentElement) {
+    const overflowX = view.getComputedStyle(current).overflowX
+    if (overflowX === 'hidden' || overflowX === 'auto' || overflowX === 'scroll' || overflowX === 'clip') {
+      clipRight = Math.min(clipRight, current.getBoundingClientRect().right)
+    }
+  }
+  return clipRight - shellRect.right >= OUTSIDE_GUTTER_MIN_PX ? 'outside' : 'inside'
+}
+
 export type MarkdownTableBlockProps = ComponentPropsWithoutRef<'table'>
 
-/** Host-owned Markdown table wrapper with hover quick actions and a fullscreen viewer modal. */
+const TABLE_GLYPH_PATHS = {
+  fullscreen: ['M15 3H21V9', 'M21 3L14 10', 'M9 21H3V15', 'M3 21L10 14'],
+  download: ['M12 3V15', 'M7 10L12 15L17 10', 'M4 17V19C4 20.1 4.9 21 6 21H18C19.1 21 20 20.1 20 19V17'],
+  table: ['M3 9H21', 'M3 15H21', 'M9 9V21'],
+} as const
+
+function TableGlyph({ kind, size = 14 }: { readonly kind: keyof typeof TABLE_GLYPH_PATHS; readonly size?: number }) {
+  return (
+    <span
+      className="cordisx-host-icon"
+      data-table-icon={kind}
+      aria-hidden="true"
+      draggable={false}
+      style={{ inlineSize: size, blockSize: size, flexBasis: size }}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        width={size}
+        height={size}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        focusable="false"
+      >
+        {kind === 'table' ? <rect x="3" y="3" width="18" height="18" rx="3" /> : null}
+        {TABLE_GLYPH_PATHS[kind].map(d => <path key={d} d={d} />)}
+      </svg>
+    </span>
+  )
+}
+
+/** Host-owned Markdown table wrapper with right-gutter quick actions, More menu, and deep-linked fullscreen viewer. */
 export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlockProps) {
+  const shellRef = useRef<HTMLDivElement>(null)
   const tableRef = useRef<HTMLTableElement>(null)
+  const moreTriggerRef = useRef<HTMLButtonElement>(null)
+  const menuPanelRef = useRef<HTMLDivElement>(null)
   const overlayRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const fullscreenTriggerRef = useRef<HTMLButtonElement>(null)
+  const tableIdRef = useRef('')
+  const dismissedHashRef = useRef<string | null>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const [copiedKind, setCopiedKind] = useState<'markdown' | 'table' | null>(null)
+  const [copiedKind, setCopiedKind] = useState<'markdown' | 'table' | 'link' | null>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [placement, setPlacement] = useState<'outside' | 'inside'>('inside')
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const [dimensions, setDimensions] = useState<{ readonly rows: number; readonly cols: number } | null>(null)
   const titleId = `cxr-md-table-title-${useId().replace(/:/gu, '')}`
@@ -348,7 +493,7 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
 
   useEffect(() => clearCopyTimer, [clearCopyTimer])
 
-  const markCopied = useCallback((kind: 'markdown' | 'table') => {
+  const markCopied = useCallback((kind: 'markdown' | 'table' | 'link') => {
     clearCopyTimer()
     setCopiedKind(kind)
     copyTimerRef.current = setTimeout(() => {
@@ -365,6 +510,82 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
       data: extractTableData(table),
     }
   }, [])
+
+  const resolveCurrentTableId = useCallback(
+    (): { doc: Document; data: ExtractedMarkdownTable; tableId: string } | null => {
+      const shell = shellRef.current
+      const current = readCurrentTable()
+      if (!shell || !current) return null
+      const baseId = computeTableDeepLinkId(current.data)
+      if (!baseId) return null
+      shell.dataset.tableBaseId = baseId
+      const matches = [
+        ...current.doc.querySelectorAll<HTMLElement>(`.cxr-markdown-table-shell[data-table-base-id="${baseId}"]`),
+      ]
+      const idx = matches.indexOf(shell)
+      const occurrence = idx >= 0 ? idx + 1 : 1
+      const tableId = computeTableDeepLinkId(current.data, occurrence)
+      shell.dataset.tableId = tableId
+      tableIdRef.current = tableId
+      return { ...current, tableId }
+    },
+    [readCurrentTable],
+  )
+
+  useLayoutEffect(() => {
+    const shell = shellRef.current
+    if (!shell) return
+    return acquireMarkdownTableStyles(shell.ownerDocument)
+  }, [])
+
+  useLayoutEffect(() => {
+    const shell = shellRef.current
+    if (!shell) return
+    const ownerDoc = shell.ownerDocument
+    const view = ownerDoc.defaultView
+    const update = () => {
+      const next = measureActionsPlacement(shell)
+      setPlacement(current => current === next ? current : next)
+    }
+    update()
+    const clipAncestor = findClippingAncestor(shell)
+    const Observer = view?.ResizeObserver
+    const observer = Observer ? new Observer(update) : null
+    observer?.observe(shell)
+    if (clipAncestor) observer?.observe(clipAncestor)
+    view?.addEventListener('resize', update)
+    return () => {
+      observer?.disconnect()
+      view?.removeEventListener('resize', update)
+    }
+  }, [children])
+
+  useLayoutEffect(() => {
+    const resolved = resolveCurrentTableId()
+    if (!resolved) return
+    const view = resolved.doc.defaultView
+    if (!view) return
+    const syncHash = (resetDismissed: boolean) => {
+      const currentHash = view.location.hash
+      if (resetDismissed) dismissedHashRef.current = null
+      const targetId = parseTableDeepLinkHash(currentHash)
+      if (!targetId || targetId !== tableIdRef.current) return
+      if (dismissedHashRef.current === currentHash) return
+      const current = readCurrentTable()
+      if (current && current.data.columnCount > 0) {
+        setDimensions({ rows: current.data.rowCount, cols: current.data.columnCount })
+      }
+      setMenuOpen(false)
+      setFullscreenOpen(true)
+      shellRef.current?.scrollIntoView?.({ block: 'center', behavior: 'instant' as ScrollBehavior })
+    }
+    syncHash(false)
+    const onHashChange = () => syncHash(true)
+    view.addEventListener('hashchange', onHashChange)
+    return () => {
+      view.removeEventListener('hashchange', onHashChange)
+    }
+  }, [children, readCurrentTable, resolveCurrentTableId])
 
   const handleCopyMarkdown = useCallback(() => {
     const current = readCurrentTable()
@@ -390,18 +611,36 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
     downloadTableCsv(current.doc, current.data)
   }, [readCurrentTable])
 
+  const handleCopyLink = useCallback(() => {
+    const resolved = resolveCurrentTableId()
+    if (!resolved) return
+    const link = buildTableDeepLinkUrl(resolved.doc, resolved.tableId)
+    void copyPlainText(resolved.doc, link).then(ok => {
+      if (ok) markCopied('link')
+    })
+  }, [markCopied, resolveCurrentTableId])
+
   const handleOpenFullscreen = useCallback(() => {
-    const current = readCurrentTable()
-    if (current && current.data.columnCount > 0) {
-      setDimensions({ rows: current.data.rowCount, cols: current.data.columnCount })
+    const resolved = resolveCurrentTableId()
+    if (resolved && resolved.data.columnCount > 0) {
+      setDimensions({ rows: resolved.data.rowCount, cols: resolved.data.columnCount })
     } else {
       setDimensions(null)
     }
+    setMenuOpen(false)
     setFullscreenOpen(true)
-  }, [readCurrentTable])
+  }, [resolveCurrentTableId])
 
   const handleCloseFullscreen = useCallback(() => {
     setFullscreenOpen(false)
+    const ownerDoc = tableRef.current?.ownerDocument ?? (typeof document !== 'undefined' ? document : null)
+    const view = ownerDoc?.defaultView
+    if (!view) return
+    const currentHash = view.location.hash
+    if (parseTableDeepLinkHash(currentHash) === tableIdRef.current) {
+      dismissedHashRef.current = currentHash
+      view.history.replaceState(view.history.state, '', `${view.location.pathname}${view.location.search}`)
+    }
   }, [])
 
   useEffect(() => {
@@ -415,7 +654,7 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
       if (event.key !== 'Escape') return
       event.preventDefault()
       event.stopPropagation()
-      setFullscreenOpen(false)
+      handleCloseFullscreen()
     }
     ownerDoc.addEventListener('keydown', onKeyDown, true)
     let cancelled = false
@@ -434,16 +673,76 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
         queueMicrotask(() => trigger.focus({ preventScroll: true }))
       }
     }
-  }, [fullscreenOpen])
+  }, [fullscreenOpen, handleCloseFullscreen])
+
+  useLayoutEffect(() => {
+    if (!menuOpen) return
+    const trigger = moreTriggerRef.current
+    const panel = menuPanelRef.current
+    if (!trigger || !panel) return
+    const ownerDoc = trigger.ownerDocument
+    const view = ownerDoc.defaultView
+    if (!view) return
+    const theme = new HostThemeProjection(ownerDoc)
+    const detachTheme = theme.attach(panel)
+    const position = () => {
+      const triggerRect = trigger.getBoundingClientRect()
+      const panelRect = panel.getBoundingClientRect()
+      const viewportWidth = view.innerWidth || ownerDoc.documentElement.clientWidth
+      const viewportHeight = view.innerHeight || ownerDoc.documentElement.clientHeight
+      const bottomFits = triggerRect.bottom + panelRect.height + MENU_GAP <= viewportHeight - MENU_VIEWPORT_EDGE
+      const topFits = triggerRect.top - panelRect.height - MENU_GAP >= MENU_VIEWPORT_EDGE
+      const desiredTop = bottomFits || !topFits
+        ? triggerRect.bottom + MENU_GAP
+        : triggerRect.top - panelRect.height - MENU_GAP
+      const desiredLeft = triggerRect.right - panelRect.width
+      const maxLeft = Math.max(MENU_VIEWPORT_EDGE, viewportWidth - panelRect.width - MENU_VIEWPORT_EDGE)
+      const maxTop = Math.max(MENU_VIEWPORT_EDGE, viewportHeight - panelRect.height - MENU_VIEWPORT_EDGE)
+      panel.style.left = `${Math.round(Math.min(Math.max(MENU_VIEWPORT_EDGE, desiredLeft), maxLeft) * 2) / 2}px`
+      panel.style.top = `${Math.round(Math.min(Math.max(MENU_VIEWPORT_EDGE, desiredTop), maxTop) * 2) / 2}px`
+      panel.style.visibility = 'visible'
+    }
+    position()
+    view.addEventListener('resize', position)
+    ownerDoc.addEventListener('scroll', position, true)
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      setMenuOpen(false)
+      queueMicrotask(() => trigger.focus({ preventScroll: true }))
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      const NodeCtor = view.Node
+      const target = event.target
+      if (NodeCtor && target instanceof NodeCtor && (trigger.contains(target) || panel.contains(target))) return
+      setMenuOpen(false)
+    }
+    ownerDoc.addEventListener('keydown', onKeyDown, true)
+    ownerDoc.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      view.removeEventListener('resize', position)
+      ownerDoc.removeEventListener('scroll', position, true)
+      ownerDoc.removeEventListener('keydown', onKeyDown, true)
+      ownerDoc.removeEventListener('pointerdown', onPointerDown, true)
+      detachTheme()
+      theme.dispose()
+    }
+  }, [menuOpen])
 
   const portalTarget = fullscreenOpen && doc ? (resolveFullscreenElement(doc) ?? doc.body) : null
+  const menuPortalTarget = menuOpen && moreTriggerRef.current
+    ? resolveOverlayPortalTarget(moreTriggerRef.current, { preferCxrRoot: true })
+    : null
 
   return (
     <>
       <div
+        ref={shellRef}
         className="cxr-markdown-table-shell"
         data-markdown-table-shell="true"
-        data-actions-active={copiedKind !== null ? 'true' : undefined}
+        data-actions-placement={placement}
+        data-actions-active={copiedKind !== null || menuOpen ? 'true' : undefined}
       >
         <div className="cxr-markdown-table-actions" role="toolbar" aria-label={labels.toolbar}>
           <button
@@ -458,31 +757,6 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
             <HostIcon token={copiedKind === 'markdown' ? 'control.check' : 'action.copy'} size={14} />
           </button>
           <button
-            type="button"
-            className="cxr-markdown-table-action"
-            data-table-action="copy-table"
-            data-copied={copiedKind === 'table' ? 'true' : undefined}
-            aria-label={copiedKind === 'table' ? labels.copiedTable : labels.copyTable}
-            title={copiedKind === 'table' ? labels.copiedTable : labels.copyTable}
-            onClick={handleCopyTable}
-          >
-            <HostIcon
-              token={copiedKind === 'table' ? 'control.check' : 'table'}
-              {...(copiedKind === 'table' ? {} : { surfaceToken: 'host:layout' })}
-              size={14}
-            />
-          </button>
-          <button
-            type="button"
-            className="cxr-markdown-table-action"
-            data-table-action="download-csv"
-            aria-label={labels.downloadCsv}
-            title={labels.downloadCsv}
-            onClick={handleDownloadCsv}
-          >
-            <HostIcon token="action.export" size={14} />
-          </button>
-          <button
             ref={fullscreenTriggerRef}
             type="button"
             className="cxr-markdown-table-action"
@@ -491,13 +765,102 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
             title={labels.fullscreen}
             onClick={handleOpenFullscreen}
           >
-            <HostIcon token="fullscreen" surfaceToken="host:fit" size={14} />
+            <TableGlyph kind="fullscreen" size={14} />
+          </button>
+          <button
+            ref={moreTriggerRef}
+            type="button"
+            className="cxr-markdown-table-action"
+            data-table-action="more"
+            aria-label={labels.moreActions}
+            title={labels.moreActions}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(open => !open)}
+          >
+            <HostIcon token="action.more" size={14} />
           </button>
         </div>
         <div className="cxr-markdown-table-wrap">
           <table ref={tableRef} {...tableProps}>{children}</table>
         </div>
       </div>
+      {menuOpen && menuPortalTarget
+        ? createPortal(
+          <div
+            ref={menuPanelRef}
+            className="cxr-markdown-table-menu"
+            role="menu"
+            aria-label={labels.moreActions}
+          >
+            <div className="cxr-markdown-table-menu__list">
+              <button
+                type="button"
+                role="menuitem"
+                className="cxr-markdown-table-menu__item"
+                data-table-action="copy-table"
+                data-copied={copiedKind === 'table' ? 'true' : undefined}
+                onClick={() => {
+                  handleCopyTable()
+                  setMenuOpen(false)
+                }}
+              >
+                {copiedKind === 'table'
+                  ? <HostIcon token="control.check" size={14} />
+                  : <TableGlyph kind="table" size={14} />}
+                <span>{copiedKind === 'table' ? labels.copiedTable : labels.copyTable}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="cxr-markdown-table-menu__item"
+                data-table-action="copy-markdown"
+                data-copied={copiedKind === 'markdown' ? 'true' : undefined}
+                onClick={() => {
+                  handleCopyMarkdown()
+                  setMenuOpen(false)
+                }}
+              >
+                <HostIcon token={copiedKind === 'markdown' ? 'control.check' : 'action.copy'} size={14} />
+                <span>{copiedKind === 'markdown' ? labels.copiedMarkdown : labels.copyMarkdown}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="cxr-markdown-table-menu__item"
+                data-table-action="download-csv"
+                onClick={() => {
+                  handleDownloadCsv()
+                  setMenuOpen(false)
+                }}
+              >
+                <TableGlyph kind="download" size={14} />
+                <span>{labels.downloadCsv}</span>
+              </button>
+              <span className="cxr-markdown-table-menu__divider" aria-hidden="true" />
+              <button
+                type="button"
+                role="menuitem"
+                className="cxr-markdown-table-menu__item"
+                data-table-action="copy-link"
+                data-copied={copiedKind === 'link' ? 'true' : undefined}
+                onClick={() => {
+                  handleCopyLink()
+                  setMenuOpen(false)
+                }}
+              >
+                <HostIcon
+                  token={copiedKind === 'link' ? 'control.check' : 'link'}
+                  {...(copiedKind === 'link' ? {} : { surfaceToken: 'host:link' })}
+                  size={14}
+                />
+                <span>{copiedKind === 'link' ? labels.copiedLink : labels.copyLink}</span>
+              </button>
+            </div>
+          </div>,
+          menuPortalTarget,
+        )
+        : null}
       {fullscreenOpen && portalTarget
         ? createPortal(
           <div
@@ -530,6 +893,22 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
                   <button
                     type="button"
                     className="cxr-markdown-table-modal__btn"
+                    data-table-action="copy-table"
+                    data-copied={copiedKind === 'table' ? 'true' : undefined}
+                    aria-label={copiedKind === 'table' ? labels.copiedTable : labels.copyTable}
+                    title={copiedKind === 'table' ? labels.copiedTable : labels.copyTable}
+                    onClick={handleCopyTable}
+                  >
+                    {copiedKind === 'table'
+                      ? <HostIcon token="control.check" size={14} />
+                      : <TableGlyph kind="table" size={14} />}
+                    <span className="cxr-markdown-table-modal__btn-label">
+                      {copiedKind === 'table' ? labels.copiedShort : labels.shortTable}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="cxr-markdown-table-modal__btn"
                     data-table-action="copy-markdown"
                     data-copied={copiedKind === 'markdown' ? 'true' : undefined}
                     aria-label={copiedKind === 'markdown' ? labels.copiedMarkdown : labels.copyMarkdown}
@@ -544,31 +923,31 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
                   <button
                     type="button"
                     className="cxr-markdown-table-modal__btn"
-                    data-table-action="copy-table"
-                    data-copied={copiedKind === 'table' ? 'true' : undefined}
-                    aria-label={copiedKind === 'table' ? labels.copiedTable : labels.copyTable}
-                    title={copiedKind === 'table' ? labels.copiedTable : labels.copyTable}
-                    onClick={handleCopyTable}
-                  >
-                    <HostIcon
-                      token={copiedKind === 'table' ? 'control.check' : 'table'}
-                      {...(copiedKind === 'table' ? {} : { surfaceToken: 'host:layout' })}
-                      size={14}
-                    />
-                    <span className="cxr-markdown-table-modal__btn-label">
-                      {copiedKind === 'table' ? labels.copiedShort : labels.shortTable}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="cxr-markdown-table-modal__btn"
                     data-table-action="download-csv"
                     aria-label={labels.downloadCsv}
                     title={labels.downloadCsv}
                     onClick={handleDownloadCsv}
                   >
-                    <HostIcon token="action.export" size={14} />
+                    <TableGlyph kind="download" size={14} />
                     <span className="cxr-markdown-table-modal__btn-label">{labels.shortCsv}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="cxr-markdown-table-modal__btn"
+                    data-table-action="copy-link"
+                    data-copied={copiedKind === 'link' ? 'true' : undefined}
+                    aria-label={copiedKind === 'link' ? labels.copiedLink : labels.copyLink}
+                    title={copiedKind === 'link' ? labels.copiedLink : labels.copyLink}
+                    onClick={handleCopyLink}
+                  >
+                    <HostIcon
+                      token={copiedKind === 'link' ? 'control.check' : 'link'}
+                      {...(copiedKind === 'link' ? {} : { surfaceToken: 'host:link' })}
+                      size={14}
+                    />
+                    <span className="cxr-markdown-table-modal__btn-label">
+                      {copiedKind === 'link' ? labels.copiedShort : labels.shortLink}
+                    </span>
                   </button>
                   <span className="cxr-markdown-table-modal__divider" aria-hidden="true" />
                   <button

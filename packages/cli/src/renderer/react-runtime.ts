@@ -29,7 +29,7 @@ import { HoverCard } from './host-ui/HoverCard.js'
 import { Popover } from './host-ui/Popover.js'
 import { PublicSearchableMenu } from './host-ui/SearchableMenu.js'
 import searchableMenuCss from './host-ui/searchable-menu.css?inline'
-import { PanZoomCanvas } from './host-ui/PanZoomCanvas.js'
+import type { PanZoomCanvas as PanZoomCanvasComponent } from './host-ui/PanZoomCanvas.js'
 import { ResourceViewer, ResourceViewerProvider, useResourceViewer } from './host-ui/ResourceViewer.js'
 import resourceViewerCss from './host-ui/resource-viewer.css?inline'
 import {
@@ -68,7 +68,7 @@ import { HOST_DIALOG_STYLES } from './host-ui/HostDialog.js'
 import { HostIcon } from './host-ui/HostIcon.js'
 import type { PublicBrandIcon as PublicBrandIconComponent } from './host-ui/PublicBrandIcon.js'
 import { Disclosure, FieldList, PUBLIC_INFORMATION_STYLES, StatusBadge } from './host-ui/PublicInformation.js'
-import type { BrandIconProps, DisclosureProps, FieldListProps, StatusBadgeProps } from '../ui.js'
+import type { BrandIconProps, DisclosureProps, FieldListProps, PanZoomCanvasProps, StatusBadgeProps } from '../ui.js'
 
 declare const __CORDISX_STANDALONE_EXTERNAL_STYLES__: boolean | undefined
 
@@ -335,6 +335,26 @@ function LazyPublicMarkdownViewer(props: PublicMarkdownViewerProps): React.React
       }),
     },
     React.createElement(LazyMarkdownViewerImpl, props),
+  )
+}
+
+const LazyPanZoomCanvasImpl = React.lazy(async () => ({
+  default: (await import('./host-ui/PanZoomCanvas.js')).PanZoomCanvas,
+}))
+
+function LazyPanZoomCanvas(props: PanZoomCanvasProps): React.ReactElement {
+  return React.createElement(
+    React.Suspense,
+    {
+      fallback: React.createElement('div', {
+        className: joinClassName('cxr-ui-pan-zoom-canvas', props.className),
+        style: props.style,
+        role: 'region',
+        'aria-label': props['aria-label'],
+        'data-fill': props.fill ?? false,
+      }),
+    },
+    React.createElement(LazyPanZoomCanvasImpl, props),
   )
 }
 
@@ -715,7 +735,7 @@ export interface SharedReactRuntime {
     HoverCard: typeof HoverCard
     Popover: typeof Popover
     SearchableMenu: typeof PublicSearchableMenu
-    PanZoomCanvas: typeof PanZoomCanvas
+    PanZoomCanvas: typeof PanZoomCanvasComponent
     ResourceViewer: typeof ResourceViewer
     ResourceViewerProvider: typeof ResourceViewerProvider
     useResourceViewer: typeof useResourceViewer
@@ -855,7 +875,7 @@ export function installSharedReactRuntime(
       HoverCard,
       Popover,
       SearchableMenu: PublicSearchableMenu,
-      PanZoomCanvas,
+      PanZoomCanvas: LazyPanZoomCanvas,
       ResourceViewer,
       ResourceViewerProvider,
       useResourceViewer,

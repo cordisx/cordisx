@@ -5,7 +5,9 @@ import { renderToString } from 'react-dom/server'
 import { JSDOM } from 'jsdom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  computeTableDeepLinkId,
   extractTableData,
+  parseTableDeepLinkHash,
   serializeTableToCsv,
   serializeTableToHtml,
   serializeTableToMarkdown,
@@ -480,9 +482,39 @@ describe('public Host UI primitives', () => {
     }
   })
 
-  it('supports hover table actions (copy Markdown, copy table, export CSV) and fullscreen dialog lifecycle', async () => {
+  it('computes deterministic table deep-link IDs and validates URL hash fragments', () => {
+    const dom = installDom()
+    try {
+      const data = {
+        headers: ['内容', '记录情况'],
+        rows: [['四张表的字段及更新方式', '✅']],
+        alignments: ['left', 'center'] as const,
+        columnCount: 2,
+        rowCount: 1,
+      }
+      const id1 = computeTableDeepLinkId(data)
+      const id1Again = computeTableDeepLinkId(data)
+      const id2 = computeTableDeepLinkId(data, 2)
+      expect(id1).toMatch(/^t_[a-z0-9]+$/u)
+      expect(id1Again).toBe(id1)
+      expect(id2).toBe(`${id1}-2`)
+      expect(parseTableDeepLinkHash(`#cx-table=${id1}`)).toBe(id1)
+      expect(parseTableDeepLinkHash(`#cx-table=${encodeURIComponent(id2)}`)).toBe(id2)
+      expect(parseTableDeepLinkHash('#cx-table=invalid!id')).toBeNull()
+      expect(parseTableDeepLinkHash('#other=123')).toBeNull()
+      expect(parseTableDeepLinkHash('')).toBeNull()
+      expect(
+        computeTableDeepLinkId({ headers: [], rows: [], alignments: [], columnCount: 0, rowCount: 0 }),
+      ).toBe('')
+    } finally {
+      dom.window.close()
+    }
+  })
+
+  it('supports outside-right gutter placement, crisp Host icons, More menu, copy link, and deep-link fullscreen', async () => {
     const dom = installDom()
     dom.window.document.documentElement.lang = 'zh-CN'
+    Object.defineProperty(dom.window, 'innerWidth', { configurable: true, value: 1440 })
     const writeText = vi.fn().mockResolvedValue(undefined)
     const write = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(dom.window.navigator, 'clipboard', {
@@ -498,29 +530,57 @@ describe('public Host UI primitives', () => {
     dom.window.HTMLAnchorElement.prototype.click = function mockClick(this: HTMLAnchorElement) {
       downloadedName = this.download
     }
+    const origGetRect = dom.window.HTMLElement.prototype.getBoundingClientRect
+    let mockShellRight = 1000
+    dom.window.HTMLElement.prototype.getBoundingClientRect = function mockRect(this: HTMLElement) {
+      if (this.classList.contains('cxr-markdown-table-shell')) {
+        return {
+          x: 200,
+          y: 100,
+          left: 200,
+          top: 100,
+          right: mockShellRight,
+          bottom: 300,
+          width: mockShellRight - 200,
+          height: 200,
+          toJSON() {},
+        } as DOMRect
+      }
+      return origGetRect.call(this)
+    }
+
+    const source = [
+      '| 内容 | 记录情况 |',
+      '| :--- | :---: |',
+      '| 四张表的字段及更新方式 | ✅ |',
+      '| 历史典型问题及判断示例 | ✅ |',
+    ].join('\n')
 
     const root = createRoot(dom.window.document.getElementById('root')!)
     try {
       await act(async () =>
-        root.render(
-          <PublicMarkdownViewer
-            aria-label="Interactive Table Markdown"
-            source={[
-              '| 内容 | 记录情况 |',
-              '| :--- | :---: |',
-              '| 四张表的字段及更新方式 | ✅ |',
-              '| 历史典型问题及判断示例 | ✅ |',
-            ].join('\n')}
-          />,
-        )
+        root.render(<PublicMarkdownViewer aria-label="Interactive Table Markdown" source={source} />)
       )
       const doc = dom.window.document
-      const shell = doc.querySelector('.cxr-markdown-table-shell')
+      const shell = doc.querySelector<HTMLElement>('.cxr-markdown-table-shell')!
       expect(shell).not.toBeNull()
-      const toolbar = shell?.querySelector('[role="toolbar"]')
-      expect(toolbar?.querySelectorAll('button')).toHaveLength(4)
+      expect(shell.dataset.actionsPlacement).toBe('outside')
 
-      const copyMdBtn = shell?.querySelector<HTMLButtonElement>('[data-table-action="copy-markdown"]')!
+      const toolbar = shell.querySelector('[role="toolbar"]')!
+      expect(toolbar.querySelectorAll('button')).toHaveLength(3)
+      const fullscreenIcon = shell.querySelector('[data-table-action="fullscreen"] [data-table-icon="fullscreen"] svg')
+      expect(fullscreenIcon).not.toBeNull()
+      expect(fullscreenIcon?.querySelectorAll('path')).toHaveLength(4)
+
+      // Narrow space falls back to inside placement on resize
+      mockShellRight = 1420
+      await act(async () => {
+        dom.window.dispatchEvent(new dom.window.Event('resize'))
+      })
+      expect(shell.dataset.actionsPlacement).toBe('inside')
+
+      // Copy Markdown from primary toolbar
+      const copyMdBtn = shell.querySelector<HTMLButtonElement>('[data-table-action="copy-markdown"]')!
       await act(async () => {
         copyMdBtn.click()
         await new Promise(resolve => dom.window.setTimeout(resolve, 10))
@@ -530,24 +590,61 @@ describe('public Host UI primitives', () => {
       expect(writeText.mock.calls[0]?.[0]).toContain('| --- | :---: |')
       expect(copyMdBtn.dataset.copied).toBe('true')
 
-      const copyTableBtn = shell?.querySelector<HTMLButtonElement>('[data-table-action="copy-table"]')!
+      // Open More menu and verify crisp icons + actions
+      const moreBtn = shell.querySelector<HTMLButtonElement>('[data-table-action="more"]')!
       await act(async () => {
-        copyTableBtn.click()
+        moreBtn.click()
+      })
+      const menu = doc.querySelector<HTMLElement>('.cxr-markdown-table-menu')!
+      expect(menu).not.toBeNull()
+      const tableIcon = menu.querySelector('[data-table-icon="table"] svg')
+      expect(tableIcon).not.toBeNull()
+      expect(tableIcon?.querySelectorAll('rect')).toHaveLength(1)
+      expect(tableIcon?.querySelectorAll('path')).toHaveLength(3)
+      const downloadIcon = menu.querySelector('[data-table-icon="download"] svg')
+      expect(downloadIcon).not.toBeNull()
+      expect(downloadIcon?.querySelectorAll('path')).toHaveLength(3)
+
+      const copyTableItem = menu.querySelector<HTMLButtonElement>('[data-table-action="copy-table"]')!
+      await act(async () => {
+        copyTableItem.click()
         await new Promise(resolve => dom.window.setTimeout(resolve, 10))
       })
       expect(writeText.mock.calls.length + write.mock.calls.length).toBeGreaterThanOrEqual(2)
-      expect(copyTableBtn.dataset.copied).toBe('true')
 
-      const csvBtn = shell?.querySelector<HTMLButtonElement>('[data-table-action="download-csv"]')!
+      // Export CSV from More menu
       await act(async () => {
-        csvBtn.click()
+        moreBtn.click()
+      })
+      const csvItem = doc.querySelector<HTMLButtonElement>(
+        '.cxr-markdown-table-menu [data-table-action="download-csv"]',
+      )!
+      await act(async () => {
+        csvItem.click()
         await new Promise(resolve => dom.window.setTimeout(resolve, 10))
       })
       expect(createObjectURL).toHaveBeenCalledTimes(1)
       expect(downloadedName).toBe('table.csv')
       expect(revokeObjectURL).toHaveBeenCalledTimes(1)
 
-      const fullscreenBtn = shell?.querySelector<HTMLButtonElement>('[data-table-action="fullscreen"]')!
+      // Copy deep link from More menu
+      const tableId = shell.dataset.tableId!
+      expect(tableId).toMatch(/^t_[a-z0-9]+$/u)
+      await act(async () => {
+        moreBtn.click()
+      })
+      const copyLinkItem = doc.querySelector<HTMLButtonElement>(
+        '.cxr-markdown-table-menu [data-table-action="copy-link"]',
+      )!
+      await act(async () => {
+        copyLinkItem.click()
+        await new Promise(resolve => dom.window.setTimeout(resolve, 10))
+      })
+      const lastCopied = writeText.mock.calls.at(-1)?.[0]
+      expect(lastCopied).toBe(`https://host.invalid/#cx-table=${tableId}`)
+
+      // Open fullscreen via button and close with Escape
+      const fullscreenBtn = shell.querySelector<HTMLButtonElement>('[data-table-action="fullscreen"]')!
       await act(async () => {
         fullscreenBtn.click()
       })
@@ -558,27 +655,34 @@ describe('public Host UI primitives', () => {
       expect(dialog?.querySelector('table tbody')?.querySelectorAll('tr')).toHaveLength(2)
       expect(doc.body.style.overflow).toBe('hidden')
 
-      // Close with Escape
       await act(async () => {
         doc.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       })
       expect(doc.querySelector('[role="dialog"]')).toBeNull()
       expect(doc.body.style.overflow).toBe('')
 
-      // Re-open and close with backdrop click
-      await act(async () => {
-        fullscreenBtn.click()
-      })
-      const backdrop = doc.querySelector<HTMLElement>('.cxr-markdown-table-modal__backdrop')!
-      expect(backdrop).not.toBeNull()
-      await act(async () => {
-        backdrop.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
-      })
-      expect(doc.querySelector('[role="dialog"]')).toBeNull()
-      expect(doc.body.style.overflow).toBe('')
-    } finally {
-      dom.window.HTMLAnchorElement.prototype.click = origClick
+      // Re-mount directly with #cx-table=<id> hash -> opens straight into fullscreen, Escape clears hash
       await act(async () => root.unmount())
+      dom.window.history.replaceState(null, '', `/#cx-table=${tableId}`)
+      const root2 = createRoot(doc.getElementById('root')!)
+      try {
+        await act(async () =>
+          root2.render(<PublicMarkdownViewer aria-label="Deep Link Table Markdown" source={source} />)
+        )
+        const deepDialog = doc.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')
+        expect(deepDialog).not.toBeNull()
+        expect(deepDialog?.textContent).toContain('2 行 × 2 列')
+        await act(async () => {
+          doc.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        })
+        expect(doc.querySelector('[role="dialog"]')).toBeNull()
+        expect(dom.window.location.hash).toBe('')
+      } finally {
+        await act(async () => root2.unmount())
+      }
+    } finally {
+      dom.window.HTMLElement.prototype.getBoundingClientRect = origGetRect
+      dom.window.HTMLAnchorElement.prototype.click = origClick
       dom.window.close()
     }
   })
