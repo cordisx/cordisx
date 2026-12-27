@@ -85,8 +85,9 @@ export function useManagerRouter(
       const state = {
         cordisxManager: { depth: (Number.isSafeInteger(depth) ? depth : 0) + (effectiveReplace ? 0 : 1) },
       }
-      if (effectiveReplace) browser.history.replaceState(state, '', url)
-      else browser.history.pushState(state, '', url)
+      const nextUrl = browserAddress(browser) === url ? `${url}${browser.location.hash}` : url
+      if (effectiveReplace) browser.history.replaceState(state, '', nextUrl)
+      else browser.history.pushState(state, '', nextUrl)
     }
     return (href && next.kind === 'manager-content' ? readManagerAddress(url) : undefined) ?? next
   }, [address, browser, isGuestReadOnly])
