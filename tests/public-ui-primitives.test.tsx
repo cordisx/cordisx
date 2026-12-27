@@ -568,9 +568,9 @@ describe('public Host UI primitives', () => {
 
       const toolbar = shell.querySelector('[role="toolbar"]')!
       expect(toolbar.querySelectorAll('button')).toHaveLength(3)
-      const fullscreenIcon = shell.querySelector('[data-table-action="fullscreen"] svg')
-      expect(fullscreenIcon?.getAttribute('data-host-icon-key')).toBe('host:fullscreen')
-      expect(fullscreenIcon?.getAttribute('data-host-icon-fallback')).toBe('none')
+      const fullscreenIcon = shell.querySelector('[data-table-action="fullscreen"] [data-table-icon="fullscreen"] svg')
+      expect(fullscreenIcon).not.toBeNull()
+      expect(fullscreenIcon?.querySelectorAll('path')).toHaveLength(4)
 
       // Narrow space falls back to inside placement on resize
       mockShellRight = 1420
@@ -597,12 +597,13 @@ describe('public Host UI primitives', () => {
       })
       const menu = doc.querySelector<HTMLElement>('.cxr-markdown-table-menu')!
       expect(menu).not.toBeNull()
-      expect(menu.querySelector('[data-host-icon-key="host:table"]')?.getAttribute('data-host-icon-fallback')).toBe(
-        'none',
-      )
-      expect(menu.querySelector('[data-host-icon-key="host:download"]')?.getAttribute('data-host-icon-fallback')).toBe(
-        'none',
-      )
+      const tableIcon = menu.querySelector('[data-table-icon="table"] svg')
+      expect(tableIcon).not.toBeNull()
+      expect(tableIcon?.querySelectorAll('rect')).toHaveLength(1)
+      expect(tableIcon?.querySelectorAll('path')).toHaveLength(3)
+      const downloadIcon = menu.querySelector('[data-table-icon="download"] svg')
+      expect(downloadIcon).not.toBeNull()
+      expect(downloadIcon?.querySelectorAll('path')).toHaveLength(3)
 
       const copyTableItem = menu.querySelector<HTMLButtonElement>('[data-table-action="copy-table"]')!
       await act(async () => {

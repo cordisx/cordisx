@@ -180,7 +180,6 @@ export const BUILTIN_HOST_SURFACE_ICON_KEYS = [
   'host:cluster',
   'host:delete',
   'host:dice',
-  'host:download',
   'host:edit',
   'host:eye',
   'host:eye-off',
@@ -188,7 +187,6 @@ export const BUILTIN_HOST_SURFACE_ICON_KEYS = [
   'host:filter',
   'host:fit',
   'host:folder-open',
-  'host:fullscreen',
   'host:globe',
   'host:hierarchy',
   'host:home',
@@ -215,7 +213,6 @@ export const BUILTIN_HOST_SURFACE_ICON_KEYS = [
   'host:sidebar-collapse',
   'host:sidebar-expand',
   'host:sun',
-  'host:table',
   'host:user',
   'host:video-record',
 ] as const
@@ -247,18 +244,6 @@ const PanelBottom = createIcon('PanelBottom', {
   F: `<path d="M6 3H18C19.6569 3 21 4.34315 21 6V18C21 19.6569 19.6569 21 18 21H6C4.34315 21 3 19.6569 3 18V6C3 4.34315 4.34315 3 6 3Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 15H21V18C21 19.6569 19.6569 21 18 21H6C4.34315 21 3 19.6569 3 18V15Z" fill="currentColor"/>`,
 })
 
-const downloadGlyph =
-  `<path d="M12 3V15M12 15L7 10M12 15L17 10M4 17V19C4 20.1046 4.89543 21 6 21H18C19.1046 21 20 20.1046 20 19V17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`
-const Download = createIcon('Download', { O: downloadGlyph, F: downloadGlyph })
-
-const fullscreenGlyph =
-  `<path d="M15 3H21V9M9 21H3V15M21 3L14 10M3 21L10 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`
-const Fullscreen = createIcon('Fullscreen', { O: fullscreenGlyph, F: fullscreenGlyph })
-
-const tableGlyph =
-  `<path d="M6 3H18C19.6569 3 21 4.34315 21 6V18C21 19.6569 19.6569 21 18 21H6C4.34315 21 3 19.6569 3 18V6C3 4.34315 4.34315 3 6 3Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 9H21" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 15H21" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 9V21" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`
-const Table = createIcon('Table', { O: tableGlyph, F: tableGlyph })
-
 const HOST_SURFACE_GLYPHS = Object.freeze(
   {
     'host:archive': ArchiveBox,
@@ -269,7 +254,6 @@ const HOST_SURFACE_GLYPHS = Object.freeze(
     'host:cluster': Server2,
     'host:delete': Trash2,
     'host:dice': Dice,
-    'host:download': Download,
     'host:edit': Edit,
     'host:eye': Eye,
     'host:eye-off': EyeOff,
@@ -277,7 +261,6 @@ const HOST_SURFACE_GLYPHS = Object.freeze(
     'host:filter': Filter,
     'host:fit': Frame,
     'host:folder-open': FolderOpen,
-    'host:fullscreen': Fullscreen,
     'host:globe': Globe,
     'host:hierarchy': DiagramTree,
     'host:home': Home,
@@ -304,7 +287,6 @@ const HOST_SURFACE_GLYPHS = Object.freeze(
     'host:sidebar-collapse': SidebarLeft,
     'host:sidebar-expand': SidebarRight,
     'host:sun': Sun,
-    'host:table': Table,
     'host:user': User,
     'host:video-record': VideoRecord,
   } as const satisfies Readonly<Record<BuiltinHostSurfaceIconKey, IconFunction>>,

@@ -54,28 +54,7 @@ export interface ExtractedMarkdownTable {
   readonly rowCount: number
 }
 
-interface TableActionLabels {
-  readonly toolbar: string
-  readonly copyMarkdown: string
-  readonly copiedMarkdown: string
-  readonly copyTable: string
-  readonly copiedTable: string
-  readonly downloadCsv: string
-  readonly copyLink: string
-  readonly copiedLink: string
-  readonly moreActions: string
-  readonly fullscreen: string
-  readonly modalTitle: string
-  readonly close: string
-  readonly shortMarkdown: string
-  readonly shortTable: string
-  readonly shortCsv: string
-  readonly shortLink: string
-  readonly copiedShort: string
-  readonly dimensions: (rows: number, cols: number) => string
-}
-
-const ZH_LABELS: TableActionLabels = {
+const ZH_LABELS = {
   toolbar: '表格操作',
   copyMarkdown: '复制 Markdown',
   copiedMarkdown: '已复制 Markdown',
@@ -93,10 +72,10 @@ const ZH_LABELS: TableActionLabels = {
   shortCsv: 'CSV',
   shortLink: '复制链接',
   copiedShort: '已复制',
-  dimensions: (rows, cols) => `${rows} 行 × ${cols} 列`,
+  dimensions: (rows: number, cols: number) => `${rows} 行 × ${cols} 列`,
 }
 
-const EN_LABELS: TableActionLabels = {
+const EN_LABELS: typeof ZH_LABELS = {
   toolbar: 'Table actions',
   copyMarkdown: 'Copy Markdown',
   copiedMarkdown: 'Copied Markdown',
@@ -117,7 +96,7 @@ const EN_LABELS: TableActionLabels = {
   dimensions: (rows, cols) => `${rows} rows × ${cols} cols`,
 }
 
-function resolveLabels(doc: Document | null): TableActionLabels {
+function resolveLabels(doc: Document | null): typeof ZH_LABELS {
   const lang = doc?.documentElement.lang || (typeof navigator !== 'undefined' ? navigator.language : '')
   return /^zh/iu.test(lang) ? ZH_LABELS : EN_LABELS
 }
@@ -448,6 +427,40 @@ function measureActionsPlacement(shell: HTMLElement): 'outside' | 'inside' {
 
 export type MarkdownTableBlockProps = ComponentPropsWithoutRef<'table'>
 
+const TABLE_GLYPH_PATHS = {
+  fullscreen: ['M15 3H21V9', 'M21 3L14 10', 'M9 21H3V15', 'M3 21L10 14'],
+  download: ['M12 3V15', 'M7 10L12 15L17 10', 'M4 17V19C4 20.1 4.9 21 6 21H18C19.1 21 20 20.1 20 19V17'],
+  table: ['M3 9H21', 'M3 15H21', 'M9 9V21'],
+} as const
+
+function TableGlyph({ kind, size = 14 }: { readonly kind: keyof typeof TABLE_GLYPH_PATHS; readonly size?: number }) {
+  return (
+    <span
+      className="cordisx-host-icon"
+      data-table-icon={kind}
+      aria-hidden="true"
+      draggable={false}
+      style={{ inlineSize: size, blockSize: size, flexBasis: size }}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        width={size}
+        height={size}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        focusable="false"
+      >
+        {kind === 'table' ? <rect x="3" y="3" width="18" height="18" rx="3" /> : null}
+        {TABLE_GLYPH_PATHS[kind].map(d => <path key={d} d={d} />)}
+      </svg>
+    </span>
+  )
+}
+
 /** Host-owned Markdown table wrapper with right-gutter quick actions, More menu, and deep-linked fullscreen viewer. */
 export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlockProps) {
   const shellRef = useRef<HTMLDivElement>(null)
@@ -752,7 +765,7 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
             title={labels.fullscreen}
             onClick={handleOpenFullscreen}
           >
-            <HostIcon token="fullscreen" surfaceToken="host:fullscreen" size={14} />
+            <TableGlyph kind="fullscreen" size={14} />
           </button>
           <button
             ref={moreTriggerRef}
@@ -792,11 +805,9 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
                   setMenuOpen(false)
                 }}
               >
-                <HostIcon
-                  token={copiedKind === 'table' ? 'control.check' : 'table'}
-                  {...(copiedKind === 'table' ? {} : { surfaceToken: 'host:table' })}
-                  size={14}
-                />
+                {copiedKind === 'table'
+                  ? <HostIcon token="control.check" size={14} />
+                  : <TableGlyph kind="table" size={14} />}
                 <span>{copiedKind === 'table' ? labels.copiedTable : labels.copyTable}</span>
               </button>
               <button
@@ -823,7 +834,7 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
                   setMenuOpen(false)
                 }}
               >
-                <HostIcon token="download" surfaceToken="host:download" size={14} />
+                <TableGlyph kind="download" size={14} />
                 <span>{labels.downloadCsv}</span>
               </button>
               <span className="cxr-markdown-table-menu__divider" aria-hidden="true" />
@@ -888,11 +899,9 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
                     title={copiedKind === 'table' ? labels.copiedTable : labels.copyTable}
                     onClick={handleCopyTable}
                   >
-                    <HostIcon
-                      token={copiedKind === 'table' ? 'control.check' : 'table'}
-                      {...(copiedKind === 'table' ? {} : { surfaceToken: 'host:table' })}
-                      size={14}
-                    />
+                    {copiedKind === 'table'
+                      ? <HostIcon token="control.check" size={14} />
+                      : <TableGlyph kind="table" size={14} />}
                     <span className="cxr-markdown-table-modal__btn-label">
                       {copiedKind === 'table' ? labels.copiedShort : labels.shortTable}
                     </span>
@@ -919,7 +928,7 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
                     title={labels.downloadCsv}
                     onClick={handleDownloadCsv}
                   >
-                    <HostIcon token="download" surfaceToken="host:download" size={14} />
+                    <TableGlyph kind="download" size={14} />
                     <span className="cxr-markdown-table-modal__btn-label">{labels.shortCsv}</span>
                   </button>
                   <button
