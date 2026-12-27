@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom'
 import { HostThemeProjection } from '../host-theme.js'
 import { HostIcon } from './HostIcon.js'
 import markdownTableBlockCss from './markdown-table-block.css?inline'
+import { copyTableAsImage } from './markdown-table-image.js'
 import { MarkdownTableViewer, TableGlyph } from './MarkdownTableViewer.js'
 import { resolveOverlayPortalTarget } from './portal-target.js'
 
@@ -61,6 +62,8 @@ const ZH_LABELS = {
   copiedMarkdown: '已复制 Markdown',
   copyTable: '复制表格（飞书 / Excel）',
   copiedTable: '已复制表格',
+  copyImage: '复制为图片',
+  copiedImage: '已复制图片',
   downloadCsv: '导出 CSV',
   copyLink: '复制表格链接',
   copiedLink: '已复制表格链接',
@@ -73,6 +76,7 @@ const ZH_LABELS = {
   actualSize: '原始尺寸 (1:1)',
   shortMarkdown: 'Markdown',
   shortTable: '表格',
+  shortImage: '图片',
   shortCsv: 'CSV',
   shortLink: '复制链接',
   copiedShort: '已复制',
@@ -85,6 +89,8 @@ const EN_LABELS: typeof ZH_LABELS = {
   copiedMarkdown: 'Copied Markdown',
   copyTable: 'Copy table (Feishu / Excel)',
   copiedTable: 'Copied table',
+  copyImage: 'Copy as image',
+  copiedImage: 'Copied image',
   downloadCsv: 'Export CSV',
   copyLink: 'Copy table link',
   copiedLink: 'Copied table link',
@@ -97,6 +103,7 @@ const EN_LABELS: typeof ZH_LABELS = {
   actualSize: 'Actual size (1:1)',
   shortMarkdown: 'Markdown',
   shortTable: 'Table',
+  shortImage: 'Image',
   shortCsv: 'CSV',
   shortLink: 'Copy link',
   copiedShort: 'Copied',
@@ -421,7 +428,7 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
   const tableIdRef = useRef('')
   const dismissedHashRef = useRef<string | null>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const [copiedKind, setCopiedKind] = useState<'markdown' | 'table' | 'link' | null>(null)
+  const [copiedKind, setCopiedKind] = useState<'markdown' | 'table' | 'image' | 'link' | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [placement, setPlacement] = useState<'outside' | 'inside'>('inside')
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
@@ -441,7 +448,7 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
 
   useEffect(() => clearCopyTimer, [clearCopyTimer])
 
-  const markCopied = useCallback((kind: 'markdown' | 'table' | 'link') => {
+  const markCopied = useCallback((kind: 'markdown' | 'table' | 'image' | 'link') => {
     clearCopyTimer()
     setCopiedKind(kind)
     copyTimerRef.current = setTimeout(() => {
@@ -552,6 +559,14 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
     if (!current || current.data.columnCount === 0) return
     void copyRichTable(current.doc, current.data).then(ok => {
       if (ok) markCopied('table')
+    })
+  }, [markCopied, readCurrentTable])
+
+  const handleCopyImage = useCallback(() => {
+    const current = readCurrentTable()
+    if (!current || current.data.columnCount === 0) return
+    void copyTableAsImage(current.doc, current.data, shellRef.current).then(ok => {
+      if (ok) markCopied('image')
     })
   }, [markCopied, readCurrentTable])
 
@@ -746,6 +761,22 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
                 type="button"
                 role="menuitem"
                 className="cxr-markdown-table-menu__item"
+                data-table-action="copy-image"
+                data-copied={copiedKind === 'image' ? 'true' : undefined}
+                onClick={() => {
+                  handleCopyImage()
+                  setMenuOpen(false)
+                }}
+              >
+                {copiedKind === 'image'
+                  ? <HostIcon token="control.check" size={14} />
+                  : <TableGlyph kind="image" size={14} />}
+                <span>{copiedKind === 'image' ? labels.copiedImage : labels.copyImage}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="cxr-markdown-table-menu__item"
                 data-table-action="download-csv"
                 onClick={() => {
                   handleDownloadCsv()
@@ -790,6 +821,7 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
         tableProps={tableProps}
         onCopyTable={handleCopyTable}
         onCopyMarkdown={handleCopyMarkdown}
+        onCopyImage={handleCopyImage}
         onDownloadCsv={handleDownloadCsv}
         onCopyLink={handleCopyLink}
         onClose={handleCloseFullscreen}

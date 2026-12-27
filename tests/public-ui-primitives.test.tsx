@@ -521,6 +521,40 @@ describe('public Host UI primitives', () => {
       configurable: true,
       value: { writeText, write },
     })
+    class MockClipboardItem {
+      readonly items: Record<string, Blob>
+      constructor(items: Record<string, Blob>) {
+        this.items = items
+      }
+    }
+    Object.defineProperty(dom.window, 'ClipboardItem', { configurable: true, value: MockClipboardItem })
+    const origGetContext = dom.window.HTMLCanvasElement.prototype.getContext
+    const origToBlob = dom.window.HTMLCanvasElement.prototype.toBlob
+    const mockCtx = {
+      font: '',
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      textBaseline: 'alphabetic',
+      textAlign: 'left',
+      measureText: (text: string) => ({ width: text.length * 8 }),
+      scale: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      arcTo: vi.fn(),
+      closePath: vi.fn(),
+      clip: vi.fn(),
+      fillRect: vi.fn(),
+      stroke: vi.fn(),
+      fillText: vi.fn(),
+    }
+    dom.window.HTMLCanvasElement.prototype.getContext = vi.fn(() => mockCtx) as never
+    dom.window.HTMLCanvasElement.prototype.toBlob = vi.fn(function mockToBlob(cb: BlobCallback) {
+      cb(new Blob(['png-bytes'], { type: 'image/png' }))
+    }) as never
     const createObjectURL = vi.fn(() => 'blob:https://host.invalid/table-csv')
     const revokeObjectURL = vi.fn()
     Object.defineProperty(dom.window.URL, 'createObjectURL', { configurable: true, value: createObjectURL })
@@ -611,6 +645,27 @@ describe('public Host UI primitives', () => {
         await new Promise(resolve => dom.window.setTimeout(resolve, 10))
       })
       expect(writeText.mock.calls.length + write.mock.calls.length).toBeGreaterThanOrEqual(2)
+
+      // Copy as image from More menu
+      await act(async () => {
+        moreBtn.click()
+      })
+      const imageIcon = doc.querySelector('.cxr-markdown-table-menu [data-table-icon="image"] svg')
+      expect(imageIcon).not.toBeNull()
+      expect(imageIcon?.querySelectorAll('rect')).toHaveLength(1)
+      expect(imageIcon?.querySelectorAll('circle')).toHaveLength(1)
+      expect(imageIcon?.querySelectorAll('path')).toHaveLength(1)
+      const writeCallsBeforeImage = write.mock.calls.length
+      const copyImageItem = doc.querySelector<HTMLButtonElement>(
+        '.cxr-markdown-table-menu [data-table-action="copy-image"]',
+      )!
+      await act(async () => {
+        copyImageItem.click()
+        await new Promise(resolve => dom.window.setTimeout(resolve, 20))
+      })
+      expect(write.mock.calls.length).toBe(writeCallsBeforeImage + 1)
+      const menuImageItem = write.mock.calls.at(-1)?.[0]?.[0] as MockClipboardItem | undefined
+      expect(menuImageItem?.items['image/png']?.type).toBe('image/png')
 
       // Export CSV from More menu
       await act(async () => {
@@ -741,6 +796,18 @@ describe('public Host UI primitives', () => {
       })
       expect(doc.querySelector('.cxr-markdown-table-viewer')).not.toBeNull()
 
+      // Copy as image from fullscreen lightbox toolbar
+      const writeCallsBeforeViewerImage = write.mock.calls.length
+      const viewerCopyImageBtn = viewer!.querySelector<HTMLButtonElement>('[data-table-action="copy-image"]')!
+      await act(async () => {
+        viewerCopyImageBtn.click()
+        await new Promise(resolve => dom.window.setTimeout(resolve, 20))
+      })
+      expect(write.mock.calls.length).toBe(writeCallsBeforeViewerImage + 1)
+      const viewerImageItem = write.mock.calls.at(-1)?.[0]?.[0] as MockClipboardItem | undefined
+      expect(viewerImageItem?.items['image/png']?.type).toBe('image/png')
+      expect(viewerCopyImageBtn.dataset.copied).toBe('true')
+
       // Clicking inside surface keeps viewer open; clicking empty stage closes it
       await act(async () => {
         surface.click()
@@ -774,6 +841,8 @@ describe('public Host UI primitives', () => {
         await act(async () => root2.unmount())
       }
     } finally {
+      dom.window.HTMLCanvasElement.prototype.getContext = origGetContext
+      dom.window.HTMLCanvasElement.prototype.toBlob = origToBlob
       dom.window.HTMLElement.prototype.getBoundingClientRect = origGetRect
       dom.window.HTMLAnchorElement.prototype.click = origClick
       dom.window.close()
