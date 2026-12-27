@@ -4,6 +4,13 @@ import { createRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 import { JSDOM } from 'jsdom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  extractTableData,
+  serializeTableToCsv,
+  serializeTableToHtml,
+  serializeTableToMarkdown,
+  serializeTableToTsv,
+} from '../packages/cli/src/renderer/host-ui/MarkdownTableBlock.js'
 import { PublicMarkdownViewer } from '../packages/cli/src/renderer/host-ui/PublicMarkdownViewer.js'
 import { HorizontalSplitPane } from '../packages/cli/src/renderer/host-ui/HorizontalSplitPane.js'
 import { PublicSelectionRail } from '../packages/cli/src/renderer/host-ui/PublicSelectionRail.js'
@@ -424,6 +431,153 @@ describe('public Host UI primitives', () => {
       expect(cells[1]?.style.textAlign).toBe('center')
       expect(cells[2]?.style.textAlign).toBe('right')
     } finally {
+      await act(async () => root.unmount())
+      dom.window.close()
+    }
+  })
+
+  it('serializes extracted tables to Markdown, TSV, CSV, and safe HTML', () => {
+    const dom = installDom()
+    try {
+      const container = dom.window.document.createElement('div')
+      container.innerHTML = [
+        '<table>',
+        '<thead><tr><th align="left">内容</th><th style="text-align:center">状态</th><th style="text-align:right">耗时</th></tr></thead>',
+        '<tbody>',
+        '<tr><td>字段|更新, "全部"</td><td style="text-align:center">✅</td><td style="text-align:right">42ms</td></tr>',
+        '<tr><td>&lt;script&gt;</td><td style="text-align:center">OK</td><td style="text-align:right">18ms</td></tr>',
+        '</tbody>',
+        '</table>',
+      ].join('')
+      const table = container.querySelector('table')!
+      const data = extractTableData(table)
+      expect(data.rowCount).toBe(2)
+      expect(data.columnCount).toBe(3)
+      expect(data.alignments).toEqual(['left', 'center', 'right'])
+      expect(serializeTableToMarkdown(data)).toBe([
+        '| 内容 | 状态 | 耗时 |',
+        '| --- | :---: | ---: |',
+        '| 字段\\|更新, "全部" | ✅ | 42ms |',
+        '| <script> | OK | 18ms |',
+      ].join('\n'))
+      expect(serializeTableToTsv(data)).toBe([
+        '内容\t状态\t耗时',
+        '字段|更新, "全部"\t✅\t42ms',
+        '<script>\tOK\t18ms',
+      ].join('\n'))
+      expect(serializeTableToCsv(data)).toBe([
+        '内容,状态,耗时',
+        '"字段|更新, ""全部""",✅,42ms',
+        '<script>,OK,18ms',
+      ].join('\r\n'))
+      const html = serializeTableToHtml(data)
+      expect(html).toContain('<th style="text-align:center">状态</th>')
+      expect(html).toContain('<td style="text-align:right">42ms</td>')
+      expect(html).toContain('&lt;script&gt;')
+      expect(html).not.toContain('<script>')
+    } finally {
+      dom.window.close()
+    }
+  })
+
+  it('supports hover table actions (copy Markdown, copy table, export CSV) and fullscreen dialog lifecycle', async () => {
+    const dom = installDom()
+    dom.window.document.documentElement.lang = 'zh-CN'
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    const write = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(dom.window.navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText, write },
+    })
+    const createObjectURL = vi.fn(() => 'blob:https://host.invalid/table-csv')
+    const revokeObjectURL = vi.fn()
+    Object.defineProperty(dom.window.URL, 'createObjectURL', { configurable: true, value: createObjectURL })
+    Object.defineProperty(dom.window.URL, 'revokeObjectURL', { configurable: true, value: revokeObjectURL })
+    let downloadedName: string | null = null
+    const origClick = dom.window.HTMLAnchorElement.prototype.click
+    dom.window.HTMLAnchorElement.prototype.click = function mockClick(this: HTMLAnchorElement) {
+      downloadedName = this.download
+    }
+
+    const root = createRoot(dom.window.document.getElementById('root')!)
+    try {
+      await act(async () =>
+        root.render(
+          <PublicMarkdownViewer
+            aria-label="Interactive Table Markdown"
+            source={[
+              '| 内容 | 记录情况 |',
+              '| :--- | :---: |',
+              '| 四张表的字段及更新方式 | ✅ |',
+              '| 历史典型问题及判断示例 | ✅ |',
+            ].join('\n')}
+          />,
+        )
+      )
+      const doc = dom.window.document
+      const shell = doc.querySelector('.cxr-markdown-table-shell')
+      expect(shell).not.toBeNull()
+      const toolbar = shell?.querySelector('[role="toolbar"]')
+      expect(toolbar?.querySelectorAll('button')).toHaveLength(4)
+
+      const copyMdBtn = shell?.querySelector<HTMLButtonElement>('[data-table-action="copy-markdown"]')!
+      await act(async () => {
+        copyMdBtn.click()
+        await new Promise(resolve => dom.window.setTimeout(resolve, 10))
+      })
+      expect(writeText).toHaveBeenCalledTimes(1)
+      expect(writeText.mock.calls[0]?.[0]).toContain('| 内容 | 记录情况 |')
+      expect(writeText.mock.calls[0]?.[0]).toContain('| --- | :---: |')
+      expect(copyMdBtn.dataset.copied).toBe('true')
+
+      const copyTableBtn = shell?.querySelector<HTMLButtonElement>('[data-table-action="copy-table"]')!
+      await act(async () => {
+        copyTableBtn.click()
+        await new Promise(resolve => dom.window.setTimeout(resolve, 10))
+      })
+      expect(writeText.mock.calls.length + write.mock.calls.length).toBeGreaterThanOrEqual(2)
+      expect(copyTableBtn.dataset.copied).toBe('true')
+
+      const csvBtn = shell?.querySelector<HTMLButtonElement>('[data-table-action="download-csv"]')!
+      await act(async () => {
+        csvBtn.click()
+        await new Promise(resolve => dom.window.setTimeout(resolve, 10))
+      })
+      expect(createObjectURL).toHaveBeenCalledTimes(1)
+      expect(downloadedName).toBe('table.csv')
+      expect(revokeObjectURL).toHaveBeenCalledTimes(1)
+
+      const fullscreenBtn = shell?.querySelector<HTMLButtonElement>('[data-table-action="fullscreen"]')!
+      await act(async () => {
+        fullscreenBtn.click()
+      })
+      const dialog = doc.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')
+      expect(dialog).not.toBeNull()
+      expect(dialog?.textContent).toContain('表格视图')
+      expect(dialog?.textContent).toContain('2 行 × 2 列')
+      expect(dialog?.querySelector('table tbody')?.querySelectorAll('tr')).toHaveLength(2)
+      expect(doc.body.style.overflow).toBe('hidden')
+
+      // Close with Escape
+      await act(async () => {
+        doc.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+      expect(doc.querySelector('[role="dialog"]')).toBeNull()
+      expect(doc.body.style.overflow).toBe('')
+
+      // Re-open and close with backdrop click
+      await act(async () => {
+        fullscreenBtn.click()
+      })
+      const backdrop = doc.querySelector<HTMLElement>('.cxr-markdown-table-modal__backdrop')!
+      expect(backdrop).not.toBeNull()
+      await act(async () => {
+        backdrop.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+      })
+      expect(doc.querySelector('[role="dialog"]')).toBeNull()
+      expect(doc.body.style.overflow).toBe('')
+    } finally {
+      dom.window.HTMLAnchorElement.prototype.click = origClick
       await act(async () => root.unmount())
       dom.window.close()
     }
