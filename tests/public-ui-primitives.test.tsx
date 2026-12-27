@@ -643,20 +643,68 @@ describe('public Host UI primitives', () => {
       const lastCopied = writeText.mock.calls.at(-1)?.[0]
       expect(lastCopied).toBe(`https://host.invalid/#cx-table=${tableId}`)
 
-      // Open fullscreen via button and close with Escape
+      // Open fullscreen lightbox viewer via button, test zoom + keyboard + backdrop click, close with Escape
       const fullscreenBtn = shell.querySelector<HTMLButtonElement>('[data-table-action="fullscreen"]')!
       await act(async () => {
         fullscreenBtn.click()
       })
-      const dialog = doc.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')
-      expect(dialog).not.toBeNull()
-      expect(dialog?.textContent).toContain('表格视图')
-      expect(dialog?.textContent).toContain('2 行 × 2 列')
-      expect(dialog?.querySelector('table tbody')?.querySelectorAll('tr')).toHaveLength(2)
+      const viewer = doc.querySelector<HTMLElement>('.cxr-markdown-table-viewer[role="dialog"][aria-modal="true"]')
+      expect(viewer).not.toBeNull()
+      expect(doc.querySelector('.cxr-markdown-table-modal__panel')).toBeNull()
+      expect(viewer?.querySelector('.cxr-markdown-table-viewer__header')).not.toBeNull()
+      const stage = viewer?.querySelector<HTMLElement>('.cxr-markdown-table-viewer__stage')!
+      const surface = viewer?.querySelector<HTMLElement>('.cxr-markdown-table-viewer__surface')!
+      expect(stage).not.toBeNull()
+      expect(surface).not.toBeNull()
+      expect(viewer?.textContent).toContain('表格视图')
+      expect(viewer?.textContent).toContain('2 行 × 2 列')
+      expect(viewer?.dataset.scale).toBe('1.00')
+      expect(viewer?.querySelector('.cxr-markdown-table-viewer__zoom-readout')?.textContent).toBe('100%')
+      expect(viewer?.querySelector('table tbody')?.querySelectorAll('tr')).toHaveLength(2)
       expect(doc.body.style.overflow).toBe('hidden')
 
+      // Zoom buttons update readout and data-scale
+      const zoomInBtn = viewer!.querySelector<HTMLButtonElement>('[data-table-action="zoom-in"]')!
+      const zoomOutBtn = viewer!.querySelector<HTMLButtonElement>('[data-table-action="zoom-out"]')!
+      const zoomResetBtn = viewer!.querySelector<HTMLButtonElement>('[data-table-action="zoom-reset"]')!
+      expect(zoomResetBtn.disabled).toBe(true)
       await act(async () => {
-        doc.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        zoomInBtn.click()
+      })
+      expect(viewer?.dataset.scale).toBe('1.15')
+      expect(viewer?.querySelector('.cxr-markdown-table-viewer__zoom-readout')?.textContent).toBe('115%')
+      expect(surface.style.getPropertyValue('--cx-table-zoom')).toBe('1.15')
+      expect(zoomResetBtn.disabled).toBe(false)
+      await act(async () => {
+        zoomOutBtn.click()
+      })
+      expect(viewer?.dataset.scale).toBe('1.00')
+
+      // Keyboard zoom shortcuts (+, -, 0)
+      await act(async () => {
+        doc.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: '+', bubbles: true }))
+      })
+      expect(viewer?.querySelector('.cxr-markdown-table-viewer__zoom-readout')?.textContent).toBe('115%')
+      await act(async () => {
+        doc.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: '-', bubbles: true }))
+      })
+      expect(viewer?.querySelector('.cxr-markdown-table-viewer__zoom-readout')?.textContent).toBe('100%')
+      await act(async () => {
+        doc.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: '+', bubbles: true }))
+      })
+      expect(viewer?.dataset.scale).toBe('1.15')
+      await act(async () => {
+        doc.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: '0', bubbles: true }))
+      })
+      expect(viewer?.dataset.scale).toBe('1.00')
+
+      // Clicking inside surface keeps viewer open; clicking empty stage closes it
+      await act(async () => {
+        surface.click()
+      })
+      expect(doc.querySelector('.cxr-markdown-table-viewer')).not.toBeNull()
+      await act(async () => {
+        stage.click()
       })
       expect(doc.querySelector('[role="dialog"]')).toBeNull()
       expect(doc.body.style.overflow).toBe('')
@@ -669,7 +717,9 @@ describe('public Host UI primitives', () => {
         await act(async () =>
           root2.render(<PublicMarkdownViewer aria-label="Deep Link Table Markdown" source={source} />)
         )
-        const deepDialog = doc.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')
+        const deepDialog = doc.querySelector<HTMLElement>(
+          '.cxr-markdown-table-viewer[role="dialog"][aria-modal="true"]',
+        )
         expect(deepDialog).not.toBeNull()
         expect(deepDialog?.textContent).toContain('2 行 × 2 列')
         await act(async () => {
