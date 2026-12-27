@@ -12,12 +12,35 @@ import {
 import { createPortal } from 'react-dom'
 import { HostThemeProjection } from '../host-theme.js'
 import { HostIcon } from './HostIcon.js'
-import { Popover } from './Popover.js'
-import { resolveFullscreenElement } from './portal-target.js'
+import markdownTableBlockCss from './markdown-table-block.css?inline'
+import { resolveFullscreenElement, resolveOverlayPortalTarget } from './portal-target.js'
 
 const COPIED_FEEDBACK_MS = 1600
 const OUTSIDE_GUTTER_MIN_PX = 48
+const MENU_VIEWPORT_EDGE = 8
+const MENU_GAP = 6
 const SAFE_TABLE_ID_RE = /^t_[a-z0-9_-]+$/iu
+const MARKDOWN_TABLE_STYLE_MARKER = 'v1'
+
+function acquireMarkdownTableStyles(doc: Document): () => void {
+  let style = doc.querySelector<HTMLStyleElement>(`style[data-cordisx-markdown-table="${MARKDOWN_TABLE_STYLE_MARKER}"]`)
+  if (style === null) {
+    style = doc.createElement('style')
+    style.dataset.cordisxMarkdownTable = MARKDOWN_TABLE_STYLE_MARKER
+    style.textContent = markdownTableBlockCss
+    ;(doc.head ?? doc.documentElement).append(style)
+  }
+  const retained = style
+  retained.dataset.users = String(Number(retained.dataset.users ?? 0) + 1)
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    const users = Number(retained.dataset.users ?? 1) - 1
+    if (users <= 0) retained.remove()
+    else retained.dataset.users = String(users)
+  }
+}
 
 export const TABLE_DEEP_LINK_HASH_PREFIX = '#cx-table='
 
@@ -429,6 +452,8 @@ export type MarkdownTableBlockProps = ComponentPropsWithoutRef<'table'>
 export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlockProps) {
   const shellRef = useRef<HTMLDivElement>(null)
   const tableRef = useRef<HTMLTableElement>(null)
+  const moreTriggerRef = useRef<HTMLButtonElement>(null)
+  const menuPanelRef = useRef<HTMLDivElement>(null)
   const overlayRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
@@ -493,6 +518,12 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
     },
     [readCurrentTable],
   )
+
+  useLayoutEffect(() => {
+    const shell = shellRef.current
+    if (!shell) return
+    return acquireMarkdownTableStyles(shell.ownerDocument)
+  }, [])
 
   useLayoutEffect(() => {
     const shell = shellRef.current
@@ -631,7 +662,65 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
     }
   }, [fullscreenOpen, handleCloseFullscreen])
 
+  useLayoutEffect(() => {
+    if (!menuOpen) return
+    const trigger = moreTriggerRef.current
+    const panel = menuPanelRef.current
+    if (!trigger || !panel) return
+    const ownerDoc = trigger.ownerDocument
+    const view = ownerDoc.defaultView
+    if (!view) return
+    const theme = new HostThemeProjection(ownerDoc)
+    const detachTheme = theme.attach(panel)
+    const position = () => {
+      const triggerRect = trigger.getBoundingClientRect()
+      const panelRect = panel.getBoundingClientRect()
+      const viewportWidth = view.innerWidth || ownerDoc.documentElement.clientWidth
+      const viewportHeight = view.innerHeight || ownerDoc.documentElement.clientHeight
+      const bottomFits = triggerRect.bottom + panelRect.height + MENU_GAP <= viewportHeight - MENU_VIEWPORT_EDGE
+      const topFits = triggerRect.top - panelRect.height - MENU_GAP >= MENU_VIEWPORT_EDGE
+      const desiredTop = bottomFits || !topFits
+        ? triggerRect.bottom + MENU_GAP
+        : triggerRect.top - panelRect.height - MENU_GAP
+      const desiredLeft = triggerRect.right - panelRect.width
+      const maxLeft = Math.max(MENU_VIEWPORT_EDGE, viewportWidth - panelRect.width - MENU_VIEWPORT_EDGE)
+      const maxTop = Math.max(MENU_VIEWPORT_EDGE, viewportHeight - panelRect.height - MENU_VIEWPORT_EDGE)
+      panel.style.left = `${Math.round(Math.min(Math.max(MENU_VIEWPORT_EDGE, desiredLeft), maxLeft) * 2) / 2}px`
+      panel.style.top = `${Math.round(Math.min(Math.max(MENU_VIEWPORT_EDGE, desiredTop), maxTop) * 2) / 2}px`
+      panel.style.visibility = 'visible'
+    }
+    position()
+    view.addEventListener('resize', position)
+    ownerDoc.addEventListener('scroll', position, true)
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      setMenuOpen(false)
+      queueMicrotask(() => trigger.focus({ preventScroll: true }))
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      const NodeCtor = view.Node
+      const target = event.target
+      if (NodeCtor && target instanceof NodeCtor && (trigger.contains(target) || panel.contains(target))) return
+      setMenuOpen(false)
+    }
+    ownerDoc.addEventListener('keydown', onKeyDown, true)
+    ownerDoc.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      view.removeEventListener('resize', position)
+      ownerDoc.removeEventListener('scroll', position, true)
+      ownerDoc.removeEventListener('keydown', onKeyDown, true)
+      ownerDoc.removeEventListener('pointerdown', onPointerDown, true)
+      detachTheme()
+      theme.dispose()
+    }
+  }, [menuOpen])
+
   const portalTarget = fullscreenOpen && doc ? (resolveFullscreenElement(doc) ?? doc.body) : null
+  const menuPortalTarget = menuOpen && moreTriggerRef.current
+    ? resolveOverlayPortalTarget(moreTriggerRef.current, { preferCxrRoot: true })
+    : null
 
   return (
     <>
@@ -665,102 +754,102 @@ export function MarkdownTableBlock({ children, ...tableProps }: MarkdownTableBlo
           >
             <HostIcon token="fullscreen" surfaceToken="host:fullscreen" size={14} />
           </button>
-          <Popover
-            open={menuOpen}
-            onOpenChange={setMenuOpen}
-            placement="bottom"
-            align="end"
-            role="menu"
+          <button
+            ref={moreTriggerRef}
+            type="button"
+            className="cxr-markdown-table-action"
+            data-table-action="more"
             aria-label={labels.moreActions}
-            className="cxr-markdown-table-menu"
-            trigger={
-              <button
-                type="button"
-                className="cxr-markdown-table-action"
-                data-table-action="more"
-                aria-label={labels.moreActions}
-                title={labels.moreActions}
-                aria-haspopup="menu"
-                aria-expanded={menuOpen}
-                onClick={() => setMenuOpen(open => !open)}
-              >
-                <HostIcon token="action.more" size={14} />
-              </button>
-            }
-            content={
-              <div className="cxr-markdown-table-menu__list">
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="cxr-markdown-table-menu__item"
-                  data-table-action="copy-table"
-                  data-copied={copiedKind === 'table' ? 'true' : undefined}
-                  onClick={() => {
-                    handleCopyTable()
-                    setMenuOpen(false)
-                  }}
-                >
-                  <HostIcon
-                    token={copiedKind === 'table' ? 'control.check' : 'table'}
-                    {...(copiedKind === 'table' ? {} : { surfaceToken: 'host:table' })}
-                    size={14}
-                  />
-                  <span>{copiedKind === 'table' ? labels.copiedTable : labels.copyTable}</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="cxr-markdown-table-menu__item"
-                  data-table-action="copy-markdown"
-                  data-copied={copiedKind === 'markdown' ? 'true' : undefined}
-                  onClick={() => {
-                    handleCopyMarkdown()
-                    setMenuOpen(false)
-                  }}
-                >
-                  <HostIcon token={copiedKind === 'markdown' ? 'control.check' : 'action.copy'} size={14} />
-                  <span>{copiedKind === 'markdown' ? labels.copiedMarkdown : labels.copyMarkdown}</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="cxr-markdown-table-menu__item"
-                  data-table-action="download-csv"
-                  onClick={() => {
-                    handleDownloadCsv()
-                    setMenuOpen(false)
-                  }}
-                >
-                  <HostIcon token="download" surfaceToken="host:download" size={14} />
-                  <span>{labels.downloadCsv}</span>
-                </button>
-                <span className="cxr-markdown-table-menu__divider" aria-hidden="true" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="cxr-markdown-table-menu__item"
-                  data-table-action="copy-link"
-                  data-copied={copiedKind === 'link' ? 'true' : undefined}
-                  onClick={() => {
-                    handleCopyLink()
-                    setMenuOpen(false)
-                  }}
-                >
-                  <HostIcon
-                    token={copiedKind === 'link' ? 'control.check' : 'link'}
-                    {...(copiedKind === 'link' ? {} : { surfaceToken: 'host:link' })}
-                    size={14}
-                  />
-                  <span>{copiedKind === 'link' ? labels.copiedLink : labels.copyLink}</span>
-                </button>
-              </div>
-            }
-          />
+            title={labels.moreActions}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(open => !open)}
+          >
+            <HostIcon token="action.more" size={14} />
+          </button>
         </div>
         <div className="cxr-markdown-table-wrap">
           <table ref={tableRef} {...tableProps}>{children}</table>
         </div>
       </div>
+      {menuOpen && menuPortalTarget
+        ? createPortal(
+          <div
+            ref={menuPanelRef}
+            className="cxr-markdown-table-menu"
+            role="menu"
+            aria-label={labels.moreActions}
+          >
+            <div className="cxr-markdown-table-menu__list">
+              <button
+                type="button"
+                role="menuitem"
+                className="cxr-markdown-table-menu__item"
+                data-table-action="copy-table"
+                data-copied={copiedKind === 'table' ? 'true' : undefined}
+                onClick={() => {
+                  handleCopyTable()
+                  setMenuOpen(false)
+                }}
+              >
+                <HostIcon
+                  token={copiedKind === 'table' ? 'control.check' : 'table'}
+                  {...(copiedKind === 'table' ? {} : { surfaceToken: 'host:table' })}
+                  size={14}
+                />
+                <span>{copiedKind === 'table' ? labels.copiedTable : labels.copyTable}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="cxr-markdown-table-menu__item"
+                data-table-action="copy-markdown"
+                data-copied={copiedKind === 'markdown' ? 'true' : undefined}
+                onClick={() => {
+                  handleCopyMarkdown()
+                  setMenuOpen(false)
+                }}
+              >
+                <HostIcon token={copiedKind === 'markdown' ? 'control.check' : 'action.copy'} size={14} />
+                <span>{copiedKind === 'markdown' ? labels.copiedMarkdown : labels.copyMarkdown}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="cxr-markdown-table-menu__item"
+                data-table-action="download-csv"
+                onClick={() => {
+                  handleDownloadCsv()
+                  setMenuOpen(false)
+                }}
+              >
+                <HostIcon token="download" surfaceToken="host:download" size={14} />
+                <span>{labels.downloadCsv}</span>
+              </button>
+              <span className="cxr-markdown-table-menu__divider" aria-hidden="true" />
+              <button
+                type="button"
+                role="menuitem"
+                className="cxr-markdown-table-menu__item"
+                data-table-action="copy-link"
+                data-copied={copiedKind === 'link' ? 'true' : undefined}
+                onClick={() => {
+                  handleCopyLink()
+                  setMenuOpen(false)
+                }}
+              >
+                <HostIcon
+                  token={copiedKind === 'link' ? 'control.check' : 'link'}
+                  {...(copiedKind === 'link' ? {} : { surfaceToken: 'host:link' })}
+                  size={14}
+                />
+                <span>{copiedKind === 'link' ? labels.copiedLink : labels.copyLink}</span>
+              </button>
+            </div>
+          </div>,
+          menuPortalTarget,
+        )
+        : null}
       {fullscreenOpen && portalTarget
         ? createPortal(
           <div
