@@ -49,6 +49,17 @@ function isTableDivider(line: string): boolean {
   return cells.length > 0 && cells.every(cell => /^:?-{3,}:?$/u.test(cell))
 }
 
+function tableAlignments(dividerLine: string): ReadonlyArray<'left' | 'center' | 'right' | undefined> {
+  return tableCells(dividerLine).map(cell => {
+    const start = cell.startsWith(':')
+    const end = cell.endsWith(':')
+    if (start && end) return 'center'
+    if (end) return 'right'
+    if (start) return 'left'
+    return undefined
+  })
+}
+
 const SHIKI_LANGUAGES = [
   'bash',
   'css',
@@ -215,12 +226,17 @@ export function renderSafeMarkdown(document: Document, markdown: string): HTMLEl
       flushParagraph()
       flushList()
       const headings = tableCells(line)
+      const alignments = tableAlignments(lines[index + 1] ?? '')
+      const tableWrap = document.createElement('div')
+      tableWrap.className = 'cxr-markdown-table-wrap'
       const table = document.createElement('table')
       const head = document.createElement('thead')
       const headRow = document.createElement('tr')
-      for (const value of headings) {
+      for (let column = 0; column < headings.length; column += 1) {
         const cell = document.createElement('th')
-        appendInline(document, cell, value)
+        const align = alignments[column]
+        if (align === 'center' || align === 'right') cell.setAttribute('align', align)
+        appendInline(document, cell, headings[column] ?? '')
         headRow.append(cell)
       }
       head.append(headRow)
@@ -232,6 +248,8 @@ export function renderSafeMarkdown(document: Document, markdown: string): HTMLEl
         const values = tableCells(lines[index] ?? '')
         for (let column = 0; column < headings.length; column += 1) {
           const cell = document.createElement('td')
+          const align = alignments[column]
+          if (align === 'center' || align === 'right') cell.setAttribute('align', align)
           appendInline(document, cell, values[column] ?? '')
           row.append(cell)
         }
@@ -240,7 +258,8 @@ export function renderSafeMarkdown(document: Document, markdown: string): HTMLEl
       }
       index -= 1
       table.append(body)
-      article.append(table)
+      tableWrap.append(table)
+      article.append(tableWrap)
       continue
     }
     const quote = /^>\s?(.*)$/u.exec(line)

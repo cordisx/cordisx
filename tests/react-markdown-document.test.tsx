@@ -39,6 +39,10 @@ describe('React Manager Markdown document', () => {
               '![Screenshot](https://cdn.example/screenshot.png)',
               '',
               '<video src="https://cdn.example/demo.webm"></video>',
+              '',
+              '| Col | Value |',
+              '| --- | ---: |',
+              '| Latency | 42ms |',
               '<script>alert(1)</script>',
             ].join('\n')}
           />,
@@ -49,6 +53,10 @@ describe('React Manager Markdown document', () => {
       expect(document.querySelector('picture source')?.getAttribute('media')).toBe('all')
       expect(document.querySelectorAll('img')).toHaveLength(2)
       expect(document.querySelector('video')?.hasAttribute('controls')).toBe(true)
+      expect(document.querySelector('.cxr-markdown-table-wrap > table')).not.toBeNull()
+      expect(document.querySelector<HTMLElement>('.cxr-markdown-table-wrap th:last-child')?.style.textAlign).toBe(
+        'right',
+      )
       expect(document.querySelector('script')).toBeNull()
     } finally {
       await act(async () => root.unmount())
