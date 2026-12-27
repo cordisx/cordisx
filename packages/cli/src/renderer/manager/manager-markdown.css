@@ -81,6 +81,12 @@
   padding-left: 12px;
   color: var(--cx-muted, #9ca5b5);
 }
+.cxr-markdown .cxr-markdown-table-shell {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  margin: 0 0 1em;
+}
 .cxr-markdown .cxr-markdown-table-wrap {
   width: 100%;
   max-width: 100%;
@@ -96,6 +102,203 @@
   );
   scrollbar-width: thin;
   -webkit-overflow-scrolling: touch;
+}
+.cxr-markdown .cxr-markdown-table-shell > .cxr-markdown-table-wrap {
+  margin: 0;
+}
+.cxr-markdown-table-actions {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, #353a42) 85%, transparent);
+  border-radius: var(--cx-action-radius, 8px);
+  background: color-mix(
+    in srgb,
+    var(--cx-surface-raised, #20242b) 92%,
+    transparent
+  );
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 16%);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-2px);
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+.cxr-markdown-table-shell:hover > .cxr-markdown-table-actions,
+.cxr-markdown-table-shell:focus-within > .cxr-markdown-table-actions,
+.cxr-markdown-table-shell[data-actions-active="true"]
+  > .cxr-markdown-table-actions {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+.cxr-markdown-table-action {
+  appearance: none;
+  display: inline-grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cx-muted, #9ca5b5);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.cxr-markdown-table-action:hover {
+  background: var(--cx-hover, rgb(255 255 255 / 8%));
+  color: var(--cx-text, #edf0f4);
+}
+.cxr-markdown-table-action:focus-visible {
+  outline: 2px solid var(--cx-focus, var(--cx-primary, #7da2ff));
+  outline-offset: -1px;
+}
+.cxr-markdown-table-action[data-copied="true"] {
+  color: var(--cx-success, #3fb950);
+}
+.cxr-markdown-table-modal__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483610;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  padding: max(20px, env(titlebar-area-height, 0px) + 12px) 20px 20px;
+  background: rgb(8 10 14 / 64%);
+  backdrop-filter: blur(6px);
+}
+.cxr-markdown-table-modal__panel {
+  display: flex;
+  flex-direction: column;
+  width: min(94vw, 1480px);
+  max-width: 100%;
+  max-height: min(90vh, calc(100dvh - 40px));
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--cx-border, #353a42);
+  border-radius: 12px;
+  background: var(--cx-surface, #16191f);
+  color: var(--cx-text, #edf0f4);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 38%);
+  outline: 0;
+}
+.cxr-markdown-table-modal__header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--cx-border, #353a42);
+  background: var(--cx-surface-raised, #20242b);
+}
+.cxr-markdown-table-modal__meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.cxr-markdown-table-modal__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--cx-text, #edf0f4);
+}
+.cxr-markdown-table-modal__dims {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--cx-hover, rgb(255 255 255 / 7%));
+  color: var(--cx-muted, #9ca5b5);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cxr-markdown-table-modal__toolbar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cxr-markdown-table-modal__btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid
+    color-mix(in srgb, var(--cx-border, #353a42) 85%, transparent);
+  border-radius: var(--cx-action-radius, 8px);
+  background: transparent;
+  color: var(--cx-text, #edf0f4);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+.cxr-markdown-table-modal__btn--icon {
+  width: 30px;
+  padding: 0;
+}
+.cxr-markdown-table-modal__btn:hover {
+  background: var(--cx-hover, rgb(255 255 255 / 8%));
+}
+.cxr-markdown-table-modal__btn:focus-visible {
+  outline: 2px solid var(--cx-focus, var(--cx-primary, #7da2ff));
+  outline-offset: 2px;
+}
+.cxr-markdown-table-modal__btn[data-copied="true"] {
+  color: var(--cx-success, #3fb950);
+  border-color: color-mix(in srgb, var(--cx-success, #3fb950) 45%, transparent);
+}
+.cxr-markdown-table-modal__divider {
+  width: 1px;
+  height: 18px;
+  margin-inline: 2px;
+  background: var(--cx-border, #353a42);
+}
+.cxr-markdown-table-modal__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px 20px;
+}
+.cxr-markdown-table-modal__content .cxr-markdown-table-wrap {
+  margin: 0;
+}
+.cxr-markdown-table-modal__content table {
+  font-size: 13px;
+}
+.cxr-markdown-table-modal__content th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 10px 16px;
+  background: var(--cx-surface-raised, #20242b);
+}
+.cxr-markdown-table-modal__content td {
+  padding: 11px 16px;
 }
 .cxr-markdown table {
   display: block;
@@ -178,8 +381,27 @@
 .cxr-markdown td code {
   font-size: 0.88em;
 }
+@media (hover: none), (pointer: coarse) {
+  .cxr-markdown-table-actions {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
+}
+@media (max-width: 640px) {
+  .cxr-markdown-table-modal__btn-label {
+    display: none;
+  }
+  .cxr-markdown-table-modal__btn {
+    width: 30px;
+    padding: 0;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
-  .cxr-markdown td {
+  .cxr-markdown td,
+  .cxr-markdown-table-actions,
+  .cxr-markdown-table-action,
+  .cxr-markdown-table-modal__btn {
     transition: none;
   }
 }

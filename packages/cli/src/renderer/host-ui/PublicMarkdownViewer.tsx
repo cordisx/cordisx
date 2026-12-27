@@ -16,6 +16,7 @@ import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
 import remarkGfm from 'remark-gfm'
 import { type HostAppTheme, resolveHostTheme } from '../host-theme.js'
 import { highlightSafeMarkdownCodeBlocks } from '../markdown.js'
+import { MarkdownTableBlock } from './MarkdownTableBlock.js'
 
 const MARKDOWN_SANITIZE_SCHEMA = {
   ...defaultSchema,
@@ -128,9 +129,7 @@ export function PublicMarkdownViewer({ source, className, 'aria-label': ariaLabe
       <video {...props} controls preload="metadata" />
     ),
     table: ({ children, node: _node, ...props }: ComponentPropsWithoutRef<'table'> & { readonly node?: unknown }) => (
-      <div className="cxr-markdown-table-wrap">
-        <table {...props}>{children}</table>
-      </div>
+      <MarkdownTableBlock {...props}>{children}</MarkdownTableBlock>
     ),
   }), [theme])
   return (
