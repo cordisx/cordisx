@@ -22,6 +22,7 @@ const TABLE_GLYPH_PATHS = {
   fullscreen: ['M15 3H21V9', 'M21 3L14 10', 'M9 21H3V15', 'M3 21L10 14'],
   download: ['M12 3V15', 'M7 10L12 15L17 10', 'M4 17V19C4 20.1 4.9 21 6 21H18C19.1 21 20 20.1 20 19V17'],
   table: ['M3 9H21', 'M3 15H21', 'M9 9V21'],
+  image: ['M21 15L16 10L5 21'],
 } as const
 
 export function TableGlyph(
@@ -47,7 +48,8 @@ export function TableGlyph(
         aria-hidden="true"
         focusable="false"
       >
-        {kind === 'table' ? <rect x="3" y="3" width="18" height="18" rx="3" /> : null}
+        {kind === 'table' || kind === 'image' ? <rect x="3" y="3" width="18" height="18" rx="3" /> : null}
+        {kind === 'image' ? <circle cx="8.5" cy="8.5" r="1.5" /> : null}
         {TABLE_GLYPH_PATHS[kind].map(d => <path key={d} d={d} />)}
       </svg>
     </span>
@@ -60,6 +62,8 @@ export interface MarkdownTableViewerLabels {
   readonly copiedMarkdown: string
   readonly copyTable: string
   readonly copiedTable: string
+  readonly copyImage: string
+  readonly copiedImage: string
   readonly downloadCsv: string
   readonly copyLink: string
   readonly copiedLink: string
@@ -70,6 +74,7 @@ export interface MarkdownTableViewerLabels {
   readonly actualSize: string
   readonly shortMarkdown: string
   readonly shortTable: string
+  readonly shortImage: string
   readonly shortCsv: string
   readonly shortLink: string
   readonly copiedShort: string
@@ -82,12 +87,13 @@ export interface MarkdownTableViewerProps {
   readonly titleId: string
   readonly labels: MarkdownTableViewerLabels
   readonly dimensions: { readonly rows: number; readonly cols: number } | null
-  readonly copiedKind: 'markdown' | 'table' | 'link' | null
+  readonly copiedKind: 'markdown' | 'table' | 'image' | 'link' | null
   readonly returnFocusRef: RefObject<HTMLButtonElement | null>
   readonly tableProps: ComponentPropsWithoutRef<'table'>
   readonly children: ComponentPropsWithoutRef<'table'>['children']
   readonly onCopyTable: () => void
   readonly onCopyMarkdown: () => void
+  readonly onCopyImage: () => void
   readonly onDownloadCsv: () => void
   readonly onCopyLink: () => void
   readonly onClose: () => void
@@ -159,6 +165,7 @@ export function MarkdownTableViewer({
   children,
   onCopyTable,
   onCopyMarkdown,
+  onCopyImage,
   onDownloadCsv,
   onCopyLink,
   onClose,
@@ -409,6 +416,22 @@ export function MarkdownTableViewer({
             <HostIcon token={copiedKind === 'markdown' ? 'control.check' : 'action.copy'} size={15} />
             <span className="cxr-markdown-table-viewer__btn-label">
               {copiedKind === 'markdown' ? labels.copiedShort : labels.shortMarkdown}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="cxr-markdown-table-viewer__btn"
+            data-table-action="copy-image"
+            data-copied={copiedKind === 'image' ? 'true' : undefined}
+            aria-label={copiedKind === 'image' ? labels.copiedImage : labels.copyImage}
+            title={copiedKind === 'image' ? labels.copiedImage : labels.copyImage}
+            onClick={onCopyImage}
+          >
+            {copiedKind === 'image'
+              ? <HostIcon token="control.check" size={15} />
+              : <TableGlyph kind="image" size={15} />}
+            <span className="cxr-markdown-table-viewer__btn-label">
+              {copiedKind === 'image' ? labels.copiedShort : labels.shortImage}
             </span>
           </button>
           <button
