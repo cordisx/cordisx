@@ -26,16 +26,16 @@ export interface SanitizedInlineReplacement {
 
 const MIN_PILL_WIDTH_PX = 48
 const MAX_PILL_WIDTH_PX = 240
-const PILL_HORIZONTAL_PADDING_PX = 16
-const PILL_BORDER_PX = 2
-const PILL_OUTER_INSET_PX = 2
-const PILL_REMOVE_SLOT_PX = 18
-const PILL_SAFETY_BUFFER_PX = 6
-const PILL_FONT_SCALE = 0.875
+const PILL_HORIZONTAL_PADDING_PX = 8
+const PILL_BORDER_PX = 0
+const PILL_OUTER_INSET_PX = 0
+const PILL_REMOVE_SLOT_PX = 0
+const PILL_SAFETY_BUFFER_PX = 4
+const PILL_FONT_SCALE = 1
 const DEFAULT_BLOCK_SIZE = '1.55em'
 const DEFAULT_FONT_SIZE_PX = 14
 const DEFAULT_FONT_FAMILY = 'system-ui, -apple-system, sans-serif'
-const DEFAULT_FONT_WEIGHT = '500'
+const DEFAULT_FONT_WEIGHT = '400'
 const MAX_ID_LENGTH = 128
 const MAX_LABEL_LENGTH = 160
 const MAX_PREFIX_LENGTH = 16
@@ -149,7 +149,7 @@ export function computeInlineReplacementWidthPx(
   const ctx = getCanvasMeasureContext(ownerDocument)
   let textWidth = 0
   if (ctx !== null && displayText.length > 0) {
-    ctx.font = `500 ${pillFontSize}px ${metrics.fontFamily}`
+    ctx.font = `${metrics.fontWeight || DEFAULT_FONT_WEIGHT} ${pillFontSize}px ${metrics.fontFamily}`
     const measured = ctx.measureText(displayText).width
     textWidth = Number.isFinite(measured) && measured > 0 ? measured : estimateTextWidthPx(displayText, pillFontSize)
   } else {

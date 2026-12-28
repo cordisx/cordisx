@@ -474,6 +474,13 @@ export function resolveDomCaretPosition(
           if (nextRect.top > pillRect.bottom - 1 && (nextRect.width > 0 || nextRect.height > 0)) {
             return toContent(nextRect.left, nextRect.top, nextRect.height)
           }
+        } else if (
+          next !== undefined && next.pill === undefined && next.start === clampedOffset && next.end > next.start
+        ) {
+          const nextCharRect = measureTextCharRect(doc, next.node, 0)
+          if (nextCharRect !== undefined && nextCharRect.top > pillRect.bottom - 1) {
+            return toContent(nextCharRect.left, nextCharRect.top, nextCharRect.height)
+          }
         }
         return toContent(pillRect.right, pillRect.top, pillRect.height)
       }

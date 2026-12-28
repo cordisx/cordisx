@@ -206,7 +206,7 @@ describe('inline replacement sanitization and sizing', () => {
     })
   })
 
-  it('computes tighter widths for short labels, wider widths for CJK + removable, and clamps to 48..240px', () => {
+  it('computes tighter widths for short labels without trailing gap at rest and clamps to 48..240px', () => {
     const metrics = { fontSizePx: 14, fontFamily: 'sans-serif', fontWeight: '400' }
     const tiny = computeInlineReplacementWidthPx('a', false, metrics)
     const shortEn = computeInlineReplacementWidthPx('Hello', false, metrics)
@@ -221,7 +221,7 @@ describe('inline replacement sanitization and sizing', () => {
     expect(shortEn).toBeGreaterThanOrEqual(48)
     expect(shortEn).toBeLessThan(120)
     expect(shortZh).toBeGreaterThan(shortEn)
-    expect(shortZhRemovable).toBe(shortZh + 18)
+    expect(shortZhRemovable).toBe(shortZh)
     expect(veryLong).toBe(240)
   })
 })

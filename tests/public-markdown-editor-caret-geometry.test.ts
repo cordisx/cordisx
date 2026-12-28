@@ -5,8 +5,11 @@ import type { Shikitor } from '@shikitor/core'
 import {
   ATTACHED_CARET_GEOMETRY_SYMBOL,
   type CaretInlineReplacementSpan,
+  computeImeAlignmentOffset,
   installAttachedCaretGeometry,
+  isImePreAlignKeyDown,
   rebaseInlineReplacementsForLiveValue,
+  resolveCompositionAnchorOffset,
   resolveLiveLineBounds,
   syncAttachedScrollTop,
 } from '../packages/cli/src/renderer/host-ui/markdown-editor-caret-geometry.js'
@@ -212,5 +215,325 @@ describe('installAttachedCaretGeometry', () => {
       readFileSync(new URL('../packages/cli/package.json', import.meta.url), 'utf8'),
     ) as { dependencies?: Record<string, string> }
     expect(cliManifest.dependencies?.cordis).toBe('4.0.0-rc.9')
+  })
+})
+
+describe('IME alignment geometry', () => {
+  it('computes negative, positive, vertical, scroll-adjusted, and epsilon-snapped dx/dy offsets', () => {
+    // Pill narrower than raw token (e.g. 240px pill vs 340px [[quote:uuid]]): shifts textarea left.
+    expect(
+      computeImeAlignmentOffset({
+        visualX: 240,
+        visualY: 0,
+        visualScrollLeft: 0,
+        visualScrollTop: 0,
+        nativeX: 340,
+        nativeY: 0,
+        nativeScrollLeft: 0,
+        nativeScrollTop: 0,
+      }),
+    ).toEqual({ dx: -100, dy: 0 })
+
+    // Pill wider than short token (e.g. 200px pill vs 45px [[q:1]]): shifts textarea right.
+    expect(
+      computeImeAlignmentOffset({
+        visualX: 200,
+        visualY: 0,
+        visualScrollLeft: 0,
+        visualScrollTop: 0,
+        nativeX: 45,
+        nativeY: 0,
+        nativeScrollLeft: 0,
+        nativeScrollTop: 0,
+      }),
+    ).toEqual({ dx: 155, dy: 0 })
+
+    // Multi-line vertical drift: native wrapped an extra row above line 2 (dy < 0) and vice versa (dy > 0).
+    expect(
+      computeImeAlignmentOffset({
+        visualX: 12,
+        visualY: 22,
+        visualScrollLeft: 0,
+        visualScrollTop: 0,
+        nativeX: 12,
+        nativeY: 44,
+        nativeScrollLeft: 0,
+        nativeScrollTop: 0,
+      }),
+    ).toEqual({ dx: 0, dy: -22 })
+
+    expect(
+      computeImeAlignmentOffset({
+        visualX: 12,
+        visualY: 44,
+        visualScrollLeft: 0,
+        visualScrollTop: 10,
+        nativeX: 12,
+        nativeY: 22,
+        nativeScrollLeft: 0,
+        nativeScrollTop: 4,
+      }),
+    ).toEqual({ dx: 0, dy: 16 })
+
+    // Sub-0.5px jitter snaps to zero so transform does not activate spuriously.
+    expect(
+      computeImeAlignmentOffset({
+        visualX: 100.2,
+        visualY: 22.3,
+        visualScrollLeft: 0,
+        visualScrollTop: 0,
+        nativeX: 100,
+        nativeY: 22,
+        nativeScrollLeft: 0,
+        nativeScrollTop: 0,
+      }),
+    ).toEqual({ dx: 0, dy: 0 })
+  })
+
+  it('resolves composition anchor offset across pre-mutation updates and post-mutation inputs', () => {
+    const token = '[[quote:557c3025-6669-418a-93d6-2b1e7e2999a8]]'
+    // Pre-mutation compositionupdate (value not yet updated with composing text).
+    expect(resolveCompositionAnchorOffset(token, token.length, token.length, token.length, 'ni')).toBe(token.length)
+    // Post-mutation input (composing text inserted at tracked start).
+    const withPinyin = `${token}s'd'sa'da's`
+    expect(
+      resolveCompositionAnchorOffset(withPinyin, withPinyin.length, withPinyin.length, token.length, "s'd'sa'da's"),
+    ).toBe(token.length)
+    // Missing tracked start derives from selectionEnd - data.length.
+    expect(
+      resolveCompositionAnchorOffset(withPinyin, withPinyin.length, withPinyin.length, undefined, "s'd'sa'da's"),
+    ).toBe(token.length)
+    expect(isImePreAlignKeyDown({ key: 'Process', keyCode: 0, isComposing: false })).toBe(true)
+    expect(isImePreAlignKeyDown({ key: 'a', keyCode: 229, isComposing: false })).toBe(true)
+    expect(isImePreAlignKeyDown({ key: 'a', keyCode: 65, isComposing: true })).toBe(true)
+    expect(isImePreAlignKeyDown({ key: 'a', keyCode: 65, isComposing: false })).toBe(false)
+  })
+
+  it('pre-aligns, tracks composition dx/dy across narrow/wide/multiline pills, and resets on end, blur, pointerdown, non-composing keyup, and dispose', () => {
+    const dom = new JSDOM('<!doctype html><body><div class="cxr-markdown-editor"></div></body>')
+    const win = dom.window
+    const doc = win.document
+    const wrapper = doc.querySelector<HTMLElement>('.cxr-markdown-editor')!
+    const target = doc.createElement('div')
+    target.className = 'shikitor shikitor--attached'
+    const container = doc.createElement('div')
+    container.className = 'shikitor-container'
+    const output = doc.createElement('div')
+    output.className = 'shikitor-output'
+    container.append(output)
+    target.append(container)
+    const input = doc.createElement('textarea')
+    input.className = 'cxr-markdown-editor__input'
+    input.style.lineHeight = '22px'
+    input.style.whiteSpace = 'pre-wrap'
+    input.style.padding = '6px'
+    input.style.border = '0'
+    wrapper.append(target, input)
+
+    const CHAR_WIDTH = 8
+    const LINE_HEIGHT = 22
+    const VIEWPORT_WIDTH = 360
+    const makeRect = (left: number, top: number, width: number, height: number): DOMRect => ({
+      x: left,
+      y: top,
+      left,
+      top,
+      right: left + width,
+      bottom: top + height,
+      width,
+      height,
+      toJSON: () => ({}),
+    })
+
+    Object.defineProperty(input, 'clientWidth', { configurable: true, value: VIEWPORT_WIDTH + 12 })
+    Object.defineProperty(container, 'clientWidth', { configurable: true, value: VIEWPORT_WIDTH })
+
+    // Deterministic pre-wrap layout simulator for mirror nodes in JSDOM.
+    const layoutMirrorNode = (mirror: HTMLElement) => {
+      let x = 0
+      let y = 0
+      const pillRects = new Map<Element, DOMRect>()
+      const textOffsets = new Map<Text, Array<{ readonly x: number; readonly y: number }>>()
+      for (const child of mirror.childNodes) {
+        if (child.nodeType === 3) {
+          const textNode = child as Text
+          const positions: Array<{ readonly x: number; readonly y: number }> = []
+          for (const ch of textNode.data) {
+            if (ch === '\n') {
+              positions.push({ x, y })
+              x = 0
+              y += LINE_HEIGHT
+              continue
+            }
+            if (x + CHAR_WIDTH > VIEWPORT_WIDTH && x > 0) {
+              x = 0
+              y += LINE_HEIGHT
+            }
+            positions.push({ x, y })
+            x += CHAR_WIDTH
+          }
+          textOffsets.set(textNode, positions)
+        } else if (child instanceof win.HTMLElement) {
+          if (child.textContent === '\u200b') {
+            pillRects.set(child, makeRect(x, y, 0, LINE_HEIGHT))
+            continue
+          }
+          const pillWidth = Number.parseFloat(child.style.width) || 0
+          if (x + pillWidth > VIEWPORT_WIDTH && x > 0) {
+            x = 0
+            y += LINE_HEIGHT
+          }
+          pillRects.set(child, makeRect(x, y, pillWidth, LINE_HEIGHT))
+          x += pillWidth
+        }
+      }
+      return { pillRects, textOffsets }
+    }
+
+    const origGetRect = win.Element.prototype.getBoundingClientRect
+    win.Element.prototype.getBoundingClientRect = function(this: Element) {
+      if (this === container) return makeRect(26, 46, VIEWPORT_WIDTH, 120)
+      if (this === input) {
+        const match = /translate3d\(([-\d.]+)px,\s*([-\d.]+)px/.exec(input.style.transform)
+        const tx = match ? Number.parseFloat(match[1]!) : 0
+        const ty = match ? Number.parseFloat(match[2]!) : 0
+        return makeRect(20 + tx, 40 + ty, VIEWPORT_WIDTH + 12, 132)
+      }
+      const mirror = doc.querySelector<HTMLElement>('[data-cordisx-caret-mirror="true"]')
+      if (mirror !== null) {
+        if (this === mirror) return makeRect(0, 0, VIEWPORT_WIDTH, 120)
+        if (mirror.contains(this)) {
+          const { pillRects } = layoutMirrorNode(mirror)
+          return pillRects.get(this) ?? makeRect(0, 0, 0, 0)
+        }
+      }
+      return origGetRect.call(this)
+    }
+
+    const origRangeClientRects = win.Range.prototype.getClientRects
+    win.Range.prototype.getClientRects = function(this: Range) {
+      const mirror = doc.querySelector<HTMLElement>('[data-cordisx-caret-mirror="true"]')
+      if (mirror !== null && this.startContainer.nodeType === 3 && mirror.contains(this.startContainer)) {
+        const { textOffsets } = layoutMirrorNode(mirror)
+        const pos = textOffsets.get(this.startContainer as Text)?.[this.startOffset]
+        if (pos !== undefined) {
+          const rect = makeRect(pos.x, pos.y, CHAR_WIDTH, LINE_HEIGHT)
+          return [rect] as unknown as DOMRectList
+        }
+      }
+      return origRangeClientRects ? origRangeClientRects.call(this) : ([] as unknown as DOMRectList)
+    }
+
+    let activeSpans: readonly CaretInlineReplacementSpan[] = []
+    const mockEditor = {
+      element: target,
+      inputElement: input,
+      cursor: { offset: 0, line: 1, character: 0 },
+      optionsRef: { current: { plugins: [], cursor: 0 } },
+      _getCursorAbsolutePosition: vi.fn(() => ({ x: 0, y: 0 })),
+    } as unknown as Shikitor
+
+    const controller = installAttachedCaretGeometry(input, mockEditor, {
+      getInlineReplacements: () => activeSpans,
+    })
+
+    // 1. Pill narrower than raw token -> dx < 0 on keydown(229) pre-align, resets on non-composing keyup.
+    const longToken = '[[quote:557c3025-6669-418a-93d6-2b1e7e2999a8]]' // 46 chars * 8 = 368px -> wraps! Wait use 40 chars = 320px.
+    const singleLineToken = '[[quote:557c3025-6669-418a-93d6-2b1e7e]]' // 40 chars * 8 = 320px native vs 200px pill -> dx = -120
+    input.value = singleLineToken
+    input.focus()
+    input.setSelectionRange(singleLineToken.length, singleLineToken.length)
+    activeSpans = [{
+      start: 0,
+      end: singleLineToken.length,
+      inlineSize: '200px',
+      blockSize: '22px',
+      sourceText: singleLineToken,
+    }]
+
+    input.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Process', keyCode: 229, bubbles: true }))
+    expect(input.style.transform).toBe('translate3d(-120px, 0px, 0)')
+    expect(wrapper.dataset.cxImeAligned).toBe('true')
+
+    // Safety net: non-composing keyup resets pre-alignment when compositionstart never fired.
+    input.dispatchEvent(new win.KeyboardEvent('keyup', { key: 'CapsLock', keyCode: 20, bubbles: true }))
+    expect(input.style.transform).toBe('')
+    expect(wrapper.dataset.cxImeAligned).toBeUndefined()
+
+    // 2. Full composition lifecycle after narrow pill, then reset on compositionend.
+    input.dispatchEvent(new win.CompositionEvent('compositionstart', { data: '', bubbles: true }))
+    expect(input.style.transform).toBe('translate3d(-120px, 0px, 0)')
+    input.value = `${singleLineToken}ni`
+    input.setSelectionRange(input.value.length, input.value.length)
+    input.dispatchEvent(new win.CompositionEvent('compositionupdate', { data: 'ni', bubbles: true }))
+    input.dispatchEvent(new win.Event('input', { bubbles: true }))
+    expect(input.style.transform).toBe('translate3d(-120px, 0px, 0)')
+    expect(wrapper.dataset.cxImeAligned).toBe('true')
+
+    input.dispatchEvent(new win.CompositionEvent('compositionend', { data: '你', bubbles: true }))
+    expect(input.style.transform).toBe('')
+    expect(wrapper.dataset.cxImeAligned).toBeUndefined()
+
+    // 3. Pill WIDER than short token -> dx > 0, reset on pointerdown capture on wrapper.
+    const shortToken = '[[q:1]]' // 7 * 8 = 56px native vs 200px pill -> dx = +144
+    input.value = shortToken
+    input.setSelectionRange(shortToken.length, shortToken.length)
+    activeSpans = [{
+      start: 0,
+      end: shortToken.length,
+      inlineSize: '200px',
+      blockSize: '22px',
+      sourceText: shortToken,
+    }]
+    input.dispatchEvent(new win.CompositionEvent('compositionstart', { data: '', bubbles: true }))
+    expect(input.style.transform).toBe('translate3d(144px, 0px, 0)')
+    expect(wrapper.dataset.cxImeAligned).toBe('true')
+
+    wrapper.dispatchEvent(new win.Event('pointerdown', { bubbles: true }))
+    expect(input.style.transform).toBe('')
+    expect(wrapper.dataset.cxImeAligned).toBeUndefined()
+
+    // 4. Multi-line vertical drift (line 1 wraps in native but fits visually -> dy = -22), reset on blur.
+    input.value = `${longToken}\n` // 46 * 8 = 368px > 360px -> native wraps to 2 rows, visual 200px fits on 1 row!
+    input.setSelectionRange(input.value.length, input.value.length)
+    activeSpans = [{
+      start: 0,
+      end: longToken.length,
+      inlineSize: '200px',
+      blockSize: '22px',
+      sourceText: longToken,
+    }]
+    input.dispatchEvent(new win.CompositionEvent('compositionstart', { data: '', bubbles: true }))
+    expect(input.style.transform).toBe('translate3d(0px, -22px, 0)')
+    expect(wrapper.dataset.cxImeAligned).toBe('true')
+
+    input.dispatchEvent(new win.Event('blur'))
+    expect(input.style.transform).toBe('')
+    expect(wrapper.dataset.cxImeAligned).toBeUndefined()
+
+    // 5. Resets cleanly when active pills disappear or on dispose().
+    input.dispatchEvent(new win.CompositionEvent('compositionstart', { data: '', bubbles: true }))
+    expect(input.style.transform).toBe('translate3d(0px, -22px, 0)')
+    activeSpans = []
+    controller.sync()
+    expect(input.style.transform).toBe('')
+    expect(wrapper.dataset.cxImeAligned).toBeUndefined()
+
+    activeSpans = [{
+      start: 0,
+      end: longToken.length,
+      inlineSize: '200px',
+      blockSize: '22px',
+      sourceText: longToken,
+    }]
+    controller.sync()
+    expect(input.style.transform).toBe('translate3d(0px, -22px, 0)')
+    controller.dispose()
+    expect(input.style.transform).toBe('')
+    expect(wrapper.dataset.cxImeAligned).toBeUndefined()
+
+    win.Element.prototype.getBoundingClientRect = origGetRect
+    win.Range.prototype.getClientRects = origRangeClientRects
+    win.close()
   })
 })

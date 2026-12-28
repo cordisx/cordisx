@@ -112,10 +112,13 @@ it.skipIf(chrome === undefined)(
               });
             });
 
-            const QUOTE_PATTERN = /\\[\\[quote:([a-z0-9-]+)\\]\\]/gi;
+            const QUOTE_PATTERN = /\\[\\[(?:quote:([a-z0-9-]+)|q:([0-9]+))\\]\\]/gi;
             const QUOTE_LABELS = {
               '230e780e-88e1-4f48-a417-10d734a9ac20': '短引用',
               '9f8c7b6a-5432-4109-8765-43210fedcba9': '交给原开发对话更新技能和经验文',
+              '557c3025-6669-418a-93d6-2b1e7e2999a8': '单。仓库里也找到了对应的云控...',
+              '1': '这是一段比原始短标记宽很多的引用预览标题',
+              '2': '第二段同样宽于原始短标记的引用预览标题',
             };
 
             function extractReplacements(text) {
@@ -123,7 +126,7 @@ it.skipIf(chrome === undefined)(
               QUOTE_PATTERN.lastIndex = 0;
               let match;
               while ((match = QUOTE_PATTERN.exec(text)) !== null) {
-                const id = match[1];
+                const id = match[1] || match[2];
                 items.push({
                   id,
                   start: match.index,
@@ -363,6 +366,101 @@ it.skipIf(chrome === undefined)(
                 violations: globalThis.__violations.length,
               };
             };
+
+            globalThis.__probeImeAlignment = (anchorOffset) => {
+              const ta = document.querySelector('textarea[aria-label="Composer"]');
+              const wrapper = ta.closest('.cxr-markdown-editor');
+              const shikitor = document.querySelector('.shikitor.shikitor--attached');
+              const container = shikitor.querySelector('.shikitor-container');
+              const output = shikitor.querySelector('.shikitor-output');
+              const taRect = ta.getBoundingClientRect();
+              const taStyle = getComputedStyle(ta);
+              const lh = parseFloat(taStyle.lineHeight) || 21;
+              const padL = parseFloat(taStyle.paddingLeft) || 0;
+              const padR = parseFloat(taStyle.paddingRight) || 0;
+              const padT = parseFloat(taStyle.paddingTop) || 0;
+              const borderL = parseFloat(taStyle.borderLeftWidth) || 0;
+              const borderT = parseFloat(taStyle.borderTopWidth) || 0;
+              const offset = typeof anchorOffset === 'number' ? anchorOffset : ta.selectionStart;
+
+              // Visual anchor from live rendered DOM (via __probeCaret oracle minus the +1px cursor margin).
+              const visualProbe = globalThis.__probeCaret(offset);
+              const visualAnchorClientX = visualProbe.expectedLeft;
+              const visualAnchorClientY = visualProbe.expectedTop - 1;
+
+              // Independent native textarea anchor probe (no pills).
+              const probe = document.createElement('div');
+              const w = ta.clientWidth - padL - padR;
+              probe.style.position = 'fixed';
+              probe.style.top = '0';
+              probe.style.left = '-50000px';
+              probe.style.visibility = 'hidden';
+              probe.style.boxSizing = 'content-box';
+              probe.style.width = w + 'px';
+              probe.style.fontFamily = taStyle.fontFamily;
+              probe.style.fontSize = taStyle.fontSize;
+              probe.style.fontWeight = taStyle.fontWeight;
+              probe.style.lineHeight = taStyle.lineHeight;
+              probe.style.letterSpacing = taStyle.letterSpacing;
+              probe.style.wordSpacing = taStyle.wordSpacing;
+              probe.style.tabSize = taStyle.tabSize;
+              probe.style.whiteSpace = taStyle.whiteSpace;
+              probe.style.wordBreak = taStyle.wordBreak;
+              probe.style.overflowWrap = taStyle.overflowWrap;
+              const text = ta.value;
+              const textNode = document.createTextNode(text);
+              const endSpan = document.createElement('span');
+              endSpan.textContent = '\\u200b';
+              probe.append(textNode, endSpan);
+              document.body.append(probe);
+              const pr = probe.getBoundingClientRect();
+              let nativeLocalX = 0;
+              let nativeLocalY = 0;
+              if (offset === text.length && (text.length === 0 || text[text.length - 1] === '\\n')) {
+                const er = endSpan.getBoundingClientRect();
+                nativeLocalX = er.left - pr.left;
+                nativeLocalY = er.top - pr.top + (er.height - lh) / 2;
+              } else if (offset < text.length && text[offset] !== '\\n') {
+                const range = document.createRange();
+                range.setStart(textNode, offset);
+                range.setEnd(textNode, offset + 1);
+                const r = range.getClientRects()[0] || range.getBoundingClientRect();
+                nativeLocalX = r.left - pr.left;
+                nativeLocalY = r.top - pr.top + (r.height - lh) / 2;
+              } else if (offset > 0) {
+                const range = document.createRange();
+                range.setStart(textNode, offset - 1);
+                range.setEnd(textNode, offset);
+                const r = range.getClientRects()[0] || range.getBoundingClientRect();
+                nativeLocalX = r.right - pr.left;
+                nativeLocalY = r.top - pr.top + (r.height - lh) / 2;
+              }
+              probe.remove();
+
+              const nativeAnchorX = borderL + padL + nativeLocalX - ta.scrollLeft;
+              const nativeAnchorY = borderT + padT + nativeLocalY - ta.scrollTop;
+              const matrix = new DOMMatrix(taStyle.transform === 'none' ? undefined : taStyle.transform);
+              const firstPill = output.querySelector('.cxr-md-inline-pill');
+              return {
+                taLeft: taRect.left,
+                taTop: taRect.top,
+                nativeAnchorX,
+                nativeAnchorY,
+                visualAnchorClientX,
+                visualAnchorClientY,
+                errX: Math.abs((taRect.left + nativeAnchorX) - visualAnchorClientX),
+                errY: Math.abs((taRect.top + nativeAnchorY) - visualAnchorClientY),
+                tx: Math.round(matrix.m41 * 10) / 10,
+                ty: Math.round(matrix.m42 * 10) / 10,
+                transform: ta.style.transform,
+                imeAligned: wrapper?.dataset.cxImeAligned || '',
+                wrapperOverflow: wrapper ? getComputedStyle(wrapper).overflow : '',
+                pillBackground: firstPill ? getComputedStyle(firstPill, '::before').backgroundColor : '',
+                shikitorZIndex: Number(getComputedStyle(shikitor).zIndex) || 0,
+                taZIndex: Number(taStyle.zIndex) || 0,
+                violations: globalThis.__violations.length,
+              };
+            };
           `,
           resolveDir: process.cwd(),
           sourcefile: 'caret-geometry-fixture.tsx',
@@ -417,7 +515,7 @@ it.skipIf(chrome === undefined)(
       cdp = await CdpClient.connect(await waitForChromeTarget(directory, browser, launched.stderr))
       await cdp.send('Page.enable')
       await cdp.send('Emulation.setDeviceMetricsOverride', {
-        width: 720,
+        width: 960,
         height: 480,
         deviceScaleFactor: 2,
         mobile: false,
@@ -679,6 +777,206 @@ it.skipIf(chrome === undefined)(
         // Zero CSP violations across all interactions.
         expect(afterBeforePillEdit.violations).toBe(0)
       }
+
+      // --- IME Composition Alignment across narrow pills (dx < 0), wide pills (dx > 0), and multi-line drift (dy !== 0) ---
+      interface ImeProbeSample {
+        readonly taLeft: number
+        readonly taTop: number
+        readonly nativeAnchorX: number
+        readonly nativeAnchorY: number
+        readonly visualAnchorClientX: number
+        readonly visualAnchorClientY: number
+        readonly errX: number
+        readonly errY: number
+        readonly tx: number
+        readonly ty: number
+        readonly transform: string
+        readonly imeAligned: string
+        readonly wrapperOverflow: string
+        readonly pillBackground: string
+        readonly shikitorZIndex: number
+        readonly taZIndex: number
+        readonly violations: number
+      }
+
+      const waitForPillCount = (count: number) =>
+        expect.poll(
+          () =>
+            cdp!.evaluate(`(() => {
+              const out = document.querySelector('.shikitor-output');
+              const pills = document.querySelectorAll('.cxr-md-inline-pill.shikitor-inline-replacement');
+              return Boolean(out && out.dataset.renderKind === 'html' && pills.length === ${count});
+            })()`),
+          { timeout: 10_000 },
+        ).toBe(true)
+
+      const qBug = '[[quote:557c3025-6669-418a-93d6-2b1e7e2999a8]]'
+      const q1 = '[[quote:230e780e-88e1-4f48-a417-10d734a9ac20]]'
+      const q2 = '[[quote:9f8c7b6a-5432-4109-8765-43210fedcba9]]'
+
+      // 1. Exact user repro: single folded quote pill narrower than raw token (dx < 0), plus border-only pill check.
+      await cdp.evaluate(`(() => {
+        globalThis.__setTheme('light');
+        globalThis.__setStageWidth(640);
+        globalThis.__setMaxHeight(180);
+        globalThis.__setValue(${JSON.stringify(qBug)});
+      })()`)
+      await waitForPillCount(1)
+      await waitFrames()
+      await cdp.evaluate(`(() => {
+        globalThis.__editorHandle.current.focus({ preventScroll: true });
+        globalThis.__editorHandle.current.setSelection(${qBug.length}, ${qBug.length});
+        const ta = document.querySelector('textarea[aria-label="Composer"]');
+        ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Process', keyCode: 229, bubbles: true }));
+      })()`)
+      const preAligned = (await cdp.evaluate(`globalThis.__probeImeAlignment(${qBug.length})`)) as ImeProbeSample
+      expect(preAligned.violations).toBe(0)
+      expect(preAligned.pillBackground).toBe('rgba(0, 0, 0, 0)')
+      expect(preAligned.shikitorZIndex).toBeGreaterThan(preAligned.taZIndex)
+      expect(preAligned.imeAligned).toBe('true')
+      expect(preAligned.wrapperOverflow).toBe('clip')
+      expect(preAligned.tx).toBeLessThan(-20)
+      expect(preAligned.errX).toBeLessThanOrEqual(2)
+      expect(preAligned.errY).toBeLessThanOrEqual(2)
+
+      await cdp.send('Input.imeSetComposition', { text: "s'd'sa'da's", selectionStart: 11, selectionEnd: 11 })
+      await waitFrames()
+      const singlePillIme = (await cdp.evaluate(`globalThis.__probeImeAlignment(${qBug.length})`)) as ImeProbeSample
+      const singlePillCaret = (await cdp.evaluate('globalThis.__probeCaret()')) as CaretSample
+      expect(singlePillIme.violations).toBe(0)
+      expect(singlePillIme.imeAligned).toBe('true')
+      expect(singlePillIme.tx).toBeLessThan(-20)
+      expect(singlePillIme.errX).toBeLessThanOrEqual(2)
+      expect(singlePillIme.errY).toBeLessThanOrEqual(2)
+      expect(singlePillCaret.dx).toBeLessThanOrEqual(2)
+      expect(singlePillCaret.dy).toBeLessThanOrEqual(2)
+
+      // Commit composition via Input.insertText -> transform & data attribute reset cleanly.
+      await cdp.send('Input.insertText', { text: '是的撒打算' })
+      await waitFrames()
+      const afterCommit = (await cdp.evaluate('globalThis.__probeImeAlignment()')) as ImeProbeSample
+      const afterCommitCaret = (await cdp.evaluate('globalThis.__probeCaret()')) as CaretSample
+      expect(afterCommit.violations).toBe(0)
+      expect(afterCommit.transform).toBe('')
+      expect(afterCommit.imeAligned).toBe('')
+      expect(afterCommitCaret.dx).toBeLessThanOrEqual(2)
+      expect(afterCommitCaret.dy).toBeLessThanOrEqual(2)
+
+      // 2. Two folded quote pills (larger negative dx on same row) + reset on pointerdown capture.
+      const twoPills = `${q1} ${q2} `
+      await cdp.evaluate(`(() => {
+        globalThis.__setStageWidth(880);
+        globalThis.__setValue(${JSON.stringify(twoPills)});
+      })()`)
+      await waitForPillCount(2)
+      await waitFrames()
+      await cdp.evaluate(`(() => {
+        globalThis.__editorHandle.current.focus({ preventScroll: true });
+        globalThis.__editorHandle.current.setSelection(${twoPills.length}, ${twoPills.length});
+      })()`)
+      await cdp.send('Input.imeSetComposition', { text: 'nihao', selectionStart: 5, selectionEnd: 5 })
+      await waitFrames()
+      const twoPillsIme = (await cdp.evaluate(`globalThis.__probeImeAlignment(${twoPills.length})`)) as ImeProbeSample
+      expect(twoPillsIme.violations).toBe(0)
+      expect(twoPillsIme.imeAligned).toBe('true')
+      expect(twoPillsIme.tx).toBeLessThan(-100)
+      expect(twoPillsIme.errX).toBeLessThanOrEqual(2)
+      expect(twoPillsIme.errY).toBeLessThanOrEqual(2)
+
+      await cdp.evaluate(`(() => {
+        const wrapper = document.querySelector('.cxr-markdown-editor');
+        wrapper.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+      })()`)
+      const afterPointerDown =
+        (await cdp.evaluate(`globalThis.__probeImeAlignment(${twoPills.length})`)) as ImeProbeSample
+      expect(afterPointerDown.transform).toBe('')
+      expect(afterPointerDown.imeAligned).toBe('')
+      await cdp.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 })
+      await waitFrames()
+
+      // 3. Short token with wide pill (dx > 0).
+      const widePill = '[[q:1]]'
+      await cdp.evaluate(`(() => {
+        globalThis.__setStageWidth(640);
+        globalThis.__setValue(${JSON.stringify(widePill)});
+      })()`)
+      await waitForPillCount(1)
+      await waitFrames()
+      await cdp.evaluate(`(() => {
+        globalThis.__editorHandle.current.focus({ preventScroll: true });
+        globalThis.__editorHandle.current.setSelection(${widePill.length}, ${widePill.length});
+      })()`)
+      await cdp.send('Input.imeSetComposition', { text: 'ceshi', selectionStart: 5, selectionEnd: 5 })
+      await waitFrames()
+      const widePillIme = (await cdp.evaluate(`globalThis.__probeImeAlignment(${widePill.length})`)) as ImeProbeSample
+      const widePillCaret = (await cdp.evaluate('globalThis.__probeCaret()')) as CaretSample
+      expect(widePillIme.violations).toBe(0)
+      expect(widePillIme.imeAligned).toBe('true')
+      expect(widePillIme.tx).toBeGreaterThan(50)
+      expect(widePillIme.errX).toBeLessThanOrEqual(2)
+      expect(widePillIme.errY).toBeLessThanOrEqual(2)
+      expect(widePillCaret.dx).toBeLessThanOrEqual(2)
+      expect(widePillCaret.dy).toBeLessThanOrEqual(2)
+      await cdp.send('Input.insertText', { text: '测试' })
+      await waitFrames()
+
+      // 4a. Multi-line vertical drift (dy < 0): native line 1 wraps 2 rows, visual line 1 fits 1 row.
+      const multiLineNeg = `${q1} ${q2}\n`
+      await cdp.evaluate(`(() => {
+        globalThis.__setStageWidth(440);
+        globalThis.__setValue(${JSON.stringify(multiLineNeg)});
+      })()`)
+      await waitForPillCount(2)
+      await waitFrames()
+      await cdp.evaluate(`(() => {
+        globalThis.__editorHandle.current.focus({ preventScroll: true });
+        globalThis.__editorHandle.current.setSelection(${multiLineNeg.length}, ${multiLineNeg.length});
+      })()`)
+      await cdp.send('Input.imeSetComposition', { text: 'hang2', selectionStart: 5, selectionEnd: 5 })
+      await waitFrames()
+      const multiNegIme =
+        (await cdp.evaluate(`globalThis.__probeImeAlignment(${multiLineNeg.length})`)) as ImeProbeSample
+      const multiNegCaret = (await cdp.evaluate('globalThis.__probeCaret()')) as CaretSample
+      expect(multiNegIme.violations).toBe(0)
+      expect(multiNegIme.imeAligned).toBe('true')
+      expect(multiNegIme.ty).toBeLessThan(-10)
+      expect(multiNegIme.errX).toBeLessThanOrEqual(2)
+      expect(multiNegIme.errY).toBeLessThanOrEqual(2)
+      expect(multiNegCaret.dx).toBeLessThanOrEqual(2)
+      expect(multiNegCaret.dy).toBeLessThanOrEqual(2)
+      await cdp.send('Input.insertText', { text: '行二' })
+      await waitFrames()
+
+      // 4b. Multi-line vertical drift (dy > 0): visual wide pills wrap 2 rows, native short tokens fit 1 row.
+      const multiLinePos = '[[q:1]] [[q:2]]\n'
+      await cdp.evaluate(`(() => {
+        globalThis.__setStageWidth(320);
+        globalThis.__setValue(${JSON.stringify(multiLinePos)});
+      })()`)
+      await waitForPillCount(2)
+      await waitFrames()
+      await cdp.evaluate(`(() => {
+        globalThis.__editorHandle.current.focus({ preventScroll: true });
+        globalThis.__editorHandle.current.setSelection(${multiLinePos.length}, ${multiLinePos.length});
+      })()`)
+      await cdp.send('Input.imeSetComposition', { text: 'hang2', selectionStart: 5, selectionEnd: 5 })
+      await waitFrames()
+      const multiPosIme =
+        (await cdp.evaluate(`globalThis.__probeImeAlignment(${multiLinePos.length})`)) as ImeProbeSample
+      const multiPosCaret = (await cdp.evaluate('globalThis.__probeCaret()')) as CaretSample
+      expect(multiPosIme.violations).toBe(0)
+      expect(multiPosIme.imeAligned).toBe('true')
+      expect(multiPosIme.ty).toBeGreaterThan(10)
+      expect(multiPosIme.errX).toBeLessThanOrEqual(2)
+      expect(multiPosIme.errY).toBeLessThanOrEqual(2)
+      expect(multiPosCaret.dx).toBeLessThanOrEqual(2)
+      expect(multiPosCaret.dy).toBeLessThanOrEqual(2)
+      await cdp.send('Input.insertText', { text: '行二' })
+      await waitFrames()
+      const finalIme = (await cdp.evaluate('globalThis.__probeImeAlignment()')) as ImeProbeSample
+      expect(finalIme.transform).toBe('')
+      expect(finalIme.imeAligned).toBe('')
+      expect(finalIme.violations).toBe(0)
     } finally {
       await cdp?.close()
       if (browser !== undefined) await stopChrome(browser)
