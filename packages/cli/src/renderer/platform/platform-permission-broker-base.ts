@@ -79,6 +79,12 @@ import {
   scopeAllows,
 } from './platform-permission-types.js'
 
+const GUEST_SHARE_PLUGIN_IDS: ReadonlySet<string> = new Set(['conversations'])
+const GUEST_SHARE_EXTENSION_POINTS: ReadonlySet<string> = new Set([
+  'manager.content',
+  'manager.settings.navigation-items',
+])
+
 /** A process-local, monotonic fence; it does not replace the profile owner barrier. */
 class PermissionPolicyRevisionMap extends Map<string, CordisXPersistedPermissionPolicyRecord> {
   #revision = 0n
@@ -499,6 +505,50 @@ export abstract class PlatformPermissionBrokerBase {
         item.name === 'ui.extension-points.render' && 'extensionPoints' in item.scope
         && item.scope.extensionPoints?.includes(pointId)
       )
+  }
+
+  protected guestSharePoint(registration: Registration, pointId: string): boolean {
+    const principal = (globalThis as {
+      readonly __cordisxSessionPrincipalV1?: {
+        readonly mode?: string
+        readonly scope?: { readonly providerId?: string; readonly remoteSessionId?: string }
+      }
+    }).__cordisxSessionPrincipalV1
+    return principal?.mode === 'guest-readonly'
+      && typeof principal.scope?.providerId === 'string' && principal.scope.providerId.length > 0
+      && typeof principal.scope?.remoteSessionId === 'string' && principal.scope.remoteSessionId.length > 0
+      && GUEST_SHARE_PLUGIN_IDS.has(registration.identity.id)
+      && GUEST_SHARE_EXTENSION_POINTS.has(pointId)
+      && registration.manifest.capabilities.some(item =>
+        item.name === 'ui.extension-points.render' && 'extensionPoints' in item.scope
+        && item.scope.extensionPoints?.includes(pointId)
+      )
+  }
+
+  protected implicitDomAccess(
+    registration: Registration,
+    pointId: string,
+    policy: 'inherit' | 'allow' | 'deny',
+  ): DomPermissionAccessDecision | undefined {
+    if (policy === 'deny') return undefined
+    if (this.developmentPoint(registration, pointId)) {
+      return Object.freeze({
+        authorized: true,
+        state: 'allowed',
+        reason: 'permission.local-development',
+        policy: 'allow',
+        authorizationOrigin: 'local-development',
+      })
+    }
+    if (this.guestSharePoint(registration, pointId)) {
+      return Object.freeze({
+        authorized: true,
+        state: 'allowed',
+        reason: 'permission.guest-share',
+        policy: 'allow',
+      })
+    }
+    return undefined
   }
 
   protected isRegistered(registration: Registration): boolean {

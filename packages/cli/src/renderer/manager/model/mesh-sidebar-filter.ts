@@ -370,7 +370,13 @@ export function installMeshDeviceSidebarFilter(options: InstallMeshDeviceSidebar
 
   const isGuestShareDocument = (): boolean => {
     try {
-      return Boolean(view?.location?.pathname?.startsWith('/s/'))
+      const principal = (hostGlobal as { readonly __cordisxSessionPrincipalV1?: { readonly mode?: string } })
+        .__cordisxSessionPrincipalV1
+        ?? (view as (Window & { readonly __cordisxSessionPrincipalV1?: { readonly mode?: string } }) | undefined)
+          ?.__cordisxSessionPrincipalV1
+      if (principal?.mode === 'guest-readonly') return true
+      const pathname = view?.location?.pathname
+      return Boolean(pathname && (pathname.startsWith('/s/') || pathname.startsWith('/share/')))
     } catch {
       return false
     }
@@ -418,17 +424,20 @@ export function installMeshDeviceSidebarFilter(options: InstallMeshDeviceSidebar
     void refresh()
   }
 
-  view?.addEventListener('focus', handleRevalidate)
-  doc?.addEventListener('visibilitychange', handleRevalidate)
+  const skipPolling = isGuestShareDocument()
+  if (!skipPolling) {
+    view?.addEventListener('focus', handleRevalidate)
+    doc?.addEventListener('visibilitychange', handleRevalidate)
+  }
 
-  const timer = pollIntervalMs > 0
+  const timer = !skipPolling && pollIntervalMs > 0
     ? (view ? view.setInterval(handleRevalidate, pollIntervalMs) : setInterval(handleRevalidate, pollIntervalMs))
     : undefined
   if (timer && typeof timer === 'object' && 'unref' in timer && typeof timer.unref === 'function') {
     timer.unref()
   }
 
-  if (options.initialStatus === undefined) {
+  if (!skipPolling && options.initialStatus === undefined) {
     void refresh()
   }
 

@@ -329,4 +329,55 @@ describe('Host mesh:device conversation sidebar filter contribution', () => {
 
     dispose()
   })
+
+  it('never fetches /api/mesh/status on /share/:shareId or under guest-readonly principal', async () => {
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 403 }))
+    const focusListeners: Array<() => void> = []
+    const fakeView = {
+      location: { pathname: '/share/NAFS3fDMReDnIhnMTIOj9w' },
+      fetch: fetchMock,
+      addEventListener: vi.fn((event: string, fn: () => void) => {
+        if (event === 'focus') focusListeners.push(fn)
+      }),
+      removeEventListener: vi.fn(),
+      setInterval: vi.fn(() => 1 as unknown as ReturnType<typeof setInterval>),
+      clearInterval: vi.fn(),
+    } as unknown as Window
+    const fakeDoc = {
+      defaultView: fakeView,
+      visibilityState: 'visible',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    } as unknown as Document
+
+    const disposeByPath = installMeshDeviceSidebarFilter({
+      document: fakeDoc,
+      hostGlobal: {},
+      fetch: fetchMock,
+      pollIntervalMs: 50,
+    })
+    await Promise.resolve()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(fakeView.addEventListener).not.toHaveBeenCalled()
+    expect(fakeView.setInterval).not.toHaveBeenCalled()
+    disposeByPath()
+
+    const fakeViewNormalPath = {
+      ...fakeView,
+      location: { pathname: '/' },
+      addEventListener: vi.fn(),
+      setInterval: vi.fn(() => 2 as unknown as ReturnType<typeof setInterval>),
+    } as unknown as Window
+    const disposeByPrincipal = installMeshDeviceSidebarFilter({
+      document: { ...fakeDoc, defaultView: fakeViewNormalPath } as unknown as Document,
+      hostGlobal: { __cordisxSessionPrincipalV1: { mode: 'guest-readonly' } },
+      fetch: fetchMock,
+      pollIntervalMs: 50,
+    })
+    await Promise.resolve()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(fakeViewNormalPath.addEventListener).not.toHaveBeenCalled()
+    expect(fakeViewNormalPath.setInterval).not.toHaveBeenCalled()
+    disposeByPrincipal()
+  })
 })

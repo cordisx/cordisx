@@ -79,6 +79,7 @@ function Content(
     headerActionsSeat,
     standaloneFilters,
     policy,
+    guestReadOnly = false,
   }: {
     readonly model: ManagerModel
     readonly marketplace: MarketplaceModel
@@ -95,6 +96,7 @@ function Content(
       readonly onChange: (filters: StandaloneMarketplaceFilters) => void
     } | undefined
     readonly policy?: import('../../rbac-policy.js').EvaluatedPermissionPolicy
+    readonly guestReadOnly?: boolean
   },
 ) {
   const {
@@ -161,6 +163,16 @@ function Content(
   if (current.kind === 'manager-content') {
     const item = snapshot.settingsNavigationItems?.find(candidate => candidate.id === current.id)
     if (item?.permissionReview !== undefined) {
+      if (guestReadOnly) {
+        const zh = productLocale(snapshot.localization.locale) === 'zh-CN'
+        return (
+          <div className="cxr-notice" role="status" data-guest-share-unavailable="true">
+            {zh
+              ? '当前分享页面暂不可用，请联系管理员完成插件权限配置。'
+              : 'This shared conversation is temporarily unavailable. Ask an administrator to review plugin permissions.'}
+          </div>
+        )
+      }
       return (
         <div className="cxr-notice" role="status" data-manager-permission-review-redirect="true">
           {managerCopy(snapshot.localization.locale, 'permission.review')}
@@ -744,7 +756,7 @@ export function ManagerApp(
     }
   }, [contentGapState, router.route, triggerSeat])
   useEffect(() => {
-    if (!open) return
+    if (!open || guestReadOnly) return
     const replacement = reconcileManagerContentRoute(router.route, snapshot.settingsNavigationItems, {
       snapshot,
       managementSnapshot: management.snapshot,
@@ -761,6 +773,7 @@ export function ManagerApp(
   }, [
     contentRouteId,
     developmentReloadSessionActive,
+    guestReadOnly,
     management.snapshot,
     open,
     permissionGraceExpired,
@@ -944,6 +957,7 @@ export function ManagerApp(
                       onModelServicesSecondaryPageChange={setModelServicesSecondaryPage}
                       standaloneFilters={{ value: unifiedNav.filters, onChange: unifiedNav.setFilters }}
                       policy={permissionsPolicy}
+                      guestReadOnly={guestReadOnly}
                     />
                   </StandalonePluginLifecycleContext.Provider>
                 </MarketplaceInstallerProvider>
