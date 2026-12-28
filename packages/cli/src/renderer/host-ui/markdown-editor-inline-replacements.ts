@@ -26,12 +26,13 @@ export interface SanitizedInlineReplacement {
 
 const MIN_PILL_WIDTH_PX = 48
 const MAX_PILL_WIDTH_PX = 240
-const PILL_HORIZONTAL_PADDING_PX = 8
+const PILL_HORIZONTAL_PADDING_PX = 4
 const PILL_BORDER_PX = 0
 const PILL_OUTER_INSET_PX = 0
 const PILL_REMOVE_SLOT_PX = 0
-const PILL_SAFETY_BUFFER_PX = 4
+const PILL_SAFETY_BUFFER_PX = 2
 const PILL_FONT_SCALE = 1
+const INLINE_ELLIPSIS = '…'
 const DEFAULT_BLOCK_SIZE = '1.55em'
 const DEFAULT_FONT_SIZE_PX = 14
 const DEFAULT_FONT_FAMILY = 'system-ui, -apple-system, sans-serif'
@@ -139,28 +140,79 @@ export function resolveEditorFontMetrics(input: HTMLTextAreaElement | null): Inl
   }
 }
 
+export interface FittedInlineDisplayText {
+  readonly text: string
+  readonly widthPx: number
+  readonly truncated: boolean
+}
+
+function getPillChromeWidthPx(removable: boolean): number {
+  return PILL_HORIZONTAL_PADDING_PX
+    + PILL_BORDER_PX
+    + PILL_OUTER_INSET_PX
+    + (removable ? PILL_REMOVE_SLOT_PX : 0)
+    + PILL_SAFETY_BUFFER_PX
+}
+
+export function measureDisplayTextWidthPx(
+  displayText: string,
+  metrics: InlinePillFontMetrics,
+  ownerDocument?: Document,
+): number {
+  if (displayText.length === 0) return 0
+  const pillFontSize = Math.max(10, Math.round(metrics.fontSizePx * PILL_FONT_SCALE * 10) / 10)
+  const ctx = getCanvasMeasureContext(ownerDocument)
+  if (ctx !== null) {
+    ctx.font = `${metrics.fontWeight || DEFAULT_FONT_WEIGHT} ${pillFontSize}px ${metrics.fontFamily}`
+    const measured = ctx.measureText(displayText).width
+    if (Number.isFinite(measured) && measured > 0) return measured
+  }
+  return estimateTextWidthPx(displayText, pillFontSize)
+}
+
+export function fitInlineDisplayText(
+  displayText: string,
+  maxTextWidthPx: number,
+  metrics: InlinePillFontMetrics,
+  ownerDocument?: Document,
+): FittedInlineDisplayText {
+  if (displayText.length === 0) return { text: '', widthPx: 0, truncated: false }
+  if (maxTextWidthPx <= 0) return { text: '', widthPx: 0, truncated: true }
+  const fullWidth = measureDisplayTextWidthPx(displayText, metrics, ownerDocument)
+  if (fullWidth <= maxTextWidthPx) {
+    return { text: displayText, widthPx: fullWidth, truncated: false }
+  }
+  const codePoints = Array.from(displayText)
+  let low = 0
+  let high = codePoints.length - 1
+  let bestText = INLINE_ELLIPSIS
+  let bestWidth = measureDisplayTextWidthPx(INLINE_ELLIPSIS, metrics, ownerDocument)
+  while (low <= high) {
+    const mid = (low + high) >>> 1
+    const prefix = codePoints.slice(0, mid).join('').replace(/[\s…]+$/u, '')
+    const candidate = `${prefix}${INLINE_ELLIPSIS}`
+    const candidateWidth = measureDisplayTextWidthPx(candidate, metrics, ownerDocument)
+    if (candidateWidth <= maxTextWidthPx) {
+      bestText = candidate
+      bestWidth = candidateWidth
+      low = mid + 1
+    } else {
+      high = mid - 1
+    }
+  }
+  return { text: bestText, widthPx: bestWidth, truncated: true }
+}
+
 export function computeInlineReplacementWidthPx(
   displayText: string,
   removable: boolean,
   metrics: InlinePillFontMetrics,
   ownerDocument?: Document,
 ): number {
-  const pillFontSize = Math.max(10, Math.round(metrics.fontSizePx * PILL_FONT_SCALE * 10) / 10)
-  const ctx = getCanvasMeasureContext(ownerDocument)
-  let textWidth = 0
-  if (ctx !== null && displayText.length > 0) {
-    ctx.font = `${metrics.fontWeight || DEFAULT_FONT_WEIGHT} ${pillFontSize}px ${metrics.fontFamily}`
-    const measured = ctx.measureText(displayText).width
-    textWidth = Number.isFinite(measured) && measured > 0 ? measured : estimateTextWidthPx(displayText, pillFontSize)
-  } else {
-    textWidth = estimateTextWidthPx(displayText, pillFontSize)
-  }
-  const total = textWidth
-    + PILL_HORIZONTAL_PADDING_PX
-    + PILL_BORDER_PX
-    + PILL_OUTER_INSET_PX
-    + (removable ? PILL_REMOVE_SLOT_PX : 0)
-    + PILL_SAFETY_BUFFER_PX
+  const chromeWidthPx = getPillChromeWidthPx(removable)
+  const maxTextWidthPx = Math.max(0, MAX_PILL_WIDTH_PX - chromeWidthPx)
+  const fitted = fitInlineDisplayText(displayText, maxTextWidthPx, metrics, ownerDocument)
+  const total = fitted.widthPx + chromeWidthPx
   return Math.ceil(Math.max(MIN_PILL_WIDTH_PX, Math.min(MAX_PILL_WIDTH_PX, total)))
 }
 
@@ -195,13 +247,24 @@ export function sanitizeInlineReplacements(
     const id = sanitizeInlineText(item.id, MAX_ID_LENGTH) || `inline-${index}`
     const label = sanitizeInlineText(item.label, MAX_LABEL_LENGTH)
     const prefix = sanitizeInlineText(item.prefix, MAX_PREFIX_LENGTH)
-    const displayText = prefix.length > 0 ? (label.length > 0 ? `${prefix} ${label}` : prefix) : label
+    const rawDisplayText = prefix.length > 0 ? (label.length > 0 ? `${prefix} ${label}` : prefix) : label
     const title = sanitizeInlineText(item.title, MAX_TITLE_LENGTH)
     const tone = sanitizeTone(item.tone)
     const interaction = sanitizeInteraction(item.interaction)
     const removable = item.removable === true
-    const inlineSize = sanitizeInlineCssLength(item.inlineSize)
-      ?? `${computeInlineReplacementWidthPx(displayText, removable, metrics, ownerDocument)}px`
+    const explicitInlineSize = sanitizeInlineCssLength(item.inlineSize)
+    let displayText = rawDisplayText
+    let inlineSize = explicitInlineSize
+    if (inlineSize === undefined) {
+      const chromeWidthPx = getPillChromeWidthPx(removable)
+      const maxTextWidthPx = Math.max(0, MAX_PILL_WIDTH_PX - chromeWidthPx)
+      const fitted = fitInlineDisplayText(rawDisplayText, maxTextWidthPx, metrics, ownerDocument)
+      displayText = fitted.text
+      const widthPx = Math.ceil(
+        Math.max(MIN_PILL_WIDTH_PX, Math.min(MAX_PILL_WIDTH_PX, fitted.widthPx + chromeWidthPx)),
+      )
+      inlineSize = `${widthPx}px`
+    }
     const blockSize = sanitizeInlineCssLength(item.blockSize) ?? DEFAULT_BLOCK_SIZE
     result.push({
       id,
