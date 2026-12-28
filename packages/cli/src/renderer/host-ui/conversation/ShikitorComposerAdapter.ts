@@ -1,6 +1,10 @@
 import { create, type Shikitor, type ShikitorOptions } from '@shikitor/core'
 import shikitorVendorCss from '@shikitor/core/index.css'
 import * as React from 'react'
+import {
+  type AttachedCaretGeometryController,
+  installAttachedCaretGeometry,
+} from '../markdown-editor-caret-geometry.js'
 
 const STYLE_MARKER = '@shikitor/core@1.0.2/host-conversation-composer'
 const STYLE_USER_ATTRIBUTE = 'cordisxShikitorComposerStyleUsers'
@@ -24,11 +28,12 @@ const HOST_COMPOSER_OVERRIDES = `
 .cxa-composer[data-cordisx-shikitor-layout="expanded"]>.cxa-draft{grid-column:1;grid-row:1}
 .cxa-composer[data-cordisx-shikitor-layout="expanded"]>.cxa-composer-footer{grid-column:1;grid-row:2}
 .cxa-composer:has(>.shikitor--attached){position:relative;isolation:isolate}
-.cxa-composer>.shikitor.shikitor--attached{position:absolute;inset:0;width:100%;height:100%;min-width:0;min-height:0;box-sizing:border-box;flex:none;contain:layout paint;z-index:0;overflow:hidden;pointer-events:none;background:transparent!important;color:var(--cx-text)!important;--shikitor-caret-color:var(--cx-text)!important}
+.cxa-composer>.shikitor.shikitor--attached{position:absolute;inset:0;width:100%;height:100%;min-width:0;min-height:0;box-sizing:border-box;flex:none;contain:layout paint;z-index:0;overflow:hidden;pointer-events:none;transition:none;background:transparent!important;color:var(--cx-text)!important;--shikitor-caret-color:var(--cx-text)!important}
 .cxa-composer>.shikitor--attached>.shikitor-lines{display:none!important;width:0!important;min-width:0!important;flex:0 0 0!important;overflow:hidden!important;margin:0!important;padding:0!important}
 .cxa-composer>.shikitor--attached .shikitor-gutter-viewport,.cxa-composer>.shikitor--attached .shikitor-gutter-line,.cxa-composer>.shikitor--attached .shikitor-gutter-line-number{display:none!important;width:0!important;min-width:0!important;flex:0 0 0!important;overflow:hidden!important;margin:0!important;padding:0!important}
 .cxa-composer>.shikitor--attached .shikitor-container,.cxa-composer>.shikitor--attached .shikitor-output,.cxa-composer>.shikitor--attached .shikitor-output>pre,.cxa-composer>.shikitor--attached .shikitor-output>pre>code,.cxa-composer>.shikitor--attached .shikitor-output-line,.cxa-composer>.shikitor--attached .shikitor-output-line *,.cxa-composer>.shikitor--attached .shikitor-placeholder{font-family:inherit!important;font-size:inherit!important;font-stretch:inherit!important;font-style:inherit!important;font-variant:inherit!important;font-weight:inherit!important;letter-spacing:inherit!important;line-height:inherit!important;word-spacing:inherit!important}
 .cxa-composer>.shikitor--attached .shikitor-container{min-width:0;width:100%}
+.cxa-composer>.shikitor--attached .shikitor-output-line{content-visibility:visible}
 .cxa-composer>.shikitor--attached:before{display:none!important;content:none!important}
 .cxa-composer>.shikitor--attached .shikitor-gutter-line-highlighted,.cxa-composer>.shikitor--attached .shikitor-output-line-highlighted,.cxa-composer>.shikitor--attached .shikitor-line-highlighted{background:none!important}
 .cxa-composer>.shikitor--attached .shikitor-cursor__username--you{display:none!important}
@@ -198,6 +203,7 @@ export function useHostShikitorComposer({
 }: HostShikitorComposerOptions): React.RefObject<HTMLTextAreaElement | null> {
   const inputRef = React.useRef<HTMLTextAreaElement>(null)
   const editorRef = React.useRef<Shikitor | undefined>(undefined)
+  const caretGeometryRef = React.useRef<AttachedCaretGeometryController | undefined>(undefined)
   const draftRef = React.useRef(draft)
   const onDraftChangeRef = React.useRef(onDraftChange)
   const optionsRef = React.useRef({ placeholder, unavailable })
@@ -222,6 +228,7 @@ export function useHostShikitorComposer({
     const previousPaddingBottom = input.style.paddingBottom
     const previousNativeText = input.dataset.cordisxShikitorNativeText
     let mounted: Shikitor | undefined
+    let caretGeometry: AttachedCaretGeometryController | undefined
     let active = true
     let observer: MutationObserver | undefined
     let renderModeObserver: MutationObserver | undefined
@@ -310,6 +317,7 @@ export function useHostShikitorComposer({
         input.scrollTop = 0
         input.dispatchEvent(new view.Event('scroll'))
       }
+      caretGeometry?.sync()
     }
     const queueLayoutMeasurement = (): void => {
       if (view === null) return
@@ -343,6 +351,7 @@ export function useHostShikitorComposer({
       const selectionEvent = input.ownerDocument.createEvent('Event')
       selectionEvent.initEvent('selectionchange', false, false)
       input.ownerDocument.dispatchEvent(selectionEvent)
+      caretGeometry?.sync()
       queueLayoutMeasurement()
     }
     input.addEventListener('keydown', insertResidentLineBreak, true)
@@ -405,6 +414,8 @@ export function useHostShikitorComposer({
       editorRef.current = editor
       syncProjectionMetrics(input, editor)
       syncNativeTextRendering(input, editor)
+      caretGeometry = installAttachedCaretGeometry(input, editor)
+      caretGeometryRef.current = caretGeometry
       const RenderModeObserver = input.ownerDocument.defaultView?.MutationObserver
       if (RenderModeObserver !== undefined) {
         renderModeObserver = new RenderModeObserver(() => syncNativeTextRendering(input, editor))
@@ -434,6 +445,8 @@ export function useHostShikitorComposer({
       layoutObserver?.disconnect()
       if (layoutFrame !== undefined) view?.cancelAnimationFrame(layoutFrame)
       abort.abort()
+      caretGeometry?.dispose()
+      if (caretGeometryRef.current === caretGeometry) caretGeometryRef.current = undefined
       mounted?.[Symbol.dispose]()
       if (editorRef.current === mounted) editorRef.current = undefined
       input.removeEventListener('cordisx-shikitor-measure-layout', requestLayoutMeasurement)
@@ -463,6 +476,7 @@ export function useHostShikitorComposer({
     const editor = editorRef.current
     if (editor === undefined) return
     if (editor.value !== draft) editor.value = draft
+    caretGeometryRef.current?.sync()
   }, [draft])
 
   React.useEffect(() => {

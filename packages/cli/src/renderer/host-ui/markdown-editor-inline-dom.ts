@@ -385,35 +385,70 @@ function collectLineSegments(lineElement: HTMLElement, lineStart: number, lineEn
 }
 
 function measureTextCharRect(doc: Document, node: Node, charIndex: number): DOMRect | undefined {
-  const length = node.textContent?.length ?? 0
+  const text = node.textContent ?? ''
+  const length = text.length
   if (length === 0 || charIndex < 0 || charIndex >= length) return undefined
+  let start = charIndex
+  let end = charIndex + 1
+  const code = text.charCodeAt(start)
+  if (code >= 0xdc00 && code <= 0xdfff && start > 0) {
+    const prev = text.charCodeAt(start - 1)
+    if (prev >= 0xd800 && prev <= 0xdbff) start--
+  } else if (code >= 0xd800 && code <= 0xdbff && end < length) {
+    const next = text.charCodeAt(end)
+    if (next >= 0xdc00 && next <= 0xdfff) end++
+  }
   const range = doc.createRange()
-  range.setStart(node, charIndex)
-  range.setEnd(node, charIndex + 1)
-  const rect = range.getBoundingClientRect()
+  range.setStart(node, start)
+  range.setEnd(node, end)
+  const rects = range.getClientRects()
+  const rect = rects.length > 0 ? rects[0]! : range.getBoundingClientRect()
   return rect.width > 0 || rect.height > 0 ? rect : undefined
+}
+
+function resolveLineBoundsFromText(
+  value: string,
+  rawOffset: number,
+): { readonly line: number; readonly lineStart: number; readonly lineEnd: number } {
+  const offset = Math.max(0, Math.min(value.length, Math.trunc(rawOffset)))
+  let line = 1
+  let lineStart = 0
+  for (let index = 0; index < offset; index++) {
+    if (value[index] === '\n') {
+      line++
+      lineStart = index + 1
+    }
+  }
+  let lineEnd = offset
+  while (lineEnd < value.length && value[lineEnd] !== '\n') lineEnd++
+  return { line, lineStart, lineEnd }
 }
 
 export function resolveDomCaretPosition(
   output: HTMLElement,
   container: HTMLElement,
-  shikitor: Shikitor,
+  source: string | Shikitor,
   offset: number,
   lineHeight: number,
 ): DomCaretPosition | undefined {
   const containerRect = container.getBoundingClientRect()
   if (containerRect.width <= 0) return undefined
-  const resolved = shikitor.rawTextHelper.resolvePosition(offset)
-  const lineElement = output.querySelector<HTMLElement>(`.shikitor-output-line[data-line="${resolved.line}"]`)
+  const value = typeof source === 'string' ? source : source.value
+  const clampedOffset = Math.max(0, Math.min(value.length, Math.trunc(offset)))
+  const { line, lineStart, lineEnd } = resolveLineBoundsFromText(value, clampedOffset)
+  const lineElement = output.querySelector<HTMLElement>(`.shikitor-output-line[data-line="${line}"]`)
   if (lineElement === null) return undefined
-  const lineStart = shikitor.rawTextHelper.lineStart(resolved)
-  const lineEnd = shikitor.rawTextHelper.lineEnd(resolved)
   const doc = output.ownerDocument
+  const view = doc.defaultView
+  const lineWhiteSpace = view?.getComputedStyle(lineElement).whiteSpace ?? 'pre-wrap'
+  const wraps = lineWhiteSpace !== 'pre' && lineWhiteSpace !== 'nowrap'
+  const contentWidth = container.clientWidth || containerRect.width
+  const maxX = wraps && contentWidth > 2 ? contentWidth - 2 : Number.POSITIVE_INFINITY
   const toContent = (clientX: number, clientTop: number, height: number): DomCaretPosition => {
     const alignedTop = height > 0 ? clientTop + (height - lineHeight) / 2 : clientTop
     const yTop = Math.max(0, alignedTop - containerRect.top + output.scrollTop)
     return {
-      x: Math.max(0, clientX - containerRect.left + output.scrollLeft),
+      x: Math.min(maxX, Math.max(0, clientX - containerRect.left + output.scrollLeft)),
       yTop,
       yBottom: yTop + lineHeight,
     }
@@ -425,18 +460,28 @@ export function resolveDomCaretPosition(
   }
 
   const segments = collectLineSegments(lineElement, lineStart, lineEnd)
-  for (const segment of segments) {
+  for (let index = 0; index < segments.length; index++) {
+    const segment = segments[index]!
     if (segment.pill !== undefined) {
-      if (offset < segment.start || offset > segment.end) continue
+      if (clampedOffset < segment.start || clampedOffset > segment.end) continue
       const pillRect = segment.pill.getBoundingClientRect()
       if (pillRect.width <= 0 && pillRect.height <= 0) continue
-      if (offset === segment.start) return toContent(pillRect.left, pillRect.top, pillRect.height)
-      if (offset === segment.end) return toContent(pillRect.right, pillRect.top, pillRect.height)
+      if (clampedOffset === segment.start) return toContent(pillRect.left, pillRect.top, pillRect.height)
+      if (clampedOffset === segment.end) {
+        const next = segments[index + 1]
+        if (next?.pill !== undefined && next.start === clampedOffset) {
+          const nextRect = next.pill.getBoundingClientRect()
+          if (nextRect.top > pillRect.bottom - 1 && (nextRect.width > 0 || nextRect.height > 0)) {
+            return toContent(nextRect.left, nextRect.top, nextRect.height)
+          }
+        }
+        return toContent(pillRect.right, pillRect.top, pillRect.height)
+      }
       const midpoint = segment.start + (segment.end - segment.start) / 2
-      return toContent(offset < midpoint ? pillRect.left : pillRect.right, pillRect.top, pillRect.height)
+      return toContent(clampedOffset < midpoint ? pillRect.left : pillRect.right, pillRect.top, pillRect.height)
     }
-    if (offset >= segment.start && offset < segment.end) {
-      const charRect = measureTextCharRect(doc, segment.node, offset - segment.start)
+    if (clampedOffset >= segment.start && clampedOffset < segment.end) {
+      const charRect = measureTextCharRect(doc, segment.node, clampedOffset - segment.start)
       if (charRect !== undefined) return toContent(charRect.left, charRect.top, charRect.height)
     }
   }
@@ -444,7 +489,7 @@ export function resolveDomCaretPosition(
   // Offset is at the end of a segment (e.g. end of line or immediately before a pill).
   for (let index = segments.length - 1; index >= 0; index--) {
     const segment = segments[index]
-    if (segment === undefined || offset !== segment.end) continue
+    if (segment === undefined || clampedOffset !== segment.end) continue
     if (segment.pill !== undefined) {
       const pillRect = segment.pill.getBoundingClientRect()
       if (pillRect.width > 0 || pillRect.height > 0) return toContent(pillRect.right, pillRect.top, pillRect.height)

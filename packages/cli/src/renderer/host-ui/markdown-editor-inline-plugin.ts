@@ -16,6 +16,11 @@ import {
 } from '@shikitor/core/plugins/inline-replacements'
 import type { MarkdownEditorInlineReplacementRect } from '../../ui.js'
 import {
+  ATTACHED_CARET_GEOMETRY_SYMBOL,
+  resolveLiveLineBounds,
+  syncAttachedScrollTop,
+} from './markdown-editor-caret-geometry.js'
+import {
   collectAtomicRanges,
   collectCollapsedRanges,
   collectDomSelectionRects,
@@ -36,6 +41,7 @@ export interface MarkdownEditorInlinePluginCallbacks {
 }
 
 interface ShikitorCursorInternal extends Shikitor {
+  [ATTACHED_CARET_GEOMETRY_SYMBOL]?: boolean
   _getCursorAbsolutePosition: (
     cursor: { readonly line: number; readonly character: number; readonly offset: number },
     lineOffset?: number,
@@ -194,9 +200,10 @@ export function createMarkdownEditorInlinePlugin(
           .sort((a, b) => a.start - b.start)
 
       let geometryActive = true
+      const ownCursorGeometry = shikitor[ATTACHED_CARET_GEOMETRY_SYMBOL] !== true
       const resolveCursorPosition: typeof previousCursorPosition = (cursor, lineOffset = 0) => {
         if (!geometryActive || !hasActiveReplacement()) return previousCursorPosition(cursor, lineOffset)
-        const domPos = resolveDomCaretPosition(output, container, shikitor, cursor.offset, lineHeightPx())
+        const domPos = resolveDomCaretPosition(output, container, input.value, cursor.offset, lineHeightPx())
         if (domPos !== undefined) {
           return { x: domPos.x, y: lineOffset < 0 ? domPos.yTop : domPos.yBottom }
         }
@@ -210,7 +217,7 @@ export function createMarkdownEditorInlinePlugin(
           ),
         }
       }
-      shikitor._getCursorAbsolutePosition = resolveCursorPosition
+      if (ownCursorGeometry) shikitor._getCursorAbsolutePosition = resolveCursorPosition
 
       const clearHover = (notify: boolean) => {
         if (hoveredElement !== undefined) {
@@ -256,10 +263,15 @@ export function createMarkdownEditorInlinePlugin(
       }
 
       const renderCursor = () => {
-        const cursor = doc.activeElement === input
-          ? shikitor.rawTextHelper.resolvePosition(resolveSelectionFocusOffset(input))
-          : shikitor.cursor
-        const position = shikitor._getCursorAbsolutePosition(cursor, -1)
+        syncAttachedScrollTop(input, target, output, hasActiveReplacement())
+        const focusOffset = doc.activeElement === input
+          ? resolveSelectionFocusOffset(input)
+          : shikitor.cursor.offset
+        const bounds = resolveLiveLineBounds(input.value, focusOffset)
+        const position = shikitor._getCursorAbsolutePosition(
+          { line: bounds.line, character: bounds.character, offset: focusOffset },
+          -1,
+        )
         target.style.setProperty('--shikitor-cursor-t', `${position.y}px`)
         target.style.setProperty('--shikitor-cursor-l', `${position.x}px`)
       }
@@ -698,7 +710,7 @@ export function createMarkdownEditorInlinePlugin(
 
       return () => {
         geometryActive = false
-        if (shikitor._getCursorAbsolutePosition === resolveCursorPosition) {
+        if (ownCursorGeometry && shikitor._getCursorAbsolutePosition === resolveCursorPosition) {
           shikitor._getCursorAbsolutePosition = previousCursorPosition
         }
         clearHover(true)
