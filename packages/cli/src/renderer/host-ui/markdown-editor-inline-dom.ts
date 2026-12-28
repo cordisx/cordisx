@@ -585,20 +585,86 @@ export function resolveDomPointerOffset(
   return bestOffset
 }
 
+export interface DomSelectionRect {
+  readonly left: number
+  readonly top: number
+  readonly width: number
+  readonly height: number
+}
+
+interface SelectionRowBand {
+  left: number
+  right: number
+  top: number
+  bottom: number
+  maxHeight: number
+}
+
+function mergeSelectionRectsByRow(
+  rawRects: readonly DomSelectionRect[],
+  lineHeight?: number,
+): DomSelectionRect[] {
+  if (rawRects.length === 0) return []
+  const resolvedLineHeight = lineHeight !== undefined && Number.isFinite(lineHeight) && lineHeight > 0
+    ? lineHeight
+    : undefined
+  const rows: SelectionRowBand[] = []
+  for (const rect of rawRects) {
+    const rectRight = rect.left + rect.width
+    const rectBottom = rect.top + rect.height
+    const rectCenterY = rect.top + rect.height / 2
+    let matched: SelectionRowBand | undefined
+    for (const row of rows) {
+      const rowCenterY = (row.top + row.bottom) / 2
+      const rowHeight = resolvedLineHeight ?? Math.max(row.maxHeight, rect.height)
+      if (Math.abs(rectCenterY - rowCenterY) <= rowHeight * 0.6) {
+        matched = row
+        break
+      }
+    }
+    if (matched !== undefined) {
+      matched.left = Math.min(matched.left, rect.left)
+      matched.right = Math.max(matched.right, rectRight)
+      matched.top = Math.min(matched.top, rect.top)
+      matched.bottom = Math.max(matched.bottom, rectBottom)
+      matched.maxHeight = Math.max(matched.maxHeight, rect.height)
+    } else {
+      rows.push({
+        left: rect.left,
+        right: rectRight,
+        top: rect.top,
+        bottom: rectBottom,
+        maxHeight: rect.height,
+      })
+    }
+  }
+  rows.sort((a, b) => a.top - b.top)
+  return rows.map(row => {
+    const rowHeight = resolvedLineHeight ?? row.maxHeight
+    const rowCenterY = (row.top + row.bottom) / 2
+    return {
+      left: row.left,
+      top: rowCenterY - rowHeight / 2,
+      width: Math.max(0, row.right - row.left),
+      height: rowHeight,
+    }
+  })
+}
+
 export function collectDomSelectionRects(
   output: HTMLElement,
   container: HTMLElement,
   shikitor: Shikitor,
   start: number,
   end: number,
-): Array<{ readonly left: number; readonly top: number; readonly width: number; readonly height: number }> | undefined {
+  lineHeight?: number,
+): DomSelectionRect[] | undefined {
   const containerRect = container.getBoundingClientRect()
   if (containerRect.width <= 0) return undefined
   const startPos = shikitor.rawTextHelper.resolvePosition(start)
   const endPos = shikitor.rawTextHelper.resolvePosition(end)
   const doc = output.ownerDocument
-  const rects: Array<{ readonly left: number; readonly top: number; readonly width: number; readonly height: number }> =
-    []
+  const rects: DomSelectionRect[] = []
 
   for (let line = startPos.line; line <= endPos.line; line++) {
     const lineElement = output.querySelector<HTMLElement>(`.shikitor-output-line[data-line="${line}"]`)
@@ -639,5 +705,5 @@ export function collectDomSelectionRects(
       }
     }
   }
-  return rects
+  return mergeSelectionRectsByRow(rects, lineHeight)
 }

@@ -7,12 +7,15 @@ import { PublicMarkdownEditor } from '../packages/cli/src/renderer/host-ui/Publi
 import { createMarkdownEditorInlinePlugin } from '../packages/cli/src/renderer/host-ui/markdown-editor-inline-plugin.js'
 import {
   applyStyleDeclarationsViaCssom,
+  collectDomSelectionRects,
   installCspSafeOutputInnerHtml,
   rewriteInlineStyleAttributesToData,
   syncInlineReplacementStyles,
 } from '../packages/cli/src/renderer/host-ui/markdown-editor-inline-dom.js'
 import {
   computeInlineReplacementWidthPx,
+  fitInlineDisplayText,
+  measureDisplayTextWidthPx,
   sanitizeInlineCssLength,
   sanitizeInlineReplacements,
   sanitizeInlineText,
@@ -206,23 +209,139 @@ describe('inline replacement sanitization and sizing', () => {
     })
   })
 
-  it('computes tighter widths for short labels without trailing gap at rest and clamps to 48..240px', () => {
+  it('computes tighter widths for short labels and sizes truncated CJK quotes tightly without trailing dead gap', () => {
     const metrics = { fontSizePx: 14, fontFamily: 'sans-serif', fontWeight: '400' }
     const tiny = computeInlineReplacementWidthPx('a', false, metrics)
     const shortEn = computeInlineReplacementWidthPx('Hello', false, metrics)
     const shortZh = computeInlineReplacementWidthPx('引用测试文字', false, metrics)
     const shortZhRemovable = computeInlineReplacementWidthPx('引用测试文字', true, metrics)
-    const veryLong = computeInlineReplacementWidthPx(
-      '这是一段非常非常长的引用内容用来验证最大宽度限制是否准确生效',
-      true,
-      metrics,
-    )
+    const longCjk = '这是一段非常非常长的引用内容用来验证最大宽度限制是否准确生效'
+    const veryLong = computeInlineReplacementWidthPx(longCjk, true, metrics)
     expect(tiny).toBe(48)
     expect(shortEn).toBeGreaterThanOrEqual(48)
     expect(shortEn).toBeLessThan(120)
     expect(shortZh).toBeGreaterThan(shortEn)
     expect(shortZhRemovable).toBe(shortZh)
-    expect(veryLong).toBe(240)
+    expect(veryLong).toBeLessThan(240)
+    expect(veryLong).toBeGreaterThan(200)
+
+    const token = '[[quote:long-cjk]]'
+    const fullLabel = '找到了！润威之前直接给你发过一些详细资料和截图记录'
+    const fullTitle = `助手: ${fullLabel}`
+    const sanitized = sanitizeInlineReplacements(
+      token,
+      [{ id: 'long-cjk', start: 0, end: token.length, prefix: '❝', label: fullLabel, title: fullTitle, tone: 'quote' }],
+      metrics,
+    )
+    expect(sanitized).toHaveLength(1)
+    const item = sanitized[0]!
+    expect(item.label).toBe(fullLabel)
+    expect(item.title).toBe(fullTitle)
+    expect(item.displayText.endsWith('…')).toBe(true)
+    expect(item.displayText.endsWith('……')).toBe(false)
+    expect(item.displayText.startsWith('❝ 找到了！')).toBe(true)
+
+    const expectedWidth = Math.ceil(measureDisplayTextWidthPx(item.displayText, metrics) + 6)
+    expect(item.inlineSize).toBe(`${expectedWidth}px`)
+    expect(expectedWidth).toBeLessThan(240)
+
+    const shikitorItems = toShikitorInlineReplacements(sanitized)
+    expect(shikitorItems?.[0]?.properties).toMatchObject({
+      'data-cx-inline-label': fullLabel,
+      'data-cx-inline-text': item.displayText,
+      'data-cx-inline-width': `${expectedWidth}px`,
+      title: fullTitle,
+    })
+
+    // Never splits UTF-16 surrogate pairs and trims trailing whitespace before ellipsis.
+    const emojiLabel = '前文   🚀🌟🎉🔥💡🎯🧠🛠️📦✨🚀🌟🎉🔥💡🎯'
+    const fittedEmoji = fitInlineDisplayText(emojiLabel, 90, metrics)
+    expect(fittedEmoji.truncated).toBe(true)
+    expect(fittedEmoji.text.endsWith('…')).toBe(true)
+    expect(fittedEmoji.text.endsWith(' …')).toBe(false)
+    expect(fittedEmoji.text.isWellFormed()).toBe(true)
+  })
+
+  it('merges DOM selection rects across pill and adjacent text into one uniform band per visual row', () => {
+    const view = setupDom()
+    const container = view.document.createElement('div')
+    const output = view.document.createElement('div')
+    const line = view.document.createElement('span')
+    line.className = 'shikitor-output-line'
+    line.dataset.line = '1'
+
+    const value = '[[q:1]] 123\nsecond'
+    const pill = view.document.createElement('span')
+    pill.dataset.shikitorInlineReplacement = '0'
+    pill.dataset.shikitorInlineReplacementInteraction = 'atomic'
+    pill.dataset.shikitorSourceStart = '0'
+    pill.dataset.shikitorSourceEnd = '7'
+    pill.dataset.shikitorSourceText = '[[q:1]]'
+    pill.textContent = '[[q:1]]'
+
+    const textNode = view.document.createTextNode(' 123')
+    line.append(pill, textNode)
+    output.append(line)
+    container.append(output)
+    view.document.body.append(container)
+
+    const makeRect = (left: number, top: number, width: number, height: number): DOMRect =>
+      ({
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+        width,
+        height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect
+
+    container.getBoundingClientRect = () => makeRect(10, 20, 400, 60)
+    // Pill height ~21.7px centered at y=30.85; text height ~17px centered at y=30.85.
+    pill.getBoundingClientRect = () => makeRect(10, 20, 220, 21.7)
+    const rangeProto = view.Range.prototype
+    const originalGetClientRects = rangeProto.getClientRects
+    rangeProto.getClientRects = function getClientRectsMock() {
+      return [makeRect(231, 22.35, 32, 17)] as unknown as DOMRectList
+    }
+
+    const resolvePosition = (offset: number) => {
+      const nl = value.indexOf('\n')
+      if (offset <= nl) return { line: 1, character: offset, offset }
+      return { line: 2, character: offset - nl - 1, offset }
+    }
+    const mockShikitor = {
+      value,
+      rawTextHelper: {
+        resolvePosition,
+        lineStart: ({ line: l }: { line: number }) => (l === 1 ? 0 : 12),
+        lineEnd: ({ line: l }: { line: number }) => (l === 1 ? 11 : value.length),
+      },
+    }
+
+    try {
+      // Single visual row: pill [0..220] + text [221..253] -> 1 merged rect [0..253] at uniform lineHeight 21.
+      const singleRow = collectDomSelectionRects(output, container, mockShikitor as never, 0, 11, 21)
+      expect(singleRow).toHaveLength(1)
+      expect(singleRow?.[0]?.left).toBeCloseTo(0, 4)
+      expect(singleRow?.[0]?.width).toBeCloseTo(253, 4)
+      expect(singleRow?.[0]?.height).toBe(21)
+      expect(singleRow?.[0]?.top).toBeCloseTo(0.35, 2)
+
+      // Wrapped across 2 visual rows -> 2 distinct uniform-height bands.
+      rangeProto.getClientRects = function getWrappedClientRectsMock() {
+        return [makeRect(231, 22.35, 32, 17), makeRect(10, 43.35, 90, 17)] as unknown as DOMRectList
+      }
+      const twoRows = collectDomSelectionRects(output, container, mockShikitor as never, 0, 11, 21)
+      expect(twoRows).toHaveLength(2)
+      expect(twoRows?.[0]).toMatchObject({ left: 0, width: 253, height: 21 })
+      expect(twoRows?.[1]).toMatchObject({ left: 0, width: 90, height: 21 })
+      expect(twoRows?.[1]!.top).toBeGreaterThan(twoRows?.[0]!.top + 18)
+    } finally {
+      rangeProto.getClientRects = originalGetClientRects
+    }
   })
 })
 

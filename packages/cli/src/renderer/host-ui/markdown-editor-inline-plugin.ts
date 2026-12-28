@@ -282,7 +282,7 @@ export function createMarkdownEditorInlinePlugin(
         const end = Math.max(input.selectionStart, input.selectionEnd)
         if (start === end || doc.activeElement !== input || !hasActiveReplacement()) return
 
-        const domRects = collectDomSelectionRects(output, container, shikitor, start, end)
+        const domRects = collectDomSelectionRects(output, container, shikitor, start, end, lineHeightPx())
         if (domRects !== undefined) {
           for (const rect of domRects) {
             const marker = doc.createElement('div')
