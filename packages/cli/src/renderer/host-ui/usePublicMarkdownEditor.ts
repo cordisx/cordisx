@@ -2,10 +2,17 @@ import { create, type Shikitor } from '@shikitor/core'
 import * as React from 'react'
 import type { MarkdownEditorProps } from '../../ui.js'
 import { resolveHostTheme } from '../host-theme.js'
+import {
+  type AttachedCaretGeometryController,
+  type CaretInlineReplacementSpan,
+  installAttachedCaretGeometry,
+  rebaseInlineReplacementsForLiveValue,
+} from './markdown-editor-caret-geometry.js'
 import { createMarkdownEditorInlinePlugin } from './markdown-editor-inline-plugin.js'
 import {
   inlineReplacementSignature,
   resolveEditorFontMetrics,
+  type SanitizedInlineReplacement,
   sanitizeInlineReplacements,
   toShikitorInlineReplacements,
 } from './markdown-editor-inline-replacements.js'
@@ -55,6 +62,7 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
   const reported = React.useRef(props.value)
   const measureRef = React.useRef<(() => void) | undefined>(undefined)
   const syncInlineRef = React.useRef<(() => void) | undefined>(undefined)
+  const syncCaretRef = React.useRef<(() => void) | undefined>(undefined)
   latest.current = props
   const publishValue = React.useCallback((value: string) => {
     if (latest.current.disabled || reported.current === value) return
@@ -72,9 +80,12 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
     const abort = new AbortController()
     let active = true
     let editor: Shikitor | undefined
+    let caretGeometry: AttachedCaretGeometryController | undefined
     let renderModeObserver: MutationObserver | undefined
     let frame: number | undefined
     let appliedInlineSignature = ''
+    let appliedInlineValue = ''
+    let appliedInlineSpans: readonly CaretInlineReplacementSpan[] = []
     const theme = () => {
       const override = input.closest<HTMLElement>('[data-cordisx-app-theme]')?.dataset.cordisxAppTheme
       return (override === 'dark' || override === 'light' ? override : resolveHostTheme(document).theme) === 'dark'
@@ -118,9 +129,12 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
         borders,
         minimum,
       )
+      const overflowY = content + borders > maximum + 1 ? 'auto' : 'hidden'
       input.style.height = `${Math.ceil(Math.min(Math.max(content + borders, minimum), maximum))}px`
-      input.style.overflowY = content + borders > maximum + 1 ? 'auto' : 'hidden'
+      input.style.overflowY = overflowY
+      if (overflowY === 'hidden' && input.scrollTop !== 0) input.scrollTop = 0
       if (editor !== undefined) syncMarkdownEditorMetrics(input, editor)
+      caretGeometry?.sync()
     }
     const queueMeasure = () => {
       if (!active || view === null) return
@@ -138,6 +152,17 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
       onValueChange: publishValue,
       onLayoutChange: queueMeasure,
     }))
+    const toCaretSpans = (
+      sourceValue: string,
+      items: readonly SanitizedInlineReplacement[],
+    ): readonly CaretInlineReplacementSpan[] =>
+      items.map(item => ({
+        start: item.start,
+        end: item.end,
+        inlineSize: item.inlineSize,
+        blockSize: item.blockSize,
+        sourceText: sourceValue.slice(item.start, item.end),
+      }))
     const resolveInlineState = () => {
       const sanitized = sanitizeInlineReplacements(
         latest.current.value,
@@ -149,8 +174,35 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
       return {
         signature: inlineReplacementSignature(sanitized),
         inlineReplacements,
+        caretSpans: toCaretSpans(latest.current.value, sanitized),
+        value: latest.current.value,
         plugins: inlineReplacements === undefined ? [] : [inlinePlugin],
       }
+    }
+    const getLiveInlineSpans = (liveValue: string): readonly CaretInlineReplacementSpan[] => {
+      if (liveValue === latest.current.value) {
+        if (liveValue === appliedInlineValue && appliedInlineSpans.length > 0) return appliedInlineSpans
+        const sanitized = sanitizeInlineReplacements(
+          liveValue,
+          latest.current.inlineReplacements,
+          resolveEditorFontMetrics(input),
+          document,
+        )
+        return toCaretSpans(liveValue, sanitized)
+      }
+      const baseValue = appliedInlineSpans.length > 0 ? appliedInlineValue : latest.current.value
+      const baseSpans = appliedInlineSpans.length > 0
+        ? appliedInlineSpans
+        : toCaretSpans(
+          latest.current.value,
+          sanitizeInlineReplacements(
+            latest.current.value,
+            latest.current.inlineReplacements,
+            resolveEditorFontMetrics(input),
+            document,
+          ),
+        )
+      return rebaseInlineReplacementsForLiveValue(liveValue, baseValue, baseSpans)
     }
     const markUnavailable = () => {
       if (active) input.dataset.cordisxEditorFallback = 'true'
@@ -159,6 +211,8 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
       if (editor === undefined) return
       const inlineState = resolveInlineState()
       appliedInlineSignature = inlineState.signature
+      appliedInlineValue = inlineState.value
+      appliedInlineSpans = inlineState.caretSpans
       void editor.updateOptions(current => {
         const { inlineReplacements: _prev, ...rest } = current
         return {
@@ -173,12 +227,18 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
         }
       }).catch(markUnavailable)
       nativeText()
+      caretGeometry?.sync()
       queueMeasure()
     }
     const syncInlineOptions = () => {
       if (editor === undefined) return
       const inlineState = resolveInlineState()
-      if (inlineState.signature === appliedInlineSignature) return
+      appliedInlineValue = inlineState.value
+      appliedInlineSpans = inlineState.caretSpans
+      if (inlineState.signature === appliedInlineSignature) {
+        caretGeometry?.sync()
+        return
+      }
       appliedInlineSignature = inlineState.signature
       void editor.updateOptions(current => {
         const { inlineReplacements: _prev, ...rest } = current
@@ -190,6 +250,7 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
           plugins: inlineState.plugins,
         }
       }).catch(markUnavailable)
+      caretGeometry?.sync()
       queueMeasure()
     }
     syncInlineRef.current = syncInlineOptions
@@ -210,6 +271,7 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
         input.dispatchEvent(new view.InputEvent('input', { bubbles: true, inputType: 'insertLineBreak' }))
         document.dispatchEvent(new view.Event('selectionchange'))
       }
+      caretGeometry?.sync()
       queueMeasure()
     }
     input.addEventListener('keydown', insertLineBreak, true)
@@ -243,6 +305,8 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
     measure()
     const initialInline = resolveInlineState()
     appliedInlineSignature = initialInline.signature
+    appliedInlineValue = initialInline.value
+    appliedInlineSpans = initialInline.caretSpans
     void create(input, {
       value: latest.current.value,
       language: 'markdown',
@@ -271,6 +335,10 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
       editorRef.current = created
       delete input.dataset.cordisxEditorFallback
       if (created.value !== latest.current.value) created.value = latest.current.value
+      caretGeometry = installAttachedCaretGeometry(input, created, {
+        getInlineReplacements: getLiveInlineSpans,
+      })
+      syncCaretRef.current = caretGeometry.sync
       if (Observer !== undefined) {
         renderModeObserver = new Observer(nativeText)
         renderModeObserver.observe(created.element, {
@@ -284,6 +352,7 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
       active = false
       measureRef.current = undefined
       syncInlineRef.current = undefined
+      syncCaretRef.current = undefined
       themeObserver?.disconnect()
       renderModeObserver?.disconnect()
       resizeObserver?.disconnect()
@@ -292,6 +361,7 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
       if (frame !== undefined) view?.cancelAnimationFrame(frame)
       input.removeEventListener('keydown', insertLineBreak, true)
       abort.abort()
+      caretGeometry?.dispose()
       editor?.[Symbol.dispose]()
       if (editorRef.current === editor) editorRef.current = undefined
       releaseStyles()
@@ -303,6 +373,7 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
     const editor = editorRef.current
     if (editor !== undefined && editor.value !== props.value) editor.value = props.value
     syncInlineRef.current?.()
+    syncCaretRef.current?.()
     measureRef.current?.()
   }, [props.value, props.inlineReplacements, props.minRows, props.maxHeight])
   React.useEffect(() => {

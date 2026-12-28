@@ -70,6 +70,7 @@
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
+  transition: none;
   background: transparent !important;
   color: var(--cx-text) !important;
   --shikitor-caret-color: var(--cx-text) !important;
@@ -114,6 +115,9 @@
 .cxr-markdown-editor > .shikitor--attached .shikitor-container {
   min-width: 0;
   width: 100%;
+}
+.cxr-markdown-editor > .shikitor--attached .shikitor-output-line {
+  content-visibility: visible;
 }
 .cxr-markdown-editor > .shikitor--attached::before {
   display: none !important;
