@@ -460,15 +460,8 @@ export abstract class PlatformDomPermissionBroker extends PlatformCertifiedWebBr
           : { moduleGeneration: registration.generation.moduleGeneration }),
       }),
     )
-    if (policy !== 'deny' && this.developmentPoint(registration, pointId)) {
-      return Object.freeze({
-        authorized: true,
-        state: 'allowed',
-        reason: 'permission.local-development',
-        policy: 'allow',
-        authorizationOrigin: 'local-development',
-      })
-    }
+    const implicit = this.implicitDomAccess(registration, pointId, policy)
+    if (implicit !== undefined) return implicit
     const lease = this.validDomLease(registration, pointId)
     if (lease !== undefined) {
       if (!this.domLeaseVisible(registration, pointId)) {
@@ -547,7 +540,7 @@ export abstract class PlatformDomPermissionBroker extends PlatformCertifiedWebBr
         policy: this.domPolicy(identity, pointId),
       }))
     }
-    if (this.developmentPoint(registration, pointId) && this.domPolicy(identity, pointId) !== 'deny') {
+    if (this.implicitDomAccess(registration, pointId, this.domPolicy(identity, pointId)) !== undefined) {
       return Promise.resolve(this.domAccess(identity, pointId, view))
     }
     const pointKey = this.domPointKey(identity, pointId, registration.generation.moduleGeneration)
