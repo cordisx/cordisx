@@ -1,5 +1,21 @@
 import type { Shikitor } from '@shikitor/core'
+import {
+  computeImeAlignmentOffset,
+  type ImeAlignmentOffset,
+  type ImeAlignmentOffsetInput,
+  installAttachedImeAlignment,
+  isImePreAlignKeyDown,
+  resolveCompositionAnchorOffset,
+} from './markdown-editor-ime-alignment.js'
 import { type DomCaretPosition, resolveDomCaretPosition } from './markdown-editor-inline-dom.js'
+
+export {
+  computeImeAlignmentOffset,
+  type ImeAlignmentOffset,
+  type ImeAlignmentOffsetInput,
+  isImePreAlignKeyDown,
+  resolveCompositionAnchorOffset,
+}
 
 export const ATTACHED_CARET_GEOMETRY_SYMBOL = Symbol.for('cordisx.shikitor.attachedCaretGeometry')
 
@@ -350,19 +366,30 @@ export function measureMirrorCaretPosition(
   }
 
   // Exact pill start/end or inside an atomic pill.
-  for (const segment of segments) {
+  for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex++) {
+    const segment = segments[segmentIndex]!
     if (segment.kind !== 'pill') continue
     if (offset < segment.start || offset > segment.end) continue
     const pillRect = segment.element.getBoundingClientRect()
     if (pillRect.width <= 0 && pillRect.height <= 0) continue
     if (offset === segment.start) return toContent(pillRect.left, pillRect.top, pillRect.height)
     if (offset === segment.end) {
-      // If another pill starts at this exact offset on the next wrapped row, prefer its left edge.
-      const nextPill = segments.find(candidate => candidate.kind === 'pill' && candidate.start === offset)
-      if (nextPill !== undefined && nextPill.kind === 'pill') {
-        const nextRect = nextPill.element.getBoundingClientRect()
+      // If another pill or text character starts at this exact offset on the next wrapped row, prefer its left edge.
+      const nextSegment = segments[segmentIndex + 1]
+      if (nextSegment?.kind === 'pill' && nextSegment.start === offset) {
+        const nextRect = nextSegment.element.getBoundingClientRect()
         if (nextRect.top > pillRect.bottom - 1 && (nextRect.width > 0 || nextRect.height > 0)) {
           return toContent(nextRect.left, nextRect.top, nextRect.height)
+        }
+      } else if (
+        nextSegment?.kind === 'text'
+        && nextSegment.start === offset
+        && nextSegment.end > nextSegment.start
+        && text[offset] !== '\n'
+      ) {
+        const nextCharRect = measureRangeCharRect(doc, nextSegment.node, 0)
+        if (nextCharRect !== undefined && nextCharRect.top > pillRect.bottom - 1) {
+          return toContent(nextCharRect.left, nextCharRect.top, nextCharRect.height)
         }
       }
       return toContent(pillRect.right, pillRect.top, pillRect.height)
@@ -493,6 +520,19 @@ export function installAttachedCaretGeometry(
     }
   }
 
+  const resolveVisualPosition = (
+    liveValue: string,
+    clampedOffset: number,
+    lh: number,
+    replacements: readonly CaretInlineReplacementSpan[],
+  ): DomCaretPosition | undefined => {
+    if (replacements.length > 0 && doesHtmlOutputMatchLiveValue(output, liveValue, replacements)) {
+      const domPos = resolveDomCaretPosition(output, container, liveValue, clampedOffset, lh)
+      if (domPos !== undefined) return domPos
+    }
+    return measureMirrorCaretPosition(getMirror(), input, container, liveValue, clampedOffset, lh, replacements)
+  }
+
   const computeCaretPosition = (
     cursor: { readonly line: number; readonly character: number; readonly offset: number },
     lineOffset = 0,
@@ -505,14 +545,7 @@ export function installAttachedCaretGeometry(
     const clampedOffset = Math.max(0, Math.min(liveValue.length, Math.trunc(rawOffset)))
     const lh = lineHeightPx()
     const replacements = options.getInlineReplacements?.(liveValue) ?? []
-
-    let resolved: DomCaretPosition | undefined
-    if (replacements.length > 0 && doesHtmlOutputMatchLiveValue(output, liveValue, replacements)) {
-      resolved = resolveDomCaretPosition(output, container, liveValue, clampedOffset, lh)
-    }
-    if (resolved === undefined) {
-      resolved = measureMirrorCaretPosition(getMirror(), input, container, liveValue, clampedOffset, lh, replacements)
-    }
+    const resolved = resolveVisualPosition(liveValue, clampedOffset, lh, replacements)
     if (resolved !== undefined) {
       const y = lineOffset < 0
         ? resolved.yTop + (lineOffset + 1) * lh
@@ -540,7 +573,20 @@ export function installAttachedCaretGeometry(
     const pos = computeCaretPosition({ line: bounds.line, character: bounds.character, offset }, -1)
     target.style.setProperty('--shikitor-cursor-t', `${pos.y}px`)
     target.style.setProperty('--shikitor-cursor-l', `${pos.x}px`)
+    imeAlignment.sync(replacements)
   }
+
+  const imeAlignment = installAttachedImeAlignment({
+    input,
+    container,
+    output,
+    getInlineReplacements: liveValue => options.getInlineReplacements?.(liveValue) ?? [],
+    lineHeightPx,
+    resolveVisualPosition,
+    measureNativePosition: (liveValue, offset, lh) =>
+      measureMirrorCaretPosition(getMirror(), input, container, liveValue, offset, lh, []),
+    onSyncCaret: sync,
+  })
 
   const scheduleSync = () => {
     if (!active) return
@@ -600,6 +646,7 @@ export function installAttachedCaretGeometry(
     sync,
     dispose() {
       active = false
+      imeAlignment.dispose()
       if (syncFrame !== undefined) view?.cancelAnimationFrame(syncFrame)
       syncFrame = undefined
       resizeObserver?.disconnect()
