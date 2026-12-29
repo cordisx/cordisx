@@ -10,6 +10,7 @@ import {
 } from '../packages/cli/src/independent-manager/manager-document-address.js'
 import { CORDISX_UI_MODULE, cordisXSharedModuleSource } from '../packages/cli/src/launcher/react-virtual-modules.js'
 import {
+  buildShortcutSearchTokens,
   detectShortcutPlatform,
   findShortcutSceneConflicts,
   formatShortcutLabel,
@@ -96,6 +97,33 @@ describe('Host keyboard shortcuts engine & layered config', () => {
     expect(formatShortcutLabel('Mod+Enter', 'other')).toBe('Ctrl + Enter')
     expect(formatShortcutLabel('Shift+Enter', 'other')).toBe('Shift + Enter')
     expect(formatShortcutLabel('', 'mac')).toBe('')
+  })
+
+  it('builds rich search alias tokens for mac, non-mac, and unset bindings', () => {
+    const macModEnter = buildShortcutSearchTokens('Mod+Enter', 'mac')
+    expect(macModEnter).toContain('cmd')
+    expect(macModEnter).toContain('⌘')
+    expect(macModEnter).toContain('enter')
+    expect(macModEnter).toContain('回车')
+    expect(macModEnter).toContain('↵')
+
+    const otherModEnter = buildShortcutSearchTokens('Mod+Enter', 'other')
+    expect(otherModEnter).toContain('ctrl')
+    expect(otherModEnter).toContain('control')
+    expect(otherModEnter).not.toContain('cmd')
+
+    const macAltEnter = buildShortcutSearchTokens('Alt+Enter', 'mac')
+    expect(macAltEnter).toContain('opt')
+    expect(macAltEnter).toContain('option')
+    expect(macAltEnter).toContain('⌥')
+
+    const shiftArrow = buildShortcutSearchTokens('Shift+ArrowUp', 'mac')
+    expect(shiftArrow).toContain('shift')
+    expect(shiftArrow).toContain('⇧')
+    expect(shiftArrow).toContain('up')
+    expect(shiftArrow).toContain('↑')
+
+    expect(buildShortcutSearchTokens('', 'mac')).toEqual(['未设置', 'unset', 'empty'])
   })
 
   it('resolves localized labels and detects conflicts strictly within the same plugin + scene', () => {

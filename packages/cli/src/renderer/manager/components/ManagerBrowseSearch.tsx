@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { KeyboardEventHandler, ReactNode, Ref } from 'react'
 import { SearchToolbar } from '../../host-ui/SearchToolbar.js'
 import { modelProviderCopy } from '../../model-provider-copy.js'
 import { managerCopy, productLocale } from '../../ui-copy.js'
@@ -12,7 +12,19 @@ export type ManagerBrowseSearchKind =
   | 'shortcuts'
 
 /** The same Host search toolbar is used before and after a Manager connects. */
-export function ManagerBrowseSearch({ kind, locale, value, onChange, disabled, actions, trailing }: {
+export function ManagerBrowseSearch({
+  kind,
+  locale,
+  value,
+  onChange,
+  disabled,
+  actions,
+  trailing,
+  placeholder,
+  inputRef,
+  onKeyDown,
+  className,
+}: {
   readonly kind: ManagerBrowseSearchKind
   readonly locale: string
   readonly value: string
@@ -20,6 +32,10 @@ export function ManagerBrowseSearch({ kind, locale, value, onChange, disabled, a
   readonly disabled?: boolean
   readonly actions?: ReactNode
   readonly trailing?: ReactNode
+  readonly placeholder?: string
+  readonly inputRef?: Ref<HTMLInputElement>
+  readonly onKeyDown?: KeyboardEventHandler<HTMLInputElement>
+  readonly className?: string
 }) {
   const field = kind === 'plugins'
     ? {
@@ -59,15 +75,18 @@ export function ManagerBrowseSearch({ kind, locale, value, onChange, disabled, a
     : { label: 'Search plugins…', placeholder: 'Search plugins…', toolbar: 'Search and filter Marketplace plugins' }
   return (
     <SearchToolbar
+      {...(className === undefined ? {} : { className })}
       toolbarLabel={'toolbar' in field ? field.toolbar : field.label}
       aria-label={field.label}
-      placeholder={field.placeholder}
+      placeholder={placeholder ?? field.placeholder}
       clearLabel={locale.startsWith('zh') ? '清除搜索' : 'Clear search'}
       value={value}
       onChange={onChange}
       disabled={disabled}
       actions={actions}
       trailing={trailing}
+      {...(inputRef === undefined ? {} : { inputRef })}
+      {...(onKeyDown === undefined ? {} : { onKeyDown })}
     />
   )
 }

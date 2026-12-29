@@ -3,6 +3,19 @@
   padding-bottom: 24px;
 }
 
+.cxsc-search-recording .cxh-search-field {
+  border-color: var(--cx-focus);
+  background: color-mix(in srgb, var(--cx-focus) 7%, var(--cx-surface-raised));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cx-focus) 18%, transparent);
+}
+
+.cxsc-key-search-btn.cxr-ui-icon-action[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--cx-focus) 14%, var(--cx-surface-raised));
+  color: var(--cx-text);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--cx-focus) 55%, transparent);
+}
+
 .cxsc-toolbar-scope {
   display: inline-flex;
   flex: none;

@@ -98,7 +98,7 @@ function Control({
         label={field.label ?? humanizeFieldName(field.path.at(-1)) ?? field.path.join('.')}
         {...(sc?.allowedPresets === undefined ? {} : { allowedPresets: sc.allowedPresets })}
         {...(sc?.restrictToPresets === true ? { restrictToPresets: true } : {})}
-        {...(sc?.allowEmpty === true ? { allowEmpty: true } : {})}
+        {...(sc?.allowEmpty === undefined ? {} : { allowEmpty: sc.allowEmpty })}
         {...(sc?.customized === true ? { customized: true } : {})}
         disabled={field.disabled}
         {...(sc?.conflictLabels === undefined ? {} : { conflictLabels: sc.conflictLabels })}
