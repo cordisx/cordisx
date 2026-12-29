@@ -93,7 +93,11 @@ export function ShortcutRecorder({
   const [editing, setEditing] = useState(false)
   const [rejectedHint, setRejectedHint] = useState(false)
   const [heldModifiers, setHeldModifiers] = useState<readonly string[]>([])
-  const platform = providedPlatform ?? detectShortcutPlatform(triggerRef.current?.ownerDocument.defaultView?.navigator)
+  const platform = providedPlatform
+    ?? detectShortcutPlatform(
+      triggerRef.current?.ownerDocument.defaultView?.navigator
+        ?? (typeof window !== 'undefined' ? window.navigator : undefined),
+    )
 
   useEffect(() => {
     if (disabled && editing) setEditing(false)

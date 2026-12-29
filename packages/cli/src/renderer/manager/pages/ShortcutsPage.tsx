@@ -67,7 +67,14 @@ export function ShortcutsPage({
 
   const locale = snapshot.localization.locale
   const zh = locale.toLowerCase().startsWith('zh')
-  const view = containerRef.current?.ownerDocument.defaultView
+  const [view, setView] = useState<Window | null | undefined>(
+    () => (typeof window !== 'undefined' ? window : undefined),
+  )
+  useLayoutEffect(() => {
+    const resolved = containerRef.current?.ownerDocument.defaultView
+      ?? (typeof window !== 'undefined' ? window : undefined)
+    setView(current => (current === resolved ? current : resolved))
+  }, [])
   const platform = useMemo(() => detectShortcutPlatform(view?.navigator), [view])
   const {
     snapshot: registry,
