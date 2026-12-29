@@ -30,6 +30,7 @@ const preservedRendererStyles = [
   'renderer/host-ui/resource-viewer.css',
   'renderer/host-ui/host-form.css',
   'renderer/host-ui/host-form-layered.css',
+  'renderer/host-ui/shortcut-recorder.css',
   'renderer/model-providers.css',
   'renderer/page-header-actions.css',
   'renderer/native-logical-continuation-dialog.css',

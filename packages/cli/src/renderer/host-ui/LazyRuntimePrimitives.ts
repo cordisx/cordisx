@@ -1,5 +1,5 @@
 import * as React from 'react'
-import type { MessageComposerProps, SplitWorkbenchProps } from '../../ui.js'
+import type { MessageComposerProps, ShortcutRecorderProps, SplitWorkbenchProps } from '../../ui.js'
 
 const LazySplitWorkbenchImpl = React.lazy(async () => ({
   default: (await import('./SplitWorkbench.js')).SplitWorkbench,
@@ -31,5 +31,19 @@ export function LazyMessageComposer(props: MessageComposerProps): React.ReactEle
       }),
     },
     React.createElement(LazyMessageComposerImpl, props),
+  )
+}
+
+const LazyShortcutRecorderImpl = React.lazy(async () => ({
+  default: (await import('./ShortcutRecorder.js')).ShortcutRecorder,
+}))
+
+export function LazyShortcutRecorder(props: ShortcutRecorderProps): React.ReactElement {
+  return React.createElement(
+    React.Suspense,
+    {
+      fallback: React.createElement('span', { className: 'cxh-shortcut-control' }),
+    },
+    React.createElement(LazyShortcutRecorderImpl, props),
   )
 }

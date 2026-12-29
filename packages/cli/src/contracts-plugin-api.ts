@@ -197,6 +197,17 @@ export interface CordisXConfigFieldSnapshot {
   readonly icon?: CordisXConfigFormIcon
   /** Optional Host surface icon token for declarative SchemaForm fields (e.g. 'host:routes', 'host:sidebar-collapse'). */
   readonly surfaceIcon?: `host:${string}`
+  /** Optional Host shortcut recorder options for declarative `type: 'shortcut'` / `role: 'shortcut'` fields. */
+  readonly shortcut?: {
+    readonly shortcutId?: string
+    readonly platform?: 'mac' | 'other'
+    readonly allowedPresets?: readonly string[]
+    readonly restrictToPresets?: boolean
+    readonly allowEmpty?: boolean
+    readonly customized?: boolean
+    readonly conflictLabels?: readonly string[]
+    readonly onReset?: () => void
+  }
   readonly group?: CordisXConfigFormGroupSnapshot
 }
 

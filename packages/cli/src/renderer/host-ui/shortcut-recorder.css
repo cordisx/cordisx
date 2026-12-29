@@ -1,0 +1,370 @@
+.cxh-shortcut-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cxh-shortcut-row-actions.cxh-row-actions {
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.cxh-shortcut-trigger.t-button {
+  height: auto;
+  min-height: 26px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--cx-text);
+  line-height: 1;
+}
+
+.cxh-shortcut-trigger.t-button:hover:not(:disabled, .t-is-disabled),
+.cxh-shortcut-trigger.t-button:active:not(:disabled, .t-is-disabled) {
+  background: transparent;
+  color: var(--cx-text);
+}
+
+.cxh-shortcut-trigger.t-button:focus-visible {
+  outline: 2px solid var(--cx-focus);
+  outline-offset: 3px;
+}
+
+.cxh-shortcut-trigger.t-button:is(:disabled, .t-is-disabled) {
+  opacity: var(--cx-disabled, 0.45);
+}
+
+.cxh-shortcut-trigger.t-button .t-button__text {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0;
+}
+
+.cxh-shortcut-keycaps {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cxh-shortcut-keycap-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.cxh-shortcut-keycap-plus {
+  color: var(--cx-muted);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.cxh-shortcut-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--cx-text) 16%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--cx-text) 7%, var(--cx-surface-raised));
+  color: var(--cx-text);
+  font-family:
+    -apple-system,
+    BlinkMacSystemFont,
+    "SF Pro Text",
+    "Segoe UI",
+    system-ui,
+    sans-serif;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  box-shadow: 0 1px 0 rgb(0 0 0 / 50%), inset 0 1px 0 rgb(255 255 255 / 6%);
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    box-shadow 140ms ease,
+    transform 120ms ease;
+}
+
+[data-cordisx-app-theme="light"] .cxh-shortcut-kbd {
+  border-color: color-mix(in srgb, var(--cx-text) 15%, transparent);
+  background: var(--cx-surface);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--cx-text) 16%, transparent),
+    0 1px 2px rgb(15 23 42 / 5%),
+    inset 0 1px 0 rgb(255 255 255 / 90%);
+}
+
+.cxh-shortcut-trigger:hover:not(:disabled, .t-is-disabled) .cxh-shortcut-kbd {
+  border-color: color-mix(in srgb, var(--cx-text) 32%, transparent);
+  background: color-mix(in srgb, var(--cx-text) 11%, var(--cx-surface-raised));
+  transform: translateY(-0.5px);
+}
+
+[data-cordisx-app-theme="light"]
+  .cxh-shortcut-trigger:hover:not(:disabled, .t-is-disabled)
+  .cxh-shortcut-kbd {
+  border-color: color-mix(in srgb, var(--cx-text) 28%, transparent);
+  background: var(--cx-surface-raised);
+}
+
+.cxh-shortcut-trigger:active:not(:disabled, .t-is-disabled) .cxh-shortcut-kbd {
+  transform: translateY(0.5px);
+  box-shadow: none;
+}
+
+.cxh-shortcut-trigger[data-conflict="true"] .cxh-shortcut-kbd {
+  border-color: color-mix(in srgb, var(--cx-warning) 58%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--cx-warning) 12%,
+    var(--cx-surface-raised)
+  );
+  color: var(--cx-warning);
+}
+
+.cxh-shortcut-unset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px dashed var(--cx-border);
+  border-radius: 6px;
+  color: var(--cx-muted);
+  font-size: 12px;
+  line-height: 1;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.cxh-shortcut-trigger:hover:not(:disabled, .t-is-disabled) .cxh-shortcut-unset {
+  border-color: color-mix(in srgb, var(--cx-text) 28%, transparent);
+  background: var(--cx-hover);
+  color: var(--cx-text);
+}
+
+.cxh-shortcut-recording-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--cx-focus);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--cx-focus) 9%, var(--cx-surface-raised));
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--cx-focus) 18%, transparent);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.cxh-shortcut-recording-pill[data-invalid="true"] {
+  border-color: var(--cx-warning);
+  background: color-mix(
+    in srgb,
+    var(--cx-warning) 10%,
+    var(--cx-surface-raised)
+  );
+  box-shadow: 0 0 0 2.5px
+    color-mix(in srgb, var(--cx-warning) 18%, transparent);
+}
+
+.cxh-shortcut-recording-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--cx-focus);
+  animation: cxh-shortcut-pulse 1.4s ease-in-out infinite;
+}
+
+.cxh-shortcut-recording-pill[data-invalid="true"] .cxh-shortcut-recording-dot {
+  background: var(--cx-warning);
+}
+
+.cxh-shortcut-recording-text {
+  color: var(--cx-text);
+  font-weight: 500;
+}
+
+.cxh-shortcut-recording-esc {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--cx-border);
+  border-radius: 4px;
+  background: var(--cx-surface);
+  color: var(--cx-muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.cxr-ui-popover__content.cxh-shortcut-popover {
+  z-index: 2147483600;
+  min-width: 220px;
+  max-width: min(360px, calc(100vw - 16px));
+  padding: 8px;
+  border: 1px solid var(--cx-border);
+  border-radius: 10px;
+  background: var(--cx-surface-raised);
+  color: var(--cx-text);
+  box-shadow:
+    0 10px 30px var(--cx-shadow, rgb(0 0 0 / 28%)),
+    0 2px 6px rgb(0 0 0 / 10%);
+}
+
+.cxh-shortcut-popover-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cxh-shortcut-popover-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cxh-shortcut-popover-label {
+  padding-inline: 2px;
+  color: var(--cx-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.cxh-shortcut-preset-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.cxh-shortcut-preset.t-button {
+  min-width: 32px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--cx-text) 15%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--cx-text) 6%, var(--cx-surface-raised));
+  color: var(--cx-text);
+  font-family:
+    -apple-system,
+    BlinkMacSystemFont,
+    "SF Pro Text",
+    "Segoe UI",
+    system-ui,
+    sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  box-shadow: 0 1px 0 rgb(0 0 0 / 35%), inset 0 1px 0 rgb(255 255 255 / 5%);
+}
+
+[data-cordisx-app-theme="light"] .cxh-shortcut-preset.t-button {
+  background: var(--cx-surface);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--cx-text) 14%, transparent),
+    inset 0 1px 0 rgb(255 255 255 / 85%);
+}
+
+.cxh-shortcut-preset.t-button .t-button__text {
+  margin-left: 0;
+}
+
+.cxh-shortcut-preset-tokens {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.cxh-shortcut-preset-token-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.cxh-shortcut-preset.t-button:hover:not(:disabled, .t-is-disabled) {
+  border-color: color-mix(in srgb, var(--cx-text) 28%, transparent);
+  background: var(--cx-hover);
+  color: var(--cx-text);
+}
+
+.cxh-shortcut-preset.t-button[data-active="true"] {
+  border-color: var(--cx-focus);
+  background: color-mix(in srgb, var(--cx-focus) 13%, var(--cx-surface));
+  color: var(--cx-text);
+  box-shadow: none;
+}
+
+.cxh-shortcut-popover-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cxh-shortcut-popover-footer[data-has-presets="true"] {
+  padding-top: 7px;
+  border-top: 1px solid var(--cx-border);
+}
+
+.cxh-shortcut-popover-hint {
+  color: var(--cx-muted);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.cxh-shortcut-popover-action.t-button {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--cx-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.cxh-shortcut-popover-action.t-button:hover:not(:disabled, .t-is-disabled) {
+  background: var(--cx-hover);
+  color: var(--cx-text);
+}
+
+.cxh-shortcut-popover-action.t-button--theme-danger:hover:not(:disabled, .t-is-disabled) {
+  background: color-mix(in srgb, var(--cx-danger) 12%, transparent);
+  color: var(--cx-danger);
+}
+
+@keyframes cxh-shortcut-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cxh-shortcut-kbd,
+  .cxh-shortcut-unset {
+    transition: none;
+  }
+
+  .cxh-shortcut-recording-dot {
+    animation: none;
+  }
+}

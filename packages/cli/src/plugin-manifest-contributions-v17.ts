@@ -5,6 +5,7 @@ import {
   normalizeChannelExactManifestV16,
   partitionChannelExactManifest,
 } from './channel-exact-request-permissions.js'
+import { normalizeShortcutBinding, type PlatformShortcutDefault } from './shortcuts.js'
 
 export const CORDISX_PLUGIN_MANIFEST_SCHEMA_V17 =
   'https://raw.githubusercontent.com/cordisx/cordisx-protocol/main/schemas/plugin-manifest.v17.schema.json' as const
@@ -58,10 +59,30 @@ export interface PluginManifestRouteContributionV17 {
   readonly title?: PluginManifestLocalizedStringV17
 }
 
+export interface PluginManifestShortcutSceneV17 {
+  readonly id: string
+  readonly label: PluginManifestLocalizedStringV17
+  readonly description?: PluginManifestLocalizedStringV17
+  readonly order?: number
+}
+
+export interface PluginManifestShortcutContributionV17 {
+  readonly id: string
+  readonly scene: PluginManifestShortcutSceneV17
+  readonly label: PluginManifestLocalizedStringV17
+  readonly description?: PluginManifestLocalizedStringV17
+  readonly defaultBinding: PlatformShortcutDefault
+  readonly allowedPresets?: readonly string[]
+  readonly restrictToPresets?: boolean
+  readonly allowEmpty?: boolean
+  readonly order?: number
+}
+
 export interface PluginManifestContributionsV17 {
   readonly activation?: PluginManifestActivationV17
   readonly managerNavigation?: readonly PluginManifestManagerNavigationContributionV17[]
   readonly routes?: readonly PluginManifestRouteContributionV17[]
+  readonly shortcuts?: readonly PluginManifestShortcutContributionV17[]
 }
 
 export type CordisXPluginManifestV17 = Omit<CordisXPluginManifestV16, '$schema' | 'schemaVersion'> & {
@@ -271,9 +292,123 @@ function validateRouteItem(value: unknown, label: string): PluginManifestRouteCo
   })
 }
 
+function validateShortcutDefaultBinding(value: unknown, label: string): PlatformShortcutDefault {
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (trimmed === '') return ''
+    const norm = normalizeShortcutBinding(trimmed, '__invalid__')
+    if (norm === '__invalid__') throw new Error(`${label} is invalid`)
+    return norm
+  }
+  const record = assertObject(value, label)
+  assertAllowedKeys(record, ['mac', 'default'], label)
+  if (typeof record.default !== 'string') throw new Error(`${label}.default is invalid`)
+  const defTrim = record.default.trim()
+  const defNorm = defTrim === '' ? '' : normalizeShortcutBinding(defTrim, '__invalid__')
+  if (defNorm === '__invalid__') throw new Error(`${label}.default is invalid`)
+  let macNorm: string | undefined
+  if (record.mac !== undefined) {
+    if (typeof record.mac !== 'string') throw new Error(`${label}.mac is invalid`)
+    const macTrim = record.mac.trim()
+    const resolved = macTrim === '' ? '' : normalizeShortcutBinding(macTrim, '__invalid__')
+    if (resolved === '__invalid__') throw new Error(`${label}.mac is invalid`)
+    macNorm = resolved
+  }
+  return Object.freeze({
+    default: defNorm,
+    ...(macNorm === undefined ? {} : { mac: macNorm }),
+  })
+}
+
+function validateShortcutItem(value: unknown, label: string): PluginManifestShortcutContributionV17 {
+  const record = assertObject(value, label)
+  assertAllowedKeys(
+    record,
+    [
+      'id',
+      'scene',
+      'label',
+      'description',
+      'defaultBinding',
+      'allowedPresets',
+      'restrictToPresets',
+      'allowEmpty',
+      'order',
+    ],
+    label,
+  )
+  if (typeof record.id !== 'string' || !REFERENCE_ID.test(record.id)) {
+    throw new Error(`${label}.id is invalid`)
+  }
+  const rawScene = assertObject(record.scene, `${label}.scene`)
+  assertAllowedKeys(rawScene, ['id', 'label', 'description', 'order'], `${label}.scene`)
+  if (typeof rawScene.id !== 'string' || !LOCAL_ID.test(rawScene.id)) {
+    throw new Error(`${label}.scene.id is invalid`)
+  }
+  const sceneLabel = validateLocalizedString(rawScene.label, `${label}.scene.label`)
+  const sceneDesc = rawScene.description === undefined
+    ? undefined
+    : validateLocalizedString(rawScene.description, `${label}.scene.description`)
+  if (
+    rawScene.order !== undefined
+    && (typeof rawScene.order !== 'number' || !Number.isInteger(rawScene.order)
+      || rawScene.order < -100_000 || rawScene.order > 100_000)
+  ) {
+    throw new Error(`${label}.scene.order is invalid`)
+  }
+  const itemLabel = validateLocalizedString(record.label, `${label}.label`)
+  const itemDesc = record.description === undefined
+    ? undefined
+    : validateLocalizedString(record.description, `${label}.description`)
+  const defaultBinding = validateShortcutDefaultBinding(record.defaultBinding, `${label}.defaultBinding`)
+  let allowedPresets: readonly string[] | undefined
+  if (record.allowedPresets !== undefined) {
+    if (!Array.isArray(record.allowedPresets) || record.allowedPresets.length > 16) {
+      throw new Error(`${label}.allowedPresets is invalid`)
+    }
+    const normalized: string[] = []
+    for (const preset of record.allowedPresets) {
+      if (typeof preset !== 'string') throw new Error(`${label}.allowedPresets is invalid`)
+      const norm = normalizeShortcutBinding(preset, '__invalid__')
+      if (norm === '__invalid__' || norm === '') throw new Error(`${label}.allowedPresets is invalid`)
+      if (!normalized.includes(norm)) normalized.push(norm)
+    }
+    if (normalized.length > 0) allowedPresets = Object.freeze(normalized)
+  }
+  if (record.restrictToPresets !== undefined && typeof record.restrictToPresets !== 'boolean') {
+    throw new Error(`${label}.restrictToPresets is invalid`)
+  }
+  if (record.allowEmpty !== undefined && typeof record.allowEmpty !== 'boolean') {
+    throw new Error(`${label}.allowEmpty is invalid`)
+  }
+  if (
+    record.order !== undefined
+    && (typeof record.order !== 'number' || !Number.isInteger(record.order)
+      || record.order < -100_000 || record.order > 100_000)
+  ) {
+    throw new Error(`${label}.order is invalid`)
+  }
+  return Object.freeze({
+    id: record.id,
+    scene: Object.freeze({
+      id: rawScene.id,
+      label: sceneLabel,
+      ...(sceneDesc === undefined ? {} : { description: sceneDesc }),
+      ...(rawScene.order === undefined ? {} : { order: rawScene.order }),
+    }),
+    label: itemLabel,
+    ...(itemDesc === undefined ? {} : { description: itemDesc }),
+    defaultBinding,
+    ...(allowedPresets === undefined ? {} : { allowedPresets }),
+    ...(record.restrictToPresets === undefined ? {} : { restrictToPresets: record.restrictToPresets }),
+    ...(record.allowEmpty === undefined ? {} : { allowEmpty: record.allowEmpty }),
+    ...(record.order === undefined ? {} : { order: record.order }),
+  })
+}
+
 export function validatePluginManifestContributionsV17(value: unknown): PluginManifestContributionsV17 {
   const record = assertObject(value, 'manifest.contributions')
-  assertAllowedKeys(record, ['activation', 'managerNavigation', 'routes'], 'manifest.contributions')
+  assertAllowedKeys(record, ['activation', 'managerNavigation', 'routes', 'shortcuts'], 'manifest.contributions')
   if (
     record.activation !== undefined
     && !ACTIVATION_MODES.has(record.activation as PluginManifestActivationV17)
@@ -310,10 +445,26 @@ export function validatePluginManifestContributionsV17(value: unknown): PluginMa
       return normalized
     }))
   }
+  let shortcuts: readonly PluginManifestShortcutContributionV17[] | undefined
+  if (record.shortcuts !== undefined) {
+    if (!Array.isArray(record.shortcuts) || record.shortcuts.length > 64) {
+      throw new Error('manifest.contributions.shortcuts is invalid')
+    }
+    const seen = new Set<string>()
+    shortcuts = Object.freeze(record.shortcuts.map((item, index) => {
+      const normalized = validateShortcutItem(item, `manifest.contributions.shortcuts[${index}]`)
+      if (seen.has(normalized.id)) {
+        throw new Error(`manifest.contributions.shortcuts[${index}].id is duplicated`)
+      }
+      seen.add(normalized.id)
+      return normalized
+    }))
+  }
   return Object.freeze({
     ...(record.activation === undefined ? {} : { activation: record.activation as PluginManifestActivationV17 }),
     ...(managerNavigation === undefined ? {} : { managerNavigation }),
     ...(routes === undefined ? {} : { routes }),
+    ...(shortcuts === undefined ? {} : { shortcuts }),
   })
 }
 

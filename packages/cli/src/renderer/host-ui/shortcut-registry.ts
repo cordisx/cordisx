@@ -109,6 +109,7 @@ function writeJson(storage: Storage | undefined, key: string, value: unknown): v
 export interface ShortcutStoreState {
   listeners: Set<() => void>
   live: Map<symbol, readonly ShortcutDefinition[]>
+  staticDefs: Map<string, ShortcutDefinition>
   catalog: Map<string, ShortcutDefinition>
   overrides: Readonly<Record<string, string>>
   meta: HostShortcutLayeredMeta
@@ -127,6 +128,7 @@ function state(): ShortcutStoreState {
   return (g[KEY] ??= {
     listeners: new Set(),
     live: new Map(),
+    staticDefs: new Map(),
     catalog: new Map(),
     overrides: {},
     meta: DEFAULT_META,
@@ -217,6 +219,28 @@ export const __shortcutStoreInternal = Object.freeze({
   writeJson,
 })
 
+export function syncStaticManifestShortcuts(definitions: readonly ShortcutDefinition[]): void {
+  const s = state()
+  const next = new Map<string, ShortcutDefinition>()
+  for (const def of definitions) {
+    if (!isCatalogDef(def)) continue
+    next.set(def.id, def)
+    if (next.size >= MAX_SHORTCUT_CATALOG_ENTRIES) break
+  }
+  if (next.size === s.staticDefs.size) {
+    let same = true
+    for (const [id, def] of next) {
+      if (JSON.stringify(s.staticDefs.get(id)) !== JSON.stringify(def)) {
+        same = false
+        break
+      }
+    }
+    if (same) return
+  }
+  s.staticDefs = next
+  emit(s)
+}
+
 export function registerShortcutDefinitions(definitions: readonly ShortcutDefinition[]): () => void {
   const s = state()
   ensureLoaded(s)
@@ -257,7 +281,7 @@ export function getShortcutBinding(id: string, options?: UseShortcutBindingOptio
   ensureLoaded(s)
   const platform = options?.platform ?? detectShortcutPlatform()
   if (Object.hasOwn(s.overrides, id)) return s.overrides[id] ?? ''
-  const def = liveMap(s).get(id) ?? s.catalog.get(id)
+  const def = liveMap(s).get(id) ?? s.staticDefs.get(id) ?? s.catalog.get(id)
   if (def) return resolveDefaultShortcutBinding(def.defaultBinding, platform)
   return options?.fallback !== undefined ? resolveDefaultShortcutBinding(options.fallback, platform) : ''
 }
@@ -303,7 +327,7 @@ export function setShortcutOverride(
   const s = state()
   ensureLoaded(s, win)
   if (!isValidShortcutId(id) || s.meta.overridesLocked) return
-  const def = liveMap(s).get(id) ?? s.catalog.get(id)
+  const def = liveMap(s).get(id) ?? s.staticDefs.get(id) ?? s.catalog.get(id)
   const trimmed = rawBinding.trim()
   let norm: string
   if (trimmed === '') {
@@ -343,6 +367,7 @@ export function resetHostShortcutRegistryForTests(): void {
   if (s.timer !== undefined) clearTimeout(s.timer)
   s.timer = undefined
   s.live.clear()
+  s.staticDefs = new Map()
   s.catalog = new Map()
   s.overrides = {}
   s.meta = DEFAULT_META

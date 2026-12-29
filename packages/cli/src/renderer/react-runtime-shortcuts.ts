@@ -1,3 +1,4 @@
+import { LazyShortcutRecorder } from './host-ui/LazyRuntimePrimitives.js'
 import {
   getShortcutBinding,
   registerShortcutDefinitions,
@@ -22,6 +23,7 @@ import {
 } from '../shortcuts.js'
 
 export const SHARED_REACT_SHORTCUT_UI = Object.freeze({
+  ShortcutRecorder: LazyShortcutRecorder,
   registerShortcutDefinitions,
   useRegisteredShortcuts,
   getShortcutBinding,

@@ -111,6 +111,37 @@ export function syncShortcutOverridesToServer(next: Readonly<Record<string, stri
     .catch(() => {})
 }
 
+export async function updatePlatformShortcuts(
+  patch: {
+    readonly overrides?: Readonly<Record<string, string>>
+    readonly locked?: boolean
+  },
+  win?: Window | null,
+): Promise<boolean> {
+  const w = win ?? (typeof window !== 'undefined' ? window : null)
+  if (!canSync(w)) return false
+  const body: {
+    values?: { readonly overrides: Readonly<Record<string, string>> }
+    lockedKeys?: readonly string[]
+  } = {}
+  if (patch.overrides !== undefined) body.values = { overrides: patch.overrides }
+  if (patch.locked !== undefined) body.lockedKeys = patch.locked ? ['overrides'] : []
+  try {
+    const res = await w.fetch('/api/config/platform/host.shortcuts', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    if (!res.ok) return false
+    const payload = await res.json() as LayeredPayload
+    if (payload && typeof payload === 'object') applyPayload(payload, __shortcutStoreInternal.getStorage(w))
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function scheduleShortcutCatalogSync(): void {
   const s = __shortcutStoreInternal.state()
   const w = typeof window !== 'undefined' ? window : null
@@ -144,11 +175,13 @@ function readSnapshot(win?: Window | null): HostShortcutRegistrySnapshot {
   if (s.snap) return s.snap
   const lm = __shortcutStoreInternal.liveMap(s)
   const merged = new Map<string, ShortcutDefinition>(s.catalog)
+  for (const [id, d] of s.staticDefs) merged.set(id, d)
   for (const [id, d] of lm) merged.set(id, d)
+  const activeIds = new Set<string>([...s.staticDefs.keys(), ...lm.keys()])
   return (s.snap = Object.freeze({
     revision: s.rev,
     definitions: Object.freeze([...merged.values()].sort(sortDefs)),
-    liveIds: new Set(lm.keys()),
+    liveIds: activeIds,
     overrides: s.overrides,
     layeredMeta: s.meta,
   }))
@@ -169,5 +202,9 @@ export function useHostShortcutRegistry(win?: Window | null) {
       setShortcutOverride(id, binding, options, win),
     resetOverride: (id: string) => resetShortcutOverride(id, win),
     resetAllOverrides: () => resetAllShortcutOverrides(win),
+    updatePlatformShortcuts: (patch: {
+      readonly overrides?: Readonly<Record<string, string>>
+      readonly locked?: boolean
+    }) => updatePlatformShortcuts(patch, win),
   }
 }

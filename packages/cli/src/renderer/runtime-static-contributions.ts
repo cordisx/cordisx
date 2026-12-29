@@ -1,4 +1,9 @@
-import { manifestContributionsOf, resolveLocalizedContributionText } from '../plugin-manifest-contributions-v17.js'
+import {
+  manifestContributionsOf,
+  type PluginManifestLocalizedStringV17,
+  resolveLocalizedContributionText,
+} from '../plugin-manifest-contributions-v17.js'
+import type { LocalizedShortcutText, ShortcutDefinition } from '../shortcuts.js'
 import type { ExtensionPointPolicyBroker } from './extension-points.js'
 import type { ManagerSettingsNavigationItemSnapshot } from './manager.js'
 import {
@@ -8,6 +13,61 @@ import {
 import type { NavigationPageSnapshot, NavigationSnapshot, RouteSnapshot } from './navigation.js'
 import type { PlatformPermissionSnapshot } from './platform.js'
 import type { PluginController } from './runtime-shared.js'
+
+function toLocalizedShortcutText(value: PluginManifestLocalizedStringV17): LocalizedShortcutText {
+  if (typeof value === 'string') return value
+  const zh = value['zh-CN'] ?? value['zh-Hans'] ?? value.zh
+  const en = value['en-US'] ?? value.en
+  const fallback = Object.values(value)[0]
+  return Object.freeze({
+    ...(zh === undefined ? {} : { 'zh-CN': zh }),
+    ...(en === undefined ? {} : { 'en-US': en }),
+    ...(fallback === undefined ? {} : { default: fallback }),
+  })
+}
+
+/**
+ * Project declarative v17 manifest `contributions.shortcuts` for active plugins into
+ * Host `ShortcutDefinition` entries so Settings → Shortcuts reflects them even before
+ * lazy `on-route` plugin activation. Runtime `registerShortcutDefinitions` takes precedence by id.
+ */
+export function projectStaticManifestShortcuts(
+  controllers: readonly PluginController[],
+): readonly ShortcutDefinition[] {
+  const result: ShortcutDefinition[] = []
+  for (const controller of controllers) {
+    if (controller.status !== 'active') continue
+    const contributions = manifestContributionsOf(controller.manifest)
+    const declared = contributions?.shortcuts
+    if (declared === undefined || declared.length === 0) continue
+    const owner = controller.item.id
+    const pluginLabel = controller.manifest.name || owner
+    for (const item of declared) {
+      const id = item.id.includes(':') ? item.id : `${owner}:${item.id}`
+      result.push(Object.freeze({
+        id,
+        pluginId: owner,
+        pluginLabel,
+        scene: Object.freeze({
+          id: item.scene.id,
+          label: toLocalizedShortcutText(item.scene.label),
+          ...(item.scene.description === undefined
+            ? {}
+            : { description: toLocalizedShortcutText(item.scene.description) }),
+          ...(item.scene.order === undefined ? {} : { order: item.scene.order }),
+        }),
+        label: toLocalizedShortcutText(item.label),
+        ...(item.description === undefined ? {} : { description: toLocalizedShortcutText(item.description) }),
+        defaultBinding: item.defaultBinding,
+        ...(item.allowedPresets === undefined ? {} : { allowedPresets: item.allowedPresets }),
+        ...(item.restrictToPresets === undefined ? {} : { restrictToPresets: item.restrictToPresets }),
+        ...(item.allowEmpty === undefined ? {} : { allowEmpty: item.allowEmpty }),
+        ...(item.order === undefined ? {} : { order: item.order }),
+      }))
+    }
+  }
+  return Object.freeze(result)
+}
 
 export interface StaticContributionProjectionResult {
   readonly navigation: NavigationSnapshot

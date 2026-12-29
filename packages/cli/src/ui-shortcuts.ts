@@ -1,4 +1,6 @@
+import type * as React from 'react'
 import type { ShortcutDefinition, ShortcutPlatform } from './shortcuts.js'
+import type { ShortcutRecorderProps } from './renderer/host-ui/ShortcutRecorder.js'
 import type { UseShortcutBindingOptions, UseShortcutBindingsOptions } from './renderer/host-ui/shortcut-registry.js'
 
 export type {
@@ -23,7 +25,27 @@ export {
   resolveDefaultShortcutBinding,
   resolveLocalizedShortcutText,
 } from './shortcuts.js'
-export type { UseShortcutBindingOptions, UseShortcutBindingsOptions }
+export type { ShortcutRecorderProps, UseShortcutBindingOptions, UseShortcutBindingsOptions }
+
+function sharedUiComponent<Props>(name: string): React.ComponentType<Props> {
+  return function UnavailableHostShortcutComponent(props: Props): React.ReactElement {
+    const runtime = (globalThis as unknown as {
+      readonly __cordisxSharedReactRuntime?: {
+        readonly React?: { readonly createElement: (type: unknown, props?: unknown) => React.ReactElement }
+        readonly ui?: Readonly<Record<string, unknown>>
+      }
+    }).__cordisxSharedReactRuntime
+    const Impl = runtime?.ui?.[name]
+    if (typeof Impl === 'function' && typeof runtime?.React?.createElement === 'function') {
+      return runtime.React.createElement(Impl, props)
+    }
+    throw new Error(`${name} is available only inside the CordisX renderer Host`)
+  }
+}
+
+export const ShortcutRecorder: React.ComponentType<ShortcutRecorderProps> = sharedUiComponent<ShortcutRecorderProps>(
+  'ShortcutRecorder',
+)
 
 function sharedUiFunction<Fn extends (...args: never[]) => unknown>(name: string): Fn {
   return ((...args: Parameters<Fn>): ReturnType<Fn> => {
