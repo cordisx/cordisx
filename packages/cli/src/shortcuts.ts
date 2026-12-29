@@ -72,6 +72,7 @@ export const SHORTCUT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u
 export const SHORTCUT_PART_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,95}$/u
 export const MAX_SHORTCUT_CATALOG_ENTRIES = 256
 export const MAX_SHORTCUT_OVERRIDES = 256
+export const MAX_SHORTCUT_CHORDS = 6
 
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype'])
 const BARE_MODS = new Set(
@@ -199,12 +200,23 @@ export function parseShortcutBinding(raw: string): ParsedShortcutBinding | undef
   return validParsed(parsed) ? parsed : undefined
 }
 
+export function parseShortcutBindings(raw: string): readonly string[] {
+  const norm = normalizeShortcutBinding(raw, '')
+  return norm ? norm.split(' | ') : []
+}
+
 export function normalizeShortcutBinding(raw: unknown, fallback = ''): string {
   if (typeof raw !== 'string') return fallback
   const trimmed = raw.trim()
   if (!trimmed) return ''
-  const parsed = parseShortcutBinding(trimmed)
-  return parsed ? fmtCanonical(parsed) : fallback
+  const out: string[] = []
+  for (const part of trimmed.split('|')) {
+    const p = parseShortcutBinding(part)
+    if (!p) return fallback
+    const c = fmtCanonical(p)
+    if (!out.includes(c)) out.push(c)
+  }
+  return out.length > 0 && out.length <= MAX_SHORTCUT_CHORDS ? out.join(' | ') : fallback
 }
 
 export function resolveDefaultShortcutBinding(
@@ -228,14 +240,19 @@ export function matchesShortcutEvent(
   binding: string,
   platform: ShortcutPlatform = detectShortcutPlatform(),
 ): boolean {
-  if (isComposing(event)) return false
-  const p = parseShortcutBinding(binding)
-  if (!p) return false
-  const meta = Boolean(event.metaKey)
-  const ctrl = Boolean(event.ctrlKey)
-  if (platform === 'mac' ? meta !== p.mod || ctrl !== p.ctrl : ctrl !== (p.mod || p.ctrl) || meta) return false
-  if (Boolean(event.altKey) !== p.alt || Boolean(event.shiftKey) !== p.shift) return false
-  return normKey(event.key, event.code) === p.key
+  if (isComposing(event) || !binding) return false
+  const evKey = normKey(event.key, event.code)
+  for (const part of binding.split('|')) {
+    const p = parseShortcutBinding(part)
+    if (
+      p && evKey === p.key
+      && (platform === 'mac'
+        ? Boolean(event.metaKey) === p.mod && Boolean(event.ctrlKey) === p.ctrl
+        : Boolean(event.ctrlKey) === (p.mod || p.ctrl) && !event.metaKey)
+      && Boolean(event.altKey) === p.alt && Boolean(event.shiftKey) === p.shift
+    ) return true
+  }
+  return false
 }
 
 export function normalizeShortcutFromEvent(
@@ -284,8 +301,10 @@ export function formatShortcutLabel(
   binding: string,
   platform: ShortcutPlatform = detectShortcutPlatform(),
 ): string {
-  const tokens = formatShortcutTokens(binding, platform)
-  return tokens.length === 0 ? '' : tokens.join(platform === 'mac' ? ' ' : ' + ')
+  const sep = platform === 'mac' ? ' ' : ' + '
+  return parseShortcutBindings(binding).map(c => formatShortcutTokens(c, platform).join(sep)).filter(Boolean).join(
+    ' / ',
+  )
 }
 
 export function resolveLocalizedShortcutText(text: LocalizedShortcutText | undefined, locale: string): string {
@@ -301,17 +320,21 @@ export function findShortcutSceneConflicts(
 ): Readonly<Record<string, readonly string[]>> {
   const buckets = new Map<string, string[]>()
   for (const e of entries) {
-    const b = normalizeShortcutBinding(e.binding, '')
-    if (!b) continue
-    const k = `${e.pluginId}\u0000${e.sceneId}\u0000${b}`
-    const list = buckets.get(k)
-    if (list) list.push(e.id)
-    else buckets.set(k, [e.id])
+    for (const b of parseShortcutBindings(e.binding)) {
+      const k = `${e.pluginId}\u0000${e.sceneId}\u0000${b}`
+      const list = buckets.get(k) ?? []
+      if (!list.includes(e.id)) list.push(e.id)
+      buckets.set(k, list)
+    }
   }
-  const out: Record<string, readonly string[]> = {}
+  const out: Record<string, string[]> = {}
   for (const ids of buckets.values()) {
     if (ids.length < 2) continue
-    for (const id of ids) out[id] = ids.filter(other => other !== id)
+    for (const id of ids) {
+      for (const o of ids) {
+        if (o !== id && !(out[id] ??= []).includes(o)) out[id].push(o)
+      }
+    }
   }
   return out
 }

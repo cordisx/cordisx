@@ -18,6 +18,7 @@ import {
   normalizeShortcutBinding,
   normalizeShortcutFromEvent,
   parseShortcutBinding,
+  parseShortcutBindings,
   resolveDefaultShortcutBinding,
   resolveLocalizedShortcutText,
 } from '../shortcuts.js'
@@ -40,6 +41,7 @@ export const SHARED_REACT_SHORTCUT_UI = Object.freeze({
   normalizeShortcutBinding,
   normalizeShortcutFromEvent,
   parseShortcutBinding,
+  parseShortcutBindings,
   resolveDefaultShortcutBinding,
   resolveLocalizedShortcutText,
 })

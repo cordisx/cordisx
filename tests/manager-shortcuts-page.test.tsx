@@ -602,4 +602,116 @@ describe('Settings → Shortcuts page, SchemaForm shortcut fields, and manifest 
       dispose()
     })
   })
+
+  it('supports multi-binding shortcuts: rendering, adding via +, editing/deleting single slot, clearing all, and key-search matching', async () => {
+    const dispose = registerShortcutDefinitions([
+      {
+        id: 'conversations:composer.send',
+        pluginId: 'conversations',
+        pluginLabel: { 'zh-CN': '对话', 'en-US': 'Conversations' },
+        scene: { id: 'composer-send', label: { 'zh-CN': '发送与换行', 'en-US': 'Send & Newline' } },
+        label: { 'zh-CN': '发送消息', 'en-US': 'Send message' },
+        defaultBinding: 'Enter | Mod+Enter',
+        allowedPresets: ['Enter', 'Mod+Enter', 'Ctrl+Enter'],
+      },
+    ])
+    await fixture.render(<ShortcutsPage snapshot={managerSnapshot({ localization: { locale: 'zh-CN' } })} />)
+
+    // Both chords render separately with `/` separator
+    const slot0 = await vi.waitFor(() => {
+      const btn = host.querySelector<HTMLButtonElement>(
+        '[data-shortcut-chord-btn="conversations:composer.send"][data-shortcut-chord-index="0"]',
+      )
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    const slot1 = host.querySelector<HTMLButtonElement>(
+      '[data-shortcut-chord-btn="conversations:composer.send"][data-shortcut-chord-index="1"]',
+    )
+    expect(slot1).not.toBeNull()
+    expect(slot0.getAttribute('data-shortcut-chord')).toBe('Enter')
+    expect(slot1?.getAttribute('data-shortcut-chord')).toBe('Mod+Enter')
+
+    // Click `+` to add a 3rd binding without overwriting existing ones
+    const addBtn = host.querySelector<HTMLButtonElement>('[data-shortcut-add="conversations:composer.send"]')
+    expect(addBtn).not.toBeNull()
+    await act(async () => {
+      addBtn!.click()
+    })
+    expect(doc.querySelector('[data-shortcut-add-slot="conversations:composer.send"]')).not.toBeNull()
+    await act(async () => {
+      doc.dispatchEvent(
+        new win.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }),
+      )
+    })
+    expect(
+      host.querySelector('[data-shortcut-control="conversations:composer.send"]')?.getAttribute('data-shortcut-value'),
+    ).toBe('Enter | Mod+Enter | Ctrl+Enter')
+
+    // Click slot 0 and click `删除此快捷键` -> removes ONLY slot 0
+    await act(async () => {
+      slot0.click()
+    })
+    const removeSingle = doc.querySelector<HTMLButtonElement>('[data-shortcut-clear="conversations:composer.send"]')
+    expect(removeSingle?.textContent).toBe('删除此快捷键')
+    await act(async () => {
+      removeSingle!.click()
+    })
+    expect(
+      host.querySelector('[data-shortcut-control="conversations:composer.send"]')?.getAttribute('data-shortcut-value'),
+    ).toBe('Mod+Enter | Ctrl+Enter')
+
+    // Delete single remaining slot via Backspace after deleting Ctrl+Enter
+    const updatedSlot1 = host.querySelector<HTMLButtonElement>(
+      '[data-shortcut-chord-btn="conversations:composer.send"][data-shortcut-chord-index="1"]',
+    )!
+    await act(async () => {
+      updatedSlot1.click()
+    })
+    await act(async () => {
+      doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true }))
+    })
+    expect(
+      host.querySelector('[data-shortcut-control="conversations:composer.send"]')?.getAttribute('data-shortcut-value'),
+    ).toBe('Mod+Enter')
+
+    // Reset restores both defaults
+    const resetBtn = host.querySelector<HTMLButtonElement>('[data-shortcut-reset="conversations:composer.send"]')!
+    await act(async () => {
+      resetBtn.click()
+    })
+    expect(
+      host.querySelector('[data-shortcut-control="conversations:composer.send"]')?.getAttribute('data-shortcut-value'),
+    ).toBe('Enter | Mod+Enter')
+
+    // Key-search pressing Mod+Enter matches the multi-binding shortcut
+    const keySearchBtn = host.querySelector<HTMLButtonElement>('[data-shortcuts-key-search="true"]')!
+    await act(async () => {
+      keySearchBtn.click()
+    })
+    await act(async () => {
+      doc.dispatchEvent(
+        new win.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }),
+      )
+    })
+    expect(host.querySelectorAll('.cxf-item[data-primitive="shortcut"]').length).toBe(1)
+    expect(host.textContent).toContain('发送消息')
+
+    // Clear all via row delete icon (clear key filter first so the unset row stays visible)
+    await act(async () => {
+      doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true }))
+      doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    const deleteAll = host.querySelector<HTMLButtonElement>('[data-shortcut-delete="conversations:composer.send"]')!
+    await act(async () => {
+      deleteAll.click()
+    })
+    expect(
+      host.querySelector('[data-shortcut-control="conversations:composer.send"]')?.getAttribute('data-shortcut-value'),
+    ).toBe('')
+
+    await act(async () => {
+      dispose()
+    })
+  })
 })

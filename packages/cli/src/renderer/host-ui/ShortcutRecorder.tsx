@@ -4,7 +4,9 @@ import {
   detectShortcutPlatform,
   formatShortcutLabel,
   formatShortcutTokens,
+  MAX_SHORTCUT_CHORDS,
   normalizeShortcutFromEvent,
+  parseShortcutBindings,
   type ShortcutPlatform,
 } from '../../shortcuts.js'
 import { Popover } from './Popover.js'
@@ -23,6 +25,8 @@ export interface ShortcutRecorderProps {
   readonly conflictLabels?: readonly string[]
   readonly editing?: boolean
   readonly onEditingChange?: (editing: boolean) => void
+  readonly editingMode?: 'edit' | 'add'
+  readonly onEditingModeChange?: (mode: 'edit' | 'add') => void
   readonly onChange: (next: string) => void
   readonly onReset?: () => void
 }
@@ -71,6 +75,14 @@ function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
   return true
 }
 
+function dedupeChords(list: readonly string[]): readonly string[] {
+  const out: string[] = []
+  for (const item of list) {
+    if (item && !out.includes(item)) out.push(item)
+  }
+  return out
+}
+
 /** Shared Host tactile keycap recorder built strictly on Host Popover and TDesign Button primitives. */
 export function ShortcutRecorder({
   shortcutId = 'shortcut',
@@ -86,6 +98,8 @@ export function ShortcutRecorder({
   conflictLabels,
   editing: controlledEditing,
   onEditingChange,
+  editingMode: controlledEditingMode,
+  onEditingModeChange,
   onChange,
   onReset,
 }: ShortcutRecorderProps) {
@@ -94,13 +108,24 @@ export function ShortcutRecorder({
   const triggerRef = useRef<HTMLButtonElement>(null)
   const prevEditingRef = useRef(false)
   const [uncontrolledEditing, setUncontrolledEditing] = useState(false)
+  const [uncontrolledMode, setUncontrolledMode] = useState<'edit' | 'add'>('edit')
+  const [slotIndex, setSlotIndex] = useState(0)
   const editing = controlledEditing !== undefined ? controlledEditing : uncontrolledEditing
+  const editingMode = controlledEditingMode !== undefined ? controlledEditingMode : uncontrolledMode
   const updateEditing = (next: boolean) => {
     if (controlledEditing === undefined) setUncontrolledEditing(next)
     onEditingChange?.(next)
   }
+  const updateEditingMode = (next: 'edit' | 'add') => {
+    if (controlledEditingMode === undefined) setUncontrolledMode(next)
+    onEditingModeChange?.(next)
+  }
   const [rejectedHint, setRejectedHint] = useState(false)
   const [heldModifiers, setHeldModifiers] = useState<readonly string[]>([])
+  const chords = parseShortcutBindings(value)
+  const isAddMode = editingMode === 'add' || chords.length === 0
+  const activeIndex = isAddMode ? -1 : Math.min(slotIndex, chords.length - 1)
+  const activeChord = activeIndex >= 0 ? (chords[activeIndex] ?? '') : ''
   const platform = providedPlatform
     ?? detectShortcutPlatform(
       triggerRef.current?.ownerDocument.defaultView?.navigator
@@ -121,7 +146,7 @@ export function ShortcutRecorder({
   useEffect(() => {
     setRejectedHint(false)
     if (!editing) setHeldModifiers([])
-  }, [value, editing])
+  }, [value, editing, editingMode, slotIndex])
 
   useEffect(() => {
     if (!editing || disabled) return
@@ -133,8 +158,9 @@ export function ShortcutRecorder({
       if (controlRef.current?.contains(target)) return true
       if (triggerRef.current?.contains(target)) return true
       if (target.closest(`[data-shortcut-popover="${shortcutId}"]`) !== null) return true
-      return target.closest(`[data-shortcut-edit="${shortcutId}"], [data-shortcut-label-actions="${shortcutId}"]`)
-        !== null
+      return target.closest(
+        `[data-shortcut-edit="${shortcutId}"], [data-shortcut-add="${shortcutId}"], [data-shortcut-label-actions="${shortcutId}"]`,
+      ) !== null
     }
     const isExternalEditableTarget = (target: EventTarget | null): boolean => {
       const ElementCtor = win?.Element
@@ -208,18 +234,29 @@ export function ShortcutRecorder({
       event.stopPropagation()
       setHeldModifiers([])
       if (captured === '') {
-        if (!allowEmpty) {
+        if (isAddMode) return
+        const remaining = chords.filter((_, idx) => idx !== activeIndex)
+        if (remaining.length === 0 && !allowEmpty) {
           setRejectedHint(true)
           return
         }
         updateEditing(false)
         setRejectedHint(false)
-        if (value !== '') onChange('')
+        const next = remaining.join(' | ')
+        if (next !== value) onChange(next)
         return
       }
       updateEditing(false)
       setRejectedHint(false)
-      if (captured !== value) onChange(captured)
+      if (isAddMode) {
+        if (!chords.includes(captured) && chords.length < MAX_SHORTCUT_CHORDS) {
+          onChange([...chords, captured].join(' | '))
+        }
+        return
+      }
+      const replaced = dedupeChords(chords.map((item, idx) => (idx === activeIndex ? captured : item)))
+      const next = replaced.join(' | ')
+      if (next !== value) onChange(next)
     }
 
     doc.addEventListener('focusin', onFocusIn, true)
@@ -232,7 +269,20 @@ export function ShortcutRecorder({
       doc.removeEventListener('keyup', onKeyUp, true)
       win?.removeEventListener('blur', onWindowBlur)
     }
-  }, [allowEmpty, disabled, editing, onChange, onEditingChange, platform, restrictToPresets, shortcutId, value])
+  }, [
+    activeIndex,
+    allowEmpty,
+    chords,
+    disabled,
+    editing,
+    isAddMode,
+    onChange,
+    onEditingChange,
+    platform,
+    restrictToPresets,
+    shortcutId,
+    value,
+  ])
 
   const hasConflict = conflictLabels !== undefined && conflictLabels.length > 0
   const conflictTitle = hasConflict
@@ -241,87 +291,165 @@ export function ShortcutRecorder({
       : `Conflicts in this scene with: ${conflictLabels.join(', ')}`
     : undefined
 
+  const canRemoveCurrent = !disabled && !isAddMode && chords.length > 0 && (chords.length > 1 || allowEmpty)
+
   const copy = zh
     ? {
       pressHint: '按下快捷键…',
-      stagePrompt: '请直接按下目标快捷键…',
-      stageSubWithEmpty: '支持组合键或 Enter · Backspace 删除 · Esc 取消',
+      addPressHint: '按下新增快捷键…',
+      stagePrompt: isAddMode && chords.length > 0
+        ? '请按下要添加的快捷键…'
+        : chords.length > 1 && activeChord
+        ? `修改「${formatShortcutLabel(activeChord, platform)}」快捷键…`
+        : '请直接按下目标快捷键…',
+      stageSubWithEmpty: isAddMode && chords.length > 0
+        ? '支持组合键或 Enter · Esc 取消'
+        : '支持组合键或 Enter · Backspace 删除 · Esc 取消',
       stageSubNoEmpty: '支持组合键或 Enter · Esc 取消',
       chooseHint: '选择快捷键…',
       escHint: 'Esc 取消',
       unset: '未设置',
-      clear: '删除快捷键',
+      clear: chords.length > 1 ? '删除此快捷键' : '删除快捷键',
       cancel: '取消',
-      editAction: '修改 / 录入快捷键',
-      deleteAction: '删除快捷键',
       resetItem: '恢复默认',
       presetsLabel: '常用组合',
       editTitle: '点击修改或录入快捷键',
       invalidHint: '请使用 Enter 或包含修饰键的组合',
-      rowActionsLabel: '快捷键操作',
     }
     : {
       pressHint: 'Press shortcut…',
-      stagePrompt: 'Press a key combination to record…',
-      stageSubWithEmpty: 'Chords or Enter · Backspace to remove · Esc to cancel',
+      addPressHint: 'Add shortcut…',
+      stagePrompt: isAddMode && chords.length > 0
+        ? 'Press a shortcut to add…'
+        : chords.length > 1 && activeChord
+        ? `Replace "${formatShortcutLabel(activeChord, platform)}"…`
+        : 'Press a key combination to record…',
+      stageSubWithEmpty: isAddMode && chords.length > 0
+        ? 'Chords or Enter · Esc to cancel'
+        : 'Chords or Enter · Backspace to remove · Esc to cancel',
       stageSubNoEmpty: 'Chords or Enter · Esc to cancel',
       chooseHint: 'Choose shortcut…',
       escHint: 'Esc to cancel',
       unset: 'Not set',
-      clear: 'Remove shortcut',
+      clear: chords.length > 1 ? 'Remove this binding' : 'Remove shortcut',
       cancel: 'Cancel',
-      editAction: 'Edit / record shortcut',
-      deleteAction: 'Remove shortcut',
       resetItem: 'Reset to default',
       presetsLabel: 'Quick pick',
       editTitle: 'Click to edit or record shortcut',
       invalidHint: 'Use Enter or a modifier key chord',
-      rowActionsLabel: 'Shortcut actions',
     }
 
   const presets = allowedPresets && allowedPresets.length > 0 ? allowedPresets : undefined
 
-  const triggerButton = (
-    <Button
-      ref={triggerRef}
-      tag="button"
-      type="button"
-      size="small"
-      variant="text"
-      className="cxh-shortcut-trigger"
-      data-shortcut-recorder={shortcutId}
-      data-recording={editing ? 'true' : undefined}
-      data-empty={!editing && value === '' ? 'true' : undefined}
-      data-conflict={hasConflict ? 'true' : undefined}
-      disabled={disabled}
-      aria-label={label}
-      aria-expanded={editing}
-      aria-pressed={editing}
-      title={conflictTitle ?? (editing ? copy.escHint : copy.editTitle)}
-      onClick={() => {
-        if (disabled) return
-        updateEditing(!editing)
-      }}
-    >
-      {editing
-        ? (
-          <span className="cxh-shortcut-recording-pill" data-invalid={rejectedHint ? 'true' : undefined}>
-            <span className="cxh-shortcut-recording-dot" aria-hidden="true" />
-            <span className="cxh-shortcut-recording-text">
-              {restrictToPresets
-                ? copy.chooseHint
-                : rejectedHint
-                ? copy.invalidHint
-                : copy.pressHint}
-            </span>
-            <span className="cxh-shortcut-recording-esc">Esc</span>
-          </span>
-        )
-        : value
-        ? <KeycapList binding={value} platform={platform} />
-        : <span className="cxh-shortcut-unset">{copy.unset}</span>}
-    </Button>
+  const renderRecordingPill = (hintText: string) => (
+    <span className="cxh-shortcut-recording-pill" data-invalid={rejectedHint ? 'true' : undefined}>
+      <span className="cxh-shortcut-recording-dot" aria-hidden="true" />
+      <span className="cxh-shortcut-recording-text">{hintText}</span>
+      <span className="cxh-shortcut-recording-esc">Esc</span>
+    </span>
   )
+
+  const triggerElement = chords.length === 0
+    ? (
+      <Button
+        ref={triggerRef}
+        tag="button"
+        type="button"
+        size="small"
+        variant="text"
+        className="cxh-shortcut-trigger"
+        data-shortcut-recorder={shortcutId}
+        data-recording={editing ? 'true' : undefined}
+        data-empty={!editing ? 'true' : undefined}
+        data-conflict={hasConflict ? 'true' : undefined}
+        disabled={disabled}
+        aria-label={label}
+        aria-expanded={editing}
+        aria-pressed={editing}
+        title={conflictTitle ?? (editing ? copy.escHint : copy.editTitle)}
+        onClick={() => {
+          if (disabled) return
+          updateEditingMode('edit')
+          updateEditing(!editing)
+        }}
+      >
+        {editing
+          ? renderRecordingPill(
+            restrictToPresets
+              ? copy.chooseHint
+              : rejectedHint
+              ? copy.invalidHint
+              : copy.pressHint,
+          )
+          : <span className="cxh-shortcut-unset">{copy.unset}</span>}
+      </Button>
+    )
+    : (
+      <span className="cxh-shortcut-chords" data-shortcut-chords={chords.length}>
+        {chords.map((chord, index) => {
+          const isEditingSlot = editing && !isAddMode && activeIndex === index
+          const chordLabel = formatShortcutLabel(chord, platform)
+          return (
+            <span key={index} className="cxh-shortcut-chord-item">
+              {index > 0 ? <span className="cxh-shortcut-chord-sep" aria-hidden="true">/</span> : null}
+              <Button
+                ref={index === 0 ? triggerRef : undefined}
+                tag="button"
+                type="button"
+                size="small"
+                variant="text"
+                className="cxh-shortcut-trigger"
+                data-shortcut-recorder={index === 0 ? shortcutId : undefined}
+                data-shortcut-chord-btn={shortcutId}
+                data-shortcut-chord-index={index}
+                data-shortcut-chord={chord}
+                data-recording={isEditingSlot ? 'true' : undefined}
+                data-conflict={hasConflict ? 'true' : undefined}
+                disabled={disabled}
+                aria-label={chords.length > 1 ? `${label} (${chordLabel})` : label}
+                aria-expanded={isEditingSlot}
+                aria-pressed={isEditingSlot}
+                title={conflictTitle ?? (isEditingSlot ? copy.escHint : copy.editTitle)}
+                onClick={() => {
+                  if (disabled) return
+                  if (editing && !isAddMode && activeIndex === index) {
+                    updateEditing(false)
+                    return
+                  }
+                  setSlotIndex(index)
+                  updateEditingMode('edit')
+                  updateEditing(true)
+                }}
+              >
+                {isEditingSlot
+                  ? renderRecordingPill(
+                    restrictToPresets
+                      ? copy.chooseHint
+                      : rejectedHint
+                      ? copy.invalidHint
+                      : copy.pressHint,
+                  )
+                  : <KeycapList binding={chord} platform={platform} />}
+              </Button>
+            </span>
+          )
+        })}
+        {editing && isAddMode
+          ? (
+            <span className="cxh-shortcut-chord-item" data-shortcut-add-slot={shortcutId}>
+              <span className="cxh-shortcut-chord-sep" aria-hidden="true">/</span>
+              {renderRecordingPill(
+                restrictToPresets
+                  ? copy.chooseHint
+                  : rejectedHint
+                  ? copy.invalidHint
+                  : copy.addPressHint,
+              )}
+            </span>
+          )
+          : null}
+      </span>
+    )
 
   const popoverContent = (
     <div className="cxh-shortcut-popover-body" data-shortcut-popover={shortcutId}>
@@ -353,7 +481,7 @@ export function ShortcutRecorder({
                 )}
             </div>
             <span className="cxh-shortcut-record-stage-sub">
-              {allowEmpty ? copy.stageSubWithEmpty : copy.stageSubNoEmpty}
+              {canRemoveCurrent || (!isAddMode && allowEmpty) ? copy.stageSubWithEmpty : copy.stageSubNoEmpty}
             </span>
           </div>
         )
@@ -369,7 +497,7 @@ export function ShortcutRecorder({
               aria-label={zh ? `${label} 预设` : `${label} presets`}
             >
               {presets.map(preset => {
-                const active = value === preset
+                const active = chords.includes(preset)
                 const presetLabel = formatShortcutLabel(preset, platform)
                 return (
                   <Button
@@ -389,7 +517,16 @@ export function ShortcutRecorder({
                       if (disabled) return
                       updateEditing(false)
                       setRejectedHint(false)
-                      if (!active) onChange(preset)
+                      if (isAddMode) {
+                        if (!active && chords.length < MAX_SHORTCUT_CHORDS) {
+                          onChange([...chords, preset].join(' | '))
+                        } else if (active && (chords.length > 1 || allowEmpty)) {
+                          onChange(chords.filter(c => c !== preset).join(' | '))
+                        }
+                        return
+                      }
+                      const next = dedupeChords(chords.map((c, idx) => (idx === activeIndex ? preset : c))).join(' | ')
+                      if (next !== value) onChange(next)
                     }}
                   >
                     <span className="cxh-shortcut-preset-tokens" aria-hidden="true">
@@ -415,7 +552,7 @@ export function ShortcutRecorder({
         data-has-presets={presets !== undefined || !restrictToPresets ? 'true' : 'false'}
       >
         <div className="cxh-shortcut-popover-footer-actions">
-          {allowEmpty && value !== '' && !disabled
+          {canRemoveCurrent
             ? (
               <Button
                 tag="button"
@@ -428,7 +565,7 @@ export function ShortcutRecorder({
                 onClick={() => {
                   updateEditing(false)
                   setRejectedHint(false)
-                  onChange('')
+                  onChange(chords.filter((_, idx) => idx !== activeIndex).join(' | '))
                 }}
               >
                 {copy.clear}
@@ -497,7 +634,7 @@ export function ShortcutRecorder({
         align="end"
         className="cxh-shortcut-popover"
         aria-label={zh ? `编辑「${label}」快捷键` : `Edit ${label} shortcut`}
-        trigger={triggerButton}
+        trigger={triggerElement}
         content={popoverContent}
       />
     </div>

@@ -17,6 +17,7 @@ import {
   matchesShortcutEvent,
   normalizeShortcutBinding,
   normalizeShortcutFromEvent,
+  parseShortcutBindings,
   resolveDefaultShortcutBinding,
   resolveLocalizedShortcutText,
 } from '../packages/cli/src/shortcuts.js'
@@ -40,6 +41,17 @@ describe('Host keyboard shortcuts engine & layered config', () => {
     expect(normalizeShortcutBinding('a', 'Mod+Enter')).toBe('Mod+Enter')
     expect(normalizeShortcutBinding('Shift+A', 'Mod+Enter')).toBe('Mod+Enter')
     expect(normalizeShortcutBinding('Escape', 'Mod+Enter')).toBe('Mod+Enter')
+
+    // Multi-chord bindings separated by `|`
+    expect(normalizeShortcutBinding('enter|cmd+enter')).toBe('Enter | Mod+Enter')
+    expect(normalizeShortcutBinding('Enter | Mod+Enter | enter')).toBe('Enter | Mod+Enter')
+    expect(normalizeShortcutBinding('Enter | enter')).toBe('Enter')
+    expect(parseShortcutBindings('Enter | Mod+Enter')).toEqual(['Enter', 'Mod+Enter'])
+    expect(parseShortcutBindings('')).toEqual([])
+    expect(normalizeShortcutBinding('Enter | InvalidKey', 'fallback')).toBe('fallback')
+    expect(normalizeShortcutBinding('Enter | ', 'fallback')).toBe('fallback')
+    expect(normalizeShortcutBinding('F1|F2|F3|F4|F5|F6|F7', 'fallback')).toBe('fallback')
+    expect(normalizeShortcutBinding('F1|F2|F3|F4|F5|F6')).toBe('F1 | F2 | F3 | F4 | F5 | F6')
   })
 
   it('resolves platform-specific defaults and detects platform', () => {
@@ -66,6 +78,13 @@ describe('Host keyboard shortcuts engine & layered config', () => {
     expect(matchesShortcutEvent({ key: 'Enter', isComposing: true }, 'Enter', 'mac')).toBe(false)
     expect(matchesShortcutEvent({ key: 'Enter', nativeEvent: { isComposing: true } }, 'Enter', 'mac')).toBe(false)
     expect(matchesShortcutEvent({ key: 'Enter', keyCode: 229 }, 'Enter', 'mac')).toBe(false)
+
+    // Multi-chord matching matches ANY chord
+    expect(matchesShortcutEvent({ key: 'Enter' }, 'Enter | Mod+Enter', 'mac')).toBe(true)
+    expect(matchesShortcutEvent({ key: 'Enter', metaKey: true }, 'Enter | Mod+Enter', 'mac')).toBe(true)
+    expect(matchesShortcutEvent({ key: 'Enter', ctrlKey: true }, 'Enter | Mod+Enter', 'mac')).toBe(false)
+    expect(matchesShortcutEvent({ key: 'Enter', ctrlKey: true }, 'Enter | Mod+Enter', 'other')).toBe(true)
+    expect(matchesShortcutEvent({ key: 'Enter', shiftKey: true }, 'Enter | Mod+Enter', 'mac')).toBe(false)
   })
 
   it('captures keyboard events into canonical bindings for key recording', () => {
@@ -96,6 +115,8 @@ describe('Host keyboard shortcuts engine & layered config', () => {
     expect(formatShortcutTokens('Mod+Enter', 'other')).toEqual(['Ctrl', 'Enter'])
     expect(formatShortcutLabel('Mod+Enter', 'other')).toBe('Ctrl + Enter')
     expect(formatShortcutLabel('Shift+Enter', 'other')).toBe('Shift + Enter')
+    expect(formatShortcutLabel('Enter | Mod+Enter', 'mac')).toBe('↵ / ⌘ ↵')
+    expect(formatShortcutLabel('Enter | Mod+Enter', 'other')).toBe('Enter / Ctrl + Enter')
     expect(formatShortcutLabel('', 'mac')).toBe('')
   })
 
@@ -124,6 +145,12 @@ describe('Host keyboard shortcuts engine & layered config', () => {
     expect(shiftArrow).toContain('↑')
 
     expect(buildShortcutSearchTokens('', 'mac')).toEqual(['未设置', 'unset', 'empty'])
+
+    const multiTokens = buildShortcutSearchTokens('Enter | Mod+Enter', 'mac')
+    expect(multiTokens).toContain('enter')
+    expect(multiTokens).toContain('cmd')
+    expect(multiTokens).toContain('⌘ ↵')
+    expect(multiTokens).toContain('↵')
   })
 
   it('resolves localized labels and detects conflicts strictly within the same plugin + scene', () => {
@@ -156,6 +183,26 @@ describe('Host keyboard shortcuts engine & layered config', () => {
     expect(conflicts).toEqual({
       'conversations:composer.steer': ['conversations:composer.queue'],
       'conversations:composer.queue': ['conversations:composer.steer'],
+    })
+
+    // Per-chord conflicts across multi-binding shortcuts (no duplicate peer IDs)
+    const multiConflicts = findShortcutSceneConflicts([
+      {
+        id: 'conversations:composer.a',
+        pluginId: 'conversations',
+        sceneId: 'composer-running',
+        binding: 'Enter | Mod+Enter',
+      },
+      {
+        id: 'conversations:composer.b',
+        pluginId: 'conversations',
+        sceneId: 'composer-running',
+        binding: 'Mod+Enter | Enter',
+      },
+    ])
+    expect(multiConflicts).toEqual({
+      'conversations:composer.a': ['conversations:composer.b'],
+      'conversations:composer.b': ['conversations:composer.a'],
     })
   })
 
@@ -231,6 +278,7 @@ describe('Host keyboard shortcuts engine & layered config', () => {
         'resetShortcutOverride',
         'resetAllShortcutOverrides',
         'matchesShortcutEvent',
+        'parseShortcutBindings',
         'formatShortcutLabel',
         'formatShortcutTokens',
         'normalizeShortcutFromEvent',

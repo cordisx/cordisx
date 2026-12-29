@@ -208,6 +208,8 @@ export interface CordisXConfigFieldSnapshot {
     readonly conflictLabels?: readonly string[]
     readonly editing?: boolean
     readonly onEditingChange?: (editing: boolean) => void
+    readonly editingMode?: 'edit' | 'add'
+    readonly onEditingModeChange?: (mode: 'edit' | 'add') => void
     readonly onReset?: () => void
   }
   readonly group?: CordisXConfigFormGroupSnapshot

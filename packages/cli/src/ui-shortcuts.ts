@@ -19,9 +19,11 @@ export {
   formatShortcutLabel,
   formatShortcutTokens,
   matchesShortcutEvent,
+  MAX_SHORTCUT_CHORDS,
   normalizeShortcutBinding,
   normalizeShortcutFromEvent,
   parseShortcutBinding,
+  parseShortcutBindings,
   resolveDefaultShortcutBinding,
   resolveLocalizedShortcutText,
 } from './shortcuts.js'

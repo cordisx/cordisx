@@ -6,6 +6,28 @@
   min-width: 0;
 }
 
+.cxh-shortcut-chords {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.cxh-shortcut-chord-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cxh-shortcut-chord-sep {
+  color: var(--cx-muted);
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.65;
+  user-select: none;
+}
+
 .cxh-shortcut-trigger.t-button {
   height: auto;
   min-height: 26px;

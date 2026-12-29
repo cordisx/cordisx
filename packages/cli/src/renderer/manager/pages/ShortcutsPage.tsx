@@ -4,8 +4,10 @@ import {
   detectShortcutPlatform,
   findShortcutSceneConflicts,
   formatShortcutLabel,
+  MAX_SHORTCUT_CHORDS,
   normalizeShortcutBinding,
   normalizeShortcutFromEvent,
+  parseShortcutBindings,
   resolveDefaultShortcutBinding,
   resolveLocalizedShortcutText,
   type ShortcutDefinition,
@@ -87,32 +89,39 @@ export function ShortcutsPage({
   const [query, setQuery] = useState('')
   const [keySearchRecording, setKeySearchRecording] = useState(false)
   const [recordedKeyFilter, setRecordedKeyFilter] = useState<string | undefined>(undefined)
-  const [editingShortcutId, setEditingShortcutId] = useState<string | undefined>(undefined)
-  const closedEditIdOnPointerDownRef = useRef<string | undefined>(undefined)
+  const [editingTarget, setEditingTarget] = useState<
+    { readonly id: string; readonly mode: 'edit' | 'add' } | undefined
+  >(
+    undefined,
+  )
+  const closedEditActionRef = useRef<{ readonly id: string; readonly mode: 'edit' | 'add' } | undefined>(undefined)
   const [activeScope, setActiveScope] = useState<LayeredScopeValue>('user')
   const [platformBusy, setPlatformBusy] = useState(false)
 
   useEffect(() => {
-    if (editingShortcutId === undefined) return
+    if (editingTarget === undefined) return
     const doc = containerRef.current?.ownerDocument ?? document
     const win = doc.defaultView
     const ElementCtor = win?.Element
     const onWindowPointerDown = (event: PointerEvent) => {
-      if (
-        ElementCtor !== undefined
-        && event.target instanceof ElementCtor
-        && event.target.closest(`[data-shortcut-edit="${editingShortcutId}"]`) !== null
-      ) {
-        closedEditIdOnPointerDownRef.current = editingShortcutId
-      } else {
-        closedEditIdOnPointerDownRef.current = undefined
+      const target = event.target
+      if (ElementCtor !== undefined && target instanceof ElementCtor) {
+        if (target.closest(`[data-shortcut-edit="${editingTarget.id}"]`) !== null) {
+          closedEditActionRef.current = { id: editingTarget.id, mode: 'edit' }
+          return
+        }
+        if (target.closest(`[data-shortcut-add="${editingTarget.id}"]`) !== null) {
+          closedEditActionRef.current = { id: editingTarget.id, mode: 'add' }
+          return
+        }
       }
+      closedEditActionRef.current = undefined
     }
     win?.addEventListener('pointerdown', onWindowPointerDown, true)
     return () => {
       win?.removeEventListener('pointerdown', onWindowPointerDown, true)
     }
-  }, [editingShortcutId])
+  }, [editingTarget])
 
   useEffect(() => {
     if (!keySearchRecording) return
@@ -177,8 +186,10 @@ export function ShortcutsPage({
       keySearchPlaceholder: '请按下要搜索的快捷键（Esc 退出）…',
       resetAll: '恢复全部默认',
       resetPlatformAll: '清空全部平台默认',
+      addAction: '添加快捷键',
       editAction: '修改 / 录入快捷键',
       deleteAction: '删除快捷键',
+      clearAllAction: '清空全部快捷键',
       resetItem: '恢复默认',
       modifiedLabel: '已修改',
       platformModifiedLabel: '平台默认',
@@ -201,8 +212,10 @@ export function ShortcutsPage({
       keySearchPlaceholder: 'Press a shortcut to filter (Esc to exit)…',
       resetAll: 'Reset all defaults',
       resetPlatformAll: 'Clear all platform defaults',
+      addAction: 'Add shortcut',
       editAction: 'Edit / record shortcut',
       deleteAction: 'Remove shortcut',
+      clearAllAction: 'Clear all shortcuts',
       resetItem: 'Reset to default',
       modifiedLabel: 'Modified',
       platformModifiedLabel: 'Platform default',
@@ -273,13 +286,15 @@ export function ShortcutsPage({
 
   const filteredItems = useMemo(() => {
     if (recordedKeyFilter !== undefined) {
-      return projectedItems.filter(item => item.effectiveBinding === recordedKeyFilter)
+      return projectedItems.filter(item => parseShortcutBindings(item.effectiveBinding).includes(recordedKeyFilter))
     }
     const trimmed = query.trim()
     if (trimmed === '') return projectedItems
     const exactChord = /[+⌘⌥⇧⌃]/u.test(trimmed) ? normalizeShortcutBinding(trimmed, '') : ''
     if (exactChord) {
-      const exactMatches = projectedItems.filter(item => item.effectiveBinding === exactChord)
+      const exactMatches = projectedItems.filter(item =>
+        item.effectiveBinding === exactChord || parseShortcutBindings(item.effectiveBinding).includes(exactChord)
+      )
       if (exactMatches.length > 0) return exactMatches
     }
     const queryTokens = trimmed.toLowerCase().split(/[\s+]+/u).filter(Boolean)
@@ -534,6 +549,12 @@ export function ShortcutsPage({
                     )
                   }
 
+                  const isEditingThis = editingTarget?.id === definition.id
+                  const editingModeForThis = isEditingThis ? editingTarget.mode : 'edit'
+                  const chords = parseShortcutBindings(item.effectiveBinding)
+                  const canAddChord = chords.length > 0 && chords.length < MAX_SHORTCUT_CHORDS
+                  const deleteLabel = chords.length > 1 ? copy.clearAllAction : copy.deleteAction
+
                   itemByFieldKey.set(item.fieldKey, item)
                   fields.push({
                     key: item.fieldKey,
@@ -551,10 +572,17 @@ export function ShortcutsPage({
                       allowEmpty: definition.allowEmpty !== false,
                       customized: item.customized,
                       ...(conflictLabels !== undefined ? { conflictLabels } : {}),
-                      editing: editingShortcutId === definition.id,
+                      editing: isEditingThis,
+                      editingMode: editingModeForThis,
                       onEditingChange: next => {
-                        setEditingShortcutId(
-                          current => (next ? definition.id : current === definition.id ? undefined : current),
+                        setEditingTarget(current => {
+                          if (next) return current?.id === definition.id ? current : { id: definition.id, mode: 'edit' }
+                          return current?.id === definition.id ? undefined : current
+                        })
+                      },
+                      onEditingModeChange: mode => {
+                        setEditingTarget(current =>
+                          current?.id === definition.id ? { id: definition.id, mode } : { id: definition.id, mode }
                         )
                       },
                       onReset: () => handleShortcutReset(definition.id),
@@ -568,12 +596,25 @@ export function ShortcutsPage({
                   }
 
                   const allowEmpty = definition.allowEmpty !== false
-                  const isEditingThis = editingShortcutId === definition.id
                   const showModified = item.customized && (isPlatformMode || !overridesLocked)
                   if (!isPlatformMode && overridesLocked) {
                     fieldBadges[item.fieldKey] = [{ label: copy.badgeLocked, tone: 'warning' }]
                   }
                   if (showModified || !controlsDisabled) {
+                    const toggleTarget = (mode: 'edit' | 'add') => {
+                      const closed = closedEditActionRef.current
+                      if (closed?.id === definition.id && closed.mode === mode) {
+                        closedEditActionRef.current = undefined
+                        setEditingTarget(current => (current?.id === definition.id ? undefined : current))
+                        return
+                      }
+                      closedEditActionRef.current = undefined
+                      setEditingTarget(current =>
+                        current?.id === definition.id && current.mode === mode
+                          ? undefined
+                          : { id: definition.id, mode }
+                      )
+                    }
                     fieldLabelActions[item.fieldKey] = (
                       <span className="cxsc-label-trailing">
                         {showModified
@@ -591,23 +632,29 @@ export function ShortcutsPage({
                               data-shortcut-label-actions={definition.id}
                               data-editing={isEditingThis ? 'true' : undefined}
                             >
+                              {canAddChord
+                                ? (
+                                  <button
+                                    type="button"
+                                    className="cxsc-label-icon-btn"
+                                    aria-label={copy.addAction}
+                                    aria-pressed={isEditingThis && editingModeForThis === 'add'}
+                                    title={copy.addAction}
+                                    data-shortcut-add={definition.id}
+                                    onClick={() => toggleTarget('add')}
+                                  >
+                                    <HostIcon token="add" size={14} />
+                                  </button>
+                                )
+                                : null}
                               <button
                                 type="button"
                                 className="cxsc-label-icon-btn"
                                 aria-label={copy.editAction}
-                                aria-pressed={isEditingThis}
+                                aria-pressed={isEditingThis && editingModeForThis === 'edit'}
                                 title={copy.editAction}
                                 data-shortcut-edit={definition.id}
-                                onClick={() => {
-                                  if (closedEditIdOnPointerDownRef.current === definition.id) {
-                                    closedEditIdOnPointerDownRef.current = undefined
-                                    setEditingShortcutId(current => (current === definition.id ? undefined : current))
-                                    return
-                                  }
-                                  setEditingShortcutId(
-                                    current => (current === definition.id ? undefined : definition.id),
-                                  )
-                                }}
+                                onClick={() => toggleTarget('edit')}
                               >
                                 <HostIcon token="edit" size={14} />
                               </button>
@@ -617,11 +664,11 @@ export function ShortcutsPage({
                                     type="button"
                                     className="cxsc-label-icon-btn"
                                     data-tone="danger"
-                                    aria-label={copy.deleteAction}
-                                    title={copy.deleteAction}
+                                    aria-label={deleteLabel}
+                                    title={deleteLabel}
                                     data-shortcut-delete={definition.id}
                                     onClick={() => {
-                                      setEditingShortcutId(current => (current === definition.id ? undefined : current))
+                                      setEditingTarget(current => (current?.id === definition.id ? undefined : current))
                                       handleShortcutChange(item, '')
                                     }}
                                   >
@@ -638,7 +685,7 @@ export function ShortcutsPage({
                                     title={copy.resetItem}
                                     data-shortcut-reset={definition.id}
                                     onClick={() => {
-                                      setEditingShortcutId(current => (current === definition.id ? undefined : current))
+                                      setEditingTarget(current => (current?.id === definition.id ? undefined : current))
                                       handleShortcutReset(definition.id)
                                     }}
                                   >
