@@ -25,7 +25,7 @@ import { HostFormMessage } from './HostFormMessage.js'
 import { HostSurfaceIcon } from './HostSurfaceIcon.js'
 import { HostCopyableInput } from './HostCopyableInput.js'
 import { HostIcon } from './HostIcon.js'
-import { ShortcutRecorder } from './ShortcutRecorder.js'
+import { LazyShortcutRecorder } from './LazyRuntimePrimitives.js'
 import {
   HOST_RADIO_CHOICE_STYLES,
   type HostFormChoiceIcons,
@@ -90,7 +90,7 @@ function Control({
   if (field.role === 'shortcut') {
     const sc = field.shortcut
     return (
-      <ShortcutRecorder
+      <LazyShortcutRecorder
         shortcutId={sc?.shortcutId ?? field.path.join('.')}
         value={typeof value === 'string' ? value : ''}
         {...(sc?.platform === undefined ? {} : { platform: sc.platform })}

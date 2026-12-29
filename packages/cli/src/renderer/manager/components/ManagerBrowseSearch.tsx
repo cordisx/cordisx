@@ -3,7 +3,13 @@ import { SearchToolbar } from '../../host-ui/SearchToolbar.js'
 import { modelProviderCopy } from '../../model-provider-copy.js'
 import { managerCopy, productLocale } from '../../ui-copy.js'
 
-export type ManagerBrowseSearchKind = 'plugins' | 'model-services' | 'marketplace' | 'extension-points' | 'routes'
+export type ManagerBrowseSearchKind =
+  | 'plugins'
+  | 'model-services'
+  | 'marketplace'
+  | 'extension-points'
+  | 'routes'
+  | 'shortcuts'
 
 /** The same Host search toolbar is used before and after a Manager connects. */
 export function ManagerBrowseSearch({ kind, locale, value, onChange, disabled, actions, trailing }: {
@@ -36,6 +42,18 @@ export function ManagerBrowseSearch({ kind, locale, value, onChange, disabled, a
       placeholder: modelProviderCopy(locale).search,
       toolbar: managerCopy(locale, 'catalog.tools'),
     }
+    : kind === 'shortcuts'
+    ? productLocale(locale) === 'zh-CN'
+      ? {
+        label: '搜索快捷键',
+        placeholder: '搜索快捷键、场景、插件或按键…',
+        toolbar: '搜索快捷键',
+      }
+      : {
+        label: 'Search shortcuts',
+        placeholder: 'Search shortcuts, scenes, plugins, or keys…',
+        toolbar: 'Search shortcuts',
+      }
     : productLocale(locale) === 'zh-CN'
     ? { label: '搜索插件…', placeholder: '搜索插件…', toolbar: '搜索和筛选商店插件' }
     : { label: 'Search plugins…', placeholder: 'Search plugins…', toolbar: 'Search and filter Marketplace plugins' }
