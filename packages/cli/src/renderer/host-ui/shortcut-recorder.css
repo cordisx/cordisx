@@ -6,23 +6,6 @@
   min-width: 0;
 }
 
-.cxh-shortcut-row-actions.cxh-row-actions {
-  gap: 2px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  opacity: 0.65;
-  transition: opacity 140ms ease;
-}
-
-.cxf-item:hover .cxh-shortcut-row-actions.cxh-row-actions,
-.cxf-item:focus-within .cxh-shortcut-row-actions.cxh-row-actions,
-.cxh-shortcut-control[data-editing="true"]
-  .cxh-shortcut-row-actions.cxh-row-actions {
-  opacity: 1;
-}
-
 .cxh-shortcut-trigger.t-button {
   height: auto;
   min-height: 26px;
@@ -424,16 +407,9 @@
   }
 }
 
-@media (hover: none), (pointer: coarse) {
-  .cxh-shortcut-row-actions.cxh-row-actions {
-    opacity: 1;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .cxh-shortcut-kbd,
-  .cxh-shortcut-unset,
-  .cxh-shortcut-row-actions.cxh-row-actions {
+  .cxh-shortcut-unset {
     transition: none;
   }
 

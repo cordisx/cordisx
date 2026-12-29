@@ -14,6 +14,7 @@ import { buildShortcutSearchTokens } from '../shortcut-search.js'
 import type { SchemaFormFieldBadgeV1, SchemaFormFieldV1 } from '../../../ui.js'
 import { HostThemeProjection } from '../../host-theme.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
+import { HostIcon } from '../../host-ui/HostIcon.js'
 import { IconButton } from '../../host-ui/IconButton.js'
 import { LayeredScopeSwitch, type LayeredScopeValue } from '../../host-ui/LayeredScopeSwitch.js'
 import { SchemaForm } from '../../host-ui/SchemaForm.js'
@@ -86,8 +87,32 @@ export function ShortcutsPage({
   const [query, setQuery] = useState('')
   const [keySearchRecording, setKeySearchRecording] = useState(false)
   const [recordedKeyFilter, setRecordedKeyFilter] = useState<string | undefined>(undefined)
+  const [editingShortcutId, setEditingShortcutId] = useState<string | undefined>(undefined)
+  const closedEditIdOnPointerDownRef = useRef<string | undefined>(undefined)
   const [activeScope, setActiveScope] = useState<LayeredScopeValue>('user')
   const [platformBusy, setPlatformBusy] = useState(false)
+
+  useEffect(() => {
+    if (editingShortcutId === undefined) return
+    const doc = containerRef.current?.ownerDocument ?? document
+    const win = doc.defaultView
+    const ElementCtor = win?.Element
+    const onWindowPointerDown = (event: PointerEvent) => {
+      if (
+        ElementCtor !== undefined
+        && event.target instanceof ElementCtor
+        && event.target.closest(`[data-shortcut-edit="${editingShortcutId}"]`) !== null
+      ) {
+        closedEditIdOnPointerDownRef.current = editingShortcutId
+      } else {
+        closedEditIdOnPointerDownRef.current = undefined
+      }
+    }
+    win?.addEventListener('pointerdown', onWindowPointerDown, true)
+    return () => {
+      win?.removeEventListener('pointerdown', onWindowPointerDown, true)
+    }
+  }, [editingShortcutId])
 
   useEffect(() => {
     if (!keySearchRecording) return
@@ -152,6 +177,9 @@ export function ShortcutsPage({
       keySearchPlaceholder: '请按下要搜索的快捷键（Esc 退出）…',
       resetAll: '恢复全部默认',
       resetPlatformAll: '清空全部平台默认',
+      editAction: '修改 / 录入快捷键',
+      deleteAction: '删除快捷键',
+      resetItem: '恢复默认',
       modifiedLabel: '已修改',
       platformModifiedLabel: '平台默认',
       badgeLocked: '平台已锁定',
@@ -173,6 +201,9 @@ export function ShortcutsPage({
       keySearchPlaceholder: 'Press a shortcut to filter (Esc to exit)…',
       resetAll: 'Reset all defaults',
       resetPlatformAll: 'Clear all platform defaults',
+      editAction: 'Edit / record shortcut',
+      deleteAction: 'Remove shortcut',
+      resetItem: 'Reset to default',
       modifiedLabel: 'Modified',
       platformModifiedLabel: 'Platform default',
       badgeLocked: 'Locked by platform',
@@ -520,6 +551,12 @@ export function ShortcutsPage({
                       allowEmpty: definition.allowEmpty !== false,
                       customized: item.customized,
                       ...(conflictLabels !== undefined ? { conflictLabels } : {}),
+                      editing: editingShortcutId === definition.id,
+                      onEditingChange: next => {
+                        setEditingShortcutId(
+                          current => (next ? definition.id : current === definition.id ? undefined : current),
+                        )
+                      },
                       onReset: () => handleShortcutReset(definition.id),
                     },
                   })
@@ -530,13 +567,88 @@ export function ShortcutsPage({
                     fieldErrors[item.fieldKey] = copy.conflictMessage(conflictLabels)
                   }
 
+                  const allowEmpty = definition.allowEmpty !== false
+                  const isEditingThis = editingShortcutId === definition.id
+                  const showModified = item.customized && (isPlatformMode || !overridesLocked)
                   if (!isPlatformMode && overridesLocked) {
                     fieldBadges[item.fieldKey] = [{ label: copy.badgeLocked, tone: 'warning' }]
-                  } else if (item.customized) {
+                  }
+                  if (showModified || !controlsDisabled) {
                     fieldLabelActions[item.fieldKey] = (
-                      <span className="cxsc-modified-indicator" data-shortcut-modified={definition.id}>
-                        <span className="cxsc-modified-dot" aria-hidden="true" />
-                        <span>{isPlatformMode ? copy.platformModifiedLabel : copy.modifiedLabel}</span>
+                      <span className="cxsc-label-trailing">
+                        {showModified
+                          ? (
+                            <span className="cxsc-modified-indicator" data-shortcut-modified={definition.id}>
+                              <span className="cxsc-modified-dot" aria-hidden="true" />
+                              <span>{isPlatformMode ? copy.platformModifiedLabel : copy.modifiedLabel}</span>
+                            </span>
+                          )
+                          : null}
+                        {!controlsDisabled
+                          ? (
+                            <span
+                              className="cxsc-label-actions"
+                              data-shortcut-label-actions={definition.id}
+                              data-editing={isEditingThis ? 'true' : undefined}
+                            >
+                              <button
+                                type="button"
+                                className="cxsc-label-icon-btn"
+                                aria-label={copy.editAction}
+                                aria-pressed={isEditingThis}
+                                title={copy.editAction}
+                                data-shortcut-edit={definition.id}
+                                onClick={() => {
+                                  if (closedEditIdOnPointerDownRef.current === definition.id) {
+                                    closedEditIdOnPointerDownRef.current = undefined
+                                    setEditingShortcutId(current => (current === definition.id ? undefined : current))
+                                    return
+                                  }
+                                  setEditingShortcutId(
+                                    current => (current === definition.id ? undefined : definition.id),
+                                  )
+                                }}
+                              >
+                                <HostIcon token="edit" size={14} />
+                              </button>
+                              {allowEmpty && item.effectiveBinding !== ''
+                                ? (
+                                  <button
+                                    type="button"
+                                    className="cxsc-label-icon-btn"
+                                    data-tone="danger"
+                                    aria-label={copy.deleteAction}
+                                    title={copy.deleteAction}
+                                    data-shortcut-delete={definition.id}
+                                    onClick={() => {
+                                      setEditingShortcutId(current => (current === definition.id ? undefined : current))
+                                      handleShortcutChange(item, '')
+                                    }}
+                                  >
+                                    <HostIcon token="delete" size={14} />
+                                  </button>
+                                )
+                                : null}
+                              {item.customized
+                                ? (
+                                  <button
+                                    type="button"
+                                    className="cxsc-label-icon-btn"
+                                    aria-label={copy.resetItem}
+                                    title={copy.resetItem}
+                                    data-shortcut-reset={definition.id}
+                                    onClick={() => {
+                                      setEditingShortcutId(current => (current === definition.id ? undefined : current))
+                                      handleShortcutReset(definition.id)
+                                    }}
+                                  >
+                                    <HostIcon token="reset-configuration" size={14} />
+                                  </button>
+                                )
+                                : null}
+                            </span>
+                          )
+                          : null}
                       </span>
                     )
                   }
