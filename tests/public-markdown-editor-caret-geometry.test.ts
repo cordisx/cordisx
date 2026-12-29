@@ -3,6 +3,7 @@ import { JSDOM } from 'jsdom'
 import { describe, expect, it, vi } from 'vitest'
 import type { Shikitor } from '@shikitor/core'
 import {
+  ATTACHED_CARET_AFFINITY_SYMBOL,
   ATTACHED_CARET_GEOMETRY_SYMBOL,
   type CaretInlineReplacementSpan,
   computeImeAlignmentOffset,
@@ -13,6 +14,14 @@ import {
   resolveLiveLineBounds,
   syncAttachedScrollTop,
 } from '../packages/cli/src/renderer/host-ui/markdown-editor-caret-geometry.js'
+import {
+  classifyCursorShortcut,
+  isApplePlatform,
+  isModifierOnlyKey,
+  isVisualLineEndShortcut,
+  resolveVisualRowIndexForOffset,
+  resolveVisualWordOffset,
+} from '../packages/cli/src/renderer/host-ui/markdown-editor-keyboard-nav.js'
 
 describe('resolveLiveLineBounds', () => {
   it('computes exact line, character, lineStart, lineEnd, and lineCount across newlines and empty lines', () => {
@@ -532,6 +541,202 @@ describe('IME alignment geometry', () => {
     expect(input.style.transform).toBe('')
     expect(wrapper.dataset.cxImeAligned).toBeUndefined()
 
+    win.Element.prototype.getBoundingClientRect = origGetRect
+    win.Range.prototype.getClientRects = origRangeClientRects
+    win.close()
+  })
+})
+
+describe('cursor keyboard shortcuts and soft-wrap caret affinity', () => {
+  it('classifies macOS and non-macOS cursor/deletion shortcuts and detects platforms accurately', () => {
+    expect(isApplePlatform('macos')).toBe(true)
+    expect(isApplePlatform('ios')).toBe(true)
+    expect(isApplePlatform('linux')).toBe(false)
+    expect(isApplePlatform('windows')).toBe(false)
+    expect(isApplePlatform(undefined, { platform: 'MacIntel' })).toBe(true)
+    expect(isApplePlatform(undefined, { platform: 'Linux x86_64' })).toBe(false)
+    expect(isModifierOnlyKey('Meta')).toBe(true)
+    expect(isModifierOnlyKey('ArrowRight')).toBe(false)
+
+    const key = (
+      k: string,
+      mods: Partial<{ metaKey: boolean; altKey: boolean; ctrlKey: boolean; shiftKey: boolean; isComposing: boolean }> =
+        {},
+    ) => ({
+      key: k,
+      metaKey: mods.metaKey ?? false,
+      altKey: mods.altKey ?? false,
+      ctrlKey: mods.ctrlKey ?? false,
+      shiftKey: mods.shiftKey ?? false,
+      isComposing: mods.isComposing ?? false,
+    })
+
+    // Apple (macOS) bindings
+    expect(isVisualLineEndShortcut(key('ArrowRight', { metaKey: true }), true)).toBe(true)
+    expect(isVisualLineEndShortcut(key('ArrowRight', { metaKey: true, shiftKey: true }), true)).toBe(true)
+    expect(isVisualLineEndShortcut(key('End'), true)).toBe(true)
+    expect(isVisualLineEndShortcut(key('ArrowRight', { metaKey: true }), false)).toBe(false)
+    expect(isVisualLineEndShortcut(key('End'), false)).toBe(true)
+    expect(isVisualLineEndShortcut(key('ArrowRight', { metaKey: true, isComposing: true }), true)).toBe(false)
+
+    expect(classifyCursorShortcut(key('ArrowLeft', { metaKey: true }), true)).toBe('line-start')
+    expect(classifyCursorShortcut(key('ArrowRight', { metaKey: true }), true)).toBe('line-end')
+    expect(classifyCursorShortcut(key('ArrowUp', { metaKey: true }), true)).toBe('doc-start')
+    expect(classifyCursorShortcut(key('ArrowDown', { metaKey: true }), true)).toBe('doc-end')
+    expect(classifyCursorShortcut(key('ArrowLeft', { altKey: true }), true)).toBe('word-left')
+    expect(classifyCursorShortcut(key('ArrowRight', { altKey: true }), true)).toBe('word-right')
+    expect(classifyCursorShortcut(key('a', { ctrlKey: true }), true)).toBe('paragraph-start')
+    expect(classifyCursorShortcut(key('e', { ctrlKey: true }), true)).toBe('paragraph-end')
+    expect(classifyCursorShortcut(key('k', { ctrlKey: true }), true)).toBe('delete-line-end')
+    expect(classifyCursorShortcut(key('Backspace', { metaKey: true }), true)).toBe('delete-line-start')
+    expect(classifyCursorShortcut(key('Backspace', { altKey: true }), true)).toBe('delete-word-left')
+    expect(classifyCursorShortcut(key('Delete', { altKey: true }), true)).toBe('delete-word-right')
+
+    // Non-Apple (Windows / Linux) bindings
+    expect(classifyCursorShortcut(key('Home'), false)).toBe('line-start')
+    expect(classifyCursorShortcut(key('End'), false)).toBe('line-end')
+    expect(classifyCursorShortcut(key('Home', { ctrlKey: true }), false)).toBe('doc-start')
+    expect(classifyCursorShortcut(key('End', { ctrlKey: true }), false)).toBe('doc-end')
+    expect(classifyCursorShortcut(key('ArrowLeft', { ctrlKey: true }), false)).toBe('word-left')
+    expect(classifyCursorShortcut(key('ArrowRight', { ctrlKey: true }), false)).toBe('word-right')
+    expect(classifyCursorShortcut(key('Backspace', { ctrlKey: true }), false)).toBe('delete-word-left')
+    expect(classifyCursorShortcut(key('Delete', { ctrlKey: true }), false)).toBe('delete-word-right')
+  })
+
+  it('resolves word navigation treating atomic pills as single indivisible words across ASCII, CJK, and newlines', () => {
+    const pill = '[[quote:9f8c7b6a-5432-4109-8765-43210fedcba9]]'
+    const text = `prefix ${pill} suffix\nhello world`
+    const pillStart = text.indexOf(pill)
+    const pillEnd = pillStart + pill.length
+    const ranges = [{ start: pillStart, end: pillEnd, interaction: 'atomic' as const }]
+
+    // Jumping left across pill from immediately after pill, after trailing space, or from inside pill.
+    expect(resolveVisualWordOffset(text, pillEnd, 'left', ranges)).toBe(pillStart)
+    expect(resolveVisualWordOffset(text, pillEnd + 1, 'left', ranges)).toBe(pillStart)
+    expect(resolveVisualWordOffset(text, pillStart + 10, 'left', ranges)).toBe(pillStart)
+    expect(resolveVisualWordOffset(text, pillEnd + 7, 'left', ranges)).toBe(pillEnd + 1)
+    expect(resolveVisualWordOffset(text, pillStart, 'left', ranges)).toBe(0)
+
+    // Jumping right across pill from before space, at pill start, or inside pill.
+    expect(resolveVisualWordOffset(text, pillStart, 'right', ranges)).toBe(pillEnd)
+    expect(resolveVisualWordOffset(text, pillStart - 1, 'right', ranges)).toBe(pillEnd)
+    expect(resolveVisualWordOffset(text, pillStart + 10, 'right', ranges)).toBe(pillEnd)
+    expect(resolveVisualWordOffset(text, 0, 'right', ranges)).toBe(6)
+    expect(resolveVisualWordOffset(text, pillEnd, 'right', ranges)).toBe(pillEnd + 7)
+
+    // Across newline into English words.
+    const line2Start = text.indexOf('hello')
+    expect(resolveVisualWordOffset(text, line2Start + 5, 'right', ranges)).toBe(text.length)
+    expect(resolveVisualWordOffset(text, text.length, 'left', ranges)).toBe(text.indexOf('world'))
+    expect(resolveVisualWordOffset(text, line2Start, 'left', ranges)).toBe(pillEnd + 1)
+
+    // CJK text adjacent to an atomic pill jumps cleanly across the pill without getting trapped.
+    const cjk = `前文 ${pill} 测试`
+    const cjkStart = cjk.indexOf(pill)
+    const cjkEnd = cjkStart + pill.length
+    const cjkRanges = [{ start: cjkStart, end: cjkEnd, interaction: 'atomic' as const }]
+    expect(resolveVisualWordOffset(cjk, cjkEnd, 'left', cjkRanges)).toBe(cjkStart)
+    expect(resolveVisualWordOffset(cjk, cjkStart, 'right', cjkRanges)).toBe(cjkEnd)
+    expect(resolveVisualWordOffset(cjk, cjk.length, 'left', cjkRanges)).toBeLessThan(cjk.length)
+    expect(resolveVisualWordOffset(cjk, cjk.length, 'left', cjkRanges)).toBeGreaterThanOrEqual(cjkEnd + 1)
+  })
+
+  it('disambiguates soft-wrap boundaries by caret affinity and keeps upstream affinity on Cmd+Right without keyup', () => {
+    const rows = [
+      { startOffset: 0, endOffset: 20, top: 0, bottom: 21, left: 0, right: 320, isSoftWrappedEnd: true },
+      { startOffset: 20, endOffset: 35, top: 21, bottom: 42, left: 0, right: 200, isSoftWrappedEnd: false },
+    ]
+    expect(resolveVisualRowIndexForOffset(rows, 20, 'upstream')).toBe(0)
+    expect(resolveVisualRowIndexForOffset(rows, 20, 'downstream')).toBe(1)
+
+    const dom = new JSDOM('<!doctype html><body><div class="cxr-markdown-editor"></div></body>')
+    const win = dom.window
+    const doc = win.document
+    const wrapper = doc.querySelector<HTMLElement>('.cxr-markdown-editor')!
+    const target = doc.createElement('div')
+    target.className = 'shikitor shikitor--attached'
+    const container = doc.createElement('div')
+    container.className = 'shikitor-container'
+    const output = doc.createElement('div')
+    output.className = 'shikitor-output'
+    container.append(output)
+    target.append(container)
+    const input = doc.createElement('textarea')
+    input.style.lineHeight = '22px'
+    input.style.whiteSpace = 'pre-wrap'
+    input.style.padding = '0px'
+    input.value = 'abcdefghij0123456789klmno'
+    wrapper.append(target, input)
+
+    const CHAR_W = 10
+    const LINE_H = 22
+    const WIDTH = 100 // 10 chars per visual row -> wraps at offset 10 and 20
+    const makeRect = (left: number, top: number, width: number, height: number): DOMRect => ({
+      x: left,
+      y: top,
+      left,
+      top,
+      right: left + width,
+      bottom: top + height,
+      width,
+      height,
+      toJSON: () => ({}),
+    })
+    Object.defineProperty(input, 'clientWidth', { configurable: true, value: WIDTH })
+    Object.defineProperty(container, 'clientWidth', { configurable: true, value: WIDTH })
+
+    const origGetRect = win.Element.prototype.getBoundingClientRect
+    win.Element.prototype.getBoundingClientRect = function(this: Element) {
+      const mirror = doc.querySelector<HTMLElement>('[data-cordisx-caret-mirror="true"]')
+      if (mirror !== null && this === mirror) return makeRect(0, 0, WIDTH, 66)
+      return origGetRect.call(this)
+    }
+    const origRangeClientRects = win.Range.prototype.getClientRects
+    win.Range.prototype.getClientRects = function(this: Range) {
+      const mirror = doc.querySelector<HTMLElement>('[data-cordisx-caret-mirror="true"]')
+      if (mirror !== null && this.startContainer.nodeType === 3 && mirror.contains(this.startContainer)) {
+        const idx = this.startOffset
+        const row = Math.floor(idx / 10)
+        const col = idx % 10
+        return [makeRect(col * CHAR_W, row * LINE_H, CHAR_W, LINE_H)] as unknown as DOMRectList
+      }
+      return origRangeClientRects ? origRangeClientRects.call(this) : ([] as unknown as DOMRectList)
+    }
+
+    const mockEditor = {
+      element: target,
+      inputElement: input,
+      input: { platform: 'macos' },
+      cursor: { offset: 0, line: 1, character: 0 },
+      optionsRef: { current: { plugins: [], cursor: 0 } },
+      _getCursorAbsolutePosition: vi.fn(() => ({ x: 0, y: 0 })),
+    } as unknown as Shikitor & {
+      [ATTACHED_CARET_AFFINITY_SYMBOL]?: { get: () => string; set: (a: 'downstream' | 'upstream', o?: number) => void }
+    }
+
+    input.focus()
+    input.setSelectionRange(0, 0)
+    const controller = installAttachedCaretGeometry(input, mockEditor)
+
+    // Simulate macOS Cmd+Right on row 1 (no keyup event fired while Meta is held):
+    // selection lands at wrap boundary offset 10 -> caret must paint at row 1 right edge (y=0, x=98), NOT row 2 (y=22, x=0).
+    input.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ArrowRight', metaKey: true, bubbles: true }))
+    input.setSelectionRange(10, 10)
+    input.dispatchEvent(new win.Event('selectionchange'))
+    expect(mockEditor[ATTACHED_CARET_AFFINITY_SYMBOL]?.get()).toBe('upstream')
+    expect(target.style.getPropertyValue('--shikitor-cursor-t')).toBe('0px')
+    expect(target.style.getPropertyValue('--shikitor-cursor-l')).toBe('98px')
+
+    // Subsequent Cmd+Left from row 2 end landing on offset 10 clears upstream -> paints at row 2 left edge (y=22, x=0).
+    input.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ArrowLeft', metaKey: true, bubbles: true }))
+    input.setSelectionRange(10, 10)
+    input.dispatchEvent(new win.Event('selectionchange'))
+    expect(mockEditor[ATTACHED_CARET_AFFINITY_SYMBOL]?.get()).toBe('downstream')
+    expect(target.style.getPropertyValue('--shikitor-cursor-t')).toBe('22px')
+    expect(target.style.getPropertyValue('--shikitor-cursor-l')).toBe('0px')
+
+    controller.dispose()
+    expect(mockEditor[ATTACHED_CARET_AFFINITY_SYMBOL]).toBeUndefined()
     win.Element.prototype.getBoundingClientRect = origGetRect
     win.Range.prototype.getClientRects = origRangeClientRects
     win.close()

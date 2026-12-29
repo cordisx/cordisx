@@ -8,8 +8,15 @@ import {
   resolveCompositionAnchorOffset,
 } from './markdown-editor-ime-alignment.js'
 import { type DomCaretPosition, resolveDomCaretPosition } from './markdown-editor-inline-dom.js'
+import {
+  type CaretAffinity,
+  isApplePlatform,
+  isModifierOnlyKey,
+  isVisualLineEndShortcut,
+} from './markdown-editor-keyboard-nav.js'
 
 export {
+  type CaretAffinity,
   computeImeAlignmentOffset,
   type ImeAlignmentOffset,
   type ImeAlignmentOffsetInput,
@@ -18,6 +25,12 @@ export {
 }
 
 export const ATTACHED_CARET_GEOMETRY_SYMBOL = Symbol.for('cordisx.shikitor.attachedCaretGeometry')
+export const ATTACHED_CARET_AFFINITY_SYMBOL = Symbol.for('cordisx.shikitor.attachedCaretAffinity')
+
+export interface AttachedCaretAffinityBridge {
+  readonly get: () => CaretAffinity
+  readonly set: (affinity: CaretAffinity, offset?: number) => void
+}
 
 const CARET_WIDTH_PX = 2
 const FALLBACK_LINE_HEIGHT_PX = 22
@@ -49,6 +62,7 @@ export interface LiveLineBounds {
 
 interface ShikitorCaretInternal extends Shikitor {
   [ATTACHED_CARET_GEOMETRY_SYMBOL]?: boolean
+  [ATTACHED_CARET_AFFINITY_SYMBOL]?: AttachedCaretAffinityBridge
   _getCursorAbsolutePosition?: (
     cursor: { readonly line: number; readonly character: number; readonly offset: number },
     lineOffset?: number,
@@ -272,6 +286,38 @@ function resolveMirrorWidth(
   return inputContentWidth > 0 ? inputContentWidth : containerWidth
 }
 
+function findMirrorSegmentRectAt(
+  doc: Document,
+  segments: readonly MirrorSegment[],
+  offset: number,
+  side: 'before' | 'at',
+): DOMRect | undefined {
+  if (side === 'before') {
+    const prevOffset = offset - 1
+    for (let index = segments.length - 1; index >= 0; index--) {
+      const segment = segments[index]!
+      if (segment.kind === 'pill' && offset === segment.end) {
+        const rect = segment.element.getBoundingClientRect()
+        if (rect.width > 0 || rect.height > 0) return rect
+      } else if (segment.kind === 'text' && prevOffset >= segment.start && prevOffset < segment.end) {
+        const rect = measureRangeCharRect(doc, segment.node, prevOffset - segment.start)
+        if (rect !== undefined) return rect
+      }
+    }
+    return undefined
+  }
+  for (const segment of segments) {
+    if (segment.kind === 'pill' && offset === segment.start) {
+      const rect = segment.element.getBoundingClientRect()
+      if (rect.width > 0 || rect.height > 0) return rect
+    } else if (segment.kind === 'text' && offset >= segment.start && offset < segment.end) {
+      const rect = measureRangeCharRect(doc, segment.node, offset - segment.start)
+      if (rect !== undefined) return rect
+    }
+  }
+  return undefined
+}
+
 /**
  * Measures exact caret coordinates in an off-screen CSSOM-styled mirror that
  * matches the attached textarea's exact content width, typography, wrapping
@@ -285,6 +331,7 @@ export function measureMirrorCaretPosition(
   rawOffset: number,
   lineHeight: number,
   replacements: readonly CaretInlineReplacementSpan[] = [],
+  affinity: CaretAffinity = 'downstream',
 ): DomCaretPosition | undefined {
   const doc = input.ownerDocument
   const view = doc.defaultView
@@ -365,6 +412,22 @@ export function measureMirrorCaretPosition(
     if (rect.height > 0 || rect.width > 0) return toContent(rect.left, rect.top, rect.height || lineHeight)
   }
 
+  // Soft-wrap boundary with upstream affinity (e.g. Cmd+Right / End on visual row 1):
+  // keep the caret at the right edge of the preceding visual row instead of column 0 of the next row.
+  if (
+    affinity === 'upstream'
+    && offset > 0
+    && offset < text.length
+    && text[offset - 1] !== '\n'
+    && text[offset] !== '\n'
+  ) {
+    const prevRect = findMirrorSegmentRectAt(doc, segments, offset, 'before')
+    const currRect = findMirrorSegmentRectAt(doc, segments, offset, 'at')
+    if (prevRect !== undefined && currRect !== undefined && currRect.top > prevRect.bottom - 1) {
+      return toContent(prevRect.right, prevRect.top, prevRect.height)
+    }
+  }
+
   // Exact pill start/end or inside an atomic pill.
   for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex++) {
     const segment = segments[segmentIndex]!
@@ -375,21 +438,23 @@ export function measureMirrorCaretPosition(
     if (offset === segment.start) return toContent(pillRect.left, pillRect.top, pillRect.height)
     if (offset === segment.end) {
       // If another pill or text character starts at this exact offset on the next wrapped row, prefer its left edge.
-      const nextSegment = segments[segmentIndex + 1]
-      if (nextSegment?.kind === 'pill' && nextSegment.start === offset) {
-        const nextRect = nextSegment.element.getBoundingClientRect()
-        if (nextRect.top > pillRect.bottom - 1 && (nextRect.width > 0 || nextRect.height > 0)) {
-          return toContent(nextRect.left, nextRect.top, nextRect.height)
-        }
-      } else if (
-        nextSegment?.kind === 'text'
-        && nextSegment.start === offset
-        && nextSegment.end > nextSegment.start
-        && text[offset] !== '\n'
-      ) {
-        const nextCharRect = measureRangeCharRect(doc, nextSegment.node, 0)
-        if (nextCharRect !== undefined && nextCharRect.top > pillRect.bottom - 1) {
-          return toContent(nextCharRect.left, nextCharRect.top, nextCharRect.height)
+      if (affinity !== 'upstream') {
+        const nextSegment = segments[segmentIndex + 1]
+        if (nextSegment?.kind === 'pill' && nextSegment.start === offset) {
+          const nextRect = nextSegment.element.getBoundingClientRect()
+          if (nextRect.top > pillRect.bottom - 1 && (nextRect.width > 0 || nextRect.height > 0)) {
+            return toContent(nextRect.left, nextRect.top, nextRect.height)
+          }
+        } else if (
+          nextSegment?.kind === 'text'
+          && nextSegment.start === offset
+          && nextSegment.end > nextSegment.start
+          && text[offset] !== '\n'
+        ) {
+          const nextCharRect = measureRangeCharRect(doc, nextSegment.node, 0)
+          if (nextCharRect !== undefined && nextCharRect.top > pillRect.bottom - 1) {
+            return toContent(nextCharRect.left, nextCharRect.top, nextCharRect.height)
+          }
         }
       }
       return toContent(pillRect.right, pillRect.top, pillRect.height)
@@ -494,6 +559,53 @@ export function installAttachedCaretGeometry(
   let mirror: HTMLDivElement | undefined
   let active = true
   let syncFrame: number | undefined
+  let keydownSyncFrame: number | undefined
+  let caretAffinity: CaretAffinity = 'downstream'
+  let affinityOffset: number | undefined
+  let affinityValue: string | undefined
+  let pendingLineEndAffinity = false
+
+  const detectApple = (): boolean => {
+    let platform: string | undefined
+    try {
+      platform = (shikitor as { readonly input?: { readonly platform?: string } }).input?.platform
+    } catch {
+      platform = undefined
+    }
+    return isApplePlatform(platform, view?.navigator)
+  }
+
+  const clearAffinity = () => {
+    pendingLineEndAffinity = false
+    caretAffinity = 'downstream'
+    affinityOffset = undefined
+    affinityValue = undefined
+  }
+
+  const setCaretAffinity = (next: CaretAffinity, offset?: number) => {
+    pendingLineEndAffinity = false
+    caretAffinity = next
+    if (next === 'upstream') {
+      affinityOffset = offset ?? resolveSelectionFocusOffset(input)
+      affinityValue = input.value
+    } else {
+      affinityOffset = undefined
+      affinityValue = undefined
+    }
+  }
+
+  const resolveEffectiveAffinity = (liveValue: string, clampedOffset: number): CaretAffinity =>
+    caretAffinity === 'upstream' && affinityOffset === clampedOffset && affinityValue === liveValue
+      ? 'upstream'
+      : 'downstream'
+
+  const commitPendingAffinity = () => {
+    if (!pendingLineEndAffinity) return
+    pendingLineEndAffinity = false
+    caretAffinity = 'upstream'
+    affinityOffset = resolveSelectionFocusOffset(input)
+    affinityValue = input.value
+  }
 
   const getMirror = (): HTMLDivElement => {
     if (mirror === undefined) {
@@ -525,12 +637,22 @@ export function installAttachedCaretGeometry(
     clampedOffset: number,
     lh: number,
     replacements: readonly CaretInlineReplacementSpan[],
+    affinity: CaretAffinity = 'downstream',
   ): DomCaretPosition | undefined => {
     if (replacements.length > 0 && doesHtmlOutputMatchLiveValue(output, liveValue, replacements)) {
-      const domPos = resolveDomCaretPosition(output, container, liveValue, clampedOffset, lh)
+      const domPos = resolveDomCaretPosition(output, container, liveValue, clampedOffset, lh, affinity)
       if (domPos !== undefined) return domPos
     }
-    return measureMirrorCaretPosition(getMirror(), input, container, liveValue, clampedOffset, lh, replacements)
+    return measureMirrorCaretPosition(
+      getMirror(),
+      input,
+      container,
+      liveValue,
+      clampedOffset,
+      lh,
+      replacements,
+      affinity,
+    )
   }
 
   const computeCaretPosition = (
@@ -545,7 +667,8 @@ export function installAttachedCaretGeometry(
     const clampedOffset = Math.max(0, Math.min(liveValue.length, Math.trunc(rawOffset)))
     const lh = lineHeightPx()
     const replacements = options.getInlineReplacements?.(liveValue) ?? []
-    const resolved = resolveVisualPosition(liveValue, clampedOffset, lh, replacements)
+    const affinity = resolveEffectiveAffinity(liveValue, clampedOffset)
+    const resolved = resolveVisualPosition(liveValue, clampedOffset, lh, replacements, affinity)
     if (resolved !== undefined) {
       const y = lineOffset < 0
         ? resolved.yTop + (lineOffset + 1) * lh
@@ -590,42 +713,99 @@ export function installAttachedCaretGeometry(
 
   const scheduleSync = () => {
     if (!active) return
-    if (view === null) {
+    if (view === null || typeof view.requestAnimationFrame !== 'function') {
       sync()
       return
     }
-    if (syncFrame !== undefined) view.cancelAnimationFrame(syncFrame)
+    if (syncFrame !== undefined && typeof view.cancelAnimationFrame === 'function') {
+      view.cancelAnimationFrame(syncFrame)
+    }
     syncFrame = view.requestAnimationFrame(() => {
       syncFrame = undefined
       sync()
     })
   }
 
+  const scheduleKeydownSync = () => {
+    if (!active) return
+    if (view === null || typeof view.requestAnimationFrame !== 'function') {
+      return
+    }
+    if (keydownSyncFrame !== undefined && typeof view.cancelAnimationFrame === 'function') {
+      view.cancelAnimationFrame(keydownSyncFrame)
+    }
+    keydownSyncFrame = view.requestAnimationFrame(() => {
+      keydownSyncFrame = undefined
+      commitPendingAffinity()
+      sync()
+    })
+  }
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || isModifierOnlyKey(event.key)) return
+    const apple = detectApple()
+    if (isVisualLineEndShortcut(event, apple)) {
+      pendingLineEndAffinity = true
+      scheduleKeydownSync()
+      return
+    }
+    clearAffinity()
+    // On macOS, holding Cmd (Meta) suppresses keyup for non-modifier keys such as
+    // ArrowLeft/ArrowUp/ArrowDown, so always queue a post-navigation frame sync.
+    if (
+      event.metaKey || event.ctrlKey || event.altKey
+      || event.key === 'ArrowLeft' || event.key === 'ArrowRight'
+      || event.key === 'ArrowUp' || event.key === 'ArrowDown'
+      || event.key === 'Home' || event.key === 'End'
+    ) {
+      scheduleKeydownSync()
+    }
+  }
+
   const onInput = () => {
+    clearAffinity()
     sync()
     queueMicrotask(() => {
       if (active) sync()
     })
   }
 
-  const onSelectionChange = () => {
-    if (doc.activeElement === input) sync()
+  const onSelectionSync = () => {
+    commitPendingAffinity()
+    sync()
+  }
+
+  const onDocumentSelectionChange = () => {
+    if (doc.activeElement === input) {
+      commitPendingAffinity()
+      sync()
+    }
   }
 
   const onScroll = () => {
     sync()
   }
 
+  const affinityBridge: AttachedCaretAffinityBridge = {
+    get: () => resolveEffectiveAffinity(input.value, resolveSelectionFocusOffset(input)),
+    set: setCaretAffinity,
+  }
+
   shikitor[ATTACHED_CARET_GEOMETRY_SYMBOL] = true
+  shikitor[ATTACHED_CARET_AFFINITY_SYMBOL] = affinityBridge
   shikitor._getCursorAbsolutePosition = computeCaretPosition
 
+  input.addEventListener('keydown', onKeyDown)
   input.addEventListener('input', onInput)
-  input.addEventListener('select', sync)
-  input.addEventListener('keyup', sync)
-  input.addEventListener('mouseup', sync)
+  input.addEventListener('select', onSelectionSync)
+  input.addEventListener('selectionchange', onSelectionSync)
+  input.addEventListener('keyup', onSelectionSync)
+  input.addEventListener('pointerdown', clearAffinity)
+  input.addEventListener('mouseup', onSelectionSync)
   input.addEventListener('focus', sync)
+  input.addEventListener('blur', clearAffinity)
   input.addEventListener('scroll', onScroll)
-  doc.addEventListener('selectionchange', onSelectionChange)
+  doc.addEventListener('selectionchange', onDocumentSelectionChange)
 
   const Resize = view?.ResizeObserver
   const resizeObserver = Resize === undefined ? undefined : new Resize(scheduleSync)
@@ -647,21 +827,32 @@ export function installAttachedCaretGeometry(
     dispose() {
       active = false
       imeAlignment.dispose()
-      if (syncFrame !== undefined) view?.cancelAnimationFrame(syncFrame)
+      if (syncFrame !== undefined && typeof view?.cancelAnimationFrame === 'function') {
+        view.cancelAnimationFrame(syncFrame)
+      }
       syncFrame = undefined
+      if (keydownSyncFrame !== undefined && typeof view?.cancelAnimationFrame === 'function') {
+        view.cancelAnimationFrame(keydownSyncFrame)
+      }
+      keydownSyncFrame = undefined
       resizeObserver?.disconnect()
       outputObserver?.disconnect()
+      input.removeEventListener('keydown', onKeyDown)
       input.removeEventListener('input', onInput)
-      input.removeEventListener('select', sync)
-      input.removeEventListener('keyup', sync)
-      input.removeEventListener('mouseup', sync)
+      input.removeEventListener('select', onSelectionSync)
+      input.removeEventListener('selectionchange', onSelectionSync)
+      input.removeEventListener('keyup', onSelectionSync)
+      input.removeEventListener('pointerdown', clearAffinity)
+      input.removeEventListener('mouseup', onSelectionSync)
       input.removeEventListener('focus', sync)
+      input.removeEventListener('blur', clearAffinity)
       input.removeEventListener('scroll', onScroll)
-      doc.removeEventListener('selectionchange', onSelectionChange)
+      doc.removeEventListener('selectionchange', onDocumentSelectionChange)
       if (shikitor._getCursorAbsolutePosition === computeCaretPosition) {
         shikitor._getCursorAbsolutePosition = previousCursorPosition
       }
       delete shikitor[ATTACHED_CARET_GEOMETRY_SYMBOL]
+      delete shikitor[ATTACHED_CARET_AFFINITY_SYMBOL]
       mirror?.remove()
       mirror = undefined
     },

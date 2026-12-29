@@ -387,7 +387,11 @@ describe('PublicMarkdownEditor inlineReplacements lifecycle', () => {
 })
 
 describe('markdown editor inline-replacement plugin (attached mode)', () => {
-  function createAttachedHarness(value: string, pillRange: { start: number; end: number }) {
+  function createAttachedHarness(
+    value: string,
+    pillRange: { start: number; end: number },
+    platform: 'macos' | 'linux' = 'macos',
+  ) {
     const view = setupDom()
     const wrapper = view.document.createElement('div')
     wrapper.className = 'cxr-markdown-editor'
@@ -435,6 +439,7 @@ describe('markdown editor inline-replacement plugin (attached mode)', () => {
     const mockShikitor = {
       element: target,
       inputElement: input,
+      input: { platform },
       get value() {
         return input.value
       },
@@ -505,6 +510,153 @@ describe('markdown editor inline-replacement plugin (attached mode)', () => {
     expect(harness2.input.value).toBe('前文  后文')
     expect(harness2.callbacks.onValueChange).toHaveBeenCalledWith('前文  后文')
     harness2.dispose()
+  })
+
+  it('handles Cmd/Opt/Ctrl/Home/End cursor navigation and atomic-safe range deletion without corrupting pills', () => {
+    const pill = '[[quote:9f8c7b6a-5432-4109-8765-43210fedcba9]]'
+    const value = `前文 ${pill} 后文\n第二行`
+    const start = 3
+    const end = start + pill.length
+    const line1End = value.indexOf('\n')
+    const harness = createAttachedHarness(value, { start, end }, 'macos')
+    harness.input.focus()
+
+    // Cmd+Right jumps to end of line 1 (past pill AND trailing text).
+    harness.input.setSelectionRange(0, 0)
+    harness.input.dispatchEvent(
+      new harness.view.KeyboardEvent('keydown', { key: 'ArrowRight', metaKey: true, bubbles: true, cancelable: true }),
+    )
+    expect([harness.input.selectionStart, harness.input.selectionEnd]).toEqual([line1End, line1End])
+
+    // Cmd+Left jumps back to offset 0 (not trapped at pill end).
+    harness.input.dispatchEvent(
+      new harness.view.KeyboardEvent('keydown', { key: 'ArrowLeft', metaKey: true, bubbles: true, cancelable: true }),
+    )
+    expect([harness.input.selectionStart, harness.input.selectionEnd]).toEqual([0, 0])
+
+    // Shift+Cmd+Right selects entire line 1 including pill and trailing text.
+    harness.input.dispatchEvent(
+      new harness.view.KeyboardEvent('keydown', {
+        key: 'ArrowRight',
+        metaKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+    expect([harness.input.selectionStart, harness.input.selectionEnd, harness.input.selectionDirection]).toEqual([
+      0,
+      line1End,
+      'forward',
+    ])
+
+    // Shift+Cmd+Left from line 1 end selects entire line 1 backward.
+    harness.input.setSelectionRange(line1End, line1End)
+    harness.input.dispatchEvent(
+      new harness.view.KeyboardEvent('keydown', {
+        key: 'ArrowLeft',
+        metaKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+    expect([harness.input.selectionStart, harness.input.selectionEnd, harness.input.selectionDirection]).toEqual([
+      0,
+      line1End,
+      'backward',
+    ])
+
+    // Opt+Left right after pill jumps cleanly to pill start (never trapped at end).
+    harness.input.setSelectionRange(end, end)
+    harness.input.dispatchEvent(
+      new harness.view.KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true }),
+    )
+    expect([harness.input.selectionStart, harness.input.selectionEnd]).toEqual([start, start])
+
+    // Opt+Right right before pill jumps cleanly to pill end.
+    harness.input.dispatchEvent(
+      new harness.view.KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true, cancelable: true }),
+    )
+    expect([harness.input.selectionStart, harness.input.selectionEnd]).toEqual([end, end])
+
+    // Cmd+Down / Cmd+Up jump to document end / start.
+    harness.input.dispatchEvent(
+      new harness.view.KeyboardEvent('keydown', { key: 'ArrowDown', metaKey: true, bubbles: true, cancelable: true }),
+    )
+    expect([harness.input.selectionStart, harness.input.selectionEnd]).toEqual([value.length, value.length])
+    harness.input.dispatchEvent(
+      new harness.view.KeyboardEvent('keydown', { key: 'ArrowUp', metaKey: true, bubbles: true, cancelable: true }),
+    )
+    expect([harness.input.selectionStart, harness.input.selectionEnd]).toEqual([0, 0])
+
+    // Ctrl+E / Ctrl+A jump to logical line end / start.
+    harness.input.dispatchEvent(
+      new harness.view.KeyboardEvent('keydown', { key: 'e', ctrlKey: true, bubbles: true, cancelable: true }),
+    )
+    expect([harness.input.selectionStart, harness.input.selectionEnd]).toEqual([line1End, line1End])
+    harness.input.dispatchEvent(
+      new harness.view.KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true }),
+    )
+    expect([harness.input.selectionStart, harness.input.selectionEnd]).toEqual([0, 0])
+
+    // Cmd+Backspace at line 1 end deletes entire line 1 cleanly without slicing raw [[quote:...]] markup.
+    harness.input.setSelectionRange(line1End, line1End)
+    harness.input.dispatchEvent(
+      new harness.view.KeyboardEvent('keydown', { key: 'Backspace', metaKey: true, bubbles: true, cancelable: true }),
+    )
+    expect(harness.input.value).toBe('\n第二行')
+    expect(harness.input.selectionStart).toBe(0)
+    harness.dispose()
+
+    // Opt+Backspace right after pill deletes only the pill atomically; Opt+Delete before pill deletes pill atomically.
+    const harnessWordDel = createAttachedHarness(`前文 ${pill} 后文`, { start, end }, 'macos')
+    harnessWordDel.input.focus()
+    harnessWordDel.input.setSelectionRange(end, end)
+    harnessWordDel.input.dispatchEvent(
+      new harnessWordDel.view.KeyboardEvent('keydown', {
+        key: 'Backspace',
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+    expect(harnessWordDel.input.value).toBe('前文  后文')
+    expect(harnessWordDel.input.selectionStart).toBe(start)
+    harnessWordDel.dispose()
+
+    // Non-macOS (Linux/Windows): Ctrl+Left/Right, Home/End, Ctrl+Backspace work atomically.
+    const linuxHarness = createAttachedHarness(`前文 ${pill} 后文`, { start, end }, 'linux')
+    linuxHarness.input.focus()
+    linuxHarness.input.setSelectionRange(end, end)
+    linuxHarness.input.dispatchEvent(
+      new linuxHarness.view.KeyboardEvent('keydown', {
+        key: 'ArrowLeft',
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+    expect(linuxHarness.input.selectionStart).toBe(start)
+    linuxHarness.input.dispatchEvent(
+      new linuxHarness.view.KeyboardEvent('keydown', {
+        key: 'End',
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+    expect(linuxHarness.input.selectionStart).toBe(`前文 ${pill} 后文`.length)
+    linuxHarness.input.setSelectionRange(end, end)
+    linuxHarness.input.dispatchEvent(
+      new linuxHarness.view.KeyboardEvent('keydown', {
+        key: 'Backspace',
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+    expect(linuxHarness.input.value).toBe('前文  后文')
+    linuxHarness.dispose()
   })
 
   it('fires hover, click, and remove callbacks cleanly with atomic caret placement', () => {
