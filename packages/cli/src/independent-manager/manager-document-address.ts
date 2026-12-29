@@ -17,6 +17,7 @@ const single = [
   'web-access',
   'share-links',
   'appearance',
+  'shortcuts',
   'mesh',
   'model-connection-create',
   'marketplace-sources',

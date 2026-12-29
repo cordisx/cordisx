@@ -74,7 +74,7 @@ export function canAccessManagerRoute(
   if (policy.isAdmin) return true
   if (route.kind === 'guest-share' || route.kind === 'unavailable') return true
   if (
-    route.kind === 'appearance' || route.kind === 'model-defaults'
+    route.kind === 'appearance' || route.kind === 'shortcuts' || route.kind === 'model-defaults'
     || route.kind === 'notification-rules' || route.kind === 'about-acknowledgements'
   ) {
     return true

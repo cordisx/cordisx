@@ -104,6 +104,7 @@ export function resolveBuiltinSettingsGroupId(raw: string | undefined): CordisXM
 /** Compact bilingual keyword aliases for built-in Settings destinations beyond their own label/key/group. */
 const BUILTIN_ITEM_KEYWORDS: Readonly<Record<string, string>> = Object.freeze({
   appearance: 'pwa theme dark light 主题',
+  shortcuts: 'shortcut shortcuts keybind keybinding hotkey send enter 快捷键 按键 热键 发送 回车',
   'model-services': 'provider openai claude gemini',
   'model-usage': 'token cost pricing 花费 计价',
   'chat-execution': 'approval sandbox 沙箱',
@@ -146,6 +147,7 @@ interface SearchablePluginSettingsEntry extends ManagerSettingsNavigationItemSna
 
 type BuiltinDirectTab =
   | 'appearance'
+  | 'shortcuts'
   | 'model-usage'
   | 'chat-execution'
   | 'pane-observability'
@@ -194,6 +196,7 @@ const LABELS = {
     '清空搜索',
     '界面',
     '界面与导航',
+    '快捷键',
     '模型',
     '会话',
     '执行与审批',
@@ -222,6 +225,7 @@ const LABELS = {
     'Clear search',
     'Interface',
     'Interface & Navigation',
+    'Shortcuts',
     'Models',
     'Sessions',
     'Execution & approvals',
@@ -298,6 +302,7 @@ export function StandaloneSettingsNavigation({
     searchReset,
     interfaceGroup,
     appearance,
+    shortcuts,
     modelsGroup,
     sessionsGroup,
     chatExecution,
@@ -331,7 +336,7 @@ export function StandaloneSettingsNavigation({
     || (kind === 'mesh-discovery-settings' && route.from === 'mesh')
   const authProvidersActive = kind === 'auth-providers' || kind === 'auth-provider' || kind === 'auth-global-policy'
   const apiKeysActive = kind === 'api-keys' || kind === 'api-key-detail'
-  const primary = kind === 'appearance' || modelUsageActive || meshActive || meshTopologyActive
+  const primary = kind === 'appearance' || kind === 'shortcuts' || modelUsageActive || meshActive || meshTopologyActive
       || kind === 'chat-execution' || kind === 'pane-observability' || kind === 'share-links' || accountsActive
       || rolesActive || authProvidersActive
       || apiKeysActive || kind === 'web-access' || kind === 'notification-rules' || kind === 'manager-content'
@@ -365,7 +370,10 @@ export function StandaloneSettingsNavigation({
     [
       'interface',
       interfaceGroup,
-      [['appearance', appearance, 'content.palette', kind === 'appearance', true, 'host:palette']],
+      [
+        ['appearance', appearance, 'content.palette', kind === 'appearance', true, 'host:palette'],
+        ['shortcuts', shortcuts, 'host:keyboard', kind === 'shortcuts', true],
+      ],
     ],
     [
       'models',

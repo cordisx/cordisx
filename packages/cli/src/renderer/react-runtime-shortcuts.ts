@@ -1,0 +1,45 @@
+import {
+  getShortcutBinding,
+  registerShortcutDefinitions,
+  resetAllShortcutOverrides,
+  resetShortcutOverride,
+  setShortcutOverride,
+  useRegisteredShortcuts,
+  useShortcutBinding,
+  useShortcutBindings,
+} from './host-ui/shortcut-registry.js'
+import {
+  detectShortcutPlatform,
+  findShortcutSceneConflicts,
+  formatShortcutLabel,
+  formatShortcutTokens,
+  matchesShortcutEvent,
+  normalizeShortcutBinding,
+  normalizeShortcutFromEvent,
+  parseShortcutBinding,
+  resolveDefaultShortcutBinding,
+  resolveLocalizedShortcutText,
+} from '../shortcuts.js'
+
+export const SHARED_REACT_SHORTCUT_UI = Object.freeze({
+  registerShortcutDefinitions,
+  useRegisteredShortcuts,
+  getShortcutBinding,
+  useShortcutBinding,
+  useShortcutBindings,
+  setShortcutOverride,
+  resetShortcutOverride,
+  resetAllShortcutOverrides,
+  detectShortcutPlatform,
+  findShortcutSceneConflicts,
+  formatShortcutLabel,
+  formatShortcutTokens,
+  matchesShortcutEvent,
+  normalizeShortcutBinding,
+  normalizeShortcutFromEvent,
+  parseShortcutBinding,
+  resolveDefaultShortcutBinding,
+  resolveLocalizedShortcutText,
+})
+
+export type SharedReactShortcutUi = typeof SHARED_REACT_SHORTCUT_UI

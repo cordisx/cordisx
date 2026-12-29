@@ -5,6 +5,14 @@ import {
   HOST_MODEL_PREFERENCES_CONFIG_NAMESPACE,
 } from './layered-config-namespaces.js'
 import {
+  HOST_SHORTCUTS_CONFIG_NAMESPACE,
+  HOST_SHORTCUTS_NAMESPACE,
+  isValidShortcutCatalogMap,
+  isValidShortcutOverridesMap,
+  normalizeShortcutCatalogMap,
+  normalizeShortcutOverridesMap,
+} from './layered-config-shortcuts.js'
+import {
   DEFAULT_PANE_OBSERVABILITY_CONFIG,
   flattenPaneObservabilityPatch,
   HOST_PANE_OBSERVABILITY_CONFIG_NAMESPACE,
@@ -32,8 +40,14 @@ export {
   HOST_MODEL_PREFERENCES_CONFIG_NAMESPACE,
   HOST_PANE_OBSERVABILITY_CONFIG_NAMESPACE,
   HOST_PANE_OBSERVABILITY_NAMESPACE,
+  HOST_SHORTCUTS_CONFIG_NAMESPACE,
+  HOST_SHORTCUTS_NAMESPACE,
   isValidPaneStorageBaseDir,
   isValidPaneStorageSubdir,
+  isValidShortcutCatalogMap,
+  isValidShortcutOverridesMap,
+  normalizeShortcutCatalogMap,
+  normalizeShortcutOverridesMap,
   PANE_OBSERVABILITY_KEYS,
   type PaneActivityLogConfig,
   type PaneObservabilityConfig,
@@ -322,6 +336,7 @@ export const BUILTIN_LAYERED_CONFIG_NAMESPACES: ReadonlyMap<string, LayeredConfi
   [HOST_EXECUTION_CONFIG_NAMESPACE.namespace, HOST_EXECUTION_CONFIG_NAMESPACE],
   [HOST_BRANDING_CONFIG_NAMESPACE.namespace, HOST_BRANDING_CONFIG_NAMESPACE],
   [HOST_PANE_OBSERVABILITY_CONFIG_NAMESPACE.namespace, HOST_PANE_OBSERVABILITY_CONFIG_NAMESPACE],
+  [HOST_SHORTCUTS_CONFIG_NAMESPACE.namespace, HOST_SHORTCUTS_CONFIG_NAMESPACE],
 ])
 
 /** Reserved no-op `team` layer provider so future org/team layers plug in cleanly with zero rewrite. */

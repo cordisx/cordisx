@@ -90,6 +90,7 @@ function rememberableSettingsRoute(snapshot: ManagerSnapshot, route: ManagerRout
     || route.kind === 'web-access'
     || route.kind === 'share-links'
     || route.kind === 'appearance'
+    || route.kind === 'shortcuts'
     || route.kind === 'mesh'
     || route.kind === 'mesh-topology'
   ) {

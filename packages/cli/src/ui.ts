@@ -585,7 +585,7 @@ export interface MarkdownEditorProps {
   readonly ref?: React.Ref<MarkdownEditorHandle>
 }
 
-export type MessageComposerSubmitShortcut = 'enter' | 'mod-enter'
+export type MessageComposerSubmitShortcut = 'enter' | 'mod-enter' | (string & {})
 export type MessageComposerLayout = 'stacked' | 'auto'
 
 /** Shared Shikitor-backed chat composer primitive matching the native Conversations composer. */
@@ -963,3 +963,5 @@ export type SchemaFormComponentType = React.ComponentType<SchemaFormProps> & {
 }
 
 export const SchemaForm: SchemaFormComponentType = HostComponent<SchemaFormProps>('SchemaForm')
+
+export * from './ui-shortcuts.js'

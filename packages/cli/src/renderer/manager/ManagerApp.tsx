@@ -134,6 +134,7 @@ function Content(
     RoleGroupsPage,
     RoutesPage,
     ShareLinksPage,
+    ShortcutsPage,
     WebAccessPage,
   } = MANAGER_LAZY_PAGES
   const current = route.route
@@ -316,6 +317,8 @@ function Content(
         ? <ShareLinksPage locale={locale} {...notifProps} />
         : current.kind === 'appearance'
         ? <AppearancePage snapshot={snapshot} />
+        : current.kind === 'shortcuts'
+        ? <ShortcutsPage snapshot={snapshot} />
         : current.kind === 'model-usage'
         ? <ModelUsagePage snapshot={snapshot} router={route} />
         : current.kind === 'model-usage-pricing'

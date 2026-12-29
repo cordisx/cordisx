@@ -1,0 +1,214 @@
+import { describe, expect, it } from 'vitest'
+import {
+  HOST_SHORTCUTS_NAMESPACE,
+  LayeredConfigEngine,
+  validateUserLayerMutation,
+} from '../packages/cli/src/config/layered-config.js'
+import {
+  isManagerDocumentAddress,
+  readManagerAddress,
+} from '../packages/cli/src/independent-manager/manager-document-address.js'
+import { CORDISX_UI_MODULE, cordisXSharedModuleSource } from '../packages/cli/src/launcher/react-virtual-modules.js'
+import {
+  detectShortcutPlatform,
+  findShortcutSceneConflicts,
+  formatShortcutLabel,
+  formatShortcutTokens,
+  matchesShortcutEvent,
+  normalizeShortcutBinding,
+  normalizeShortcutFromEvent,
+  resolveDefaultShortcutBinding,
+  resolveLocalizedShortcutText,
+} from '../packages/cli/src/shortcuts.js'
+import { sanitizeShortcutDefinition } from '../packages/cli/src/shortcuts-catalog.js'
+
+describe('Host keyboard shortcuts engine & layered config', () => {
+  it('normalizes canonical bindings including bare Enter, modifier chords, and empty disabled bindings', () => {
+    expect(normalizeShortcutBinding('enter')).toBe('Enter')
+    expect(normalizeShortcutBinding('return')).toBe('Enter')
+    expect(normalizeShortcutBinding('cmd+enter')).toBe('Mod+Enter')
+    expect(normalizeShortcutBinding('shift+mod+enter')).toBe('Mod+Shift+Enter')
+    expect(normalizeShortcutBinding('shift+alt+ctrl+meta+k')).toBe('Mod+Ctrl+Alt+Shift+K')
+    expect(normalizeShortcutBinding('Shift+Enter')).toBe('Shift+Enter')
+    expect(normalizeShortcutBinding('Alt+Enter')).toBe('Alt+Enter')
+    expect(normalizeShortcutBinding('Ctrl+Enter')).toBe('Ctrl+Enter')
+    expect(normalizeShortcutBinding('f5')).toBe('F5')
+    expect(normalizeShortcutBinding('')).toBe('')
+    expect(normalizeShortcutBinding('   ')).toBe('')
+    // Bare printable typing keys and Shift+letter are rejected
+    expect(normalizeShortcutBinding('a', 'Mod+Enter')).toBe('Mod+Enter')
+    expect(normalizeShortcutBinding('Shift+A', 'Mod+Enter')).toBe('Mod+Enter')
+    expect(normalizeShortcutBinding('Escape', 'Mod+Enter')).toBe('Mod+Enter')
+  })
+
+  it('resolves platform-specific defaults and detects platform', () => {
+    expect(detectShortcutPlatform({ platform: 'MacIntel' })).toBe('mac')
+    expect(detectShortcutPlatform({ platform: 'Win32' })).toBe('other')
+    expect(resolveDefaultShortcutBinding('Mod+Enter', 'mac')).toBe('Mod+Enter')
+    expect(resolveDefaultShortcutBinding({ mac: 'Mod+Enter', default: 'Ctrl+Enter' }, 'mac')).toBe('Mod+Enter')
+    expect(resolveDefaultShortcutBinding({ mac: 'Mod+Enter', default: 'Ctrl+Enter' }, 'other')).toBe('Ctrl+Enter')
+  })
+
+  it('matches keyboard events per platform, handles macOS Option key codes, and ignores IME composition', () => {
+    expect(matchesShortcutEvent({ key: 'Enter' }, 'Enter', 'mac')).toBe(true)
+    expect(matchesShortcutEvent({ key: 'Enter', shiftKey: true }, 'Enter', 'mac')).toBe(false)
+    expect(matchesShortcutEvent({ key: 'Enter', metaKey: true }, 'Mod+Enter', 'mac')).toBe(true)
+    expect(matchesShortcutEvent({ key: 'Enter', ctrlKey: true }, 'Mod+Enter', 'mac')).toBe(false)
+    expect(matchesShortcutEvent({ key: 'Enter', ctrlKey: true }, 'Ctrl+Enter', 'mac')).toBe(true)
+    expect(matchesShortcutEvent({ key: 'Enter', ctrlKey: true }, 'Mod+Enter', 'other')).toBe(true)
+    expect(matchesShortcutEvent({ key: 'Enter', metaKey: true }, 'Mod+Enter', 'other')).toBe(false)
+
+    // macOS Option+S produces composed char `ß`, resolved via physical `code: 'KeyS'`
+    expect(matchesShortcutEvent({ key: 'ß', code: 'KeyS', altKey: true }, 'Alt+S', 'mac')).toBe(true)
+
+    // IME composition must always be ignored
+    expect(matchesShortcutEvent({ key: 'Enter', isComposing: true }, 'Enter', 'mac')).toBe(false)
+    expect(matchesShortcutEvent({ key: 'Enter', nativeEvent: { isComposing: true } }, 'Enter', 'mac')).toBe(false)
+    expect(matchesShortcutEvent({ key: 'Enter', keyCode: 229 }, 'Enter', 'mac')).toBe(false)
+  })
+
+  it('captures keyboard events into canonical bindings for key recording', () => {
+    expect(normalizeShortcutFromEvent({ key: 'Enter' }, 'mac')).toBe('Enter')
+    expect(normalizeShortcutFromEvent({ key: 'Enter', metaKey: true }, 'mac')).toBe('Mod+Enter')
+    expect(normalizeShortcutFromEvent({ key: 'Enter', ctrlKey: true }, 'mac')).toBe('Ctrl+Enter')
+    expect(normalizeShortcutFromEvent({ key: 'Enter', ctrlKey: true }, 'other')).toBe('Mod+Enter')
+    expect(normalizeShortcutFromEvent({ key: 'Enter', metaKey: true, shiftKey: true }, 'mac')).toBe('Mod+Shift+Enter')
+    expect(normalizeShortcutFromEvent({ key: 'Backspace' }, 'mac')).toBe('')
+    expect(normalizeShortcutFromEvent({ key: 'Delete' }, 'other')).toBe('')
+    expect(normalizeShortcutFromEvent({ key: 'Escape' }, 'mac')).toBeUndefined()
+    expect(normalizeShortcutFromEvent({ key: 'Meta', metaKey: true }, 'mac')).toBeUndefined()
+    expect(normalizeShortcutFromEvent({ key: 'a' }, 'mac')).toBeUndefined()
+    expect(normalizeShortcutFromEvent({ key: 'Enter', isComposing: true }, 'mac')).toBeUndefined()
+  })
+
+  it('formats platform-appropriate keycap tokens and labels', () => {
+    expect(formatShortcutTokens('Enter', 'mac')).toEqual(['↵'])
+    expect(formatShortcutLabel('Enter', 'mac')).toBe('↵')
+    expect(formatShortcutTokens('Mod+Enter', 'mac')).toEqual(['⌘', '↵'])
+    expect(formatShortcutLabel('Mod+Enter', 'mac')).toBe('⌘ ↵')
+    expect(formatShortcutLabel('Shift+Enter', 'mac')).toBe('⇧ ↵')
+    expect(formatShortcutLabel('Mod+Shift+Enter', 'mac')).toBe('⌘ ⇧ ↵')
+    expect(formatShortcutLabel('Ctrl+Enter', 'mac')).toBe('⌃ ↵')
+
+    expect(formatShortcutTokens('Enter', 'other')).toEqual(['Enter'])
+    expect(formatShortcutLabel('Enter', 'other')).toBe('Enter')
+    expect(formatShortcutTokens('Mod+Enter', 'other')).toEqual(['Ctrl', 'Enter'])
+    expect(formatShortcutLabel('Mod+Enter', 'other')).toBe('Ctrl + Enter')
+    expect(formatShortcutLabel('Shift+Enter', 'other')).toBe('Shift + Enter')
+    expect(formatShortcutLabel('', 'mac')).toBe('')
+  })
+
+  it('resolves localized labels and detects conflicts strictly within the same plugin + scene', () => {
+    expect(resolveLocalizedShortcutText({ 'zh-CN': '发送消息', 'en-US': 'Send message' }, 'zh-CN')).toBe('发送消息')
+    expect(resolveLocalizedShortcutText({ 'zh-CN': '发送消息', 'en-US': 'Send message' }, 'en-US')).toBe('Send message')
+    expect(resolveLocalizedShortcutText('Plain', 'zh-CN')).toBe('Plain')
+
+    const conflicts = findShortcutSceneConflicts([
+      {
+        id: 'conversations:composer.steer',
+        pluginId: 'conversations',
+        sceneId: 'composer-running',
+        binding: 'Mod+Enter',
+      },
+      {
+        id: 'conversations:composer.queue',
+        pluginId: 'conversations',
+        sceneId: 'composer-running',
+        binding: 'Mod+Enter',
+      },
+      // Same binding in a DIFFERENT scene does not conflict
+      { id: 'conversations:composer.send', pluginId: 'conversations', sceneId: 'composer-idle', binding: 'Mod+Enter' },
+      // Same binding in a DIFFERENT plugin does not conflict
+      { id: 'other:composer.send', pluginId: 'other', sceneId: 'composer-running', binding: 'Mod+Enter' },
+      // Empty bindings never conflict
+      { id: 'conversations:composer.a', pluginId: 'conversations', sceneId: 'composer-running', binding: '' },
+      { id: 'conversations:composer.b', pluginId: 'conversations', sceneId: 'composer-running', binding: '' },
+    ])
+
+    expect(conflicts).toEqual({
+      'conversations:composer.steer': ['conversations:composer.queue'],
+      'conversations:composer.queue': ['conversations:composer.steer'],
+    })
+  })
+
+  it('validates and persists host.shortcuts layered config overrides & catalog', async () => {
+    const engine = new LayeredConfigEngine({
+      platformProvider: {
+        layer: 'platform',
+        read: () => ({
+          values: {
+            overrides: { 'conversations:composer.send': 'Enter' },
+          },
+        }),
+      },
+      userProvider: {
+        layer: 'user',
+        read: () => ({
+          values: {
+            overrides: { 'conversations:composer.send': 'cmd+enter' },
+            catalog: {
+              'conversations:composer.send': {
+                id: 'conversations:composer.send',
+                pluginId: 'conversations',
+                pluginLabel: { 'zh-CN': '对话', 'en-US': 'Conversations' },
+                scene: { id: 'composer-idle', label: { 'zh-CN': '对话输入', 'en-US': 'Composer' } },
+                label: { 'zh-CN': '发送消息', 'en-US': 'Send message' },
+                defaultBinding: 'Mod+Enter',
+                allowedPresets: ['Enter', 'Mod+Enter'],
+              },
+            },
+          },
+        }),
+      },
+    })
+
+    const resolved = await engine.resolve({ namespace: HOST_SHORTCUTS_NAMESPACE, accountId: 'acct-1' })
+    expect(resolved?.effective).toEqual({
+      overrides: { 'conversations:composer.send': 'Mod+Enter' },
+      catalog: {
+        'conversations:composer.send': sanitizeShortcutDefinition({
+          id: 'conversations:composer.send',
+          pluginId: 'conversations',
+          pluginLabel: { 'zh-CN': '对话', 'en-US': 'Conversations' },
+          scene: { id: 'composer-idle', label: { 'zh-CN': '对话输入', 'en-US': 'Composer' } },
+          label: { 'zh-CN': '发送消息', 'en-US': 'Send message' },
+          defaultBinding: 'Mod+Enter',
+          allowedPresets: ['Enter', 'Mod+Enter'],
+        }),
+      },
+    })
+
+    const spec = engine.getNamespaceSpec(HOST_SHORTCUTS_NAMESPACE)!
+    const invalid = validateUserLayerMutation({
+      spec,
+      currentResolution: resolved!,
+      values: { overrides: { 'conversations:composer.send': 'not-a-valid-key' } },
+    })
+    expect(invalid.ok).toBe(false)
+  })
+
+  it('wires /manager/shortcuts route and exports shortcut SDK from cordisx/ui virtual module', () => {
+    expect(readManagerAddress('/manager/shortcuts')).toEqual({ kind: 'shortcuts' })
+    expect(isManagerDocumentAddress('/manager/shortcuts')).toBe(true)
+
+    const uiSource = cordisXSharedModuleSource(CORDISX_UI_MODULE)
+    for (
+      const symbol of [
+        'registerShortcutDefinitions',
+        'useRegisteredShortcuts',
+        'getShortcutBinding',
+        'useShortcutBinding',
+        'useShortcutBindings',
+        'setShortcutOverride',
+        'resetShortcutOverride',
+        'resetAllShortcutOverrides',
+        'matchesShortcutEvent',
+        'formatShortcutLabel',
+        'formatShortcutTokens',
+        'normalizeShortcutFromEvent',
+      ]
+    ) {
+      expect(uiSource).toContain(`export const ${symbol} = runtime.ui.${symbol};`)
+    }
+  })
+})
