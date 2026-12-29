@@ -98,7 +98,7 @@ export async function startHeadlessCodexBackend(input: {
     ...(input.channelSessionMcpBinding
       ? {
         channelSessionMcp: {
-          serverName: `cordisx_channel_${randomUUID().replaceAll('-', '').slice(0, 16)}`,
+          serverName: `cordisx_session_${randomUUID().replaceAll('-', '').slice(0, 16)}`,
           command: process.execPath,
           script: fileURLToPath(new URL('../../assets/launcher/native-agent-models-mcp.mjs', import.meta.url)),
           binding: input.channelSessionMcpBinding,

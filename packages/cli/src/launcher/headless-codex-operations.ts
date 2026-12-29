@@ -15,6 +15,7 @@ export function createHeadlessCodexOperations(input: {
   readonly channelTools?: () => ChannelConversationTools | undefined
   readonly preparing?: (metadata: unknown) => boolean
   readonly projectsAvailable?: boolean
+  readonly sessionTurnControl?: boolean
   readonly closed: () => boolean
 }) {
   const hasChannelContext = (metadata: unknown) =>
@@ -51,7 +52,7 @@ export function createHeadlessCodexOperations(input: {
           projectSwitch: input.projectsAvailable === true,
           fastSettings: input.configuration !== undefined && input.models !== undefined,
           modelCreationDefaults: input.configuration !== undefined,
-          sessionTurnControl: { codex: false, claude: false, agy: false, dsh: false },
+          sessionTurnControl: { codex: input.sessionTurnControl === true, claude: false, agy: false, dsh: false },
         },
       }
     }

@@ -35,7 +35,6 @@ import { composeHeadlessManagedMemoryConnection } from '../launcher/channel-user
 import { headlessLiveBudgetEnabled, prepareHeadlessStaticCatalog } from '../launcher/headless-static-catalog.js'
 import { CHANNEL_PREPARATION_TOOLS, handlePreparationToolCall } from '../launcher/channel-live-dynamic-tools.js'
 import type { ChannelConversationTools } from '../launcher/channel-conversation-tools.js'
-import { createHeadlessCodexOperations } from '../launcher/headless-codex-operations.js'
 import { withoutLauncherSecrets } from '../launcher/secret-resolver.js'
 import { parseChannelServiceConfig } from '@cordisx/channel-runtime'
 import { ManagerChannelDraftJournal } from '../launcher/manager-channel-draft-journal.js'
@@ -55,9 +54,12 @@ import { ChannelExternalInputJournal } from '../launcher/channel-external-input-
 import { codexThreadMetadata } from '../launcher/agent-bridge-codex-history.js'
 import { createServiceApprovalObserver } from '../launcher/service-approval-registry.js'
 import type { NativeBridgeMethod } from '../launcher/native-submission-control-server.js'
-import { headlessAgentSessions } from '../launcher/headless-agent-sessions.js'
-import { HeadlessSessionEvents } from '../launcher/headless-session-events.js'
-import { startNativeAgentModelsServer } from '../launcher/native-agent-models.js'
+import {
+  createHeadlessSessionAndCodex,
+  createHeadlessSessionMcpHost,
+  headlessAgentSessions,
+  headlessChannelGuard,
+} from '../launcher/headless-agent-sessions.js'
 import { HEADLESS_SESSION_TOOLS, headlessSessionToolCall } from '../launcher/headless-session-dynamic-tools.js'
 import { headlessDynamicToolsAvailable } from '../launcher/headless-dynamic-capability.js'
 
@@ -147,11 +149,7 @@ export async function startHeadlessService(input: {
         request: async () => {
           throw new Error('CODEX_BACKEND_UNAVAILABLE')
         },
-        guard: async (_operation, _args, metadata) =>
-          metadata && typeof metadata === 'object'
-            && (metadata as Record<string, unknown>)['cordisx/channelContext'] !== undefined
-            ? { status: 'rejected', code: 'CHANNEL_CONTEXT_UNAVAILABLE' }
-            : undefined,
+        guard: headlessChannelGuard(() => undefined),
       })
       cleanup.push(() => configuration.close())
       // The core runtime is started on first use, even when Channel is disabled.
@@ -166,6 +164,8 @@ export async function startHeadlessService(input: {
         | undefined
       let activeBackend: Awaited<NonNullable<typeof backendStart>> | undefined
       let retiredBackend = Promise.resolve()
+      let agentSessions: ReturnType<typeof headlessAgentSessions> | undefined
+      const { sessionEvents, sessionMcp } = await createHeadlessSessionMcpHost(() => agentSessions, cleanup)
       const ensureBackend = () => {
         if (closing) throw new Error('HEADLESS_SERVICE_CLOSED')
         if (!backendStart) {
@@ -216,13 +216,17 @@ export async function startHeadlessService(input: {
                 home: input.userHome,
                 configPath: input.configPath,
                 environment,
+                channelSessionMcpBinding: sessionMcp.bindingPath,
                 nativePlatformCatalog: input.managedRuntime?.nativeCodexCatalog,
                 managedCodexRuntime: input.managedRuntime,
                 declaredProviders: await resolveDeclaredCodexProviders(available, input),
                 onRequest: async (method, params, id) =>
                   (method === 'item/tool/call' ? await platform.nativeContinuationToolCall?.(params) : undefined)
                     ?? await authority.authority.request(method, params, id),
-                onNotification: platformOwners.forwardNotification(authority.authority.notification),
+                onNotification: platformOwners.forwardNotification(
+                  authority.authority.notification,
+                  (m, p) => sessionEvents.notification(m, p),
+                ),
                 nativeRequest: async (method, params, next) =>
                   authority.authority.nativeRequest
                     ? await authority.authority.nativeRequest(method, params, next)
@@ -239,6 +243,7 @@ export async function startHeadlessService(input: {
                 if (closing || activeBackend !== started) return
                 activeBackend = undefined
                 backendStart = undefined
+                sessionEvents.disconnected()
                 try {
                   authority.authority.notification?.('cordisx/connection/closed', {})
                 } catch {
@@ -316,6 +321,28 @@ export async function startHeadlessService(input: {
           }
         }
       })
+      const { codex, sessions } = createHeadlessSessionAndCodex({
+        appId: input.appId,
+        home: input.homeDir,
+        profile: input.profileId,
+        configPath: input.configPath,
+        environment: input.environment,
+        execution,
+        configuration,
+        nativeRequest: async (method, params) => await (await ensureBackend()).backend.nativeRequest(method, params),
+        events: sessionEvents.events,
+        models,
+        exists: async sessionId =>
+          (await codexThreadMetadata({
+            nativeRequest: async (method, params) =>
+              await (await ensureBackend()).backend.nativeRequest(method, params),
+          }, sessionId))?.id === sessionId,
+        native: () => undefined,
+        tools: () => undefined,
+        closed: () => closing !== undefined,
+      })
+      agentSessions = sessions
+      if (agentSessions) cleanup.push(() => agentSessions!.close())
       return {
         channel: undefined,
         channelTasks: undefined,
@@ -324,21 +351,7 @@ export async function startHeadlessService(input: {
         platform,
         managerChannelOwner: undefined,
         channelLifecycle: undefined,
-        codex: createHeadlessCodexOperations({
-          configuration: (operation, args, metadata) => configuration.call(operation, args, metadata),
-          configPath: input.configPath,
-          environment: input.environment,
-          models,
-          native: {
-            executionPreferences: () => execution,
-            exists: async sessionId =>
-              (await codexThreadMetadata({
-                nativeRequest: async (method, params) =>
-                  await (await ensureBackend()).backend.nativeRequest(method, params),
-              }, sessionId))?.id === sessionId,
-          },
-          closed: () => closing !== undefined,
-        }),
+        codex,
         snapshot: () => undefined,
         close,
       }
@@ -545,16 +558,7 @@ export async function startHeadlessService(input: {
     let channelEnabled = () => false
     const activeChannelTools = () => channelEnabled() ? channelTools : undefined
     let agentSessions: ReturnType<typeof headlessAgentSessions> | undefined
-    const sessionEvents = new HeadlessSessionEvents()
-    cleanup.push(async () => sessionEvents.close())
-    const sessionMcp = await startNativeAgentModelsServer()
-    sessionMcp.bindHandler(async (operation, value, metadata) =>
-      typeof operation === 'string' && operation.startsWith('unified-session:')
-        ? await agentSessions?.call(operation, value, metadata)
-          ?? { status: 'unavailable', reason: 'session-operations-unavailable' }
-        : { status: 'unavailable', reason: 'session-operation-unsupported' }
-    )
-    cleanup.push(() => sessionMcp.close())
+    const { sessionEvents, sessionMcp } = await createHeadlessSessionMcpHost(() => agentSessions, cleanup)
     let logicalHistory: ((params: unknown) => Promise<unknown>) | undefined
     let guardNativeSource: ((method: string, params: Readonly<Record<string, unknown>>) => () => void) | undefined
     let guardNativeHandoff: ((method: string, params: Readonly<Record<string, unknown>>) => void) | undefined
@@ -751,7 +755,7 @@ export async function startHeadlessService(input: {
           codexRoute: buildCodexRouteEvidence(availableServices, backendEnvironment),
           workMode: id => authority.confirmedWorkMode?.(id),
         }),
-        () => channel.logicalOwner?.store,
+        () => channel?.logicalOwner?.store,
       ),
       taskApproval: async () => (await authority.execution!.defaults()).settings.approval,
       externalTasks: () => channelEnabled() ? externalTasks : undefined,
@@ -772,13 +776,7 @@ export async function startHeadlessService(input: {
       file: path.join(input.homeDir, 'apps', input.appId, 'profiles', input.profileId, 'codex-chat-configuration.json'),
       catalog: async () => (await models('list', {})).providers ?? [],
       request: nativeRequest,
-      guard: async (operation, args, metadata) => {
-        if (
-          !channelTools && metadata && typeof metadata === 'object'
-          && (metadata as Record<string, unknown>)['cordisx/channelContext'] !== undefined
-        ) return { status: 'rejected', code: 'CHANNEL_CONTEXT_UNAVAILABLE' }
-        return channelTools?.executionGuard(operation, args, metadata)
-      },
+      guard: headlessChannelGuard(() => channelTools),
     })
     cleanup.push(() => chatConfiguration.close())
     const fallbackEnv = forceNativeOpenAiForRecovery && input.environment.CORDISX_HEADLESS_PROVIDER_ID
@@ -864,24 +862,29 @@ export async function startHeadlessService(input: {
     )
     cleanup.push(async () => unsubscribeApprovals?.())
     cleanup.push(() => native!.close())
-    agentSessions = headlessAgentSessions({
+    let channel: Awaited<ReturnType<typeof createConfiguredChannelConsumer>> | undefined
+    const { codex, sessions } = createHeadlessSessionAndCodex({
       appId: input.appId,
       home: input.homeDir,
       profile: input.profileId,
       configPath: input.configPath,
       environment: input.environment,
-      execution: authority.execution!,
+      execution: authority.execution,
       configuration: chatConfiguration,
       nativeRequest,
       events: sessionEvents.events,
-      catalog: async () => (await models('list', {})).providers ?? [],
+      models,
+      exists: id => native!.exists(id),
+      projectsAvailable: headlessProjects !== undefined,
+      preparing: metadata => channelEnabled() && channel?.consumer?.agentAccess.preparation(metadata) === true,
       ...managedExternal,
       native: () => native,
       tools: activeChannelTools,
       closed: () => closing !== undefined,
     })
-    cleanup.push(() => agentSessions!.close())
-    const channel = await createConfiguredChannelConsumer({
+    agentSessions = sessions
+    if (agentSessions) cleanup.push(() => agentSessions!.close())
+    channel = await createConfiguredChannelConsumer({
       service,
       homeDir: input.homeDir,
       configPath: input.configPath,
@@ -952,19 +955,6 @@ export async function startHeadlessService(input: {
         },
       })
       : undefined
-    const codex = createHeadlessCodexOperations({
-      configuration: (operation, value, metadata) => chatConfiguration.call(operation, value, metadata),
-      projectsAvailable: headlessProjects !== undefined,
-      configPath: input.configPath,
-      environment: input.environment,
-      models,
-      ...(authority.execution
-        ? { native: { executionPreferences: () => authority.execution, exists: id => native!.exists(id) } }
-        : {}),
-      channelTools: activeChannelTools,
-      preparing: metadata => channelEnabled() && channel.consumer?.agentAccess.preparation(metadata) === true,
-      closed: () => closing !== undefined,
-    })
     return {
       channel,
       channelTasks: channel.consumer === undefined ? undefined : async (

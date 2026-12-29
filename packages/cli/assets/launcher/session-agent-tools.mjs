@@ -110,7 +110,7 @@ export const sessionAgentTools = [
   ),
   tool(
     'session_send',
-    'Send only on user request. Codex can start a turn or steer an exact running turn; Channel-scoped Codex accepts text input only. Other runtimes currently accept mode=start and text input only. Delegated input is marked as agent-originated. Never retry an uncertain effect with a new operationId.',
+    'Send only on user request. Codex can start a turn or steer an exact running turn; Channel-scoped Codex accepts text input only. params.input accepts a non-empty string or an array of input items (e.g. [{ type: "text", text: "..." }]). Other runtimes currently accept mode=start and text input only. Delegated input is marked as agent-originated. Never retry an uncertain effect with a new operationId.',
     {
       runtime,
       sessionId,

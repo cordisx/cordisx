@@ -354,6 +354,35 @@ it('requires the Channel source and field authorization for delegated runtime se
         params: { input: [{ type: 'text', text: 'next' }] },
       }, metadata),
     ).toMatchObject({ status: 'rejected', reason: 'channel-session-selection-denied' })
+    permitted = true
+    f.resolvePrompt({ stopReason: 'end_turn' })
+    await vi.waitFor(async () => {
+      const read = await handler('unified-session:read', {
+        runtime: 'dsh',
+        sessionId: created.sessionId,
+        view: 'turn-status',
+      }, metadata) as { status?: string; turn?: { state?: string } }
+      expect(read.status).toBe('observed')
+      expect(read.turn?.state).toBe('completed')
+    })
+    expect(
+      await handler('unified-session:send', {
+        runtime: 'dsh',
+        sessionId: created.sessionId,
+        operationId: 'send-plain',
+        mode: 'start',
+        params: { input: 'plain text follow-up' },
+      }, metadata),
+    ).toMatchObject({ status: 'started', sessionId: created.sessionId })
+    expect(
+      await handler('unified-session:send', {
+        runtime: 'dsh',
+        sessionId: created.sessionId,
+        operationId: 'send-empty',
+        mode: 'start',
+        params: { input: '' },
+      }, metadata),
+    ).toMatchObject({ status: 'rejected', reason: 'invalid-session-send' })
   } finally {
     await f.cleanup()
   }

@@ -26,7 +26,9 @@ it.skipIf(!executable)('exposes scoped session MCP to an existing native thread 
     const item = requests === 2
       ? (() => {
         toolNames = payload.tools?.map(tool => String(tool.name)) ?? []
-        const server = payload.tools?.find(tool => /^mcp__cordisx_channel_[a-f0-9]{16}$/u.test(tool.name ?? ''))
+        const server = payload.tools?.find(tool =>
+          /^mcp__cordisx_(?:session|channel)_[a-f0-9]{16}$/u.test(tool.name ?? '')
+        )
         observedSpec = server
         namespace = server?.name ?? ''
         observedTool = server?.tools

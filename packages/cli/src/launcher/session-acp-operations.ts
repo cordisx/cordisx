@@ -507,10 +507,13 @@ export class SessionAcpOperations {
       return await this.sessions.cancel(session.id, args.turnId)
     }
     if (operation === 'send') {
+      const inputItems = typeof params.input === 'string'
+        ? (text(params.input, 100_000) ? [{ type: 'text', text: params.input }] : undefined)
+        : params.input
       if (
-        !operationId(args.operationId) || args.mode !== 'start' || !Array.isArray(params.input)
+        !operationId(args.operationId) || args.mode !== 'start' || !Array.isArray(inputItems)
         || !only(params, ['input']) || args.turnId !== undefined
-        || !params.input.length || params.input.some(value =>
+        || !inputItems.length || inputItems.some(value =>
           object(value).type !== 'text' || !text(object(value).text, 100_000)
           || !only(object(value), ['type', 'text', 'text_elements'])
           || object(value).text_elements !== undefined
@@ -522,7 +525,7 @@ export class SessionAcpOperations {
           reason: args.mode === 'steer' ? 'runtime-steer-unsupported' : 'invalid-session-send',
         }
       }
-      const message = params.input.map(value =>
+      const message = inputItems.map(value =>
         object(value).text
       ).join('\n')
       if (message.length > 100_000 || !session.projectId) return { status: 'rejected', reason: 'invalid-session-send' }

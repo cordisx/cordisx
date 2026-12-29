@@ -21,6 +21,12 @@ describe('external provider configuration', () => {
     const args = localCodexAppServerArguments(undefined, false, false, options)
     expect(args).toContain('mcp_servers.cordisx_channel_0123456789abcdef.command="/node"')
     expect(args).not.toContain('mcp_servers.cordisx_sessions.command="/node"')
+    const unified = localCodexAppServerArguments(undefined, false, false, {
+      ...options,
+      serverName: 'cordisx_session_0123456789abcdef',
+    })
+    expect(unified).toContain('mcp_servers.cordisx_session_0123456789abcdef.command="/node"')
+    expect(unified.join(' ')).toContain('"headless-session"')
     expect(() => localCodexAppServerArguments(undefined, false, false, { ...options, serverName: 'custom' }))
       .toThrow('Invalid launch-owned Channel MCP name')
   })
