@@ -158,10 +158,13 @@ describe('Settings → Shortcuts page, SchemaForm shortcut fields, and manifest 
     expect(host.querySelector('[data-shortcuts-scope-switch="true"]')).toBeNull()
 
     // Click keycap trigger for Send message -> opens anchored Host Popover with preset buttons
-    const sendTrigger = host.querySelector<HTMLButtonElement>(
-      '[data-shortcut-recorder="conversations:composer.send"]',
-    )
-    expect(sendTrigger).not.toBeNull()
+    const sendTrigger = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>(
+        '[data-shortcut-recorder="conversations:composer.send"]',
+      )
+      expect(button).not.toBeNull()
+      return button!
+    })
     await act(async () => {
       sendTrigger!.click()
     })
@@ -304,18 +307,81 @@ describe('Settings → Shortcuts page, SchemaForm shortcut fields, and manifest 
     expect(host.textContent).toContain('静态发送')
 
     // Live runtime registration takes precedence by id over static manifest declaration
-    const disposeLive = registerShortcutDefinitions([
-      {
-        ...projected[0]!,
-        label: { 'zh-CN': '运行时发送', 'en-US': 'Runtime Send' },
-      },
-    ])
-    await act(async () => {})
+    let disposeLive!: () => void
+    await act(async () => {
+      disposeLive = registerShortcutDefinitions([
+        {
+          ...projected[0]!,
+          label: { 'zh-CN': '运行时发送', 'en-US': 'Runtime Send' },
+        },
+      ])
+    })
     const fieldLabel = host.querySelector('.cxf-field-label-text')
     expect(fieldLabel?.textContent).toBe('运行时发送')
 
     await act(async () => {
       disposeLive()
+    })
+  })
+
+  it('uses shared ManagerBrowseSearch defaults, supports clear/Esc recovery, and closes open recorder cleanly on search focus', async () => {
+    const dispose = registerShortcutDefinitions(SAMPLE_SHORTCUTS)
+    await fixture.render(<ShortcutsPage snapshot={managerSnapshot({ localization: { locale: 'zh-CN' } })} />)
+
+    const toolbar = host.querySelector<HTMLElement>('.cxh-search-toolbar[role="search"]')
+    const field = toolbar?.querySelector<HTMLElement>('.cxh-search-field')
+    const input = field?.querySelector<HTMLInputElement>('input[type="search"]')
+    expect(toolbar).not.toBeNull()
+    expect(field?.getAttribute('data-variant')).toBe('ghost')
+    expect(field?.getAttribute('data-size')).toBe('default')
+    expect(input?.getAttribute('aria-label')).toBe('搜索快捷键')
+
+    // Open a ShortcutRecorder, then focus search input -> recorder closes cleanly and never swallows typing
+    const sendTrigger = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>(
+        '[data-shortcut-recorder="conversations:composer.send"]',
+      )
+      expect(button).not.toBeNull()
+      return button!
+    })
+    await act(async () => {
+      sendTrigger!.click()
+    })
+    expect(sendTrigger?.getAttribute('data-recording')).toBe('true')
+    await act(async () => {
+      input!.focus()
+    })
+    expect(sendTrigger?.getAttribute('data-recording')).toBeNull()
+    expect(doc.activeElement).toBe(input)
+
+    // Filter to matching item and verify clear with Escape
+    await fixture.type('.cxh-search-field input', '笔记')
+    expect(host.querySelectorAll('.cxf-item[data-primitive="shortcut"]').length).toBe(1)
+    expect(host.textContent).toContain('保存笔记')
+    const clearBtn = field?.querySelector<HTMLButtonElement>('.cxh-search-clear')
+    expect(clearBtn?.getAttribute('aria-label')).toBe('清除搜索')
+
+    await act(async () => {
+      input!.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(input!.value).toBe('')
+    expect(host.querySelectorAll('.cxf-item[data-primitive="shortcut"]').length).toBe(4)
+
+    // Unmatched search renders EmptyState with shared "清除搜索" recovery button
+    await fixture.type('.cxh-search-field input', 'does-not-exist-xyz')
+    expect(host.querySelectorAll('.cxf-item[data-primitive="shortcut"]').length).toBe(0)
+    const emptyState = host.querySelector<HTMLElement>('.cxh-empty-state[data-empty-state="search"]')
+    expect(emptyState).not.toBeNull()
+    const recoveryButton = emptyState?.querySelector<HTMLButtonElement>('button')
+    expect(recoveryButton?.textContent?.trim()).toBe('清除搜索')
+    await act(async () => {
+      recoveryButton!.click()
+    })
+    expect(input!.value).toBe('')
+    expect(host.querySelectorAll('.cxf-item[data-primitive="shortcut"]').length).toBe(4)
+
+    await act(async () => {
+      dispose()
     })
   })
 })

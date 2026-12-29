@@ -80,7 +80,30 @@ export function ShortcutRecorder({
   useEffect(() => {
     if (!editing || disabled) return
     const doc = triggerRef.current?.ownerDocument ?? document
+    const isInsideRecorder = (target: EventTarget | null): boolean => {
+      const ElementCtor = doc.defaultView?.Element
+      if (ElementCtor === undefined || !(target instanceof ElementCtor)) return false
+      if (triggerRef.current?.contains(target)) return true
+      return target.closest(`[data-shortcut-popover="${shortcutId}"]`) !== null
+    }
+    const isExternalEditableTarget = (target: EventTarget | null): boolean => {
+      const ElementCtor = doc.defaultView?.Element
+      if (ElementCtor === undefined || !(target instanceof ElementCtor)) return false
+      if (isInsideRecorder(target)) return false
+      return target.matches('input, textarea, select, [contenteditable], [contenteditable="true"]')
+        || target.closest('[contenteditable="true"]') !== null
+    }
+    const onFocusIn = (event: FocusEvent) => {
+      if (isInsideRecorder(event.target)) return
+      setEditing(false)
+      setRejectedHint(false)
+    }
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isExternalEditableTarget(event.target)) {
+        setEditing(false)
+        setRejectedHint(false)
+        return
+      }
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
@@ -133,8 +156,10 @@ export function ShortcutRecorder({
       if (captured !== value) onChange(captured)
     }
 
+    doc.addEventListener('focusin', onFocusIn, true)
     doc.addEventListener('keydown', onKeyDown, true)
     return () => {
+      doc.removeEventListener('focusin', onFocusIn, true)
       doc.removeEventListener('keydown', onKeyDown, true)
     }
   }, [allowEmpty, disabled, editing, onChange, platform, restrictToPresets, shortcutId, value])

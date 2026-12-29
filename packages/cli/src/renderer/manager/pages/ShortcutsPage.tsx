@@ -15,9 +15,11 @@ import { EmptyState } from '../../host-ui/EmptyState.js'
 import { IconButton } from '../../host-ui/IconButton.js'
 import { LayeredScopeSwitch, type LayeredScopeValue } from '../../host-ui/LayeredScopeSwitch.js'
 import { SchemaForm } from '../../host-ui/SchemaForm.js'
-import { SearchToolbar } from '../../host-ui/SearchToolbar.js'
 import { useHostShortcutRegistry } from '../../host-ui/shortcut-registry-sync.js'
 import type { ManagerSnapshot } from '../../manager.js'
+import { managerCopy } from '../../ui-copy.js'
+import { ManagerBrowseResults } from '../components/ManagerBrowseResults.js'
+import { ManagerBrowseSearch } from '../components/ManagerBrowseSearch.js'
 
 interface ProjectedShortcutItem {
   readonly definition: ShortcutDefinition
@@ -48,7 +50,7 @@ export function ShortcutsPage({
 }: {
   readonly snapshot: ManagerSnapshot
 }) {
-  const containerRef = useRef<HTMLDivElement>(null)
+  const containerRef = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const node = containerRef.current
     if (!node) return
@@ -82,9 +84,7 @@ export function ShortcutsPage({
 
   const copy = zh
     ? {
-      searchPlaceholder: '搜索快捷键、场景、插件或按键…',
-      searchLabel: '搜索快捷键',
-      clearSearch: '清除搜索',
+      pageLabel: '快捷键',
       resetAll: '恢复全部默认',
       resetPlatformAll: '清空全部平台默认',
       modifiedLabel: '已修改',
@@ -101,9 +101,7 @@ export function ShortcutsPage({
       conflictMessage: (names: readonly string[]) => `按键冲突：同场景与「${names.join('、')}」重复`,
     }
     : {
-      searchPlaceholder: 'Search shortcuts, scenes, plugins, or keys…',
-      searchLabel: 'Search shortcuts',
-      clearSearch: 'Clear search',
+      pageLabel: 'Shortcuts',
       resetAll: 'Reset all defaults',
       resetPlatformAll: 'Clear all platform defaults',
       modifiedLabel: 'Modified',
@@ -271,24 +269,21 @@ export function ShortcutsPage({
   }
 
   return (
-    <div
+    <section
       ref={containerRef}
-      className="cxh-tdesign-root cxsc-page cxr-settings-column cxr-settings-column--form"
-      data-settings-layout="form"
+      className="cxh-tdesign-root cxr-page cxr-browse-page cxsc-page cxr-settings-column cxr-settings-column--browse"
+      aria-label={copy.pageLabel}
+      data-settings-layout="browse"
       data-manager-shortcuts-page="true"
       data-shortcuts-active-scope={isPlatformMode ? 'platform' : 'user'}
     >
       {projectedItems.length > 0
         ? (
-          <SearchToolbar
-            className="cxsc-toolbar"
-            variant="outlined"
-            size="compact"
+          <ManagerBrowseSearch
+            kind="shortcuts"
+            locale={locale}
             value={query}
             onChange={setQuery}
-            placeholder={copy.searchPlaceholder}
-            aria-label={copy.searchLabel}
-            clearLabel={copy.clearSearch}
             actions={hasAnyOverrides
               ? (
                 <IconButton
@@ -337,128 +332,130 @@ export function ShortcutsPage({
         )
         : null}
 
-      {projectedItems.length === 0
-        ? (
-          <div className="cxsc-empty-wrap">
+      <ManagerBrowseResults className="cxsc-results">
+        {projectedItems.length === 0
+          ? (
             <EmptyState
               family="plugins"
               icon="settings"
+              state="empty"
               title={copy.emptyTitle}
               description={copy.emptyDesc}
             />
-          </div>
-        )
-        : pluginGroups.length === 0
-        ? (
-          <div className="cxsc-empty-wrap">
+          )
+          : pluginGroups.length === 0
+          ? (
             <EmptyState
               family="plugins"
               icon="search"
               state="search"
               title={copy.noMatchTitle}
               description={copy.noMatchDesc}
-              action={{ label: copy.clearSearch, onClick: () => setQuery('') }}
+              action={{
+                label: managerCopy(locale, 'empty.clearSearch'),
+                onClick: () => setQuery(''),
+              }}
             />
-          </div>
-        )
-        : (
-          <div className="cxsc-plugin-groups">
-            {pluginGroups.map(group => {
-              const fields: SchemaFormFieldV1[] = []
-              const formValue: Record<string, unknown> = {}
-              const fieldBadges: Record<string, readonly SchemaFormFieldBadgeV1[]> = {}
-              const fieldLabelActions: Record<string, ReactNode> = {}
-              const fieldErrors: Record<string, string> = {}
-              const renderGroupHeaderActions: Record<string, ReactNode> = {}
-              const itemByFieldKey = new Map<string, ProjectedShortcutItem>()
+          )
+          : (
+            <div className="cxsc-plugin-groups">
+              {pluginGroups.map(group => {
+                const fields: SchemaFormFieldV1[] = []
+                const formValue: Record<string, unknown> = {}
+                const fieldBadges: Record<string, readonly SchemaFormFieldBadgeV1[]> = {}
+                const fieldLabelActions: Record<string, ReactNode> = {}
+                const fieldErrors: Record<string, string> = {}
+                const renderGroupHeaderActions: Record<string, ReactNode> = {}
+                const itemByFieldKey = new Map<string, ProjectedShortcutItem>()
 
-              for (const item of group.items) {
-                const { definition } = item
-                const conflictIds = conflictsById[definition.id]
-                const conflictLabels = conflictIds?.map(id => labelById.get(id) ?? id)
-                const groupId = `${group.pluginId}::${definition.scene.id}`
-                const sceneGroup = {
-                  id: groupId,
-                  title: item.sceneLabel,
+                for (const item of group.items) {
+                  const { definition } = item
+                  const conflictIds = conflictsById[definition.id]
+                  const conflictLabels = conflictIds?.map(id => labelById.get(id) ?? id)
+                  const groupId = `${group.pluginId}::${definition.scene.id}`
+                  const sceneGroup = {
+                    id: groupId,
+                    title: item.sceneLabel,
+                  }
+
+                  if (renderGroupHeaderActions[groupId] === undefined) {
+                    renderGroupHeaderActions[groupId] = (
+                      <span className="cxsc-scene-source" title={item.sceneDescription}>
+                        {group.pluginLabel}
+                      </span>
+                    )
+                  }
+
+                  itemByFieldKey.set(item.fieldKey, item)
+                  fields.push({
+                    key: item.fieldKey,
+                    type: 'shortcut',
+                    label: item.label,
+                    ...(item.description !== undefined ? { description: item.description } : {}),
+                    defaultValue: item.defaultBinding,
+                    disabled: controlsDisabled,
+                    group: sceneGroup,
+                    shortcut: {
+                      shortcutId: definition.id,
+                      platform,
+                      ...(definition.allowedPresets !== undefined ? { allowedPresets: definition.allowedPresets } : {}),
+                      ...(definition.restrictToPresets === true ? { restrictToPresets: true } : {}),
+                      ...(definition.allowEmpty === true ? { allowEmpty: true } : {}),
+                      customized: item.customized,
+                      ...(conflictLabels !== undefined ? { conflictLabels } : {}),
+                      onReset: () => handleShortcutReset(definition.id),
+                    },
+                  })
+
+                  formValue[item.fieldKey] = item.effectiveBinding
+
+                  if (conflictLabels && conflictLabels.length > 0) {
+                    fieldErrors[item.fieldKey] = copy.conflictMessage(conflictLabels)
+                  }
+
+                  if (!isPlatformMode && overridesLocked) {
+                    fieldBadges[item.fieldKey] = [{ label: copy.badgeLocked, tone: 'warning' }]
+                  } else if (item.customized) {
+                    fieldLabelActions[item.fieldKey] = (
+                      <span className="cxsc-modified-indicator" data-shortcut-modified={definition.id}>
+                        <span className="cxsc-modified-dot" aria-hidden="true" />
+                        <span>{isPlatformMode ? copy.platformModifiedLabel : copy.modifiedLabel}</span>
+                      </span>
+                    )
+                  }
                 }
 
-                if (renderGroupHeaderActions[groupId] === undefined) {
-                  renderGroupHeaderActions[groupId] = (
-                    <span className="cxsc-scene-source" title={item.sceneDescription}>
-                      {group.pluginLabel}
-                    </span>
-                  )
-                }
-
-                itemByFieldKey.set(item.fieldKey, item)
-                fields.push({
-                  key: item.fieldKey,
-                  type: 'shortcut',
-                  label: item.label,
-                  ...(item.description !== undefined ? { description: item.description } : {}),
-                  defaultValue: item.defaultBinding,
-                  disabled: controlsDisabled,
-                  group: sceneGroup,
-                  shortcut: {
-                    shortcutId: definition.id,
-                    platform,
-                    ...(definition.allowedPresets !== undefined ? { allowedPresets: definition.allowedPresets } : {}),
-                    ...(definition.restrictToPresets === true ? { restrictToPresets: true } : {}),
-                    ...(definition.allowEmpty === true ? { allowEmpty: true } : {}),
-                    customized: item.customized,
-                    ...(conflictLabels !== undefined ? { conflictLabels } : {}),
-                    onReset: () => handleShortcutReset(definition.id),
-                  },
-                })
-
-                formValue[item.fieldKey] = item.effectiveBinding
-
-                if (conflictLabels && conflictLabels.length > 0) {
-                  fieldErrors[item.fieldKey] = copy.conflictMessage(conflictLabels)
-                }
-
-                if (!isPlatformMode && overridesLocked) {
-                  fieldBadges[item.fieldKey] = [{ label: copy.badgeLocked, tone: 'warning' }]
-                } else if (item.customized) {
-                  fieldLabelActions[item.fieldKey] = (
-                    <span className="cxsc-modified-indicator" data-shortcut-modified={definition.id}>
-                      <span className="cxsc-modified-dot" aria-hidden="true" />
-                      <span>{isPlatformMode ? copy.platformModifiedLabel : copy.modifiedLabel}</span>
-                    </span>
-                  )
-                }
-              }
-
-              return (
-                <div
-                  key={group.pluginId}
-                  className="cxsc-plugin-group"
-                  data-shortcut-plugin-group={group.pluginId}
-                >
-                  <SchemaForm
-                    identity={`manager-shortcuts-${group.pluginId}`}
-                    fields={fields}
-                    value={formValue}
-                    locale={locale}
-                    hideFooter
-                    {...(Object.keys(fieldBadges).length > 0 ? { fieldBadges } : {})}
-                    {...(Object.keys(fieldLabelActions).length > 0 ? { fieldLabelActions } : {})}
-                    {...(Object.keys(fieldErrors).length > 0 ? { fieldErrors } : {})}
-                    renderGroupHeaderActions={renderGroupHeaderActions}
-                    onChange={({ value }) => {
-                      for (const [fieldKey, item] of itemByFieldKey) {
-                        const nextValue = value[fieldKey]
-                        if (typeof nextValue === 'string' && nextValue !== item.effectiveBinding) {
-                          handleShortcutChange(item, nextValue)
+                return (
+                  <div
+                    key={group.pluginId}
+                    className="cxsc-plugin-group"
+                    data-shortcut-plugin-group={group.pluginId}
+                  >
+                    <SchemaForm
+                      identity={`manager-shortcuts-${group.pluginId}`}
+                      fields={fields}
+                      value={formValue}
+                      locale={locale}
+                      hideFooter
+                      {...(Object.keys(fieldBadges).length > 0 ? { fieldBadges } : {})}
+                      {...(Object.keys(fieldLabelActions).length > 0 ? { fieldLabelActions } : {})}
+                      {...(Object.keys(fieldErrors).length > 0 ? { fieldErrors } : {})}
+                      renderGroupHeaderActions={renderGroupHeaderActions}
+                      onChange={({ value }) => {
+                        for (const [fieldKey, item] of itemByFieldKey) {
+                          const nextValue = value[fieldKey]
+                          if (typeof nextValue === 'string' && nextValue !== item.effectiveBinding) {
+                            handleShortcutChange(item, nextValue)
+                          }
                         }
-                      }
-                    }}
-                  />
-                </div>
-              )
-            })}
-          </div>
-        )}
-    </div>
+                      }}
+                    />
+                  </div>
+                )
+              })}
+            </div>
+          )}
+      </ManagerBrowseResults>
+    </section>
   )
 }
