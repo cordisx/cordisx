@@ -206,6 +206,8 @@ export interface CordisXConfigFieldSnapshot {
     readonly allowEmpty?: boolean
     readonly customized?: boolean
     readonly conflictLabels?: readonly string[]
+    readonly editing?: boolean
+    readonly onEditingChange?: (editing: boolean) => void
     readonly onReset?: () => void
   }
   readonly group?: CordisXConfigFormGroupSnapshot

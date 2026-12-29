@@ -8,7 +8,6 @@ import {
   type ShortcutPlatform,
 } from '../../shortcuts.js'
 import { Popover } from './Popover.js'
-import { RowActionButton, RowActions } from './RowActions.js'
 
 export interface ShortcutRecorderProps {
   readonly shortcutId?: string
@@ -22,6 +21,8 @@ export interface ShortcutRecorderProps {
   readonly customized?: boolean
   readonly disabled?: boolean
   readonly conflictLabels?: readonly string[]
+  readonly editing?: boolean
+  readonly onEditingChange?: (editing: boolean) => void
   readonly onChange: (next: string) => void
   readonly onReset?: () => void
 }
@@ -70,7 +71,7 @@ function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
   return true
 }
 
-/** Shared Host tactile keycap recorder built strictly on Host Popover, RowActions, and TDesign Button primitives. */
+/** Shared Host tactile keycap recorder built strictly on Host Popover and TDesign Button primitives. */
 export function ShortcutRecorder({
   shortcutId = 'shortcut',
   value,
@@ -83,14 +84,21 @@ export function ShortcutRecorder({
   customized = false,
   disabled = false,
   conflictLabels,
+  editing: controlledEditing,
+  onEditingChange,
   onChange,
   onReset,
 }: ShortcutRecorderProps) {
   const zh = locale.toLowerCase().startsWith('zh')
   const controlRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
-  const closedByEditPointerDownRef = useRef(false)
-  const [editing, setEditing] = useState(false)
+  const prevEditingRef = useRef(false)
+  const [uncontrolledEditing, setUncontrolledEditing] = useState(false)
+  const editing = controlledEditing !== undefined ? controlledEditing : uncontrolledEditing
+  const updateEditing = (next: boolean) => {
+    if (controlledEditing === undefined) setUncontrolledEditing(next)
+    onEditingChange?.(next)
+  }
   const [rejectedHint, setRejectedHint] = useState(false)
   const [heldModifiers, setHeldModifiers] = useState<readonly string[]>([])
   const platform = providedPlatform
@@ -100,8 +108,15 @@ export function ShortcutRecorder({
     )
 
   useEffect(() => {
-    if (disabled && editing) setEditing(false)
+    if (disabled && editing) updateEditing(false)
   }, [disabled, editing])
+
+  useEffect(() => {
+    if (editing && !prevEditingRef.current) {
+      queueMicrotask(() => triggerRef.current?.focus({ preventScroll: true }))
+    }
+    prevEditingRef.current = editing
+  }, [editing])
 
   useEffect(() => {
     setRejectedHint(false)
@@ -117,7 +132,9 @@ export function ShortcutRecorder({
       if (ElementCtor === undefined || !(target instanceof ElementCtor)) return false
       if (controlRef.current?.contains(target)) return true
       if (triggerRef.current?.contains(target)) return true
-      return target.closest(`[data-shortcut-popover="${shortcutId}"]`) !== null
+      if (target.closest(`[data-shortcut-popover="${shortcutId}"]`) !== null) return true
+      return target.closest(`[data-shortcut-edit="${shortcutId}"], [data-shortcut-label-actions="${shortcutId}"]`)
+        !== null
     }
     const isExternalEditableTarget = (target: EventTarget | null): boolean => {
       const ElementCtor = win?.Element
@@ -133,7 +150,7 @@ export function ShortcutRecorder({
     }
     const onFocusIn = (event: FocusEvent) => {
       if (isInsideRecorder(event.target)) return
-      setEditing(false)
+      updateEditing(false)
       setRejectedHint(false)
       setHeldModifiers([])
     }
@@ -145,7 +162,7 @@ export function ShortcutRecorder({
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (isExternalEditableTarget(event.target)) {
-        setEditing(false)
+        updateEditing(false)
         setRejectedHint(false)
         setHeldModifiers([])
         return
@@ -153,7 +170,7 @@ export function ShortcutRecorder({
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
-        setEditing(false)
+        updateEditing(false)
         setRejectedHint(false)
         setHeldModifiers([])
         queueMicrotask(() => triggerRef.current?.focus({ preventScroll: true }))
@@ -195,41 +212,27 @@ export function ShortcutRecorder({
           setRejectedHint(true)
           return
         }
-        setEditing(false)
+        updateEditing(false)
         setRejectedHint(false)
         if (value !== '') onChange('')
         return
       }
-      setEditing(false)
+      updateEditing(false)
       setRejectedHint(false)
       if (captured !== value) onChange(captured)
     }
 
-    const onWindowPointerDown = (event: PointerEvent) => {
-      const ElementCtor = win?.Element
-      if (
-        ElementCtor !== undefined
-        && event.target instanceof ElementCtor
-        && event.target.closest(`[data-shortcut-edit="${shortcutId}"]`) !== null
-      ) {
-        closedByEditPointerDownRef.current = true
-      } else {
-        closedByEditPointerDownRef.current = false
-      }
-    }
-    win?.addEventListener('pointerdown', onWindowPointerDown, true)
     doc.addEventListener('focusin', onFocusIn, true)
     doc.addEventListener('keydown', onKeyDown, true)
     doc.addEventListener('keyup', onKeyUp, true)
     win?.addEventListener('blur', onWindowBlur)
     return () => {
-      win?.removeEventListener('pointerdown', onWindowPointerDown, true)
       doc.removeEventListener('focusin', onFocusIn, true)
       doc.removeEventListener('keydown', onKeyDown, true)
       doc.removeEventListener('keyup', onKeyUp, true)
       win?.removeEventListener('blur', onWindowBlur)
     }
-  }, [allowEmpty, disabled, editing, onChange, platform, restrictToPresets, shortcutId, value])
+  }, [allowEmpty, disabled, editing, onChange, onEditingChange, platform, restrictToPresets, shortcutId, value])
 
   const hasConflict = conflictLabels !== undefined && conflictLabels.length > 0
   const conflictTitle = hasConflict
@@ -297,7 +300,7 @@ export function ShortcutRecorder({
       title={conflictTitle ?? (editing ? copy.escHint : copy.editTitle)}
       onClick={() => {
         if (disabled) return
-        setEditing(current => !current)
+        updateEditing(!editing)
       }}
     >
       {editing
@@ -384,7 +387,7 @@ export function ShortcutRecorder({
                     title={presetLabel}
                     onClick={() => {
                       if (disabled) return
-                      setEditing(false)
+                      updateEditing(false)
                       setRejectedHint(false)
                       if (!active) onChange(preset)
                     }}
@@ -423,7 +426,7 @@ export function ShortcutRecorder({
                 className="cxh-shortcut-popover-action"
                 data-shortcut-clear={shortcutId}
                 onClick={() => {
-                  setEditing(false)
+                  updateEditing(false)
                   setRejectedHint(false)
                   onChange('')
                 }}
@@ -442,7 +445,7 @@ export function ShortcutRecorder({
                 className="cxh-shortcut-popover-action"
                 data-shortcut-popover-reset={shortcutId}
                 onClick={() => {
-                  setEditing(false)
+                  updateEditing(false)
                   setRejectedHint(false)
                   onReset()
                 }}
@@ -461,7 +464,7 @@ export function ShortcutRecorder({
           className="cxh-shortcut-popover-action"
           data-shortcut-cancel={shortcutId}
           onClick={() => {
-            setEditing(false)
+            updateEditing(false)
             setRejectedHint(false)
             queueMicrotask(() => triggerRef.current?.focus({ preventScroll: true }))
           }}
@@ -481,67 +484,10 @@ export function ShortcutRecorder({
       data-editing={editing ? 'true' : undefined}
       data-conflict={hasConflict ? 'true' : undefined}
     >
-      {!disabled
-        ? (
-          <RowActions reveal="always" label={copy.rowActionsLabel} className="cxh-shortcut-row-actions">
-            <RowActionButton
-              icon="edit"
-              label={copy.editAction}
-              aria-pressed={editing}
-              data-shortcut-edit={shortcutId}
-              onClick={() => {
-                if (closedByEditPointerDownRef.current) {
-                  closedByEditPointerDownRef.current = false
-                  setEditing(false)
-                  setRejectedHint(false)
-                  return
-                }
-                setEditing(current => {
-                  const next = !current
-                  if (next) queueMicrotask(() => triggerRef.current?.focus({ preventScroll: true }))
-                  return next
-                })
-              }}
-            />
-            {allowEmpty && value !== ''
-              ? (
-                <RowActionButton
-                  icon="delete"
-                  tone="danger"
-                  label={copy.deleteAction}
-                  data-shortcut-delete={shortcutId}
-                  onPointerDown={event => event.stopPropagation()}
-                  onClick={() => {
-                    setEditing(false)
-                    setRejectedHint(false)
-                    onChange('')
-                  }}
-                />
-              )
-              : null}
-            {customized && onReset !== undefined
-              ? (
-                <RowActionButton
-                  icon="reset-configuration"
-                  label={copy.resetItem}
-                  data-shortcut-reset={shortcutId}
-                  onPointerDown={event => event.stopPropagation()}
-                  onClick={() => {
-                    setEditing(false)
-                    setRejectedHint(false)
-                    onReset()
-                  }}
-                />
-              )
-              : null}
-          </RowActions>
-        )
-        : null}
-
       <Popover
         open={editing}
         onOpenChange={nextOpen => {
-          setEditing(nextOpen)
+          updateEditing(nextOpen)
           if (!nextOpen) {
             setRejectedHint(false)
             setHeldModifiers([])

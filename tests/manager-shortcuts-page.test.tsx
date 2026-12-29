@@ -400,7 +400,7 @@ describe('Settings → Shortcuts page, SchemaForm shortcut fields, and manifest 
     ])
     await fixture.render(<ShortcutsPage snapshot={managerSnapshot({ localization: { locale: 'zh-CN' } })} />)
 
-    // Row-level edit and delete buttons are visible directly at rest for deletable shortcuts
+    // Row-level edit and delete icons live in the title label row (NOT beside the right-side keycap)
     const sendEdit = await vi.waitFor(() => {
       const btn = host.querySelector<HTMLButtonElement>('[data-shortcut-edit="conversations:composer.send"]')
       expect(btn).not.toBeNull()
@@ -408,7 +408,12 @@ describe('Settings → Shortcuts page, SchemaForm shortcut fields, and manifest 
     })
     const sendDelete = host.querySelector<HTMLButtonElement>('[data-shortcut-delete="conversations:composer.send"]')
     expect(sendDelete).not.toBeNull()
-    // allowEmpty: false hides row delete button
+    expect(sendEdit.closest('.cxf-label-row')).not.toBeNull()
+    expect(sendEdit.closest('[data-shortcut-label-actions="conversations:composer.send"]')).not.toBeNull()
+    expect(sendEdit.closest('.cxh-shortcut-control')).toBeNull()
+    expect(sendDelete!.closest('.cxf-label-row')).not.toBeNull()
+    expect(sendDelete!.closest('.cxh-shortcut-control')).toBeNull()
+    // allowEmpty: false hides row delete icon
     expect(host.querySelector('[data-shortcut-delete="system:required.action"]')).toBeNull()
 
     // Click row edit button -> opens Popover with live recording stage
@@ -463,6 +468,8 @@ describe('Settings → Shortcuts page, SchemaForm shortcut fields, and manifest 
     expect(host.querySelector('[data-shortcut-delete="conversations:composer.send"]')).toBeNull()
     const sendReset = host.querySelector<HTMLButtonElement>('[data-shortcut-reset="conversations:composer.send"]')
     expect(sendReset).not.toBeNull()
+    expect(sendReset!.closest('.cxf-label-row')).not.toBeNull()
+    expect(sendReset!.closest('.cxh-shortcut-control')).toBeNull()
     await act(async () => {
       sendReset!.click()
     })

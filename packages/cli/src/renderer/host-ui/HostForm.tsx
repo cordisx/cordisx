@@ -102,6 +102,8 @@ function Control({
         {...(sc?.customized === true ? { customized: true } : {})}
         disabled={field.disabled}
         {...(sc?.conflictLabels === undefined ? {} : { conflictLabels: sc.conflictLabels })}
+        {...(sc?.editing === undefined ? {} : { editing: sc.editing })}
+        {...(sc?.onEditingChange === undefined ? {} : { onEditingChange: sc.onEditingChange })}
         onChange={next => onChange(next)}
         {...(sc?.onReset === undefined ? {} : { onReset: sc.onReset })}
       />

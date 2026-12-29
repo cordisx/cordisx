@@ -895,6 +895,8 @@ export interface SchemaFormShortcutOptionsV1 {
   readonly allowEmpty?: boolean
   readonly customized?: boolean
   readonly conflictLabels?: readonly string[]
+  readonly editing?: boolean
+  readonly onEditingChange?: (editing: boolean) => void
   readonly onReset?: () => void
 }
 
