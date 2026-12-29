@@ -100,6 +100,7 @@ const UI_EXPORTS = [
   'ReasoningSlider',
   'SessionExecutionPolicyControl',
   'SchemaForm',
+  'ShortcutRecorder',
   'Stack',
   'StatusBadge',
   'Text',

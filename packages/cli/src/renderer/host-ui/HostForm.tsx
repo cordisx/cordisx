@@ -25,6 +25,7 @@ import { HostFormMessage } from './HostFormMessage.js'
 import { HostSurfaceIcon } from './HostSurfaceIcon.js'
 import { HostCopyableInput } from './HostCopyableInput.js'
 import { HostIcon } from './HostIcon.js'
+import { ShortcutRecorder } from './ShortcutRecorder.js'
 import {
   HOST_RADIO_CHOICE_STYLES,
   type HostFormChoiceIcons,
@@ -85,6 +86,26 @@ function Control({
   const choiceValue = (key: unknown) => field.choices?.[Number(key)]?.value
   if (resolved === 'sensitive-unavailable') {
     return <div className="cxr-notice cxf-alert" role="note">{managerCopy(locale, 'form.sensitive-unavailable')}</div>
+  }
+  if (field.role === 'shortcut') {
+    const sc = field.shortcut
+    return (
+      <ShortcutRecorder
+        shortcutId={sc?.shortcutId ?? field.path.join('.')}
+        value={typeof value === 'string' ? value : ''}
+        {...(sc?.platform === undefined ? {} : { platform: sc.platform })}
+        locale={locale}
+        label={field.label ?? humanizeFieldName(field.path.at(-1)) ?? field.path.join('.')}
+        {...(sc?.allowedPresets === undefined ? {} : { allowedPresets: sc.allowedPresets })}
+        {...(sc?.restrictToPresets === true ? { restrictToPresets: true } : {})}
+        {...(sc?.allowEmpty === true ? { allowEmpty: true } : {})}
+        {...(sc?.customized === true ? { customized: true } : {})}
+        disabled={field.disabled}
+        {...(sc?.conflictLabels === undefined ? {} : { conflictLabels: sc.conflictLabels })}
+        onChange={next => onChange(next)}
+        {...(sc?.onReset === undefined ? {} : { onReset: sc.onReset })}
+      />
+    )
   }
   if (resolved === 'unsupported') return <div className="cxr-notice">{managerCopy(locale, 'form.unsupported')}</div>
   if (resolved === 'object-array') {
@@ -593,9 +614,9 @@ export function HostFieldRow(props: HostFieldRowProps) {
       className="cxf-item"
       data-config-path={field.path.join('.')}
       data-host-form-primitive={resolved}
-      data-full-width={String(forceFullWidth === true || fullWidth(resolved))}
-      data-control-layout={resolution.layout}
-      data-primitive={resolved}
+      data-full-width={String(forceFullWidth === true || (field.role !== 'shortcut' && fullWidth(resolved)))}
+      data-control-layout={field.role === 'shortcut' ? 'compact' : resolution.layout}
+      data-primitive={field.role === 'shortcut' ? 'shortcut' : resolved}
       data-presenter={field.presenter?.kind ?? 'auto'}
       data-invalid={String(visibleIssueText !== undefined)}
       data-has-description={String(field.description !== undefined)}

@@ -887,9 +887,20 @@ export interface SchemaFormCustomControlContextV1 {
   readonly onChange: (next: unknown) => void
 }
 
+export interface SchemaFormShortcutOptionsV1 {
+  readonly shortcutId?: string
+  readonly platform?: import('./shortcuts.js').ShortcutPlatform
+  readonly allowedPresets?: readonly string[]
+  readonly restrictToPresets?: boolean
+  readonly allowEmpty?: boolean
+  readonly customized?: boolean
+  readonly conflictLabels?: readonly string[]
+  readonly onReset?: () => void
+}
+
 export interface SchemaFormFieldV1 {
   readonly key: string
-  readonly type: 'boolean' | 'string' | 'number' | 'integer' | 'enum' | 'select' | 'radio' | 'custom'
+  readonly type: 'boolean' | 'string' | 'number' | 'integer' | 'enum' | 'select' | 'radio' | 'shortcut' | 'custom'
   readonly label: string
   readonly description?: string
   readonly placeholder?: string
@@ -904,6 +915,8 @@ export interface SchemaFormFieldV1 {
   readonly max?: number
   readonly step?: number
   readonly options?: readonly SchemaFormFieldOptionV1[]
+  /** Options for first-class `type: 'shortcut'` fields rendered by Host `ShortcutRecorder`. */
+  readonly shortcut?: SchemaFormShortcutOptionsV1
   /** Declarative or callback conditional visibility evaluated against current form values. */
   readonly visibleWhen?: SchemaFormVisibleWhenV1
   /** Optional semantic icon rendered on the left of the field label when meaningful. */

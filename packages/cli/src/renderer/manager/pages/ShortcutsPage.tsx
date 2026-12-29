@@ -1,22 +1,23 @@
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Button } from 'tdesign-react/es/button/index.js'
+import { Switch } from 'tdesign-react/es/switch/index.js'
 import {
   detectShortcutPlatform,
   findShortcutSceneConflicts,
   formatShortcutLabel,
+  normalizeShortcutBinding,
   resolveDefaultShortcutBinding,
   resolveLocalizedShortcutText,
   type ShortcutDefinition,
 } from '../../../shortcuts.js'
-import type { SchemaFormCustomControlContextV1, SchemaFormFieldBadgeV1, SchemaFormFieldV1 } from '../../../ui.js'
+import type { SchemaFormFieldBadgeV1, SchemaFormFieldV1 } from '../../../ui.js'
 import { HostThemeProjection } from '../../host-theme.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
-import { HostIcon } from '../../host-ui/HostIcon.js'
+import { IconButton } from '../../host-ui/IconButton.js'
+import { LayeredScopeSwitch, type LayeredScopeValue } from '../../host-ui/LayeredScopeSwitch.js'
 import { SchemaForm } from '../../host-ui/SchemaForm.js'
 import { SearchToolbar } from '../../host-ui/SearchToolbar.js'
 import { useHostShortcutRegistry } from '../../host-ui/shortcut-registry-sync.js'
 import type { ManagerSnapshot } from '../../manager.js'
-import { ShortcutKeyRecorder } from '../components/ShortcutKeyRecorder.js'
 
 interface ProjectedShortcutItem {
   readonly definition: ShortcutDefinition
@@ -63,8 +64,21 @@ export function ShortcutsPage({
   const zh = locale.toLowerCase().startsWith('zh')
   const view = containerRef.current?.ownerDocument.defaultView
   const platform = useMemo(() => detectShortcutPlatform(view?.navigator), [view])
-  const { snapshot: registry, setOverride, resetOverride, resetAllOverrides } = useHostShortcutRegistry(view)
+  const {
+    snapshot: registry,
+    setOverride,
+    resetOverride,
+    resetAllOverrides,
+    updatePlatformShortcuts,
+  } = useHostShortcutRegistry(view)
   const [query, setQuery] = useState('')
+  const [activeScope, setActiveScope] = useState<LayeredScopeValue>('user')
+  const [platformBusy, setPlatformBusy] = useState(false)
+
+  const canSwitchScope = registry.layeredMeta.synced && registry.layeredMeta.canManagePlatform
+  const isPlatformMode = canSwitchScope && activeScope === 'platform'
+  const overridesLocked = registry.layeredMeta.overridesLocked
+  const controlsDisabled = isPlatformMode ? platformBusy : overridesLocked
 
   const copy = zh
     ? {
@@ -72,8 +86,14 @@ export function ShortcutsPage({
       searchLabel: '搜索快捷键',
       clearSearch: '清除搜索',
       resetAll: '恢复全部默认',
+      resetPlatformAll: '清空全部平台默认',
       modifiedLabel: '已修改',
+      platformModifiedLabel: '平台默认',
       badgeLocked: '平台已锁定',
+      lockLabel: '锁定',
+      lockedLabel: '已锁定',
+      lockHint: '锁定后成员将无法个人覆盖快捷键',
+      unlockHint: '点击解除平台锁定',
       emptyTitle: '暂无已注册的快捷键',
       emptyDesc: '安装并启用支持快捷键场景的插件后，可在此统一查看和自定义各场景的快捷键绑定。',
       noMatchTitle: '未找到匹配的快捷键',
@@ -85,8 +105,14 @@ export function ShortcutsPage({
       searchLabel: 'Search shortcuts',
       clearSearch: 'Clear search',
       resetAll: 'Reset all defaults',
+      resetPlatformAll: 'Clear all platform defaults',
       modifiedLabel: 'Modified',
+      platformModifiedLabel: 'Platform default',
       badgeLocked: 'Locked by platform',
+      lockLabel: 'Lock',
+      lockedLabel: 'Locked',
+      lockHint: 'Lock to prevent personal shortcut overrides',
+      unlockHint: 'Click to unlock platform shortcuts',
       emptyTitle: 'No shortcuts registered yet',
       emptyDesc: 'Shortcuts registered by installed plugins and scenarios will appear here for customization.',
       noMatchTitle: 'No matching shortcuts',
@@ -107,11 +133,13 @@ export function ShortcutsPage({
     return registry.definitions.filter(def => registry.liveIds.has(def.id) || installedPluginIds.has(def.pluginId))
   }, [installedPluginIds, registry.definitions, registry.liveIds])
 
+  const activeOverrides = isPlatformMode ? registry.layeredMeta.platformOverrides : registry.overrides
+
   const projectedItems = useMemo<readonly ProjectedShortcutItem[]>(() => {
     return visibleDefinitions.map((definition, index) => {
       const defaultBinding = resolveDefaultShortcutBinding(definition.defaultBinding, platform)
-      const hasOverride = Object.hasOwn(registry.overrides, definition.id)
-      const effectiveBinding = hasOverride ? (registry.overrides[definition.id] ?? '') : defaultBinding
+      const hasOverride = Object.hasOwn(activeOverrides, definition.id)
+      const effectiveBinding = hasOverride ? (activeOverrides[definition.id] ?? '') : defaultBinding
       const customized = hasOverride && effectiveBinding !== defaultBinding
       return {
         definition,
@@ -126,7 +154,7 @@ export function ShortcutsPage({
         customized,
       }
     })
-  }, [locale, platform, registry.overrides, visibleDefinitions])
+  }, [activeOverrides, locale, platform, visibleDefinitions])
 
   const conflictsById = useMemo(() => {
     return findShortcutSceneConflicts(
@@ -190,7 +218,57 @@ export function ShortcutsPage({
   }, [filteredItems])
 
   const hasAnyOverrides = projectedItems.some(item => item.customized)
-  const overridesLocked = registry.layeredMeta.overridesLocked
+
+  const commitPlatformOverrides = async (next: Readonly<Record<string, string>>) => {
+    setPlatformBusy(true)
+    try {
+      await updatePlatformShortcuts({ overrides: next })
+    } finally {
+      setPlatformBusy(false)
+    }
+  }
+
+  const togglePlatformLock = async (locked: boolean) => {
+    setPlatformBusy(true)
+    try {
+      await updatePlatformShortcuts({ locked })
+    } finally {
+      setPlatformBusy(false)
+    }
+  }
+
+  const handleShortcutChange = (item: ProjectedShortcutItem, nextRaw: string) => {
+    if (!isPlatformMode) {
+      setOverride(item.definition.id, nextRaw, { platform })
+      return
+    }
+    const trimmed = nextRaw.trim()
+    const normalized = trimmed === '' ? '' : normalizeShortcutBinding(trimmed, '__invalid__')
+    if (normalized === '__invalid__') return
+    const next: Record<string, string> = { ...registry.layeredMeta.platformOverrides }
+    if (normalized === item.defaultBinding) delete next[item.definition.id]
+    else next[item.definition.id] = normalized
+    void commitPlatformOverrides(next)
+  }
+
+  const handleShortcutReset = (id: string) => {
+    if (!isPlatformMode) {
+      resetOverride(id)
+      return
+    }
+    if (!Object.hasOwn(registry.layeredMeta.platformOverrides, id)) return
+    const next: Record<string, string> = { ...registry.layeredMeta.platformOverrides }
+    delete next[id]
+    void commitPlatformOverrides(next)
+  }
+
+  const handleResetAll = () => {
+    if (!isPlatformMode) {
+      resetAllOverrides()
+      return
+    }
+    void commitPlatformOverrides({})
+  }
 
   return (
     <div
@@ -198,6 +276,7 @@ export function ShortcutsPage({
       className="cxh-tdesign-root cxsc-page cxr-settings-column cxr-settings-column--form"
       data-settings-layout="form"
       data-manager-shortcuts-page="true"
+      data-shortcuts-active-scope={isPlatformMode ? 'platform' : 'user'}
     >
       {projectedItems.length > 0
         ? (
@@ -210,21 +289,48 @@ export function ShortcutsPage({
             placeholder={copy.searchPlaceholder}
             aria-label={copy.searchLabel}
             clearLabel={copy.clearSearch}
-            trailing={hasAnyOverrides
+            actions={hasAnyOverrides
               ? (
-                <Button
+                <IconButton
                   tag="button"
-                  type="button"
-                  size="small"
-                  variant="outline"
-                  className="cxsc-reset-all-btn"
-                  icon={<HostIcon token="reset-configuration" size={14} />}
-                  disabled={overridesLocked}
+                  icon="reset-configuration"
+                  label={isPlatformMode ? copy.resetPlatformAll : copy.resetAll}
+                  disabled={controlsDisabled}
                   data-shortcuts-reset-all="true"
-                  onClick={resetAllOverrides}
-                >
-                  {copy.resetAll}
-                </Button>
+                  onClick={handleResetAll}
+                />
+              )
+              : undefined}
+            trailing={canSwitchScope
+              ? (
+                <div className="cxsc-toolbar-scope">
+                  {isPlatformMode
+                    ? (
+                      <span
+                        className="cxsc-lock-control"
+                        data-shortcuts-lock-toggle="true"
+                        data-locked={overridesLocked ? 'true' : 'false'}
+                        title={overridesLocked ? copy.unlockHint : copy.lockHint}
+                      >
+                        <span>{overridesLocked ? copy.lockedLabel : copy.lockLabel}</span>
+                        <Switch
+                          size="small"
+                          disabled={platformBusy}
+                          value={overridesLocked}
+                          onChange={next => void togglePlatformLock(Boolean(next))}
+                        />
+                      </span>
+                    )
+                    : null}
+                  <LayeredScopeSwitch
+                    value={activeScope}
+                    onChange={setActiveScope}
+                    locale={locale}
+                    canManagePlatform={canSwitchScope}
+                    disabled={platformBusy}
+                    dataAttrPrefix="shortcuts"
+                  />
+                </div>
               )
               : undefined}
           />
@@ -264,7 +370,7 @@ export function ShortcutsPage({
               const fieldLabelActions: Record<string, ReactNode> = {}
               const fieldErrors: Record<string, string> = {}
               const renderGroupHeaderActions: Record<string, ReactNode> = {}
-              const renderFieldControls: Record<string, (context: SchemaFormCustomControlContextV1) => ReactNode> = {}
+              const itemByFieldKey = new Map<string, ProjectedShortcutItem>()
 
               for (const item of group.items) {
                 const { definition } = item
@@ -284,14 +390,25 @@ export function ShortcutsPage({
                   )
                 }
 
+                itemByFieldKey.set(item.fieldKey, item)
                 fields.push({
                   key: item.fieldKey,
-                  type: 'custom',
+                  type: 'shortcut',
                   label: item.label,
                   ...(item.description !== undefined ? { description: item.description } : {}),
                   defaultValue: item.defaultBinding,
-                  disabled: overridesLocked,
+                  disabled: controlsDisabled,
                   group: sceneGroup,
+                  shortcut: {
+                    shortcutId: definition.id,
+                    platform,
+                    ...(definition.allowedPresets !== undefined ? { allowedPresets: definition.allowedPresets } : {}),
+                    ...(definition.restrictToPresets === true ? { restrictToPresets: true } : {}),
+                    ...(definition.allowEmpty === true ? { allowEmpty: true } : {}),
+                    customized: item.customized,
+                    ...(conflictLabels !== undefined ? { conflictLabels } : {}),
+                    onReset: () => handleShortcutReset(definition.id),
+                  },
                 })
 
                 formValue[item.fieldKey] = item.effectiveBinding
@@ -300,34 +417,16 @@ export function ShortcutsPage({
                   fieldErrors[item.fieldKey] = copy.conflictMessage(conflictLabels)
                 }
 
-                if (overridesLocked) {
+                if (!isPlatformMode && overridesLocked) {
                   fieldBadges[item.fieldKey] = [{ label: copy.badgeLocked, tone: 'warning' }]
                 } else if (item.customized) {
                   fieldLabelActions[item.fieldKey] = (
                     <span className="cxsc-modified-indicator" data-shortcut-modified={definition.id}>
                       <span className="cxsc-modified-dot" aria-hidden="true" />
-                      <span>{copy.modifiedLabel}</span>
+                      <span>{isPlatformMode ? copy.platformModifiedLabel : copy.modifiedLabel}</span>
                     </span>
                   )
                 }
-
-                renderFieldControls[item.fieldKey] = ({ disabled }) => (
-                  <ShortcutKeyRecorder
-                    shortcutId={definition.id}
-                    value={item.effectiveBinding}
-                    platform={platform}
-                    locale={locale}
-                    label={item.label}
-                    {...(definition.allowedPresets !== undefined ? { allowedPresets: definition.allowedPresets } : {})}
-                    {...(definition.restrictToPresets === true ? { restrictToPresets: true } : {})}
-                    {...(definition.allowEmpty === true ? { allowEmpty: true } : {})}
-                    customized={item.customized}
-                    disabled={disabled}
-                    {...(conflictLabels !== undefined ? { conflictLabels } : {})}
-                    onChange={next => setOverride(definition.id, next, { platform })}
-                    onReset={() => resetOverride(definition.id)}
-                  />
-                )
               }
 
               return (
@@ -346,8 +445,14 @@ export function ShortcutsPage({
                     {...(Object.keys(fieldLabelActions).length > 0 ? { fieldLabelActions } : {})}
                     {...(Object.keys(fieldErrors).length > 0 ? { fieldErrors } : {})}
                     renderGroupHeaderActions={renderGroupHeaderActions}
-                    renderFieldControls={renderFieldControls}
-                    onChange={() => {}}
+                    onChange={({ value }) => {
+                      for (const [fieldKey, item] of itemByFieldKey) {
+                        const nextValue = value[fieldKey]
+                        if (typeof nextValue === 'string' && nextValue !== item.effectiveBinding) {
+                          handleShortcutChange(item, nextValue)
+                        }
+                      }
+                    }}
                   />
                 </div>
               )

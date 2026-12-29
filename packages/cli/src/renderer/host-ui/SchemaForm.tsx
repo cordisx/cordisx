@@ -89,6 +89,8 @@ function projectDeclarativeFields(
       ? (field.role ?? 'switch')
       : field.type === 'radio'
       ? 'radio'
+      : field.type === 'shortcut'
+      ? 'shortcut'
       : field.type === 'custom'
       ? (field.role ?? 'custom')
       : field.secret === true
@@ -119,6 +121,7 @@ function projectDeclarativeFields(
       ...(step === undefined ? {} : { step }),
       ...(choices === undefined ? {} : { choices }),
       ...(field.icon === undefined ? {} : { surfaceIcon: field.icon }),
+      ...(field.shortcut === undefined ? {} : { shortcut: field.shortcut }),
       ...(field.group === undefined ? {} : { group: field.group }),
     }
   })
@@ -136,7 +139,7 @@ export function declarativeSchemaFormSnapshot(
   for (let index = 0; index < projected.length; index += 1) {
     const field = projected[index]!
     const source = visibleSources[index]!
-    if (field.readOnly === true || source.type === 'custom') continue
+    if (field.readOnly === true || source.type === 'custom' || source.type === 'shortcut') continue
     let message = hostFormValidationIssueText(field, field.value, locale)
     if (
       message === undefined
@@ -343,6 +346,7 @@ function isDiscreteSchemaField(field: CordisXConfigFieldSnapshot): boolean {
   if (field.type === 'boolean' || field.type === 'array') return true
   if (field.choices !== undefined && field.choices.length > 0) return true
   return field.role === 'radio'
+    || field.role === 'shortcut'
     || field.role === 'custom'
     || field.role === 'checkbox'
     || field.role === 'switch'

@@ -237,7 +237,8 @@ import type { PlaygroundSessionScenarioCatalogV1 } from '../playground/session-s
 import type { CordisXOwnerDocumentsV1 } from '../durable-document-contracts.js'
 import type { RuntimeClosureScope } from './runtime-closure-scope.js'
 import { developmentReloadAvailable } from './runtime-development-reload.js'
-import { mergeStaticManifestContributions } from './runtime-static-contributions.js'
+import { mergeStaticManifestContributions, projectStaticManifestShortcuts } from './runtime-static-contributions.js'
+import { syncStaticManifestShortcuts } from './host-ui/shortcut-registry.js'
 import {
   controllerHasRuntimeModule,
   errorMessage,
@@ -430,8 +431,10 @@ export const createRuntimeManagerSnapshot = (runtimeScope: RuntimeClosureScope):
     ?? value.fallback
     ?? `[[host:${value.key}]]`)
   const locale = runtimeScope.i18nService?.getSnapshot().locale ?? 'en'
+  const activeControllers = runtimeScope.activeControllers()!()
+  syncStaticManifestShortcuts(projectStaticManifestShortcuts(activeControllers))
   const mergedStatic = mergeStaticManifestContributions({
-    controllers: runtimeScope.activeControllers()!(),
+    controllers: activeControllers,
     navigation,
     settingsNavigationItems,
     extensionPointBroker: runtimeScope.extensionPointBroker()!,
