@@ -124,6 +124,59 @@ describe('Desktop app-server -> service-owner SessionRealtimeHub proxy bridge', 
         role: 'user',
         text: 'Sent from desktop',
       })
+
+      const header =
+        '@cordisx/message/2 {"v":1,"kind":"agent-delegated","operationId":"op-2","source":{"originSession":{"sessionId":"src-2"}}}'
+      const projectedDelegated = projectNativeSessionEvent('item/completed', {
+        threadId: 'thr_1',
+        item: {
+          id: 'item_user_delegated',
+          type: 'userMessage',
+          content: [
+            { type: 'text', text: header },
+            { type: 'text', text: 'Report body' },
+          ],
+        },
+      }, 'thr_1')
+      expect(projectedDelegated.params.item).toMatchObject({
+        id: 'item_user_delegated',
+        type: 'userMessage',
+        text: `${header}\nReport body`,
+      })
+
+      const projectedRoleMulti = projectNativeSessionEvent('item/completed', {
+        threadId: 'thr_1',
+        item: {
+          id: 'item_user_role_multi',
+          type: 'message',
+          role: 'user',
+          content: [
+            { type: 'input_text', text: header },
+            { type: 'input_text', text: 'Role body' },
+          ],
+        },
+      }, 'thr_1')
+      expect(projectedRoleMulti.params.item).toMatchObject({
+        id: 'item_user_role_multi',
+        type: 'message',
+        role: 'user',
+        text: `${header}\nRole body`,
+      })
+
+      const projectedBounded = projectNativeSessionEvent('item/completed', {
+        threadId: 'thr_1',
+        item: {
+          id: 'item_user_bounded',
+          type: 'userMessage',
+          content: [
+            { type: 'text', text: 'a'.repeat(40 * 1024) },
+            { type: 'text', text: 'b'.repeat(40 * 1024) },
+          ],
+        },
+      }, 'thr_1')
+      const boundedText = (projectedBounded.params.item as Record<string, unknown>).text as string
+      expect(boundedText.includes('\n')).toBe(true)
+      expect(Buffer.byteLength(boundedText)).toBeLessThanOrEqual(64 * 1024)
     })
 
     it('drops streaming deltas under control-socket backpressure without dropping lifecycle or approval events', () => {

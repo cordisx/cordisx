@@ -1,3 +1,4 @@
+import { parseMessageEnvelope } from '../launcher/message-envelope.js'
 import type {
   CordisXContextSourceItem,
   CordisXNativeGroupSummary,
@@ -81,7 +82,14 @@ export function buildSearchBlob(parts: readonly (string | undefined)[]): string 
 
 export function cleanSingleLinePreview(text: string | undefined, maxChars = 220): string | undefined {
   if (!text) return undefined
-  const compact = text.replace(/\s+/gu, ' ').trim()
+  let source = text
+  if (text.startsWith('@cordisx/message/')) {
+    const parsed = parseMessageEnvelope(text)
+    if (parsed.version !== 'plain') {
+      source = parsed.body.trim() || parsed.header.summary?.title || ''
+    }
+  }
+  const compact = source.replace(/\s+/gu, ' ').trim()
   if (!compact) return undefined
   return compact.length <= maxChars ? compact : `${compact.slice(0, maxChars - 1)}…`
 }
