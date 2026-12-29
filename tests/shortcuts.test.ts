@@ -10,7 +10,6 @@ import {
 } from '../packages/cli/src/independent-manager/manager-document-address.js'
 import { CORDISX_UI_MODULE, cordisXSharedModuleSource } from '../packages/cli/src/launcher/react-virtual-modules.js'
 import {
-  buildShortcutSearchTokens,
   detectShortcutPlatform,
   findShortcutSceneConflicts,
   formatShortcutLabel,
@@ -21,6 +20,7 @@ import {
   resolveDefaultShortcutBinding,
   resolveLocalizedShortcutText,
 } from '../packages/cli/src/shortcuts.js'
+import { buildShortcutSearchTokens } from '../packages/cli/src/renderer/manager/shortcut-search.js'
 import { sanitizeShortcutDefinition } from '../packages/cli/src/shortcuts-catalog.js'
 
 describe('Host keyboard shortcuts engine & layered config', () => {

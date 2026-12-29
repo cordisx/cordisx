@@ -1,7 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Switch } from 'tdesign-react/es/switch/index.js'
 import {
-  buildShortcutSearchTokens,
   detectShortcutPlatform,
   findShortcutSceneConflicts,
   formatShortcutLabel,
@@ -11,6 +10,7 @@ import {
   resolveLocalizedShortcutText,
   type ShortcutDefinition,
 } from '../../../shortcuts.js'
+import { buildShortcutSearchTokens } from '../shortcut-search.js'
 import type { SchemaFormFieldBadgeV1, SchemaFormFieldV1 } from '../../../ui.js'
 import { HostThemeProjection } from '../../host-theme.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
