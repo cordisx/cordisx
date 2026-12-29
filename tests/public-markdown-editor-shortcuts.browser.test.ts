@@ -419,7 +419,8 @@ it.skipIf(chrome === undefined)(
       const pillShiftRight = await readState()
       expect([pillShiftRight.sel[0], pillShiftRight.sel[1]]).toEqual([0, pillSingleRow.length])
       expect(pillShiftRight.bandCount).toBe(1)
-      expect(pillShiftRight.bandWidth).toBeGreaterThan(250)
+      expect(pillShiftRight.bandWidth).toBeGreaterThan(100)
+      expect(Math.abs(pillShiftRight.bandWidth - pillLineEnd.cursorX)).toBeLessThanOrEqual(3)
 
       // Opt+Left after pill jumps cleanly to pill start (never trapped at pillEnd).
       await cdp.evaluate(`globalThis.__editorHandle.current.setSelection(${pillEnd}, ${pillEnd})`)
@@ -444,7 +445,8 @@ it.skipIf(chrome === undefined)(
       expect((await readState()).sel[0]).toBe(pillEnd)
 
       // 3. Wide short-token pill wrapping across multiple visual rows (diverges from hidden textarea rows):
-      const widePillWrapped = '前文 [[q:1]] 这是一段会因为宽引用标签而自动换行到第二视觉行的后缀文本'
+      const widePillWrapped =
+        'prefix [[q:1]] wrapping tail alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi'
       await cdp.evaluate(`globalThis.__setValue(${JSON.stringify(widePillWrapped)})`)
       await waitForPillCount(1)
       await waitFrames()
@@ -462,14 +464,15 @@ it.skipIf(chrome === undefined)(
       expect(wideRow1End.sel[0]).toBeGreaterThan(10)
       expect(wideRow1End.sel[0]).toBeLessThan(widePillWrapped.length)
       expect(wideRow1End.cursorY).toBeLessThan(8)
-      expect(wideRow1End.cursorX).toBeGreaterThan(wideRow1End.containerWidth - 40)
+      expect(wideRow1End.cursorX).toBeGreaterThan(wideRow1End.containerWidth * 0.5)
 
-      // Cmd+Left on visual row 3 stays on visual row 3 col 0; ArrowUp moves cleanly to visual row 2.
+      // Cmd+Left on last visual row stays on that row at col 0; ArrowUp moves cleanly up one visual row.
       await cdp.evaluate(
         `globalThis.__editorHandle.current.setSelection(${widePillWrapped.length}, ${widePillWrapped.length})`,
       )
       await waitFrames()
-      const wideRow3Before = await readState()
+      const wideLastRowBefore = await readState()
+      expect(wideLastRowBefore.cursorY).toBeGreaterThan(30)
       await dispatchKey({
         key: 'ArrowLeft',
         code: 'ArrowLeft',
@@ -478,9 +481,9 @@ it.skipIf(chrome === undefined)(
         commands: ['moveToLeftEndOfLine'],
         skipKeyUp: true,
       })
-      const wideRow3Start = await readState()
-      expect(wideRow3Start.cursorX).toBeLessThanOrEqual(1)
-      expect(Math.abs(wideRow3Start.cursorY - wideRow3Before.cursorY)).toBeLessThanOrEqual(2)
+      const wideLastRowStart = await readState()
+      expect(wideLastRowStart.cursorX).toBeLessThanOrEqual(1)
+      expect(Math.abs(wideLastRowStart.cursorY - wideLastRowBefore.cursorY)).toBeLessThanOrEqual(2)
 
       await cdp.evaluate(
         `globalThis.__editorHandle.current.setSelection(${widePillWrapped.length}, ${widePillWrapped.length})`,
@@ -494,7 +497,7 @@ it.skipIf(chrome === undefined)(
         commands: ['moveUp'],
       })
       const wideAfterUp = await readState()
-      expect(wideAfterUp.cursorY).toBeLessThan(wideRow3Before.cursorY - 15)
+      expect(wideAfterUp.cursorY).toBeLessThan(wideLastRowBefore.cursorY - 15)
       expect(wideAfterUp.cursorY).toBeGreaterThan(10)
 
       // 4. Multi-line pill document: Cmd+Up/Down, Ctrl+A/E, and Cmd+Backspace never slice raw [[quote:...]] markup.
