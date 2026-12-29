@@ -9,10 +9,19 @@ import {
   extractCodexContextObservation,
 } from './transcript-codex-context-sources.js'
 import {
+  buildCodexInputAssociation,
+  type CodexLastUserRecord,
+  type CodexUserMessageSource,
+  extractCodexContentText,
+  extractCodexFallbackUserEchoCandidate,
   extractCodexSessionIdFromPath,
   extractCodexUserMessageMedia,
+  isCodexRealUserRecord,
+  isCodexUserMessageEcho,
   mergeCodexUserItems,
   normalizeCodexUserPromptKey,
+  parseIsoTimestampMs,
+  recordCodexUserMessageEcho,
 } from './transcript-codex-user-images.js'
 import {
   type Activity,
@@ -160,66 +169,6 @@ function extractCodexBaselineFallback(payload: Record<string, unknown>): CordisX
   return undefined
 }
 
-const CODEX_INJECTED_USER_PREFIXES = [
-  '# AGENTS.md instructions',
-  '<INSTRUCTIONS>',
-  '<environment_context>',
-  '<permissions instructions>',
-  '<collaboration_mode>',
-  '<skills_instructions>',
-  '<subagent_notification>',
-]
-
-function isInjectedCodexUserText(text: string): boolean {
-  const trimmed = text.trimStart()
-  return CODEX_INJECTED_USER_PREFIXES.some(prefix => trimmed.startsWith(prefix))
-}
-
-function extractCodexContentText(content: unknown): string | undefined {
-  if (typeof content === 'string') return content.trim() ? content : undefined
-  if (!Array.isArray(content)) return undefined
-  const parts: string[] = []
-  for (const raw of content) {
-    const item = asObj(raw)
-    if (!item) continue
-    const t = asStr(item.type)?.toLowerCase()
-    if (
-      (t === 'text' || t === 'input_text' || t === 'output_text' || t === 'summary_text')
-      && typeof item.text === 'string'
-    ) {
-      parts.push(item.text)
-    }
-  }
-  const joined = parts.join('\n')
-  return joined.trim() ? joined : undefined
-}
-
-function isCodexRealUserRecord(record: Record<string, unknown>): boolean {
-  const type = record.type
-  const payload = asObj(record.payload)
-  if (!payload) return false
-  if (type === 'event_msg') {
-    if (payload.type === 'user_message') return true
-    if (payload.type === 'item_completed' && asObj(payload.item)?.type === 'UserMessage') return true
-    return false
-  }
-  if (type === 'response_item' && payload.type === 'message' && payload.role === 'user') {
-    const meta = asObj(payload.internal_chat_message_metadata_passthrough)
-    const kinds = Array.isArray(meta?.content_item_kinds) ? meta.content_item_kinds : undefined
-    if (kinds?.includes('user.text')) return true
-    if (Array.isArray(payload.content)) {
-      const hasImage = payload.content.some(raw => {
-        const t = asStr(asObj(raw)?.type)?.toLowerCase()
-        return t === 'input_image' || t === 'image' || t === 'local_image' || t === 'localimage'
-      })
-      if (hasImage) return true
-    }
-    const text = extractCodexContentText(payload.content)
-    return Boolean(text && !isInjectedCodexUserText(text))
-  }
-  return false
-}
-
 export async function readCodexRolloutTail(filePath: string, options: TailReadOptions = {}): Promise<TailReadResult> {
   const limit = Math.max(1, Math.min(MAX_TURN_LIMIT, options.limit ?? DEFAULT_TURN_LIMIT))
   const beforeOffset = parseBeforeCursorOffset(options.beforeCursor)
@@ -233,6 +182,9 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
   const skippedToolOutputTimes = new Map<string, string>()
   let taskStartedSeen = 0
   let fallbackUserMessagesSeen = 0
+  let hasModernTurnIdBeforeStart = false
+  let lastFallbackUser: CodexLastUserRecord | undefined
+  const seenFallbackTurnIds = new Set<string>()
   let detectedModelId: string | undefined
   let detectedCwd: string | undefined
   let detectedSessionId: string | undefined = extractCodexSessionIdFromPath(filePath)
@@ -294,9 +246,32 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
         taskStartedSeen += 1
         // Collect `limit + 1` turn starts so we know with certainty whether an older turn exists.
         if (taskStartedSeen >= limit + 1) return 'stop'
-      } else if (taskStartedSeen === 0 && isCodexRealUserRecord(record)) {
-        fallbackUserMessagesSeen += 1
-        if (fallbackUserMessagesSeen >= limit + 1) return 'stop'
+      } else if (taskStartedSeen === 0) {
+        if (
+          (type === 'event_msg'
+            && (payload?.type === 'task_complete' || payload?.type === 'turn_aborted')
+            && (asStr(payload.turn_id) ?? asStr(payload.root_turn_id)))
+          || (type === 'turn_context' && asStr(payload?.turn_id))
+        ) {
+          hasModernTurnIdBeforeStart = true
+        }
+        if (isCodexRealUserRecord(record)) {
+          const candidate = extractCodexFallbackUserEchoCandidate(record)
+          const isEchoPair = candidate !== undefined && isCodexUserMessageEcho(lastFallbackUser, candidate)
+          const isSameTurn = candidate?.turnId !== undefined && seenFallbackTurnIds.has(candidate.turnId)
+          if (candidate?.turnId) {
+            hasModernTurnIdBeforeStart = true
+            seenFallbackTurnIds.add(candidate.turnId)
+          }
+          if (candidate) {
+            lastFallbackUser = recordCodexUserMessageEcho(lastFallbackUser, candidate)
+          }
+          if (!isEchoPair && !isSameTurn) {
+            fallbackUserMessagesSeen += 1
+          }
+          const fallbackStopThreshold = hasModernTurnIdBeforeStart ? Math.max(limit + 1, 64) : limit + 1
+          if (fallbackUserMessagesSeen >= fallbackStopThreshold) return 'stop'
+        }
       }
       return 'continue'
     },
@@ -318,6 +293,7 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
     pendingCompactionIndex?: number | undefined
     lastStepItemIndex?: number | undefined
     compactionFallbackUsage?: CordisXTokenUsage | undefined
+    lastUserRecord?: CodexLastUserRecord | undefined
   }
 
   const turns: WorkingCodexTurn[] = []
@@ -328,6 +304,9 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
 
   const pushTurnItem = (turn: WorkingCodexTurn, item: CordisXTaskContentItem): number => {
     turn.pendingCompactionIndex = undefined
+    if (item.kind !== 'user-message') {
+      turn.lastUserRecord = undefined
+    }
     turn.items.push(item)
     const idx = turn.items.length - 1
     if (item.kind === 'tool' || item.kind === 'assistant-message' || item.activity?.kind === 'compaction') {
@@ -347,6 +326,7 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
       readonly pairCandidate?: boolean
     },
   ): void => {
+    turn.lastUserRecord = undefined
     if (input.timing.startedAt) turn.timing.record(input.timing.startedAt)
     if (input.timing.completedAt) turn.timing.record(input.timing.completedAt)
 
@@ -416,9 +396,11 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
     turn: WorkingCodexTurn,
     input: {
       readonly id: string
+      readonly source: CodexUserMessageSource
       readonly text?: string
       readonly normalizedKey: string
       readonly startedAt?: string
+      readonly timestampMs?: number
       readonly inputAssociation?: CordisXTaskContentItem['inputAssociation']
       readonly imageCount: number
       readonly imageAttachments: NonNullable<CordisXTaskContentItem['imageAttachments']>
@@ -440,6 +422,11 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
           imageAttachments: input.imageAttachments,
         })
         turn.seenItemIds.add(input.id)
+        turn.lastUserRecord = recordCodexUserMessageEcho(turn.lastUserRecord, {
+          source: input.source,
+          normalizedKey: key,
+          ...(input.timestampMs !== undefined ? { timestampMs: input.timestampMs } : {}),
+        })
         return
       }
     }
@@ -474,7 +461,14 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
       ...(input.imageCount > 0 ? { attachmentSummary: { images: input.imageCount } } : {}),
       ...(input.imageAttachments.length > 0 ? { imageAttachments: input.imageAttachments } : {}),
     })
-    if (key) turn.userItemIndexByKey.set(key, idx)
+    if (key) {
+      turn.userItemIndexByKey.set(key, idx)
+      turn.lastUserRecord = recordCodexUserMessageEcho(turn.lastUserRecord, {
+        source: input.source,
+        normalizedKey: key,
+        ...(input.timestampMs !== undefined ? { timestampMs: input.timestampMs } : {}),
+      })
+    }
   }
 
   const ensureTurn = (turnId: string | undefined, offset: number): WorkingCodexTurn => {
@@ -507,6 +501,7 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
     const payload = asObj(record.payload)
     if (!payload) continue
     const recordTs = normalizeIsoTimestamp(record.timestamp)
+    const recordTsMs = parseIsoTimestampMs(recordTs)
 
     if (type === 'compacted') {
       const turnId = extractCodexCompactedTurnId(payload)
@@ -560,6 +555,7 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
       } else if (pt === 'task_complete') {
         const t = ensureTurn(turnId, startOffset)
         t.state = 'completed'
+        t.lastUserRecord = undefined
         t.timing.record(recordTs)
         const lastMsg = asStr(payload.last_agent_message)
         if (lastMsg && !t.items.some(i => i.kind === 'assistant-message')) {
@@ -574,6 +570,7 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
       } else if (pt === 'turn_aborted') {
         const t = ensureTurn(turnId, startOffset)
         t.state = 'interrupted'
+        t.lastUserRecord = undefined
         t.timing.record(recordTs)
       } else if (pt === 'context_compacted' || pt === 'compacted') {
         const t = ensureTurn(turnId, startOffset)
@@ -588,25 +585,37 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
           timing,
         })
       } else if (pt === 'user_message' && typeof payload.message === 'string' && payload.message.trim()) {
-        const t = currentTurn && currentTurn.items.length === 0
-          ? currentTurn
-          : ensureTurn(turnId ?? `turn-${startOffset}`, startOffset)
-        t.timing.record(recordTs)
         const media = extractCodexUserMessageMedia(payload.message, {
           sessionId: detectedSessionId,
           lineOffset: startOffset,
           itemIdPrefix: `user-${startOffset}`,
         })
+        const normalizedKey = normalizeCodexUserPromptKey(media.text)
+        const isEcho = !turnId
+          && isCodexUserMessageEcho(currentTurn?.lastUserRecord, {
+            source: 'user_message',
+            normalizedKey,
+            ...(recordTsMs !== undefined ? { timestampMs: recordTsMs } : {}),
+          })
+        const t = currentTurn && (currentTurn.items.length === 0 || isEcho)
+          ? currentTurn
+          : ensureTurn(turnId ?? `turn-${startOffset}`, startOffset)
+        t.timing.record(recordTs)
+        const inputAssociation = buildCodexInputAssociation(asStr(payload.client_id))
         upsertUserMessage(t, {
           id: `user-${startOffset}`,
+          source: 'user_message',
           ...(media.text !== undefined ? { text: media.text } : {}),
-          normalizedKey: normalizeCodexUserPromptKey(media.text),
+          normalizedKey,
           ...(recordTs ? { startedAt: recordTs } : {}),
+          ...(recordTsMs !== undefined ? { timestampMs: recordTsMs } : {}),
+          ...(inputAssociation ? { inputAssociation } : {}),
           imageCount: media.imageCount,
           imageAttachments: media.imageAttachments,
         })
       } else if (pt === 'agent_message' && typeof payload.message === 'string' && payload.message.trim()) {
         const t = ensureTurn(turnId, startOffset)
+        t.lastUserRecord = undefined
         t.timing.record(recordTs)
         const text = payload.message
         if (!t.seenAssistantTexts.has(text.trim())) {
@@ -654,25 +663,20 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
             lineOffset: startOffset,
             itemIdPrefix: itemId,
           })
-          const clientId = asStr(item.client_id)
+          const inputAssociation = buildCodexInputAssociation(asStr(item.client_id))
           upsertUserMessage(t, {
             id: itemId,
+            source: 'item_completed',
             ...(media.text !== undefined ? { text: media.text } : {}),
             normalizedKey: normalizeCodexUserPromptKey(media.text),
             ...(recordTs ? { startedAt: recordTs } : {}),
-            ...(clientId && /^[A-Za-z0-9._:-]{1,160}$/u.test(clientId)
-              ? {
-                inputAssociation: {
-                  contract: 'cordisx.platform-history-input-association/v1',
-                  schemaVersion: 1,
-                  inputId: clientId,
-                },
-              }
-              : {}),
+            ...(recordTsMs !== undefined ? { timestampMs: recordTsMs } : {}),
+            ...(inputAssociation ? { inputAssociation } : {}),
             imageCount: media.imageCount,
             imageAttachments: media.imageAttachments,
           })
         } else if (item.type === 'AgentMessage') {
+          t.lastUserRecord = undefined
           const text = extractCodexContentText(item.content) ?? asStr(item.text)
           if (text && !t.seenItemIds.has(itemId) && !t.seenAssistantTexts.has(text.trim())) {
             t.seenItemIds.add(itemId)
@@ -719,17 +723,32 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
             itemIdPrefix: itemId,
           })
           if (!media.text && media.imageCount === 0) continue
+          const normalizedKey = normalizeCodexUserPromptKey(media.text)
+          const isEcho = !metaTurnId
+            && isCodexUserMessageEcho(currentTurn?.lastUserRecord, {
+              source: 'response_item',
+              normalizedKey,
+              ...(recordTsMs !== undefined ? { timestampMs: recordTsMs } : {}),
+            })
+          const isImageOnlyEcho = !metaTurnId
+            && !media.text
+            && media.imageCount > 0
+            && currentTurn?.items.at(-1)?.kind === 'user-message'
+            && !currentTurn.items.at(-1)?.text?.trim()
+            && (currentTurn.items.at(-1)?.attachmentSummary?.images ?? 0) === media.imageCount
           const t = metaTurnId
             ? ensureTurn(metaTurnId, startOffset)
-            : currentTurn && !currentTurn.items.some(i => i.kind === 'assistant-message')
+            : currentTurn && (currentTurn.items.length === 0 || isEcho || isImageOnlyEcho)
             ? currentTurn
             : ensureTurn(`turn-${startOffset}`, startOffset)
           t.timing.record(recordTs)
           upsertUserMessage(t, {
             id: itemId,
+            source: 'response_item',
             ...(media.text !== undefined ? { text: media.text } : {}),
-            normalizedKey: normalizeCodexUserPromptKey(media.text),
+            normalizedKey,
             ...(recordTs ? { startedAt: recordTs } : {}),
+            ...(recordTsMs !== undefined ? { timestampMs: recordTsMs } : {}),
             imageCount: media.imageCount,
             imageAttachments: media.imageAttachments,
           })
@@ -737,6 +756,7 @@ export async function readCodexRolloutTail(filePath: string, options: TailReadOp
           const text = extractCodexContentText(payload.content)
           if (!text) continue
           const t = ensureTurn(metaTurnId, startOffset)
+          t.lastUserRecord = undefined
           t.timing.record(recordTs)
           if (!t.seenItemIds.has(itemId) && !t.seenAssistantTexts.has(text.trim())) {
             t.seenItemIds.add(itemId)
