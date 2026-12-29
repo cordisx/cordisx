@@ -331,7 +331,7 @@ export function setShortcutOverride(
   const trimmed = rawBinding.trim()
   let norm: string
   if (trimmed === '') {
-    if (def && def.allowEmpty !== true) return
+    if (def && def.allowEmpty === false) return
     norm = ''
   } else {
     norm = normalizeShortcutBinding(trimmed, '__invalid__')

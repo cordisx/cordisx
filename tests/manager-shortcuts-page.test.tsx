@@ -384,4 +384,215 @@ describe('Settings → Shortcuts page, SchemaForm shortcut fields, and manifest 
       dispose()
     })
   })
+
+  it('exposes row-level edit/record and delete actions, live modifier preview, and respects allowEmpty: false', async () => {
+    const dispose = registerShortcutDefinitions([
+      ...SAMPLE_SHORTCUTS,
+      {
+        id: 'system:required.action',
+        pluginId: 'system',
+        pluginLabel: { 'zh-CN': '系统', 'en-US': 'System' },
+        scene: { id: 'global', label: { 'zh-CN': '全局', 'en-US': 'Global' } },
+        label: { 'zh-CN': '必填操作', 'en-US': 'Required action' },
+        defaultBinding: 'Mod+K',
+        allowEmpty: false,
+      },
+    ])
+    await fixture.render(<ShortcutsPage snapshot={managerSnapshot({ localization: { locale: 'zh-CN' } })} />)
+
+    // Row-level edit and delete buttons are visible directly at rest for deletable shortcuts
+    const sendEdit = await vi.waitFor(() => {
+      const btn = host.querySelector<HTMLButtonElement>('[data-shortcut-edit="conversations:composer.send"]')
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    const sendDelete = host.querySelector<HTMLButtonElement>('[data-shortcut-delete="conversations:composer.send"]')
+    expect(sendDelete).not.toBeNull()
+    // allowEmpty: false hides row delete button
+    expect(host.querySelector('[data-shortcut-delete="system:required.action"]')).toBeNull()
+
+    // Click row edit button -> opens Popover with live recording stage
+    await act(async () => {
+      sendEdit.click()
+    })
+    const stage = doc.querySelector<HTMLElement>('[data-shortcut-record-stage="conversations:composer.send"]')
+    expect(stage).not.toBeNull()
+
+    // Holding modifiers shows live keycap preview, releasing clears it
+    await act(async () => {
+      doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Meta', metaKey: true, bubbles: true }))
+    })
+    expect(stage?.querySelector('[data-shortcut-held-mods="⌘"]')).not.toBeNull()
+    await act(async () => {
+      doc.dispatchEvent(
+        new win.KeyboardEvent('keydown', { key: 'Shift', metaKey: true, shiftKey: true, bubbles: true }),
+      )
+    })
+    expect(stage?.querySelector('[data-shortcut-held-mods="⌘+⇧"]')).not.toBeNull()
+    await act(async () => {
+      doc.dispatchEvent(new win.KeyboardEvent('keyup', { key: 'Shift', metaKey: true, bubbles: true }))
+    })
+    expect(stage?.querySelector('[data-shortcut-held-mods="⌘"]')).not.toBeNull()
+    await act(async () => {
+      doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }))
+    })
+    // Still closed/clean on pressing modifier+Enter (matches default Mod+Enter)
+    expect(doc.querySelector('[data-shortcut-record-stage="conversations:composer.send"]')).toBeNull()
+
+    // Clicking edit again while open cleanly toggles closed (no double-toggle)
+    await act(async () => {
+      sendEdit.click()
+    })
+    expect(doc.querySelector('[data-shortcut-record-stage="conversations:composer.send"]')).not.toBeNull()
+    await act(async () => {
+      sendEdit.dispatchEvent(new win.Event('pointerdown', { bubbles: true }))
+      sendEdit.click()
+    })
+    expect(doc.querySelector('[data-shortcut-record-stage="conversations:composer.send"]')).toBeNull()
+
+    // Row-level delete clears shortcut even without explicit allowEmpty: true
+    await act(async () => {
+      sendDelete!.click()
+    })
+    expect(
+      host.querySelector('[data-shortcut-control="conversations:composer.send"]')?.getAttribute('data-shortcut-value'),
+    ).toBe('')
+    expect(host.querySelector('[data-shortcut-recorder="conversations:composer.send"]')?.textContent).toContain(
+      '未设置',
+    )
+    expect(host.querySelector('[data-shortcut-delete="conversations:composer.send"]')).toBeNull()
+    const sendReset = host.querySelector<HTMLButtonElement>('[data-shortcut-reset="conversations:composer.send"]')
+    expect(sendReset).not.toBeNull()
+    await act(async () => {
+      sendReset!.click()
+    })
+    expect(
+      host.querySelector('[data-shortcut-control="conversations:composer.send"]')?.getAttribute('data-shortcut-value'),
+    ).toBe('Mod+Enter')
+
+    // allowEmpty: false rejects Backspace clear while recording
+    const requiredEdit = host.querySelector<HTMLButtonElement>('[data-shortcut-edit="system:required.action"]')!
+    await act(async () => {
+      requiredEdit.click()
+    })
+    expect(doc.querySelector('[data-shortcut-clear="system:required.action"]')).toBeNull()
+    await act(async () => {
+      doc.dispatchEvent(
+        new win.KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true }),
+      )
+    })
+    expect(
+      host.querySelector('[data-shortcut-control="system:required.action"]')?.getAttribute('data-shortcut-value'),
+    ).toBe('Mod+K')
+    expect(
+      doc.querySelector('[data-shortcut-record-stage="system:required.action"]')?.getAttribute('data-invalid'),
+    ).toBe('true')
+
+    await act(async () => {
+      dispose()
+    })
+  })
+
+  it('supports search-by-shortcut key recording and alias/unset text queries', async () => {
+    const dispose = registerShortcutDefinitions(SAMPLE_SHORTCUTS)
+    await fixture.render(<ShortcutsPage snapshot={managerSnapshot({ localization: { locale: 'zh-CN' } })} />)
+
+    const keySearchBtn = host.querySelector<HTMLButtonElement>('[data-shortcuts-key-search="true"]')
+    const input = host.querySelector<HTMLInputElement>('.cxh-search-field input[type="search"]')
+    expect(keySearchBtn).not.toBeNull()
+    expect(input).not.toBeNull()
+
+    // Activate key-search recording and press Alt+Enter -> filters strictly to Mod+Alt+Enter
+    await act(async () => {
+      keySearchBtn!.click()
+    })
+    expect(keySearchBtn?.getAttribute('aria-pressed')).toBe('true')
+    await act(async () => {
+      doc.dispatchEvent(
+        new win.KeyboardEvent('keydown', {
+          key: 'Enter',
+          metaKey: true,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+    })
+    expect(input!.value).toBe('⌘ ⌥ ↵')
+    expect(host.querySelectorAll('.cxf-item[data-primitive="shortcut"]').length).toBe(1)
+    expect(host.textContent).toContain('直接引导')
+
+    // Press bare Enter -> no match -> EmptyState recovery clears key filter and exits recording
+    await act(async () => {
+      doc.dispatchEvent(
+        new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      )
+    })
+    expect(host.querySelectorAll('.cxf-item[data-primitive="shortcut"]').length).toBe(0)
+    const emptyRecovery = host.querySelector<HTMLButtonElement>('.cxh-empty-state[data-empty-state="search"] button')
+    expect(emptyRecovery?.textContent?.trim()).toBe('清除搜索')
+    await act(async () => {
+      emptyRecovery!.click()
+    })
+    expect(keySearchBtn?.getAttribute('aria-pressed')).toBe('false')
+    expect(input!.value).toBe('')
+    expect(host.querySelectorAll('.cxf-item[data-primitive="shortcut"]').length).toBe(4)
+
+    // Backspace inside key-search mode clears filter; Escape exits recording
+    await act(async () => {
+      keySearchBtn!.click()
+    })
+    await act(async () => {
+      doc.dispatchEvent(
+        new win.KeyboardEvent('keydown', {
+          key: 'S',
+          metaKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+    })
+    expect(host.querySelectorAll('.cxf-item[data-primitive="shortcut"]').length).toBe(1)
+    expect(host.textContent).toContain('保存笔记')
+    await act(async () => {
+      doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true }))
+    })
+    expect(input!.value).toBe('')
+    expect(host.querySelectorAll('.cxf-item[data-primitive="shortcut"]').length).toBe(4)
+    await act(async () => {
+      doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(keySearchBtn?.getAttribute('aria-pressed')).toBe('false')
+
+    // Smart text alias matching: cmd+enter, opt+enter, option enter, 未设置
+    await fixture.type('.cxh-search-field input', 'cmd+enter')
+    expect(host.querySelectorAll('.cxf-item[data-primitive="shortcut"]').length).toBe(1)
+    expect(host.textContent).toContain('发送消息')
+
+    await fixture.type('.cxh-search-field input', 'option enter')
+    expect(host.querySelectorAll('.cxf-item[data-primitive="shortcut"]').length).toBe(1)
+    expect(host.textContent).toContain('直接引导')
+
+    await fixture.type('.cxh-search-field input', 'opt+enter')
+    expect(host.querySelectorAll('.cxf-item[data-primitive="shortcut"]').length).toBe(1)
+    expect(host.textContent).toContain('直接引导')
+
+    // Clear search, delete one shortcut, then search "未设置"
+    await fixture.type('.cxh-search-field input', '')
+    const queueDelete = await vi.waitFor(() => {
+      const btn = host.querySelector<HTMLButtonElement>('[data-shortcut-delete="conversations:composer.queue"]')
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    await act(async () => {
+      queueDelete.click()
+    })
+    await fixture.type('.cxh-search-field input', '未设置')
+    expect(host.querySelectorAll('.cxf-item[data-primitive="shortcut"]').length).toBe(1)
+    expect(host.textContent).toContain('加入队列')
+
+    await act(async () => {
+      dispose()
+    })
+  })
 })

@@ -120,7 +120,7 @@ export function sanitizeShortcutDefinition(raw: unknown): ShortcutDefinition | u
     defaultBinding,
     ...(allowedPresets !== undefined ? { allowedPresets } : {}),
     ...(record.restrictToPresets === true ? { restrictToPresets: true } : {}),
-    ...(record.allowEmpty === true ? { allowEmpty: true } : {}),
+    ...(typeof record.allowEmpty === 'boolean' ? { allowEmpty: record.allowEmpty } : {}),
     ...(order !== undefined ? { order } : {}),
   })
 }

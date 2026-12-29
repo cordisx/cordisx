@@ -12,6 +12,15 @@
   border: 0;
   background: transparent;
   box-shadow: none;
+  opacity: 0.65;
+  transition: opacity 140ms ease;
+}
+
+.cxf-item:hover .cxh-shortcut-row-actions.cxh-row-actions,
+.cxf-item:focus-within .cxh-shortcut-row-actions.cxh-row-actions,
+.cxh-shortcut-control[data-editing="true"]
+  .cxh-shortcut-row-actions.cxh-row-actions {
+  opacity: 1;
 }
 
 .cxh-shortcut-trigger.t-button {
@@ -232,6 +241,57 @@
   gap: 8px;
 }
 
+.cxh-shortcut-record-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--cx-focus) 45%, var(--cx-border));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--cx-focus) 7%, var(--cx-surface));
+}
+
+.cxh-shortcut-record-stage[data-invalid="true"] {
+  border-color: color-mix(in srgb, var(--cx-warning) 60%, transparent);
+  background: color-mix(in srgb, var(--cx-warning) 9%, var(--cx-surface));
+}
+
+.cxh-shortcut-record-stage[data-invalid="true"] .cxh-shortcut-recording-dot {
+  background: var(--cx-warning);
+}
+
+.cxh-shortcut-record-stage-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+}
+
+.cxh-shortcut-record-stage-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cxh-shortcut-record-stage-ellipsis {
+  color: var(--cx-muted);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.cxh-shortcut-record-stage-text {
+  color: var(--cx-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.cxh-shortcut-record-stage-sub {
+  color: var(--cx-muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
 .cxh-shortcut-popover-section {
   display: flex;
   flex-direction: column;
@@ -317,6 +377,12 @@
   gap: 10px;
 }
 
+.cxh-shortcut-popover-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .cxh-shortcut-popover-footer[data-has-presets="true"] {
   padding-top: 7px;
   border-top: 1px solid var(--cx-border);
@@ -358,9 +424,16 @@
   }
 }
 
+@media (hover: none), (pointer: coarse) {
+  .cxh-shortcut-row-actions.cxh-row-actions {
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cxh-shortcut-kbd,
-  .cxh-shortcut-unset {
+  .cxh-shortcut-unset,
+  .cxh-shortcut-row-actions.cxh-row-actions {
     transition: none;
   }
 

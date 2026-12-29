@@ -1,14 +1,16 @@
-import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Switch } from 'tdesign-react/es/switch/index.js'
 import {
   detectShortcutPlatform,
   findShortcutSceneConflicts,
   formatShortcutLabel,
   normalizeShortcutBinding,
+  normalizeShortcutFromEvent,
   resolveDefaultShortcutBinding,
   resolveLocalizedShortcutText,
   type ShortcutDefinition,
 } from '../../../shortcuts.js'
+import { buildShortcutSearchTokens } from '../shortcut-search.js'
 import type { SchemaFormFieldBadgeV1, SchemaFormFieldV1 } from '../../../ui.js'
 import { HostThemeProjection } from '../../host-theme.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
@@ -51,6 +53,7 @@ export function ShortcutsPage({
   readonly snapshot: ManagerSnapshot
 }) {
   const containerRef = useRef<HTMLElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
   useLayoutEffect(() => {
     const node = containerRef.current
     if (!node) return
@@ -64,7 +67,14 @@ export function ShortcutsPage({
 
   const locale = snapshot.localization.locale
   const zh = locale.toLowerCase().startsWith('zh')
-  const view = containerRef.current?.ownerDocument.defaultView
+  const [view, setView] = useState<Window | null | undefined>(
+    () => (typeof window !== 'undefined' ? window : undefined),
+  )
+  useLayoutEffect(() => {
+    const resolved = containerRef.current?.ownerDocument.defaultView
+      ?? (typeof window !== 'undefined' ? window : undefined)
+    setView(current => (current === resolved ? current : resolved))
+  }, [])
   const platform = useMemo(() => detectShortcutPlatform(view?.navigator), [view])
   const {
     snapshot: registry,
@@ -74,8 +84,59 @@ export function ShortcutsPage({
     updatePlatformShortcuts,
   } = useHostShortcutRegistry(view)
   const [query, setQuery] = useState('')
+  const [keySearchRecording, setKeySearchRecording] = useState(false)
+  const [recordedKeyFilter, setRecordedKeyFilter] = useState<string | undefined>(undefined)
   const [activeScope, setActiveScope] = useState<LayeredScopeValue>('user')
   const [platformBusy, setPlatformBusy] = useState(false)
+
+  useEffect(() => {
+    if (!keySearchRecording) return
+    const doc = containerRef.current?.ownerDocument ?? document
+    const ElementCtor = doc.defaultView?.Element
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        setKeySearchRecording(false)
+        return
+      }
+      const captured = normalizeShortcutFromEvent(event, platform)
+      if (captured === '') {
+        event.preventDefault()
+        event.stopPropagation()
+        setRecordedKeyFilter(undefined)
+        setQuery('')
+        return
+      }
+      if (captured !== undefined) {
+        event.preventDefault()
+        event.stopPropagation()
+        setRecordedKeyFilter(captured)
+        setQuery(formatShortcutLabel(captured, platform))
+        return
+      }
+      if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        ElementCtor !== undefined
+        && event.target instanceof ElementCtor
+        && event.target.closest('.cxh-search-toolbar') !== null
+      ) {
+        return
+      }
+      setKeySearchRecording(false)
+    }
+    doc.addEventListener('keydown', onKeyDown, true)
+    doc.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      doc.removeEventListener('keydown', onKeyDown, true)
+      doc.removeEventListener('pointerdown', onPointerDown, true)
+    }
+  }, [keySearchRecording, platform])
 
   const canSwitchScope = registry.layeredMeta.synced && registry.layeredMeta.canManagePlatform
   const isPlatformMode = canSwitchScope && activeScope === 'platform'
@@ -85,6 +146,10 @@ export function ShortcutsPage({
   const copy = zh
     ? {
       pageLabel: '快捷键',
+      keySearchLabel: '按快捷键搜索',
+      keySearchHint: '点击后按下目标快捷键直接筛选',
+      keySearchActiveHint: '正在监听快捷键，按 Backspace 清空，按 Esc 退出',
+      keySearchPlaceholder: '请按下要搜索的快捷键（Esc 退出）…',
       resetAll: '恢复全部默认',
       resetPlatformAll: '清空全部平台默认',
       modifiedLabel: '已修改',
@@ -102,6 +167,10 @@ export function ShortcutsPage({
     }
     : {
       pageLabel: 'Shortcuts',
+      keySearchLabel: 'Search by shortcut',
+      keySearchHint: 'Click and press a key combination to filter',
+      keySearchActiveHint: 'Listening for keys — Backspace to clear, Esc to exit',
+      keySearchPlaceholder: 'Press a shortcut to filter (Esc to exit)…',
       resetAll: 'Reset all defaults',
       resetPlatformAll: 'Clear all platform defaults',
       modifiedLabel: 'Modified',
@@ -171,13 +240,18 @@ export function ShortcutsPage({
     return map
   }, [projectedItems])
 
-  const tokens = useMemo(() => {
-    const trimmed = query.trim().toLowerCase()
-    return trimmed === '' ? [] : trimmed.split(/\s+/u)
-  }, [query])
-
   const filteredItems = useMemo(() => {
-    if (tokens.length === 0) return projectedItems
+    if (recordedKeyFilter !== undefined) {
+      return projectedItems.filter(item => item.effectiveBinding === recordedKeyFilter)
+    }
+    const trimmed = query.trim()
+    if (trimmed === '') return projectedItems
+    const exactChord = /[+⌘⌥⇧⌃]/u.test(trimmed) ? normalizeShortcutBinding(trimmed, '') : ''
+    if (exactChord) {
+      const exactMatches = projectedItems.filter(item => item.effectiveBinding === exactChord)
+      if (exactMatches.length > 0) return exactMatches
+    }
+    const queryTokens = trimmed.toLowerCase().split(/[\s+]+/u).filter(Boolean)
     return projectedItems.filter(item => {
       const haystack = [
         item.pluginLabel,
@@ -190,13 +264,14 @@ export function ShortcutsPage({
         item.definition.id,
         item.effectiveBinding,
         formatShortcutLabel(item.effectiveBinding, platform),
+        ...buildShortcutSearchTokens(item.effectiveBinding, platform),
       ]
         .filter(Boolean)
         .join(' ')
         .toLowerCase()
-      return tokens.every(token => haystack.includes(token))
+      return queryTokens.every(token => haystack.includes(token))
     })
-  }, [platform, projectedItems, tokens])
+  }, [platform, projectedItems, query, recordedKeyFilter])
 
   const pluginGroups = useMemo<readonly PluginShortcutGroup[]>(() => {
     const byPlugin = new Map<string, { pluginLabel: string; items: ProjectedShortcutItem[] }>()
@@ -241,12 +316,35 @@ export function ShortcutsPage({
       return
     }
     const trimmed = nextRaw.trim()
+    if (trimmed === '' && item.definition.allowEmpty === false) return
     const normalized = trimmed === '' ? '' : normalizeShortcutBinding(trimmed, '__invalid__')
     if (normalized === '__invalid__') return
     const next: Record<string, string> = { ...registry.layeredMeta.platformOverrides }
     if (normalized === item.defaultBinding) delete next[item.definition.id]
     else next[item.definition.id] = normalized
     void commitPlatformOverrides(next)
+  }
+
+  const toggleKeySearch = () => {
+    setKeySearchRecording(current => {
+      const next = !current
+      if (next) {
+        queueMicrotask(() => searchInputRef.current?.focus({ preventScroll: true }))
+      }
+      return next
+    })
+  }
+
+  const handleQueryChange = (next: string) => {
+    setRecordedKeyFilter(undefined)
+    if (next !== '') setKeySearchRecording(false)
+    setQuery(next)
+  }
+
+  const clearSearch = () => {
+    setRecordedKeyFilter(undefined)
+    setKeySearchRecording(false)
+    setQuery('')
   }
 
   const handleShortcutReset = (id: string) => {
@@ -283,19 +381,38 @@ export function ShortcutsPage({
             kind="shortcuts"
             locale={locale}
             value={query}
-            onChange={setQuery}
-            actions={hasAnyOverrides
-              ? (
+            onChange={handleQueryChange}
+            inputRef={searchInputRef}
+            {...(keySearchRecording
+              ? { className: 'cxsc-search-recording', placeholder: copy.keySearchPlaceholder }
+              : {})}
+            actions={
+              <>
                 <IconButton
                   tag="button"
-                  icon="reset-configuration"
-                  label={isPlatformMode ? copy.resetPlatformAll : copy.resetAll}
-                  disabled={controlsDisabled}
-                  data-shortcuts-reset-all="true"
-                  onClick={handleResetAll}
+                  icon="search"
+                  surfaceToken="host:keyboard"
+                  label={copy.keySearchLabel}
+                  description={keySearchRecording ? copy.keySearchActiveHint : copy.keySearchHint}
+                  aria-pressed={keySearchRecording}
+                  data-shortcuts-key-search="true"
+                  className="cxsc-key-search-btn"
+                  onClick={toggleKeySearch}
                 />
-              )
-              : undefined}
+                {hasAnyOverrides
+                  ? (
+                    <IconButton
+                      tag="button"
+                      icon="reset-configuration"
+                      label={isPlatformMode ? copy.resetPlatformAll : copy.resetAll}
+                      disabled={controlsDisabled}
+                      data-shortcuts-reset-all="true"
+                      onClick={handleResetAll}
+                    />
+                  )
+                  : null}
+              </>
+            }
             trailing={canSwitchScope
               ? (
                 <div className="cxsc-toolbar-scope">
@@ -353,7 +470,7 @@ export function ShortcutsPage({
               description={copy.noMatchDesc}
               action={{
                 label: managerCopy(locale, 'empty.clearSearch'),
-                onClick: () => setQuery(''),
+                onClick: clearSearch,
               }}
             />
           )
@@ -400,7 +517,7 @@ export function ShortcutsPage({
                       platform,
                       ...(definition.allowedPresets !== undefined ? { allowedPresets: definition.allowedPresets } : {}),
                       ...(definition.restrictToPresets === true ? { restrictToPresets: true } : {}),
-                      ...(definition.allowEmpty === true ? { allowEmpty: true } : {}),
+                      allowEmpty: definition.allowEmpty !== false,
                       customized: item.customized,
                       ...(conflictLabels !== undefined ? { conflictLabels } : {}),
                       onReset: () => handleShortcutReset(definition.id),
