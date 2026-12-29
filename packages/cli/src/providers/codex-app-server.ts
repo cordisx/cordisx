@@ -91,7 +91,7 @@ export function localCodexAppServerArguments(
   forceNativeOpenAi = false,
   channelSessionMcp?: CodexAppServerOptions['channelSessionMcp'],
 ): readonly string[] {
-  if (channelSessionMcp && !/^cordisx_channel_[a-f0-9]{16}$/u.test(channelSessionMcp.serverName)) {
+  if (channelSessionMcp && !/^cordisx_(?:session|channel)_[a-f0-9]{16}$/u.test(channelSessionMcp.serverName)) {
     throw new Error('Invalid launch-owned Channel MCP name')
   }
   return Object.freeze([
@@ -115,7 +115,7 @@ export function localCodexAppServerArguments(
           JSON.stringify([
             channelSessionMcp.script,
             channelSessionMcp.binding,
-            'headless-channel-session',
+            'headless-session',
           ])
         }`,
         '-c',

@@ -270,3 +270,45 @@ it('rejects a forged or expired delegated runtime origin before creating a nativ
     await f.close()
   }
 })
+
+it('normalizes plain-string params.input for Channel-owned Codex sessions and rejects empty or oversized strings', async () => {
+  const f = await fixture()
+  try {
+    const created = await f.manager.call('create', create, f.scope) as { sessionId: string }
+    const sent = await f.manager.call('send', {
+      runtime: 'codex',
+      sessionId: created.sessionId,
+      operationId: 'send-plain-string',
+      mode: 'start',
+      params: { input: 'plain text report' },
+    }, f.scope)
+    expect(sent).toMatchObject({ status: 'accepted', sessionId: created.sessionId })
+    expect(f.suite.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        params: { input: [{ type: 'text', text: 'plain text report', text_elements: [] }] },
+      }),
+      f.scope.source,
+      expect.any(Function),
+    )
+    expect(
+      await f.manager.call('send', {
+        runtime: 'codex',
+        sessionId: created.sessionId,
+        operationId: 'send-empty-string',
+        mode: 'start',
+        params: { input: '' },
+      }, f.scope),
+    ).toMatchObject({ status: 'rejected', reason: 'channel-session-input-unsupported' })
+    expect(
+      await f.manager.call('send', {
+        runtime: 'codex',
+        sessionId: created.sessionId,
+        operationId: 'send-too-long',
+        mode: 'start',
+        params: { input: 'x'.repeat(100_001) },
+      }, f.scope),
+    ).toMatchObject({ status: 'rejected', reason: 'channel-session-input-unsupported' })
+  } finally {
+    await f.close()
+  }
+})

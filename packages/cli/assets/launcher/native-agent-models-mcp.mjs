@@ -10,7 +10,9 @@ const bindingPath = process.argv[2]
 const channelAndSessions = process.argv[3] === 'channel-session-scoped'
 const sessionAndChannel = process.argv[3] === 'session-channel-scoped'
 const channelScoped = process.argv[3] === 'channel-scoped' || channelAndSessions
-const sessionScoped = process.argv[3] === 'session-scoped' || process.argv[3] === 'headless-channel-session'
+const sessionScoped = process.argv[3] === 'session-scoped'
+  || process.argv[3] === 'headless-session'
+  || process.argv[3] === 'headless-channel-session'
   || sessionAndChannel
 const platformContinuationScoped = process.argv[3] === 'platform-continuation-scoped'
 const scoped = channelScoped || sessionScoped
@@ -324,7 +326,7 @@ reader.on('line', line => {
             ? `${
               channelScoped
                 ? channelAgentInstructions
-                : 'Use the session tools only for the user-requested delegated task.'
+                : 'Use the unified session tools to inspect or coordinate authorized sessions (both local Codex sessions and Channel-bound sessions follow their respective access boundaries).'
             }\n\nUse cordisx_skill_read to read the bundled CordisX Skill and its relevant references when needed.`
             : `${codexAgentInstructions}\n\n${channelAgentInstructions}`,
         }

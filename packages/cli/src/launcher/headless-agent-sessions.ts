@@ -6,13 +6,133 @@ import { sessionOperationStorage } from './session-operation-store.js'
 import { SessionNativeOperations } from './session-native-operations.js'
 import { ChannelAgentCodexSessions } from './channel-agent-codex-sessions.js'
 import { ChannelAgentCodexStore } from './channel-agent-codex-store.js'
+import { createCodexChatSettings } from './codex-chat-settings.js'
+import { createHeadlessCodexOperations } from './headless-codex-operations.js'
+import { HeadlessSessionEvents } from './headless-session-events.js'
+import { startNativeAgentModelsServer } from './native-agent-models.js'
 import path from 'node:path'
 import type { ChannelConversationTools } from './channel-conversation-tools.js'
 import type { ChannelNativeSessions } from './channel-native-sessions.js'
 import type { ChatExecutionPreferences } from './chat-execution-preferences.js'
 import type { CodexChatConfiguration } from './codex-chat-configuration.js'
 
-/** Channel-scoped agent sessions share the existing headless Host authorities. */
+/** Fail-closed guard shared by headless Codex settings and unified session MCP. */
+export function headlessChannelGuard(tools: () => ChannelConversationTools | undefined) {
+  return async (operation: string, args: Record<string, unknown>, metadata?: unknown) => {
+    const active = tools()
+    if (!active) {
+      const hasChannelContext = !!metadata && typeof metadata === 'object'
+        && (metadata as Record<string, unknown>)['cordisx/channelContext'] !== undefined
+      return hasChannelContext ? { status: 'rejected', code: 'CHANNEL_CONTEXT_UNAVAILABLE' } : undefined
+    }
+    return await active.executionGuard(operation, args, metadata)
+  }
+}
+
+/** Start the shared headless unified session MCP server and bind it lazily to `agentSessions`. */
+export async function startHeadlessSessionMcp(
+  getSessions: () => { call(operation: string, value: unknown, metadata?: unknown): Promise<unknown> } | undefined,
+) {
+  const server = await startNativeAgentModelsServer()
+  server.bindHandler(async (operation, value, metadata) =>
+    typeof operation === 'string' && operation.startsWith('unified-session:')
+      ? await getSessions()?.call(operation, value, metadata)
+        ?? { status: 'unavailable', reason: 'session-operations-unavailable' }
+      : { status: 'unavailable', reason: 'session-operation-unsupported' }
+  )
+  return server
+}
+
+export function createHeadlessCodexExecutionSettings(
+  execution: ChatExecutionPreferences | undefined,
+  exists: (sessionId: string) => Promise<boolean>,
+  tools: () => ChannelConversationTools | undefined,
+) {
+  if (!execution) return undefined
+  return createCodexChatSettings({
+    native: { executionPreferences: () => execution, exists },
+    guard: headlessChannelGuard(tools),
+  })
+}
+
+/** Create unified headless session MCP + Codex operations for either service branch. */
+export function createHeadlessSessionAndCodex(input: {
+  readonly appId: string
+  readonly home: string
+  readonly profile: string
+  readonly configPath: string
+  readonly environment: NodeJS.ProcessEnv
+  readonly execution: ChatExecutionPreferences | undefined
+  readonly configuration: CodexChatConfiguration
+  readonly nativeRequest: import('./channel-native-sessions-input.js').ChannelNativeSessionsInput['nativeRequest']
+  readonly events: import('./session-event-log.js').SessionEventLog
+  readonly models: (operation: string, value: unknown, beforeEffect?: () => Promise<boolean>) => Promise<{
+    readonly providers?: readonly import('./native-model-provider-catalog.js').NativeModelProviderCatalogEntry[]
+  }>
+  readonly exists?: (sessionId: string) => Promise<boolean>
+  readonly projectsAvailable?: boolean
+  readonly managed?: ((id: string) => boolean) | undefined
+  readonly connect?: import('./channel-user-memory-model.js').ChannelMemoryModelConnection | undefined
+  readonly preparing?: (metadata: unknown) => boolean
+  native(): ChannelNativeSessions | undefined
+  tools(): ChannelConversationTools | undefined
+  closed(): boolean
+}) {
+  const codexNative = input.execution && input.exists
+    ? { executionPreferences: () => input.execution, exists: input.exists }
+    : undefined
+  const codex = createHeadlessCodexOperations({
+    configuration: (operation, value, metadata) => input.configuration.call(operation, value, metadata),
+    ...(input.projectsAvailable === undefined ? {} : { projectsAvailable: input.projectsAvailable }),
+    configPath: input.configPath,
+    environment: input.environment,
+    models: input.models,
+    ...(codexNative ? { native: codexNative } : {}),
+    channelTools: input.tools,
+    ...(input.preparing ? { preparing: input.preparing } : {}),
+    sessionTurnControl: true,
+    closed: input.closed,
+  })
+  const sessions = input.execution
+    ? headlessAgentSessions({
+      appId: input.appId,
+      home: input.home,
+      profile: input.profile,
+      configPath: input.configPath,
+      environment: input.environment,
+      execution: input.execution,
+      configuration: input.configuration,
+      nativeRequest: input.nativeRequest,
+      events: input.events,
+      catalog: async () => (await input.models('list', {})).providers ?? [],
+      codexExecution: input.exists
+        ? createHeadlessCodexExecutionSettings(input.execution, input.exists, input.tools)
+        : undefined,
+      codexConfiguration: (operation, value, metadata) => input.configuration.call(operation, value, metadata),
+      selectProvider: selection => codex('select', selection),
+      ...(input.managed ? { managed: input.managed } : {}),
+      ...(input.connect ? { connect: input.connect } : {}),
+      native: input.native,
+      tools: input.tools,
+      closed: input.closed,
+    })
+    : undefined
+  return { codex, sessions }
+}
+
+/** Shared lifecycle helper for headless `SessionEvents` + MCP binding. */
+export async function createHeadlessSessionMcpHost(
+  getSessions: () => { call(operation: string, value: unknown, metadata?: unknown): Promise<unknown> } | undefined,
+  cleanup: (() => Promise<void>)[],
+) {
+  const sessionEvents = new HeadlessSessionEvents()
+  cleanup.push(async () => sessionEvents.close())
+  const sessionMcp = await startHeadlessSessionMcp(getSessions)
+  cleanup.push(() => sessionMcp.close())
+  return { sessionEvents, sessionMcp }
+}
+
+/** Headless unified session authority serving both ordinary local sessions and Channel-bound sessions. */
 export function headlessAgentSessions(input: {
   readonly home: string
   readonly appId: string
@@ -28,6 +148,9 @@ export function headlessAgentSessions(input: {
   >
   readonly managed?: ((id: string) => boolean) | undefined
   readonly connect?: import('./channel-user-memory-model.js').ChannelMemoryModelConnection | undefined
+  readonly codexExecution?: import('./native-agent-models.js').NativeAgentModelsAuthority['execution']
+  readonly codexConfiguration?: import('./native-agent-models.js').NativeAgentModelsAuthority['configuration']
+  readonly selectProvider?: (input: Record<string, unknown>) => Promise<unknown>
   native(): ChannelNativeSessions | undefined
   tools(): ChannelConversationTools | undefined
   closed(): boolean
@@ -47,24 +170,27 @@ export function headlessAgentSessions(input: {
       codexStore = undefined
       throw error
     })
-  const nativeSuite = new SessionNativeOperations(
-    { nativeRequest: (method, params) => input.nativeRequest(method, params) },
-    {
-      // Headless providers are projected into this owned app-server at startup.
-      prepareThreadResume: async () => ({ kind: 'resume', resumeToken: 'headless', configOverrides: {} }),
-      completeThreadResume: async () => true,
-    },
-    input.catalog,
-    input.events,
-    params => input.configuration.prepare('thread/start', params),
-    true,
-    sessionOperationStorage(operationScope, 'channel-native'),
-  )
+  const createNativeSuite = (namespace: string) =>
+    new SessionNativeOperations(
+      { nativeRequest: (method, params) => input.nativeRequest(method, params) },
+      {
+        // Headless providers are projected into this owned app-server at startup.
+        prepareThreadResume: async () => ({ kind: 'resume', resumeToken: 'headless', configOverrides: {} }),
+        completeThreadResume: async () => true,
+      },
+      input.catalog,
+      input.events,
+      params => input.configuration.prepare('thread/start', params),
+      true,
+      sessionOperationStorage(operationScope, namespace),
+    )
+  const localSuite = createNativeSuite('headless-local')
+  const channelNativeSuite = createNativeSuite('channel-native')
   const nativeSessions = () =>
     codexSessions ??= store().then(value =>
       new ChannelAgentCodexSessions({
         store: value,
-        suite: nativeSuite,
+        suite: channelNativeSuite,
         configuration: input.configuration,
         execution: input.execution,
         catalog: input.catalog,
@@ -74,7 +200,7 @@ export function headlessAgentSessions(input: {
       throw error
     })
   const sessions = async () => {
-    if (closing || input.closed() || !input.native() || !input.tools()) return undefined
+    if (closing || input.closed() || !input.native()) return undefined
     if (!pending) {
       const created = SessionAcpOperations.open({
         home: input.home,
@@ -104,31 +230,24 @@ export function headlessAgentSessions(input: {
     if (!operation.startsWith('unified-session:')) {
       return { status: 'unavailable', reason: 'session-operation-unsupported' }
     }
-    const argumentsObject = value !== null && typeof value === 'object' && !Array.isArray(value)
-      ? value as Record<string, unknown>
-      : {}
-    const admission = await input.tools()?.executionGuard('session-turn-control', argumentsObject, metadata)
-    if (
-      !admission || typeof admission !== 'object'
-      || (admission as Record<string, unknown>).code !== 'CHANNEL_SESSION_TURN_CONTROL_UNAVAILABLE'
-    ) {
-      return admission ?? { status: 'rejected', reason: 'channel-session-source-required' }
-    }
+    const sessionTurnGuard = (args: Record<string, unknown>, meta?: unknown) =>
+      headlessChannelGuard(input.tools)('session-turn-control', args, meta)
     return await dispatchUnifiedSession(
       {
+        sessionTools: localSuite,
         externalSessionOnce: ledger,
         externalSessionTools: sessions,
         channelCodexSessionTools: nativeSessions,
         channel,
-        sessionTurnGuard: async (args, meta) =>
-          await input.tools()?.executionGuard('session-turn-control', args, meta)
-            ?? { status: 'unavailable', reason: 'channel-guard-unavailable' },
+        sessionTurnGuard,
+        ...(input.codexExecution ? { execution: input.codexExecution } : {}),
+        ...(input.codexConfiguration ? { configuration: input.codexConfiguration } : {}),
       },
       operation.slice('unified-session:'.length),
       value,
       metadata,
       undefined,
-      async () => ({ status: 'unavailable' }),
+      input.selectProvider ?? (async () => ({ status: 'unavailable' })),
     )
   }
   return {

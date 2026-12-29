@@ -206,18 +206,24 @@ export class ChannelAgentCodexSessions {
       return await check() ? object(result) : { status: 'rejected', reason: 'channel-session-authority-changed' }
     }
     if (operation === 'send') {
+      const inputItems = typeof params.input === 'string'
+        ? (params.input.length > 0 && params.input.length <= 100_000
+          ? [{ type: 'text', text: params.input, text_elements: [] }]
+          : undefined)
+        : params.input
       if (
-        !only(params, ['input']) || !Array.isArray(params.input) || !params.input.length
-        || params.input.some(item => object(item).type !== 'text' || typeof object(item).text !== 'string')
+        !only(params, ['input']) || !Array.isArray(inputItems) || !inputItems.length
+        || inputItems.some(item => object(item).type !== 'text' || typeof object(item).text !== 'string')
       ) {
         return { status: 'rejected', reason: 'channel-session-input-unsupported' }
       }
+      const normalizedArgs = inputItems === params.input ? args : { ...args, params: { ...params, input: inputItems } }
       return await this.sessionEffect(
         scope,
-        args,
+        normalizedArgs,
         operation,
         session,
-        before => this.input.suite.send(args, scope.source, before),
+        before => this.input.suite.send(normalizedArgs, scope.source, before),
       )
     }
     if (operation === 'interrupt') {

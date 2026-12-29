@@ -31,8 +31,18 @@ export type CodexSessionSendValidation =
 export function validateCodexSessionSendParams(args: Readonly<Data>): CodexSessionSendValidation {
   const params = plainObject(args.params)
   if (!params) return { ok: false, field: 'params', message: 'session_send requires a params object.' }
-  if (!Array.isArray(params.input) || params.input.length === 0) {
-    return { ok: false, field: 'params.input', message: 'session_send requires a non-empty params.input array.' }
+  const rawInput = params.input
+  const normalizedInput = typeof rawInput === 'string'
+    ? (rawInput.length > 0 && rawInput.length <= 100_000
+      ? [{ type: 'text', text: rawInput, text_elements: [] }]
+      : undefined)
+    : rawInput
+  if (!Array.isArray(normalizedInput) || normalizedInput.length === 0) {
+    return {
+      ok: false,
+      field: 'params.input',
+      message: 'session_send requires a non-empty params.input string or array.',
+    }
   }
   if (params.threadId !== undefined && params.threadId !== args.sessionId) {
     return { ok: false, field: 'params.threadId', message: 'params.threadId must match sessionId when provided.' }
@@ -89,7 +99,7 @@ export function validateCodexSessionSendParams(args: Readonly<Data>): CodexSessi
       }
     }
   }
-  return { ok: true, params }
+  return { ok: true, params: rawInput === normalizedInput ? params : { ...params, input: normalizedInput } }
 }
 
 function forwardedTurnParams(params: Readonly<Data>): Data {

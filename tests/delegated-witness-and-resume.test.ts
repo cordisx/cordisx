@@ -235,6 +235,28 @@ describe('flexible delegated witness and unified session_send validation', () =>
         disallowedField: 'params.clientUserMessageId',
       })
 
+      const emptyStringInput = await suite.send(
+        { ...base, params: { input: '' } },
+        'source',
+        async () => true,
+      )
+      expect(emptyStringInput).toMatchObject({
+        status: 'rejected',
+        reason: 'invalid-session-send',
+        disallowedField: 'params.input',
+      })
+
+      const oversizedStringInput = await suite.send(
+        { ...base, params: { input: 'x'.repeat(100_001) } },
+        'source',
+        async () => true,
+      )
+      expect(oversizedStringInput).toMatchObject({
+        status: 'rejected',
+        reason: 'invalid-session-send',
+        disallowedField: 'params.input',
+      })
+
       expect(nativeRequest).not.toHaveBeenCalled()
     } finally {
       events.close()
