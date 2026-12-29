@@ -16,7 +16,9 @@ import {
 } from '@shikitor/core/plugins/inline-replacements'
 import type { MarkdownEditorInlineReplacementRect } from '../../ui.js'
 import {
+  ATTACHED_CARET_AFFINITY_SYMBOL,
   ATTACHED_CARET_GEOMETRY_SYMBOL,
+  type AttachedCaretAffinityBridge,
   resolveLiveLineBounds,
   syncAttachedScrollTop,
 } from './markdown-editor-caret-geometry.js'
@@ -31,6 +33,12 @@ import {
   resolveDomPointerOffset,
   syncInlineReplacementStyles,
 } from './markdown-editor-inline-dom.js'
+import {
+  type CaretAffinity,
+  executeInlineReplacementShortcut,
+  isApplePlatform,
+  isModifierOnlyKey,
+} from './markdown-editor-keyboard-nav.js'
 
 export interface MarkdownEditorInlinePluginCallbacks {
   readonly onHover?: ((id: string | undefined, rect?: MarkdownEditorInlineReplacementRect) => void) | undefined
@@ -42,6 +50,7 @@ export interface MarkdownEditorInlinePluginCallbacks {
 
 interface ShikitorCursorInternal extends Shikitor {
   [ATTACHED_CARET_GEOMETRY_SYMBOL]?: boolean
+  [ATTACHED_CARET_AFFINITY_SYMBOL]?: AttachedCaretAffinityBridge
   _getCursorAbsolutePosition: (
     cursor: { readonly line: number; readonly character: number; readonly offset: number },
     lineOffset?: number,
@@ -145,6 +154,8 @@ export function createMarkdownEditorInlinePlugin(
       let renderFrame: number | undefined
       let normalizationFrame: number | undefined
       let pendingNativeNavigation: PendingNativeNavigation | undefined
+      let localAffinity: CaretAffinity = 'downstream'
+      let preferredVerticalX: number | undefined
       let pointerAnchor: number | undefined
       let mappedPointerSelection: { readonly anchor: number; readonly focus: number } | undefined
       let mappedPointerExpiresAt = 0
@@ -167,6 +178,20 @@ export function createMarkdownEditorInlinePlugin(
       const hasActiveReplacement = () => replacementElements().length > 0
       const atomicRanges = () => collectAtomicRanges(replacementElements())
       const collapsedRanges = () => collectCollapsedRanges(replacementElements())
+      const detectApple = () => {
+        let platform: string | undefined
+        try {
+          platform = (shikitor as { readonly input?: { readonly platform?: string } }).input?.platform
+        } catch {
+          platform = undefined
+        }
+        return isApplePlatform(platform, view?.navigator)
+      }
+      const getCaretAffinity = (): CaretAffinity => shikitor[ATTACHED_CARET_AFFINITY_SYMBOL]?.get() ?? localAffinity
+      const setCaretAffinity = (affinity: CaretAffinity, offset?: number) => {
+        localAffinity = affinity
+        shikitor[ATTACHED_CARET_AFFINITY_SYMBOL]?.set(affinity, offset)
+      }
 
       const visualScrollLeft = () => {
         const value = target.style.getPropertyValue('--shikitor-visual-scroll-l')
@@ -203,7 +228,14 @@ export function createMarkdownEditorInlinePlugin(
       const ownCursorGeometry = shikitor[ATTACHED_CARET_GEOMETRY_SYMBOL] !== true
       const resolveCursorPosition: typeof previousCursorPosition = (cursor, lineOffset = 0) => {
         if (!geometryActive || !hasActiveReplacement()) return previousCursorPosition(cursor, lineOffset)
-        const domPos = resolveDomCaretPosition(output, container, input.value, cursor.offset, lineHeightPx())
+        const domPos = resolveDomCaretPosition(
+          output,
+          container,
+          input.value,
+          cursor.offset,
+          lineHeightPx(),
+          getCaretAffinity(),
+        )
         if (domPos !== undefined) {
           return { x: domPos.x, y: lineOffset < 0 ? domPos.yTop : domPos.yBottom }
         }
@@ -329,10 +361,14 @@ export function createMarkdownEditorInlinePlugin(
           start: shikitor.rawTextHelper.resolvePosition(Math.min(anchor, focus)),
           end: shikitor.rawTextHelper.resolvePosition(Math.max(anchor, focus)),
         }
-        shikitor.optionsRef.current.cursor = shikitor.rawTextHelper.resolvePosition(focus)
+        shikitor.optionsRef.current.cursor = focus
       }
 
-      const applySelection = (anchor: number, focus: number) => {
+      const applySelection = (anchor: number, focus: number, affinity: CaretAffinity = 'downstream') => {
+        if (normalizationFrame !== undefined) view?.cancelAnimationFrame(normalizationFrame)
+        normalizationFrame = undefined
+        pendingNativeNavigation = undefined
+        setCaretAffinity(affinity, focus)
         input.setSelectionRange(
           Math.min(anchor, focus),
           Math.max(anchor, focus),
@@ -465,6 +501,7 @@ export function createMarkdownEditorInlinePlugin(
       }
 
       const onPointerDown = (event: PointerEvent) => {
+        preferredVerticalX = undefined
         if (event.button !== 0 || event.metaKey || event.ctrlKey || !hasActiveReplacement()) return
         const resolved = resolvePointerHit(event)
         if (resolved.hit?.isRemoveZone && resolved.hit.id.length > 0 && !input.disabled && !input.readOnly) {
@@ -585,19 +622,54 @@ export function createMarkdownEditorInlinePlugin(
 
       const onKeyDown = (event: KeyboardEvent) => {
         if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+        if (!isModifierOnlyKey(event.key) && event.key !== 'ArrowUp' && event.key !== 'ArrowDown') {
+          preferredVerticalX = undefined
+        }
         const currentAtomicRanges = atomicRanges()
-        if (currentAtomicRanges.length === 0 && collapsedRanges().length === 0) return
+        const currentCollapsed = collapsedRanges()
+        if (currentAtomicRanges.length === 0 && currentCollapsed.length === 0) return
+
+        const editable = !input.disabled && !input.readOnly
+        const { anchor, focus } = getSelectionEdges(input)
+        const handled = executeInlineReplacementShortcut({
+          event,
+          input,
+          output,
+          container,
+          apple: detectApple(),
+          editable,
+          atomicRanges: currentAtomicRanges,
+          lineHeight: lineHeightPx(),
+          anchor,
+          focus,
+          affinity: getCaretAffinity(),
+          preferredVerticalX,
+          resolveLineBounds: resolveLiveLineBounds,
+          applySelection,
+          deleteRange: (start, end, key) => {
+            setCaretAffinity('downstream')
+            deleteAtomicRange(input, start, end, key)
+            getCallbacks().onValueChange?.(input.value)
+          },
+          setPreferredVerticalX: x => {
+            preferredVerticalX = x
+          },
+        })
+        if (handled) return
 
         if (
           (event.key === 'Backspace' || event.key === 'Delete')
-          && !input.disabled
-          && !input.readOnly
+          && !event.metaKey
+          && !event.altKey
+          && !event.ctrlKey
+          && editable
           && input.selectionStart === input.selectionEnd
         ) {
           const range = resolveAtomicDeletionRange(input.selectionStart, event.key, currentAtomicRanges)
           if (range === undefined) return
           event.preventDefault()
           event.stopImmediatePropagation()
+          setCaretAffinity('downstream')
           deleteAtomicRange(input, range.start, range.end, event.key)
           getCallbacks().onValueChange?.(input.value)
           return
@@ -612,10 +684,8 @@ export function createMarkdownEditorInlinePlugin(
 
         if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
         const direction = event.key === 'ArrowLeft' ? 'left' : 'right'
-        const currentCollapsed = collapsedRanges()
         const navigationRanges = [...currentCollapsed, ...currentAtomicRanges].sort((a, b) => a.start - b.start)
         if (navigationRanges.length === 0) return
-        const { anchor, focus } = getSelectionEdges(input)
         if (event.altKey || event.ctrlKey || event.metaKey) {
           scheduleNativeNormalization({
             anchor,
@@ -631,7 +701,7 @@ export function createMarkdownEditorInlinePlugin(
         const start = input.selectionStart
         const end = input.selectionEnd
         if (!event.shiftKey && start !== end) return
-        const maximumOffset = shikitor.value.length
+        const maximumOffset = input.value.length
         const nativeOffset = direction === 'left' ? Math.max(0, focus - 1) : Math.min(maximumOffset, focus + 1)
         const targetOffset = resolveVisibleArrowOffset(focus, direction, navigationRanges, maximumOffset)
         if (targetOffset === nativeOffset) return
@@ -640,7 +710,7 @@ export function createMarkdownEditorInlinePlugin(
         const selectionAnchor = event.shiftKey && start === end
           ? resolveCollapsedReplacementBoundary(anchor, direction, currentCollapsed)
           : anchor
-        applySelection(event.shiftKey ? selectionAnchor : targetOffset, targetOffset)
+        applySelection(event.shiftKey ? selectionAnchor : targetOffset, targetOffset, 'downstream')
       }
 
       const onKeyUp = (event: KeyboardEvent) => {
@@ -649,7 +719,17 @@ export function createMarkdownEditorInlinePlugin(
       }
 
       const onSelect = () => {
+        if (pendingNativeNavigation !== undefined) {
+          normalizePendingNativeNavigation()
+          render()
+          return
+        }
         if (!normalizeSelection()) render()
+      }
+
+      const onBlur = () => {
+        preferredVerticalX = undefined
+        render()
       }
 
       const render = () => {
@@ -659,7 +739,8 @@ export function createMarkdownEditorInlinePlugin(
         if (hoveredId !== undefined && (!active || !output.contains(hoveredElement ?? null))) {
           clearHover(true)
         }
-        normalizeSelection()
+        if (pendingNativeNavigation !== undefined) normalizePendingNativeNavigation()
+        else normalizeSelection()
         syncVisualScroll()
         renderCursor()
         renderSelection()
@@ -700,10 +781,11 @@ export function createMarkdownEditorInlinePlugin(
       pointerTarget.addEventListener('dblclick', onDoubleClick, true)
       input.addEventListener('keydown', onKeyDown)
       input.addEventListener('select', onSelect)
+      input.addEventListener('selectionchange', onSelect)
       input.addEventListener('keyup', onKeyUp)
       input.addEventListener('scroll', render)
       input.addEventListener('focus', render)
-      input.addEventListener('blur', render)
+      input.addEventListener('blur', onBlur)
       const disposeChange = pluginCtx.on('shikitor/change', scheduleRender)
       const disposeCursor = pluginCtx.on('shikitor/cursor-change', render)
       scheduleRender()
@@ -729,10 +811,11 @@ export function createMarkdownEditorInlinePlugin(
         pointerTarget.removeEventListener('dblclick', onDoubleClick, true)
         input.removeEventListener('keydown', onKeyDown)
         input.removeEventListener('select', onSelect)
+        input.removeEventListener('selectionchange', onSelect)
         input.removeEventListener('keyup', onKeyUp)
         input.removeEventListener('scroll', render)
         input.removeEventListener('focus', render)
-        input.removeEventListener('blur', render)
+        input.removeEventListener('blur', onBlur)
         target.style.removeProperty('--shikitor-visual-scroll-l')
         target.style.setProperty('--shikitor-scroll-l', `${input.scrollLeft}px`)
         target.style.setProperty('--shikitor-offset-x', `${-input.scrollLeft}px`)

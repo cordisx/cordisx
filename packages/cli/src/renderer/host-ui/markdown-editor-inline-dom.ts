@@ -270,7 +270,7 @@ export interface DomCaretPosition {
   readonly yBottom: number
 }
 
-interface LineSegment {
+export interface LineSegment {
   readonly start: number
   readonly end: number
   readonly node: Node
@@ -355,7 +355,7 @@ export function hitTestInlineReplacement(
   return undefined
 }
 
-function collectLineSegments(lineElement: HTMLElement, lineStart: number, lineEnd: number): LineSegment[] {
+export function collectLineSegments(lineElement: HTMLElement, lineStart: number, lineEnd: number): LineSegment[] {
   const segments: LineSegment[] = []
   let offset = lineStart
   const walk = (node: Node) => {
@@ -384,7 +384,7 @@ function collectLineSegments(lineElement: HTMLElement, lineStart: number, lineEn
   return segments
 }
 
-function measureTextCharRect(doc: Document, node: Node, charIndex: number): DOMRect | undefined {
+export function measureTextCharRect(doc: Document, node: Node, charIndex: number): DOMRect | undefined {
   const text = node.textContent ?? ''
   const length = text.length
   if (length === 0 || charIndex < 0 || charIndex >= length) return undefined
@@ -424,12 +424,45 @@ function resolveLineBoundsFromText(
   return { line, lineStart, lineEnd }
 }
 
+function findDomSegmentRectAt(
+  doc: Document,
+  segments: readonly LineSegment[],
+  offset: number,
+  side: 'before' | 'at',
+): DOMRect | undefined {
+  if (side === 'before') {
+    const prevOffset = offset - 1
+    for (let index = segments.length - 1; index >= 0; index--) {
+      const segment = segments[index]!
+      if (segment.pill !== undefined && offset === segment.end) {
+        const rect = segment.pill.getBoundingClientRect()
+        if (rect.width > 0 || rect.height > 0) return rect
+      } else if (segment.pill === undefined && prevOffset >= segment.start && prevOffset < segment.end) {
+        const rect = measureTextCharRect(doc, segment.node, prevOffset - segment.start)
+        if (rect !== undefined) return rect
+      }
+    }
+    return undefined
+  }
+  for (const segment of segments) {
+    if (segment.pill !== undefined && offset === segment.start) {
+      const rect = segment.pill.getBoundingClientRect()
+      if (rect.width > 0 || rect.height > 0) return rect
+    } else if (segment.pill === undefined && offset >= segment.start && offset < segment.end) {
+      const rect = measureTextCharRect(doc, segment.node, offset - segment.start)
+      if (rect !== undefined) return rect
+    }
+  }
+  return undefined
+}
+
 export function resolveDomCaretPosition(
   output: HTMLElement,
   container: HTMLElement,
   source: string | Shikitor,
   offset: number,
   lineHeight: number,
+  affinity: 'downstream' | 'upstream' = 'downstream',
 ): DomCaretPosition | undefined {
   const containerRect = container.getBoundingClientRect()
   if (containerRect.width <= 0) return undefined
@@ -460,6 +493,17 @@ export function resolveDomCaretPosition(
   }
 
   const segments = collectLineSegments(lineElement, lineStart, lineEnd)
+
+  // At a soft-wrap boundary with upstream affinity (e.g. Cmd+Right / End on row 1),
+  // stay on the right edge of the preceding unit instead of jumping to column 0 of row 2.
+  if (affinity === 'upstream' && clampedOffset > lineStart && clampedOffset < lineEnd) {
+    const prevRect = findDomSegmentRectAt(doc, segments, clampedOffset, 'before')
+    const currRect = findDomSegmentRectAt(doc, segments, clampedOffset, 'at')
+    if (prevRect !== undefined && currRect !== undefined && currRect.top > prevRect.bottom - 1) {
+      return toContent(prevRect.right, prevRect.top, prevRect.height)
+    }
+  }
+
   for (let index = 0; index < segments.length; index++) {
     const segment = segments[index]!
     if (segment.pill !== undefined) {
@@ -468,18 +512,20 @@ export function resolveDomCaretPosition(
       if (pillRect.width <= 0 && pillRect.height <= 0) continue
       if (clampedOffset === segment.start) return toContent(pillRect.left, pillRect.top, pillRect.height)
       if (clampedOffset === segment.end) {
-        const next = segments[index + 1]
-        if (next?.pill !== undefined && next.start === clampedOffset) {
-          const nextRect = next.pill.getBoundingClientRect()
-          if (nextRect.top > pillRect.bottom - 1 && (nextRect.width > 0 || nextRect.height > 0)) {
-            return toContent(nextRect.left, nextRect.top, nextRect.height)
-          }
-        } else if (
-          next !== undefined && next.pill === undefined && next.start === clampedOffset && next.end > next.start
-        ) {
-          const nextCharRect = measureTextCharRect(doc, next.node, 0)
-          if (nextCharRect !== undefined && nextCharRect.top > pillRect.bottom - 1) {
-            return toContent(nextCharRect.left, nextCharRect.top, nextCharRect.height)
+        if (affinity !== 'upstream') {
+          const next = segments[index + 1]
+          if (next?.pill !== undefined && next.start === clampedOffset) {
+            const nextRect = next.pill.getBoundingClientRect()
+            if (nextRect.top > pillRect.bottom - 1 && (nextRect.width > 0 || nextRect.height > 0)) {
+              return toContent(nextRect.left, nextRect.top, nextRect.height)
+            }
+          } else if (
+            next !== undefined && next.pill === undefined && next.start === clampedOffset && next.end > next.start
+          ) {
+            const nextCharRect = measureTextCharRect(doc, next.node, 0)
+            if (nextCharRect !== undefined && nextCharRect.top > pillRect.bottom - 1) {
+              return toContent(nextCharRect.left, nextCharRect.top, nextCharRect.height)
+            }
           }
         }
         return toContent(pillRect.right, pillRect.top, pillRect.height)
