@@ -49,8 +49,11 @@ import type {
   ProviderConnectionStatus,
   ProviderLifecycleSignal,
 } from './contracts.js'
-import { isLegacyExcludeTurnsRejection, recoverZeroTurnResumeFailure } from './codex-rpc-error-classification.js'
-import { JsonLineRpcError } from './json-line-rpc.js'
+import {
+  isLegacyExcludeTurnsRejection,
+  isUnmaterializedThreadReadError,
+  recoverZeroTurnResumeFailure,
+} from './codex-rpc-error-classification.js'
 
 const AGENT_LOOP_SEMANTIC_INTENT_INSTRUCTIONS = [
   'CordisX may start a Host-authenticated member-self-introduction turn with no user input.',
@@ -255,12 +258,9 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
         includeTurns: true,
       }).catch(async error => {
         // The native legacy history reader explicitly identifies a new, empty
-        // thread. Other failures, including unsupported listing, are ambiguous.
-        if (
-          !(error instanceof JsonLineRpcError) || error.rpcCode !== -32600
-          || error.message
-            !== `thread/read failed: thread ${threadId} is not materialized yet; includeTurns is unavailable before first user message`
-        ) throw error
+        // thread. Unwrap service-layer pre-dispatch wrappers while keeping
+        // other failures ambiguous.
+        if (!isUnmaterializedThreadReadError(error, threadId)) throw error
         const metadata = await this.rpc.request<{ thread?: unknown }>('thread/read', { threadId, includeTurns: false })
         const thread = object(metadata.thread)
         if (thread?.id !== threadId || object(thread.status)?.type !== 'idle' || thread.preview) throw error

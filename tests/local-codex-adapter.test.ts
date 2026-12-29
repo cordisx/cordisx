@@ -339,4 +339,77 @@ describe('Local Codex provider adapter', () => {
       await rm(codexHome, { recursive: true, force: true })
     }
   })
+
+  it('unwraps SessionExecutionNotDispatched for unmaterialized zero-turn thread/read and still fails closed otherwise', async () => {
+    const codexHome = await mkdtemp(path.join(os.tmpdir(), 'cordisx-local-zero-turn-'))
+    const calls: { method: string; params: unknown }[] = []
+    let mode: 'wrapped' | 'raw' | 'not-loaded' | 'with-preview' = 'wrapped'
+    const threadId = 'zero-turn-thread'
+    const local: LocalCodexProviderConfig = {
+      id: 'codex-local',
+      kind: 'local-codex',
+      displayName: 'Local Codex',
+      sourceProviderId: 'openai',
+      codexExecutable: 'codex',
+      codexHome,
+      enabled: true,
+      timeoutMs: 1_000,
+    }
+    const localRpc: CodexAppServerRpc = {
+      generation: 'zero-turn-gen',
+      async request<Result>(method: string, params: unknown): Promise<Result> {
+        calls.push({ method, params })
+        const record = params as Record<string, unknown>
+        if (method === 'thread/read' && record.includeTurns === true) {
+          const rawErr = new JsonLineRpcError(
+            `thread/read failed: thread ${threadId} is not materialized yet; includeTurns is unavailable before first user message`,
+            -32600,
+          )
+          if (mode === 'raw') throw rawErr
+          throw new SessionExecutionNotDispatched('thread-not-materialized', rawErr)
+        }
+        if (method === 'thread/read' && record.includeTurns === false) {
+          return {
+            thread: {
+              id: threadId,
+              modelProvider: 'openai',
+              cwd: '/workspace',
+              status: { type: mode === 'not-loaded' ? 'notLoaded' : 'idle' },
+              preview: mode === 'with-preview' ? 'existing text' : '',
+            },
+          } as Result
+        }
+        throw new Error(`unexpected method ${method}`)
+      },
+      async close() {},
+    }
+    const adapter = new LocalCodexProviderAdapter(local, localRpc)
+    const ref = { providerId: 'codex-local', remoteSessionId: threadId }
+    try {
+      const wrappedRead = await adapter.readSession(ref)
+      expect(wrappedRead).toMatchObject({ ok: true, value: { ref, turns: [] } })
+      expect(calls).toEqual([
+        { method: 'thread/read', params: { threadId, includeTurns: true } },
+        { method: 'thread/read', params: { threadId, includeTurns: false } },
+      ])
+
+      mode = 'raw'
+      calls.length = 0
+      const rawRead = await adapter.readSession(ref)
+      expect(rawRead).toMatchObject({ ok: true, value: { ref, turns: [] } })
+
+      mode = 'not-loaded'
+      calls.length = 0
+      const notLoadedRead = await adapter.readSession(ref)
+      expect(notLoadedRead).toMatchObject({ ok: false, error: { code: 'invalid-request' } })
+
+      mode = 'with-preview'
+      calls.length = 0
+      const previewRead = await adapter.readSession(ref)
+      expect(previewRead).toMatchObject({ ok: false, error: { code: 'invalid-request' } })
+    } finally {
+      await adapter.close()
+      await rm(codexHome, { recursive: true, force: true })
+    }
+  })
 })
