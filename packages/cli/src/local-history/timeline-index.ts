@@ -25,6 +25,15 @@ import {
   writeTimelineIndexMemoryCache,
 } from './timeline-index-cache.js'
 import {
+  cloneCodexLastUserRecord,
+  extractCodexContentText,
+  isCodexRealUserRecord,
+  isCodexUserMessageEcho,
+  normalizeCodexUserPromptKey,
+  parseIsoTimestampMs,
+  recordCodexUserMessageEcho,
+} from './transcript-codex-user-images.js'
+import {
   asObj,
   asStr,
   DEFAULT_TURN_LIMIT,
@@ -50,6 +59,7 @@ const MAX_TIMELINE_INDEX_ENTRIES = 2000
 const CODEX_INDEX_MARKERS = [
   Buffer.from('"task_started"'),
   Buffer.from('"task_complete"'),
+  Buffer.from('"turn_aborted"'),
   Buffer.from('"token_count"'),
   Buffer.from('"user_message"'),
   Buffer.from('"UserMessage"'),
@@ -67,16 +77,6 @@ const CODEX_INDEX_SKIP_MARKERS = [
   Buffer.from('"additional_tools"'),
   Buffer.from('"function_call_output"'),
   Buffer.from('"custom_tool_call_output"'),
-]
-
-const CODEX_INJECTED_USER_PREFIXES = [
-  '# AGENTS.md instructions',
-  '<INSTRUCTIONS>',
-  '<environment_context>',
-  '<permissions instructions>',
-  '<collaboration_mode>',
-  '<skills_instructions>',
-  '<subagent_notification>',
 ]
 
 const AGY_INDEX_MARKERS = [
@@ -164,49 +164,6 @@ export function sanitizeTimelinePreview(raw: string | undefined, maxChars = MAX_
   if (compact.length <= maxChars) return compact
   const budget = Math.max(1, maxChars - 1)
   return `${sliceWellFormed(compact, budget).trimEnd()}…`
-}
-
-function isInjectedCodexUserText(text: string): boolean {
-  const trimmed = text.trimStart()
-  return CODEX_INJECTED_USER_PREFIXES.some(prefix => trimmed.startsWith(prefix))
-}
-
-function extractCodexContentText(content: unknown): string | undefined {
-  if (typeof content === 'string') return content.trim() ? content : undefined
-  if (!Array.isArray(content)) return undefined
-  const parts: string[] = []
-  for (const raw of content) {
-    const item = asObj(raw)
-    if (!item) continue
-    const t = asStr(item.type)?.toLowerCase()
-    if (
-      (t === 'text' || t === 'input_text' || t === 'output_text' || t === 'summary_text')
-      && typeof item.text === 'string'
-    ) {
-      parts.push(item.text)
-    }
-  }
-  const joined = parts.join('\n')
-  return joined.trim() ? joined : undefined
-}
-
-function isCodexRealUserRecord(record: Record<string, unknown>): boolean {
-  const type = record.type
-  const payload = asObj(record.payload)
-  if (!payload) return false
-  if (type === 'event_msg') {
-    if (payload.type === 'user_message') return true
-    if (payload.type === 'item_completed' && asObj(payload.item)?.type === 'UserMessage') return true
-    return false
-  }
-  if (type === 'response_item' && payload.type === 'message' && payload.role === 'user') {
-    const meta = asObj(payload.internal_chat_message_metadata_passthrough)
-    const kinds = Array.isArray(meta?.content_item_kinds) ? meta.content_item_kinds : undefined
-    if (kinds?.includes('user.text')) return true
-    const text = extractCodexContentText(payload.content)
-    return Boolean(text && !isInjectedCodexUserText(text))
-  }
-  return false
 }
 
 function extractClaudeUserText(record: Record<string, unknown>): string | undefined {
@@ -317,6 +274,7 @@ function cloneWorkingTurn(turn: WorkingIndexTurn): WorkingIndexTurn {
   return {
     ...turn,
     ...(turn.seenCompactionIds ? { seenCompactionIds: new Set(turn.seenCompactionIds) } : {}),
+    ...(turn.lastUserRecord ? { lastUserRecord: cloneCodexLastUserRecord(turn.lastUserRecord) } : {}),
   }
 }
 
@@ -460,6 +418,7 @@ function applyCodexRecord(state: CodexWorkingState, record: Record<string, unkno
   const payload = asObj(record.payload)
   if (!payload) return
   const recordTs = normalizeIsoTimestamp(record.timestamp)
+  const recordTsMs = parseIsoTimestampMs(recordTs)
 
   if (type === 'compacted') {
     const latestUsage = asObj(payload.latest_token_usage_record)
@@ -473,6 +432,7 @@ function applyCodexRecord(state: CodexWorkingState, record: Record<string, unkno
       ?? asStr(turnAttribution?.turn_id)
     const t = ensureCodexTurn(state, turnId, startOffset)
     t.hasContent = true
+    t.lastUserRecord = undefined
     if (!t.timestamp && recordTs) t.timestamp = recordTs
     const summary = typeof payload.message === 'string' ? sanitizeTimelinePreview(payload.message) : ''
     if (!t.fallbackPreview) t.fallbackPreview = summary || 'Context compacted'
@@ -504,17 +464,30 @@ function applyCodexRecord(state: CodexWorkingState, record: Record<string, unkno
       if (rawInput !== undefined && !isBaselineReset) target.activeContextTokens = rawInput
       if (ctxWindow !== undefined) target.contextWindow = ctxWindow
     } else if (pt === 'user_message' && typeof payload.message === 'string' && payload.message.trim()) {
-      const t = state.currentTurn && !state.currentTurn.hasContent
+      const normalizedKey = normalizeCodexUserPromptKey(payload.message)
+      const isEcho = !turnId
+        && isCodexUserMessageEcho(state.currentTurn?.lastUserRecord, {
+          source: 'user_message',
+          normalizedKey,
+          ...(recordTsMs !== undefined ? { timestampMs: recordTsMs } : {}),
+        })
+      const t = state.currentTurn && (!state.currentTurn.hasContent || isEcho)
         ? state.currentTurn
         : ensureCodexTurn(state, turnId ?? `turn-${startOffset}`, startOffset)
       t.hasContent = true
       t.pendingCompaction = false
+      t.lastUserRecord = recordCodexUserMessageEcho(t.lastUserRecord, {
+        source: 'user_message',
+        normalizedKey,
+        ...(recordTsMs !== undefined ? { timestampMs: recordTsMs } : {}),
+      })
       if (!t.timestamp && recordTs) t.timestamp = recordTs
       if (!t.messageId) t.messageId = `user-${startOffset}`
-      if (!t.preview) t.preview = sanitizeTimelinePreview(payload.message)
+      if (!t.preview) t.preview = sanitizeTimelinePreview(normalizedKey || payload.message)
     } else if (pt === 'context_compacted' || pt === 'compacted') {
       const t = ensureCodexTurn(state, turnId, startOffset)
       t.hasContent = true
+      t.lastUserRecord = undefined
       if (!t.timestamp && recordTs) t.timestamp = recordTs
       const summary = sanitizeTimelinePreview(asStr(payload.summary) ?? asStr(payload.message))
       if (!t.fallbackPreview) t.fallbackPreview = summary || 'Context compacted'
@@ -528,16 +501,23 @@ function applyCodexRecord(state: CodexWorkingState, record: Record<string, unkno
       if (item?.type === 'UserMessage') {
         const text = extractCodexContentText(item.content)
         if (text) {
+          const normalizedKey = normalizeCodexUserPromptKey(text)
           const t = ensureCodexTurn(state, turnId, startOffset)
           t.hasContent = true
           t.pendingCompaction = false
+          t.lastUserRecord = recordCodexUserMessageEcho(t.lastUserRecord, {
+            source: 'item_completed',
+            normalizedKey,
+            ...(recordTsMs !== undefined ? { timestampMs: recordTsMs } : {}),
+          })
           if (!t.timestamp && recordTs) t.timestamp = recordTs
           if (!t.messageId) t.messageId = asStr(item.id) ?? `item-${startOffset}`
-          if (!t.preview) t.preview = sanitizeTimelinePreview(text)
+          if (!t.preview) t.preview = sanitizeTimelinePreview(normalizedKey || text)
         }
       } else if (item?.type === 'ContextCompaction' || item?.type === 'contextCompaction') {
         const t = ensureCodexTurn(state, turnId, startOffset)
         t.hasContent = true
+        t.lastUserRecord = undefined
         if (!t.timestamp && recordTs) t.timestamp = recordTs
         const summary = sanitizeTimelinePreview(
           extractCodexContentText(item.content) ?? asStr(item.summary) ?? asStr(item.text) ?? asStr(item.message),
@@ -551,12 +531,16 @@ function applyCodexRecord(state: CodexWorkingState, record: Record<string, unkno
     } else if (pt === 'task_complete') {
       const t = ensureCodexTurn(state, turnId, startOffset)
       t.pendingCompaction = false
+      t.lastUserRecord = undefined
       const lastMsg = asStr(payload.last_agent_message)
       if (lastMsg) {
         t.hasContent = true
         if (!t.timestamp && recordTs) t.timestamp = recordTs
         if (!t.fallbackPreview) t.fallbackPreview = sanitizeTimelinePreview(lastMsg)
       }
+    } else if (pt === 'turn_aborted') {
+      const target = turnId ? state.turnsById.get(turnId) : state.currentTurn
+      if (target) target.lastUserRecord = undefined
     }
     return
   }
@@ -565,18 +549,30 @@ function applyCodexRecord(state: CodexWorkingState, record: Record<string, unkno
     if (!isCodexRealUserRecord(record)) return
     const text = extractCodexContentText(payload.content)
     if (!text) return
+    const normalizedKey = normalizeCodexUserPromptKey(text)
     const meta = asObj(payload.internal_chat_message_metadata_passthrough)
     const metaTurnId = asStr(meta?.turn_id)
+    const isEcho = !metaTurnId
+      && isCodexUserMessageEcho(state.currentTurn?.lastUserRecord, {
+        source: 'response_item',
+        normalizedKey,
+        ...(recordTsMs !== undefined ? { timestampMs: recordTsMs } : {}),
+      })
     const t = metaTurnId
       ? ensureCodexTurn(state, metaTurnId, startOffset)
-      : state.currentTurn && !state.currentTurn.hasContent
+      : state.currentTurn && (!state.currentTurn.hasContent || isEcho)
       ? state.currentTurn
       : ensureCodexTurn(state, `turn-${startOffset}`, startOffset)
     t.hasContent = true
     t.pendingCompaction = false
+    t.lastUserRecord = recordCodexUserMessageEcho(t.lastUserRecord, {
+      source: 'response_item',
+      normalizedKey,
+      ...(recordTsMs !== undefined ? { timestampMs: recordTsMs } : {}),
+    })
     if (!t.timestamp && recordTs) t.timestamp = recordTs
     if (!t.messageId) t.messageId = asStr(payload.id) ?? `msg-${startOffset}`
-    if (!t.preview) t.preview = sanitizeTimelinePreview(text)
+    if (!t.preview) t.preview = sanitizeTimelinePreview(normalizedKey || text)
   }
 }
 

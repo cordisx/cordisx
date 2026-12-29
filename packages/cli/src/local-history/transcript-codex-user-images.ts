@@ -2,6 +2,7 @@ import path from 'node:path'
 import { extractStagedAttachmentRefFromPath } from '../launcher/attachment-preview.js'
 import type { CordisXTaskContentItem, CordisXTaskImagePreviewRef } from '../platform-contracts.js'
 import { asObj, asStr } from './transcript-parser-common.js'
+import { normalizeIsoTimestamp } from './transcript-telemetry.js'
 
 const INLINE_CODEX_IMAGE_TAG_RE = /<image\b([^>]*)>(?:[ \t\r\n]*<\/image>)?/giu
 const STRAY_CODEX_IMAGE_CLOSE_RE = /(?:^|\n)[ \t]*<\/image>[ \t]*(?=\n|$)/giu
@@ -12,6 +13,198 @@ const ROLLOUT_FILENAME_SESSION_ID_RE =
   /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$/iu
 const SAFE_USER_IMAGE_KEY_EMPTY_PREFIX = '__images_only__'
 const SYNTHETIC_USER_ID_RE = /^(?:msg|user)-\d+$/u
+
+export const CODEX_USER_MESSAGE_ECHO_WINDOW_MS = 5_000
+
+export type CodexUserMessageSource = 'response_item' | 'item_completed' | 'user_message'
+
+export interface CodexLastUserRecord {
+  readonly normalizedKey: string
+  readonly sources: Set<CodexUserMessageSource>
+  readonly timestampMs?: number
+}
+
+export function parseIsoTimestampMs(iso: string | undefined): number | undefined {
+  if (!iso) return undefined
+  const ms = Date.parse(iso)
+  return Number.isFinite(ms) ? ms : undefined
+}
+
+export function isCodexUserMessageEcho(
+  lastUser: CodexLastUserRecord | undefined,
+  incoming: {
+    readonly source: CodexUserMessageSource
+    readonly normalizedKey: string
+    readonly timestampMs?: number
+  },
+): boolean {
+  if (!lastUser || !incoming.normalizedKey) return false
+  if (lastUser.normalizedKey !== incoming.normalizedKey) return false
+  if (lastUser.sources.has(incoming.source)) return false
+  if (
+    lastUser.timestampMs !== undefined
+    && incoming.timestampMs !== undefined
+    && Math.abs(incoming.timestampMs - lastUser.timestampMs) > CODEX_USER_MESSAGE_ECHO_WINDOW_MS
+  ) {
+    return false
+  }
+  return true
+}
+
+export function recordCodexUserMessageEcho(
+  prev: CodexLastUserRecord | undefined,
+  incoming: {
+    readonly source: CodexUserMessageSource
+    readonly normalizedKey: string
+    readonly timestampMs?: number
+  },
+): CodexLastUserRecord | undefined {
+  if (!incoming.normalizedKey) return undefined
+  if (isCodexUserMessageEcho(prev, incoming) && prev) {
+    const sources = new Set(prev.sources)
+    sources.add(incoming.source)
+    return {
+      normalizedKey: prev.normalizedKey,
+      sources,
+      ...(incoming.timestampMs !== undefined
+        ? { timestampMs: incoming.timestampMs }
+        : prev.timestampMs !== undefined
+        ? { timestampMs: prev.timestampMs }
+        : {}),
+    }
+  }
+  return {
+    normalizedKey: incoming.normalizedKey,
+    sources: new Set([incoming.source]),
+    ...(incoming.timestampMs !== undefined ? { timestampMs: incoming.timestampMs } : {}),
+  }
+}
+
+export function cloneCodexLastUserRecord(record: CodexLastUserRecord | undefined): CodexLastUserRecord | undefined {
+  if (!record) return undefined
+  return {
+    normalizedKey: record.normalizedKey,
+    sources: new Set(record.sources),
+    ...(record.timestampMs !== undefined ? { timestampMs: record.timestampMs } : {}),
+  }
+}
+
+const CODEX_INJECTED_USER_PREFIXES = [
+  '# AGENTS.md instructions',
+  '<INSTRUCTIONS>',
+  '<environment_context>',
+  '<permissions instructions>',
+  '<collaboration_mode>',
+  '<skills_instructions>',
+  '<subagent_notification>',
+]
+
+export function isInjectedCodexUserText(text: string): boolean {
+  const trimmed = text.trimStart()
+  return CODEX_INJECTED_USER_PREFIXES.some(prefix => trimmed.startsWith(prefix))
+}
+
+export function extractCodexContentText(content: unknown): string | undefined {
+  if (typeof content === 'string') return content.trim() ? content : undefined
+  if (!Array.isArray(content)) return undefined
+  const parts: string[] = []
+  for (const raw of content) {
+    const item = asObj(raw)
+    if (!item) continue
+    const t = asStr(item.type)?.toLowerCase()
+    if (
+      (t === 'text' || t === 'input_text' || t === 'output_text' || t === 'summary_text')
+      && typeof item.text === 'string'
+    ) {
+      parts.push(item.text)
+    }
+  }
+  const joined = parts.join('\n')
+  return joined.trim() ? joined : undefined
+}
+
+export function isCodexRealUserRecord(record: Record<string, unknown>): boolean {
+  const type = record.type
+  const payload = asObj(record.payload)
+  if (!payload) return false
+  if (type === 'event_msg') {
+    if (payload.type === 'user_message') return true
+    if (payload.type === 'item_completed' && asObj(payload.item)?.type === 'UserMessage') return true
+    return false
+  }
+  if (type === 'response_item' && payload.type === 'message' && payload.role === 'user') {
+    const meta = asObj(payload.internal_chat_message_metadata_passthrough)
+    const kinds = Array.isArray(meta?.content_item_kinds) ? meta.content_item_kinds : undefined
+    if (kinds?.includes('user.text')) return true
+    if (Array.isArray(payload.content)) {
+      const hasImage = payload.content.some(raw => {
+        const t = asStr(asObj(raw)?.type)?.toLowerCase()
+        return t === 'input_image' || t === 'image' || t === 'local_image' || t === 'localimage'
+      })
+      if (hasImage) return true
+    }
+    const text = extractCodexContentText(payload.content)
+    return Boolean(text && !isInjectedCodexUserText(text))
+  }
+  return false
+}
+
+export function buildCodexInputAssociation(
+  clientId: string | undefined,
+): CordisXTaskContentItem['inputAssociation'] | undefined {
+  if (!clientId || !/^[A-Za-z0-9._:-]{1,160}$/u.test(clientId)) return undefined
+  return {
+    contract: 'cordisx.platform-history-input-association/v1',
+    schemaVersion: 1,
+    inputId: clientId,
+  }
+}
+
+export function extractCodexFallbackUserEchoCandidate(record: Record<string, unknown>): {
+  readonly source: CodexUserMessageSource
+  readonly normalizedKey: string
+  readonly timestampMs?: number
+  readonly turnId?: string
+} | undefined {
+  const type = record.type
+  const payload = asObj(record.payload)
+  if (!payload) return undefined
+  const timestampMs = parseIsoTimestampMs(normalizeIsoTimestamp(record.timestamp))
+  if (type === 'event_msg') {
+    const turnId = asStr(payload.turn_id) ?? asStr(payload.root_turn_id)
+    if (payload.type === 'user_message' && typeof payload.message === 'string') {
+      return {
+        source: 'user_message',
+        normalizedKey: normalizeCodexUserPromptKey(payload.message),
+        ...(timestampMs !== undefined ? { timestampMs } : {}),
+        ...(turnId ? { turnId } : {}),
+      }
+    }
+    if (payload.type === 'item_completed') {
+      const item = asObj(payload.item)
+      if (item?.type === 'UserMessage') {
+        return {
+          source: 'item_completed',
+          normalizedKey: normalizeCodexUserPromptKey(extractCodexContentText(item.content)),
+          ...(timestampMs !== undefined ? { timestampMs } : {}),
+          ...(turnId ? { turnId } : {}),
+        }
+      }
+    }
+    return undefined
+  }
+  if (type === 'response_item' && payload.type === 'message' && payload.role === 'user') {
+    const meta = asObj(payload.internal_chat_message_metadata_passthrough)
+    const turnId = asStr(meta?.turn_id)
+    return {
+      source: 'response_item',
+      normalizedKey: normalizeCodexUserPromptKey(extractCodexContentText(payload.content)),
+      ...(timestampMs !== undefined ? { timestampMs } : {}),
+      ...(turnId ? { turnId } : {}),
+    }
+  }
+  return undefined
+}
 
 export interface StrippedInlineCodexImages {
   readonly text: string

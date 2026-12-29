@@ -4,10 +4,12 @@ import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:
 import path from 'node:path'
 import { resolveHomeConfigPath } from '../config/home-config.js'
 import type { CordisXSessionTimelineIndex } from '../platform-contracts.js'
+import type { CodexLastUserRecord } from './transcript-codex-user-images.js'
 import { asObj } from './transcript-parser-common.js'
 import type { LocalTranscriptFormat } from './types.js'
 
 export const MAX_TIMELINE_INDEX_CACHE_SIZE = 64
+export const TIMELINE_INDEX_DISK_CACHE_VERSION = 2
 
 export interface WorkingIndexTurn {
   id: string
@@ -23,6 +25,7 @@ export interface WorkingIndexTurn {
   compactionCount: number
   pendingCompaction: boolean
   seenCompactionIds?: Set<string>
+  lastUserRecord?: CodexLastUserRecord | undefined
 }
 
 export interface CodexWorkingState {
@@ -40,8 +43,8 @@ export interface PersistedTrailingTurn {
   readonly contextWindow?: number
 }
 
-export interface PersistedTimelineIndexV1 {
-  readonly version: 1
+export interface PersistedTimelineIndex {
+  readonly version: typeof TIMELINE_INDEX_DISK_CACHE_VERSION
   readonly format: LocalTranscriptFormat
   readonly filePath: string
   readonly dev: number
@@ -162,10 +165,12 @@ function isValidPersistedEntry(
   value: unknown,
   format: LocalTranscriptFormat,
   transcriptPath: string,
-): value is PersistedTimelineIndexV1 {
+): value is PersistedTimelineIndex {
   const obj = asObj(value)
   if (!obj) return false
-  if (obj.version !== 1 || obj.format !== format || obj.filePath !== transcriptPath) return false
+  if (obj.version !== TIMELINE_INDEX_DISK_CACHE_VERSION || obj.format !== format || obj.filePath !== transcriptPath) {
+    return false
+  }
   if (
     typeof obj.dev !== 'number' || !Number.isFinite(obj.dev)
     || typeof obj.ino !== 'number' || !Number.isFinite(obj.ino)
@@ -193,7 +198,7 @@ function isValidPersistedEntry(
 export async function readTimelineIndexDiskCache(
   format: LocalTranscriptFormat,
   transcriptPath: string,
-): Promise<PersistedTimelineIndexV1 | undefined> {
+): Promise<PersistedTimelineIndex | undefined> {
   const dir = resolveDiskCacheDir()
   if (!dir) return undefined
   try {
@@ -242,8 +247,8 @@ export async function writeTimelineIndexDiskCache(
   try {
     await mkdir(dir, { recursive: true })
     const lastTurn = entry.codexState?.turns.at(-1)
-    const payload: PersistedTimelineIndexV1 = {
-      version: 1,
+    const payload: PersistedTimelineIndex = {
+      version: TIMELINE_INDEX_DISK_CACHE_VERSION,
       format,
       filePath: transcriptPath,
       dev: entry.dev,
