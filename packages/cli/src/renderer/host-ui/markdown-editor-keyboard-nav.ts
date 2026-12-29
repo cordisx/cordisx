@@ -3,6 +3,7 @@ import {
   normalizeAtomicReplacementSelection,
   resolveAtomicReplacementBoundary,
 } from '@shikitor/core/plugins/inline-replacements'
+import { isImeComposingKeyboardEvent } from '../../ime-composition.js'
 import {
   collectLineSegments,
   type LineSegment,
@@ -121,7 +122,7 @@ export function isApplePlatform(platform?: string, nav?: NavigatorPlatformLike):
  * jumping to column 0 of row N+1).
  */
 export function isVisualLineEndShortcut(event: KeyboardShortcutLike, apple: boolean): boolean {
-  if (event.isComposing === true || event.keyCode === 229) return false
+  if (isImeComposingKeyboardEvent(event)) return false
   if (apple && event.key === 'ArrowRight' && event.metaKey && !event.altKey && !event.ctrlKey) return true
   if (event.key === 'End' && !event.ctrlKey && !event.metaKey && !event.altKey) return true
   return false
@@ -131,7 +132,7 @@ export function classifyCursorShortcut(
   event: KeyboardShortcutLike,
   apple: boolean,
 ): CursorShortcutAction | undefined {
-  if (event.isComposing === true || event.keyCode === 229) return undefined
+  if (isImeComposingKeyboardEvent(event)) return undefined
   const { key, metaKey, altKey, ctrlKey, shiftKey } = event
 
   if (apple) {

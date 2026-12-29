@@ -1,5 +1,6 @@
 import { create, type Shikitor } from '@shikitor/core'
 import * as React from 'react'
+import { createImeCompositionGuard, type ImeCompositionGuard } from '../../ime-composition.js'
 import type { MarkdownEditorProps } from '../../ui.js'
 import { resolveHostTheme } from '../host-theme.js'
 import {
@@ -63,6 +64,8 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
   const measureRef = React.useRef<(() => void) | undefined>(undefined)
   const syncInlineRef = React.useRef<(() => void) | undefined>(undefined)
   const syncCaretRef = React.useRef<(() => void) | undefined>(undefined)
+  const imeGuardRef = React.useRef<ImeCompositionGuard | undefined>(undefined)
+  imeGuardRef.current ??= createImeCompositionGuard()
   latest.current = props
   const publishValue = React.useCallback((value: string) => {
     if (latest.current.disabled || reported.current === value) return
@@ -254,11 +257,40 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
       queueMeasure()
     }
     syncInlineRef.current = syncInlineOptions
+    // Track native IME composition lifecycle on the resident textarea so macOS
+    // active-composition and post-compositionend confirming Enter keydowns are
+    // guarded consistently before Shikitor/native and consumer handlers run.
+    const imeGuard = imeGuardRef.current!
+    const onCompositionStart = (event: CompositionEvent) => {
+      imeGuard.onCompositionStart(event)
+    }
+    const onCompositionUpdate = (event: CompositionEvent) => {
+      imeGuard.onCompositionUpdate(event)
+    }
+    const onCompositionEnd = (event: CompositionEvent) => {
+      imeGuard.onCompositionEnd(event)
+    }
+    const onKeyUp = (event: KeyboardEvent) => {
+      imeGuard.onKeyUp(event)
+    }
+    const onBlur = () => {
+      imeGuard.reset()
+    }
+    const onPointerDown = () => {
+      imeGuard.onPointerDown()
+    }
+    input.addEventListener('compositionstart', onCompositionStart, true)
+    input.addEventListener('compositionupdate', onCompositionUpdate, true)
+    input.addEventListener('compositionend', onCompositionEnd, true)
+    input.addEventListener('keyup', onKeyUp, true)
+    input.addEventListener('blur', onBlur, true)
+    input.addEventListener('pointerdown', onPointerDown, true)
     // Preserve the old adapter's explicit Shift+Enter line-break behavior before
     // Shikitor/native listeners; this layer does not own any submit shortcut.
     const insertLineBreak = (event: KeyboardEvent) => {
+      if (imeGuard.onKeyDown(event)) return
       if (
-        event.defaultPrevented || event.key !== 'Enter' || !event.shiftKey || event.isComposing || event.keyCode === 229
+        event.defaultPrevented || event.key !== 'Enter' || !event.shiftKey
         || input.disabled
       ) {
         return
@@ -360,6 +392,13 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
       view?.removeEventListener('resize', queueMeasure)
       if (frame !== undefined) view?.cancelAnimationFrame(frame)
       input.removeEventListener('keydown', insertLineBreak, true)
+      input.removeEventListener('compositionstart', onCompositionStart, true)
+      input.removeEventListener('compositionupdate', onCompositionUpdate, true)
+      input.removeEventListener('compositionend', onCompositionEnd, true)
+      input.removeEventListener('keyup', onKeyUp, true)
+      input.removeEventListener('blur', onBlur, true)
+      input.removeEventListener('pointerdown', onPointerDown, true)
+      imeGuard.reset()
       abort.abort()
       caretGeometry?.dispose()
       editor?.[Symbol.dispose]()
@@ -388,5 +427,5 @@ export function usePublicMarkdownEditor(props: MarkdownEditorProps) {
         if (inputRef.current !== null) inputRef.current.dataset.cordisxEditorFallback = 'true'
       })
   }, [props.disabled, props.placeholder])
-  return { inputRef, publishValue }
+  return { inputRef, publishValue, imeGuardRef }
 }

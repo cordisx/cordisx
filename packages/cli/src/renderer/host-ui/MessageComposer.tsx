@@ -1,5 +1,6 @@
 /** @jsxImportSource react */
 import * as React from 'react'
+import { createImeCompositionGuard, type ImeCompositionGuard } from '../../ime-composition.js'
 import { matchesShortcutEvent } from '../../shortcuts.js'
 import type { MessageComposerProps } from '../../ui.js'
 import { LazyPublicMarkdownEditor } from './LazyMarkdownEditor.js'
@@ -139,7 +140,8 @@ export function MessageComposer({
   style,
 }: MessageComposerProps): React.ReactElement {
   const cardRef = React.useRef<HTMLDivElement>(null)
-  const composingRef = React.useRef(false)
+  const imeGuardRef = React.useRef<ImeCompositionGuard | undefined>(undefined)
+  imeGuardRef.current ??= createImeCompositionGuard()
   const measureCanvasRef = React.useRef<HTMLCanvasElement | null>(null)
   const wrapGeometryRef = React.useRef<
     {
@@ -266,17 +268,39 @@ export function MessageComposer({
   React.useEffect(() => {
     const card = cardRef.current
     if (card === null) return
-    const onStart = () => {
-      composingRef.current = true
+    const imeGuard = imeGuardRef.current!
+    const onStart = (event: CompositionEvent) => {
+      imeGuard.onCompositionStart(event)
     }
-    const onEnd = () => {
-      composingRef.current = false
+    const onUpdate = (event: CompositionEvent) => {
+      imeGuard.onCompositionUpdate(event)
+    }
+    const onEnd = (event: CompositionEvent) => {
+      imeGuard.onCompositionEnd(event)
+    }
+    const onKeyUp = (event: KeyboardEvent) => {
+      imeGuard.onKeyUp(event)
+    }
+    const onBlur = () => {
+      imeGuard.reset()
+    }
+    const onPointerDown = () => {
+      imeGuard.onPointerDown()
     }
     card.addEventListener('compositionstart', onStart, true)
+    card.addEventListener('compositionupdate', onUpdate, true)
     card.addEventListener('compositionend', onEnd, true)
+    card.addEventListener('keyup', onKeyUp, true)
+    card.addEventListener('blur', onBlur, true)
+    card.addEventListener('pointerdown', onPointerDown, true)
     return () => {
       card.removeEventListener('compositionstart', onStart, true)
+      card.removeEventListener('compositionupdate', onUpdate, true)
       card.removeEventListener('compositionend', onEnd, true)
+      card.removeEventListener('keyup', onKeyUp, true)
+      card.removeEventListener('blur', onBlur, true)
+      card.removeEventListener('pointerdown', onPointerDown, true)
+      imeGuard.reset()
     }
   }, [])
   const editorDisabled = disabled || submitting
@@ -285,19 +309,19 @@ export function MessageComposer({
     || (submitDisabled !== undefined ? submitDisabled : value.trim().length === 0)
 
   const handleCompositionStart: React.CompositionEventHandler<HTMLTextAreaElement> = event => {
-    composingRef.current = true
+    imeGuardRef.current?.onCompositionStart(event.nativeEvent)
     onCompositionStart?.(event)
   }
 
   const handleCompositionEnd: React.CompositionEventHandler<HTMLTextAreaElement> = event => {
-    composingRef.current = false
+    imeGuardRef.current?.onCompositionEnd(event.nativeEvent)
     onCompositionEnd?.(event)
   }
 
   const handleKeyDown: React.KeyboardEventHandler<HTMLTextAreaElement> = event => {
+    const composing = imeGuardRef.current?.onKeyDown(event) === true
     onKeyDown?.(event)
-    if (event.defaultPrevented) return
-    if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.defaultPrevented || composing) return
 
     if (submitShortcut === 'enter') {
       if (event.key !== 'Enter') return

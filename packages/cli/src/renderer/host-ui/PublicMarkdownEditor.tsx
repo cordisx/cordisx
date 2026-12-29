@@ -14,7 +14,7 @@ export function PublicMarkdownEditor({ ref, className, style, embedded, ...props
     selection.current = next
     latest.current.onSelectionChange?.(next)
   }, [])
-  const { inputRef, publishValue } = usePublicMarkdownEditor(props)
+  const { inputRef, publishValue, imeGuardRef } = usePublicMarkdownEditor(props)
   React.useImperativeHandle(ref, (): MarkdownEditorHandle => ({
     focus(options) {
       inputRef.current?.focus(options)
@@ -55,9 +55,18 @@ export function PublicMarkdownEditor({ ref, className, style, embedded, ...props
         onInput={event => publishValue(event.currentTarget.value)}
         onChange={event => publishValue(event.currentTarget.value)}
         onSelect={event => publishSelection(event.currentTarget)}
-        onKeyDownCapture={props.onKeyDown}
-        onCompositionStart={props.onCompositionStart}
-        onCompositionEnd={props.onCompositionEnd}
+        onKeyDownCapture={event => {
+          imeGuardRef.current?.onKeyDown(event)
+          props.onKeyDown?.(event)
+        }}
+        onCompositionStart={event => {
+          imeGuardRef.current?.onCompositionStart(event.nativeEvent)
+          props.onCompositionStart?.(event)
+        }}
+        onCompositionEnd={event => {
+          imeGuardRef.current?.onCompositionEnd(event.nativeEvent)
+          props.onCompositionEnd?.(event)
+        }}
       />
     </div>
   )
