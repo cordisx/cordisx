@@ -47,6 +47,7 @@ export async function verifyManagerShell(context: Awaited<ReturnType<typeof veri
   expect([...managerNavigation!.querySelectorAll<HTMLElement>('.cxr-nav [data-tab]')].map(item => item.dataset.tab))
     .toEqual([
       'appearance',
+      'shortcuts',
       'model-services',
       'model-usage',
       'chat-execution',
