@@ -21,6 +21,12 @@ import {
   resolveDefaultShortcutBinding,
   resolveLocalizedShortcutText,
 } from '../packages/cli/src/shortcuts.js'
+import {
+  createImeCompositionGuard,
+  isImeComposingKeyboardEvent,
+  isPostCompositionEndConfirmKeyDown,
+} from '../packages/cli/src/ime-composition.js'
+import { isImePreAlignKeyDown } from '../packages/cli/src/renderer/host-ui/markdown-editor-ime-alignment.js'
 import { buildShortcutSearchTokens } from '../packages/cli/src/renderer/manager/shortcut-search.js'
 import { sanitizeShortcutDefinition } from '../packages/cli/src/shortcuts-catalog.js'
 
@@ -286,5 +292,72 @@ describe('Host keyboard shortcuts engine & layered config', () => {
     ) {
       expect(uiSource).toContain(`export const ${symbol} = runtime.ui.${symbol};`)
     }
+  })
+
+  it('guards all IME composition keydown paths including macOS compositionend-before-keydown(Enter)', () => {
+    expect(isImeComposingKeyboardEvent({ key: 'Enter', isComposing: true })).toBe(true)
+    expect(isImeComposingKeyboardEvent({ key: 'Enter', nativeEvent: { isComposing: true } })).toBe(true)
+    expect(isImeComposingKeyboardEvent({ key: 'Enter', keyCode: 229 })).toBe(true)
+    expect(isImeComposingKeyboardEvent({ key: 'Enter', nativeEvent: { keyCode: 229 } })).toBe(true)
+    expect(isImeComposingKeyboardEvent({ key: 'Process', code: 'Enter' })).toBe(true)
+    expect(matchesShortcutEvent({ key: 'Process', code: 'Enter' }, 'Enter', 'mac')).toBe(false)
+
+    // Controlled clock for deterministic post-compositionend grace testing.
+    let clock = 1_000
+    const guard = createImeCompositionGuard({ graceMs: 100, now: () => clock })
+
+    // 1. Standard Chrome/Firefox order: Enter arrives during active composition (even with isComposing: false).
+    guard.onCompositionStart()
+    const inCompEnter = { key: 'Enter', code: 'Enter', keyCode: 13, isComposing: false }
+    expect(guard.onKeyDown(inCompEnter)).toBe(true)
+    expect(inCompEnter.isComposing).toBe(true)
+    guard.onCompositionEnd()
+    // Next Enter immediately after compositionend submits with zero lag because confirming Enter was already seen.
+    const nextSubmitEnter = { key: 'Enter', code: 'Enter', keyCode: 13, isComposing: false }
+    expect(guard.onKeyDown(nextSubmitEnter)).toBe(false)
+
+    // 2. macOS WebKit/Chromium order: compositionend fires BEFORE confirming keydown(Enter, isComposing: false).
+    clock = 2_000
+    guard.onCompositionStart()
+    guard.onCompositionUpdate()
+    guard.onCompositionEnd()
+    clock += 12
+    const macConfirmEnter = { key: 'Enter', code: 'Enter', keyCode: 13, isComposing: false }
+    expect(guard.onKeyDown(macConfirmEnter)).toBe(true)
+    expect(macConfirmEnter.isComposing).toBe(true)
+    expect(matchesShortcutEvent(macConfirmEnter, 'Enter', 'mac')).toBe(false)
+    expect(isPostCompositionEndConfirmKeyDown(macConfirmEnter)).toBe(true)
+    expect(isImePreAlignKeyDown(macConfirmEnter as unknown as KeyboardEvent)).toBe(false)
+    // Idempotent when multiple listeners inspect the same confirming KeyboardEvent.
+    expect(guard.onKeyDown(macConfirmEnter)).toBe(true)
+    // Consumed on the single confirming Enter, so a second Enter 10ms later submits immediately.
+    clock += 10
+    expect(guard.onKeyDown({ key: 'Enter', code: 'Enter', keyCode: 13, isComposing: false })).toBe(false)
+
+    // 3. Space/digit candidate commit release clears the grace window immediately, while pinyin letter keyup does not.
+    clock = 3_000
+    guard.onCompositionStart()
+    guard.onCompositionEnd()
+    guard.onKeyUp({ key: 'o', code: 'KeyO' })
+    clock += 10
+    expect(guard.onKeyDown({ key: 'Enter', code: 'Enter', keyCode: 13, isComposing: false })).toBe(true)
+
+    clock = 4_000
+    guard.onCompositionStart()
+    guard.onCompositionEnd()
+    guard.onKeyUp({ key: ' ', code: 'Space' })
+    clock += 10
+    expect(guard.onKeyDown({ key: 'Enter', code: 'Enter', keyCode: 13, isComposing: false })).toBe(false)
+
+    // 4. Grace window expires cleanly after graceMs, and blur resets stuck composition state.
+    clock = 5_000
+    guard.onCompositionStart()
+    guard.onCompositionEnd()
+    clock += 120
+    expect(guard.onKeyDown({ key: 'Enter', code: 'Enter', keyCode: 13, isComposing: false })).toBe(false)
+
+    guard.onCompositionStart()
+    guard.reset()
+    expect(guard.onKeyDown({ key: 'Enter', code: 'Enter', keyCode: 13, isComposing: false })).toBe(false)
   })
 })

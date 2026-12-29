@@ -1,3 +1,4 @@
+import { isPostCompositionEndConfirmKeyDown } from '../../ime-composition.js'
 import type { CaretInlineReplacementSpan } from './markdown-editor-caret-geometry.js'
 import type { DomCaretPosition } from './markdown-editor-inline-dom.js'
 
@@ -47,6 +48,7 @@ export interface AttachedImeAlignmentParams {
 }
 
 export function isImePreAlignKeyDown(event: Pick<KeyboardEvent, 'key' | 'keyCode' | 'isComposing'>): boolean {
+  if (isPostCompositionEndConfirmKeyDown(event)) return false
   return event.key === 'Process' || event.keyCode === 229 || event.isComposing
 }
 

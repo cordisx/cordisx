@@ -374,4 +374,67 @@ describe('public Markdown editor', () => {
     expect(css).toContain('caret-color: transparent;')
     expect(css).toContain('caret-color: CanvasText !important;')
   })
+
+  it('guards macOS compositionend-before-keydown(Enter) before consumer onKeyDown and Shift+Enter handlers run', async () => {
+    const observedComposing: boolean[] = []
+    const value = vi.fn()
+    const ui = await mount({
+      value: 'existing',
+      onValueChange: value,
+      onKeyDown: event => {
+        observedComposing.push(event.nativeEvent.isComposing)
+      },
+    })
+
+    // macOS WebKit/Chromium: compositionstart -> compositionend -> confirming keydown(Enter, isComposing: false)
+    await act(async () => {
+      ui.input.dispatchEvent(new ui.view.CompositionEvent('compositionstart', { bubbles: true }))
+      ui.input.dispatchEvent(new ui.view.CompositionEvent('compositionend', { bubbles: true, data: '你好' }))
+    })
+    const confirmEnter = new ui.view.KeyboardEvent('keydown', {
+      key: 'Enter',
+      code: 'Enter',
+      isComposing: false,
+      bubbles: true,
+      cancelable: true,
+    })
+    await act(async () => {
+      ui.input.dispatchEvent(confirmEnter)
+    })
+    expect(confirmEnter.defaultPrevented).toBe(false)
+    expect(observedComposing).toEqual([true])
+
+    // Immediate next normal Enter is NOT marked composing.
+    const submitEnter = new ui.view.KeyboardEvent('keydown', {
+      key: 'Enter',
+      code: 'Enter',
+      isComposing: false,
+      bubbles: true,
+      cancelable: true,
+    })
+    await act(async () => {
+      ui.input.dispatchEvent(submitEnter)
+    })
+    expect(observedComposing).toEqual([true, false])
+
+    // Post-compositionend Shift+Enter confirm must not insert a stray newline.
+    await act(async () => {
+      ui.input.dispatchEvent(new ui.view.CompositionEvent('compositionstart', { bubbles: true }))
+      ui.input.dispatchEvent(new ui.view.CompositionEvent('compositionend', { bubbles: true, data: '世界' }))
+    })
+    await act(async () => {
+      ui.input.dispatchEvent(
+        new ui.view.KeyboardEvent('keydown', {
+          key: 'Enter',
+          code: 'Enter',
+          shiftKey: true,
+          isComposing: false,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+    })
+    expect(ui.input.value).toBe('existing')
+    expect(value).not.toHaveBeenCalled()
+  })
 })

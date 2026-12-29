@@ -546,4 +546,62 @@ describe('public MessageComposer', () => {
       expect(spy).toHaveBeenCalledTimes(1)
     }
   })
+
+  it('never submits existing text on macOS compositionend-before-keydown(Enter), keyCode 229, or Process key', async () => {
+    const onSubmit = vi.fn()
+    const ui = await mount({ value: 'existing draft', onSubmit })
+
+    // 1. macOS WebKit/Chromium: compositionstart -> compositionend -> confirming keydown(Enter, isComposing: false)
+    await act(async () => {
+      ui.input.dispatchEvent(new ui.view.CompositionEvent('compositionstart', { bubbles: true }))
+      ui.input.dispatchEvent(new ui.view.CompositionEvent('compositionend', { bubbles: true, data: '你好' }))
+    })
+    const macConfirmEnter = new ui.view.KeyboardEvent('keydown', {
+      key: 'Enter',
+      code: 'Enter',
+      isComposing: false,
+      bubbles: true,
+      cancelable: true,
+    })
+    await act(async () => {
+      ui.input.dispatchEvent(macConfirmEnter)
+    })
+    expect(macConfirmEnter.defaultPrevented).toBe(false)
+    expect(onSubmit).toHaveBeenCalledTimes(0)
+
+    // 2. keyCode 229 and key 'Process' never submit (and never wedge composition state)
+    const ime229 = new ui.view.KeyboardEvent('keydown', {
+      key: 'Enter',
+      code: 'Enter',
+      keyCode: 229,
+      bubbles: true,
+      cancelable: true,
+    })
+    const imeProcess = new ui.view.KeyboardEvent('keydown', {
+      key: 'Process',
+      code: 'Enter',
+      bubbles: true,
+      cancelable: true,
+    })
+    await act(async () => {
+      ui.input.dispatchEvent(ime229)
+      ui.input.dispatchEvent(imeProcess)
+    })
+    expect(ime229.defaultPrevented).toBe(false)
+    expect(imeProcess.defaultPrevented).toBe(false)
+    expect(onSubmit).toHaveBeenCalledTimes(0)
+
+    // 3. Subsequent real Enter submits cleanly
+    const realEnter = new ui.view.KeyboardEvent('keydown', {
+      key: 'Enter',
+      code: 'Enter',
+      bubbles: true,
+      cancelable: true,
+    })
+    await act(async () => {
+      ui.input.dispatchEvent(realEnter)
+    })
+    expect(realEnter.defaultPrevented).toBe(true)
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+  })
 })

@@ -1,4 +1,5 @@
 import { definePlugin, type Shikitor } from '@shikitor/core'
+import { isImeComposingKeyboardEvent } from '../../ime-composition.js'
 import {
   type AtomicReplacementRange,
   clipVisualRange,
@@ -621,7 +622,7 @@ export function createMarkdownEditorInlinePlugin(
       }
 
       const onKeyDown = (event: KeyboardEvent) => {
-        if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+        if (event.defaultPrevented || isImeComposingKeyboardEvent(event)) return
         if (!isModifierOnlyKey(event.key) && event.key !== 'ArrowUp' && event.key !== 'ArrowDown') {
           preferredVerticalX = undefined
         }
