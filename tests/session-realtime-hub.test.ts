@@ -675,4 +675,74 @@ describe('SessionRealtimeHub', () => {
     sub.unsubscribe()
     hub.close()
   })
+
+  it('joins multi-block userMessage items with newline while keeping agentMessage concatenation', () => {
+    const hub = new SessionRealtimeHub()
+    const events: BufferedTaskStreamEvent[] = []
+    const sub = hub.subscribeSession({ providerId: 'openai', sessionId: 'thr_envelope' }, e => events.push(e))
+
+    const header =
+      '@cordisx/message/2 {"v":1,"kind":"agent-delegated","operationId":"op-1","source":{"originSession":{"sessionId":"src-1"}}}'
+    hub.ingestCodexNotification('item/completed', {
+      threadId: 'thr_envelope',
+      turnId: 'turn_1',
+      item: {
+        id: 'msg_delegated',
+        type: 'userMessage',
+        content: [
+          { type: 'text', text: header },
+          { type: 'text', text: '[TSK-050 阶段回报] 全部完成' },
+        ],
+      },
+    })
+    hub.ingestCodexNotification('item/completed', {
+      threadId: 'thr_envelope',
+      turnId: 'turn_1',
+      item: {
+        id: 'msg_role_user_multi',
+        type: 'message',
+        role: 'user',
+        content: [
+          { type: 'input_text', text: header },
+          { type: 'input_text', text: 'Body from role message' },
+        ],
+      },
+    })
+    hub.ingestCodexNotification('item/completed', {
+      threadId: 'thr_envelope',
+      turnId: 'turn_1',
+      item: {
+        id: 'msg_agent_multi',
+        type: 'agentMessage',
+        content: [
+          { type: 'text', text: 'Part 1 ' },
+          { type: 'text', text: 'Part 2' },
+        ],
+      },
+    })
+
+    expect(events.map(e => e.event)).toEqual([
+      expect.objectContaining({
+        kind: 'item',
+        itemId: 'msg_delegated',
+        role: 'user',
+        text: `${header}\n[TSK-050 阶段回报] 全部完成`,
+      }),
+      expect.objectContaining({
+        kind: 'item',
+        itemId: 'msg_role_user_multi',
+        role: 'user',
+        text: `${header}\nBody from role message`,
+      }),
+      expect.objectContaining({
+        kind: 'item',
+        itemId: 'msg_agent_multi',
+        role: 'assistant',
+        text: 'Part 1 Part 2',
+      }),
+    ])
+
+    sub.unsubscribe()
+    hub.close()
+  })
 })

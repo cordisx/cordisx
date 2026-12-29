@@ -608,7 +608,7 @@ export class CodexLocalDiscovery {
                 const txt = item.content
                   .map(c => asObj(c)?.text)
                   .filter((t): t is string => typeof t === 'string')
-                  .join(' ')
+                  .join('\n')
                 firstPrompt = cleanSingleLinePreview(txt)
               }
             }

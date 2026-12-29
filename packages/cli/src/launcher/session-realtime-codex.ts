@@ -101,7 +101,10 @@ export function extractCodexItemText(item: Record<string, unknown>): string | un
         parts.push(obj.text)
       }
     }
-    if (parts.length > 0) return parts.join('').slice(0, MAX_ITEM_TEXT_CHARS)
+    if (parts.length > 0) {
+      const sep = extractCodexItemRole(item) === 'user' ? '\n' : ''
+      return parts.join(sep).slice(0, MAX_ITEM_TEXT_CHARS)
+    }
   }
   return undefined
 }

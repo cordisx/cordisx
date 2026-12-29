@@ -64,6 +64,16 @@ function truncateUtf8(value, maxBytes = MAX_PROJECTED_TEXT_BYTES) {
   return value.slice(0, end)
 }
 
+function isUserMessageItem(item) {
+  const normalizedType = typeof item.type === 'string'
+    ? item.type.trim().toLowerCase().replace(/[-_]/gu, '')
+    : ''
+  if (normalizedType === 'usermessage') return true
+  return normalizedType === 'message'
+    && typeof item.role === 'string'
+    && item.role.trim().toLowerCase() === 'user'
+}
+
 function projectItem(rawItem) {
   const item = object(rawItem)
   const projected = pick(item, ['id', 'type', 'role', 'status', 'toolName', 'tool', 'name'])
@@ -73,19 +83,23 @@ function projectItem(rawItem) {
     }
   }
   if (projected.text === undefined && Array.isArray(item.content)) {
+    const sep = isUserMessageItem(item) ? '\n' : ''
+    const sepBytes = sep.length
     const parts = []
     let remaining = MAX_PROJECTED_TEXT_BYTES
     for (const part of item.content) {
       const text = object(part).text
       if (typeof text !== 'string' || text.length === 0) continue
-      const bounded = truncateUtf8(text, remaining)
+      const neededSep = parts.length > 0 ? sepBytes : 0
+      if (remaining <= neededSep) break
+      const bounded = truncateUtf8(text, remaining - neededSep)
       if (bounded && bounded.length > 0) {
         parts.push(bounded)
-        remaining -= Buffer.byteLength(bounded)
+        remaining -= neededSep + Buffer.byteLength(bounded)
       }
       if (remaining <= 0) break
     }
-    if (parts.length > 0) projected.text = parts.join('')
+    if (parts.length > 0) projected.text = parts.join(sep)
   }
   return projected
 }

@@ -867,4 +867,43 @@ describe('LocalMultiRuntimeHistoryCatalog & streaming raw transcript reader', ()
       exactIdHint: '01a222ae-8954-7a72-aad3-dc0467ec7bc1',
     })
   })
+
+  it('unwraps valid @cordisx/message/2 previews while preserving malformed literals and multi-block Codex fallback titles', async () => {
+    const { cleanSingleLinePreview } = await import('../packages/cli/src/local-history/types.js')
+    const { CodexLocalDiscovery } = await import('../packages/cli/src/local-history/codex-discovery.js')
+    const header =
+      '@cordisx/message/2 {"v":1,"kind":"agent-delegated","operationId":"op-preview","source":{"originSession":{"sessionId":"src-preview"}}}'
+    expect(cleanSingleLinePreview(`${header}\n[TSK-050 阶段回报]\n完成验证`)).toBe('[TSK-050 阶段回报] 完成验证')
+    expect(cleanSingleLinePreview('@cordisx/message/2 {broken')).toBe('@cordisx/message/2 {broken')
+
+    const tmp = await makeTempDir('cordisx-codex-envelope-discovery-')
+    const sessionDir = path.join(tmp, 'sessions', '2026', '12', '30')
+    await mkdir(sessionDir, { recursive: true })
+    const rolloutPath = path.join(sessionDir, 'rollout-delegated.jsonl')
+    const lines = [
+      JSON.stringify({
+        type: 'session_meta',
+        payload: { session_id: 'delegated-sess-1', cwd: '/tmp/demo', model_provider: 'openai' },
+      }),
+      JSON.stringify({
+        type: 'event_msg',
+        payload: {
+          type: 'item_completed',
+          item: {
+            type: 'UserMessage',
+            content: [
+              { type: 'text', text: header },
+              { type: 'text', text: '[TSK-050 阶段回报] 全部验证通过' },
+            ],
+          },
+        },
+      }),
+    ]
+    await writeFile(rolloutPath, lines.join('\n') + '\n')
+
+    const batch = await new CodexLocalDiscovery(tmp).discover()
+    const found = batch.sessions.find(s => s.remoteSessionId === 'delegated-sess-1')
+    expect(found?.title).toBe('[TSK-050 阶段回报] 全部验证通过')
+    expect(found?.preview).toBe('[TSK-050 阶段回报] 全部验证通过')
+  })
 })
