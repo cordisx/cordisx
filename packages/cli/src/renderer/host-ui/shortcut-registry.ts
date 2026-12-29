@@ -5,6 +5,7 @@ import {
   MAX_SHORTCUT_CATALOG_ENTRIES,
   MAX_SHORTCUT_OVERRIDES,
   normalizeShortcutBinding,
+  parseShortcutBindings,
   type PlatformShortcutDefault,
   resolveDefaultShortcutBinding,
   type ShortcutDefinition,
@@ -336,7 +337,8 @@ export function setShortcutOverride(
   } else {
     norm = normalizeShortcutBinding(trimmed, '__invalid__')
     if (norm === '__invalid__') return
-    if (def?.restrictToPresets === true && def.allowedPresets && !def.allowedPresets.includes(norm)) return
+    const presets = def?.restrictToPresets === true ? def.allowedPresets : undefined
+    if (presets && !presets.includes(norm) && !parseShortcutBindings(norm).every(c => presets.includes(c))) return
   }
   const platform = options?.platform ?? detectShortcutPlatform()
   const defVal = def ? resolveDefaultShortcutBinding(def.defaultBinding, platform) : undefined

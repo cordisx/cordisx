@@ -120,6 +120,7 @@ const UI_EXPORTS = [
   'normalizeShortcutBinding',
   'normalizeShortcutFromEvent',
   'parseShortcutBinding',
+  'parseShortcutBindings',
   'resolveDefaultShortcutBinding',
   'resolveLocalizedShortcutText',
 ] as const

@@ -91,21 +91,13 @@ function Control({
     const sc = field.shortcut
     return (
       <LazyShortcutRecorder
+        {...sc}
         shortcutId={sc?.shortcutId ?? field.path.join('.')}
         value={typeof value === 'string' ? value : ''}
-        {...(sc?.platform === undefined ? {} : { platform: sc.platform })}
         locale={locale}
         label={field.label ?? humanizeFieldName(field.path.at(-1)) ?? field.path.join('.')}
-        {...(sc?.allowedPresets === undefined ? {} : { allowedPresets: sc.allowedPresets })}
-        {...(sc?.restrictToPresets === true ? { restrictToPresets: true } : {})}
-        {...(sc?.allowEmpty === undefined ? {} : { allowEmpty: sc.allowEmpty })}
-        {...(sc?.customized === true ? { customized: true } : {})}
         disabled={field.disabled}
-        {...(sc?.conflictLabels === undefined ? {} : { conflictLabels: sc.conflictLabels })}
-        {...(sc?.editing === undefined ? {} : { editing: sc.editing })}
-        {...(sc?.onEditingChange === undefined ? {} : { onEditingChange: sc.onEditingChange })}
         onChange={next => onChange(next)}
-        {...(sc?.onReset === undefined ? {} : { onReset: sc.onReset })}
       />
     )
   }
