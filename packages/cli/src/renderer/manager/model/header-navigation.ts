@@ -18,6 +18,7 @@ export function managerHeaderBackRoute(
     || route.kind === 'web-access'
     || route.kind === 'share-links'
     || route.kind === 'appearance'
+    || route.kind === 'shortcuts'
     || route.kind === 'model-usage'
     || route.kind === 'mesh'
     || route.kind === 'mesh-topology'

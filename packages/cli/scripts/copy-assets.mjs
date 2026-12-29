@@ -40,6 +40,7 @@ const preservedRendererStyles = [
   'renderer/manager/manager-api-keys.css',
   'renderer/manager/manager-rbac.css',
   'renderer/manager/manager-appearance.css',
+  'renderer/manager/manager-shortcuts.css',
   'renderer/manager/manager-model-usage.css',
   'renderer/manager/manager-model-usage-toolbar.css',
   'renderer/manager/manager-model-usage-activity.css',

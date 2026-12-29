@@ -190,6 +190,7 @@ export const BUILTIN_HOST_SURFACE_ICON_KEYS = [
   'host:globe',
   'host:hierarchy',
   'host:home',
+  'host:keyboard',
   'host:layout',
   'host:link',
   'host:log-out',
@@ -244,6 +245,11 @@ const PanelBottom = createIcon('PanelBottom', {
   F: `<path d="M6 3H18C19.6569 3 21 4.34315 21 6V18C21 19.6569 19.6569 21 18 21H6C4.34315 21 3 19.6569 3 18V6C3 4.34315 4.34315 3 6 3Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 15H21V18C21 19.6569 19.6569 21 18 21H6C4.34315 21 3 19.6569 3 18V15Z" fill="currentColor"/>`,
 })
 
+const Keyboard = createIcon('Keyboard', {
+  O: `<rect x="2" y="5" width="20" height="14" rx="3" stroke="currentColor" stroke-width="1.5"/><path d="M6 9H6.01M10 9H10.01M14 9H14.01M18 9H18.01M6 12H6.01M10 12H10.01M14 12H14.01M18 12H18.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M7 15.5H17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>`,
+  F: `<rect x="2" y="5" width="20" height="14" rx="3" stroke="currentColor" stroke-width="1.75"/><path d="M6 9H6.01M10 9H10.01M14 9H14.01M18 9H18.01M6 12H6.01M10 12H10.01M14 12H14.01M18 12H18.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7 15.5H17" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>`,
+})
+
 const HOST_SURFACE_GLYPHS = Object.freeze(
   {
     'host:archive': ArchiveBox,
@@ -264,6 +270,7 @@ const HOST_SURFACE_GLYPHS = Object.freeze(
     'host:globe': Globe,
     'host:hierarchy': DiagramTree,
     'host:home': Home,
+    'host:keyboard': Keyboard,
     'host:layout': Layout,
     'host:link': Link,
     'host:log-out': Logout4,

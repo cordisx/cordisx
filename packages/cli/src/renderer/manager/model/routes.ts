@@ -64,6 +64,7 @@ export type ManagerRoute =
   | { readonly kind: 'web-access' }
   | { readonly kind: 'share-links' }
   | { readonly kind: 'appearance' }
+  | { readonly kind: 'shortcuts' }
   | { readonly kind: 'mesh' }
   | { readonly kind: 'mesh-topology' }
   | { readonly kind: 'mesh-add'; readonly from?: 'mesh' | 'mesh-topology' }

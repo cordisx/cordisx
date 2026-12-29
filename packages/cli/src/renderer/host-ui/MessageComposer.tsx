@@ -1,5 +1,6 @@
 /** @jsxImportSource react */
 import * as React from 'react'
+import { matchesShortcutEvent } from '../../shortcuts.js'
 import type { MessageComposerProps } from '../../ui.js'
 import { LazyPublicMarkdownEditor } from './LazyMarkdownEditor.js'
 
@@ -297,16 +298,25 @@ export function MessageComposer({
     onKeyDown?.(event)
     if (event.defaultPrevented) return
     if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return
-    if (event.key !== 'Enter') return
 
     if (submitShortcut === 'enter') {
+      if (event.key !== 'Enter') return
       if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return
       event.preventDefault()
       if (!effectiveSubmitDisabled) void onSubmit()
       return
     }
 
-    if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
+    if (submitShortcut === 'mod-enter') {
+      if (event.key !== 'Enter') return
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
+        event.preventDefault()
+        if (!effectiveSubmitDisabled) void onSubmit()
+      }
+      return
+    }
+
+    if (submitShortcut && matchesShortcutEvent(event, submitShortcut)) {
       event.preventDefault()
       if (!effectiveSubmitDisabled) void onSubmit()
     }

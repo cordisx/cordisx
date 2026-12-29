@@ -23,7 +23,7 @@ import { IconButton, Input, Switch, Textarea } from './host-ui/PublicFormControl
 import publicFormControlsCss from './host-ui/public-form-controls.css?inline'
 import { HorizontalSplitPane } from './host-ui/HorizontalSplitPane.js'
 import { WorkspaceColumns } from './host-ui/WorkspaceColumns.js'
-import { SplitWorkbench } from './host-ui/SplitWorkbench.js'
+import type { SplitWorkbench as SplitWorkbenchComponent } from './host-ui/SplitWorkbench.js'
 import splitWorkbenchCss from './host-ui/split-workbench.css?inline'
 import { HoverCard } from './host-ui/HoverCard.js'
 import { Popover } from './host-ui/Popover.js'
@@ -49,7 +49,8 @@ import brandLoaderCss from './host-ui/brand-loader.css?inline'
 import { LoadingState } from './host-ui/BrandLoader.js'
 import { IdentityVisual } from './host-ui/PublicIdentityVisual.js'
 import { LazyPublicMarkdownEditor } from './host-ui/LazyMarkdownEditor.js'
-import { MessageComposer } from './host-ui/MessageComposer.js'
+import { LazyMessageComposer, LazySplitWorkbench } from './host-ui/LazyRuntimePrimitives.js'
+import type { MessageComposer as MessageComposerComponent } from './host-ui/MessageComposer.js'
 import messageComposerCss from './host-ui/message-composer.css?inline'
 import type { PublicMarkdownEditor as PublicMarkdownEditorComponent } from './host-ui/PublicMarkdownEditor.js'
 import publicMarkdownCss from './host-ui/public-markdown.css?inline'
@@ -68,6 +69,7 @@ import { HOST_DIALOG_STYLES } from './host-ui/HostDialog.js'
 import { HostIcon } from './host-ui/HostIcon.js'
 import type { PublicBrandIcon as PublicBrandIconComponent } from './host-ui/PublicBrandIcon.js'
 import { Disclosure, FieldList, PUBLIC_INFORMATION_STYLES, StatusBadge } from './host-ui/PublicInformation.js'
+import { SHARED_REACT_SHORTCUT_UI, type SharedReactShortcutUi } from './react-runtime-shortcuts.js'
 import type { BrandIconProps, DisclosureProps, FieldListProps, PanZoomCanvasProps, StatusBadgeProps } from '../ui.js'
 
 declare const __CORDISX_STANDALONE_EXTERNAL_STYLES__: boolean | undefined
@@ -708,56 +710,58 @@ export interface SharedReactRuntime {
   readonly reactDomClient: typeof ReactDOMClient
   readonly jsxRuntime: typeof jsxRuntime
   readonly jsxDevRuntime: typeof jsxDevRuntime
-  readonly ui: Readonly<{
-    Dialog: typeof Dialog
-    DialogProvider: typeof DialogProvider
-    defineDialog: typeof defineDialog
-    useDialog: typeof useDialog
-    ActionGroup: typeof ActionGroup
-    AttachmentPlaceholder: typeof AttachmentPlaceholder
-    AgentAvatar: typeof AgentAvatar
-    Button: typeof Button
-    IconButton: typeof IconButton
-    Input: typeof Input
-    Switch: typeof Switch
-    Textarea: typeof Textarea
-    Card: typeof Card
-    Disclosure: (props: DisclosureProps) => React.ReactElement
-    EmptyState: typeof EmptyState
-    LoadingState: typeof LoadingState
-    FieldList: (props: FieldListProps) => React.ReactElement
-    FilterToolbar: typeof FilterToolbar
-    Heading: typeof Heading
-    IdentityVisual: typeof IdentityVisual
-    HorizontalSplitPane: typeof HorizontalSplitPane
-    WorkspaceColumns: typeof WorkspaceColumns
-    SplitWorkbench: typeof SplitWorkbench
-    HoverCard: typeof HoverCard
-    Popover: typeof Popover
-    SearchableMenu: typeof PublicSearchableMenu
-    PanZoomCanvas: typeof PanZoomCanvasComponent
-    ResourceViewer: typeof ResourceViewer
-    ResourceViewerProvider: typeof ResourceViewerProvider
-    useResourceViewer: typeof useResourceViewer
-    BrandIcon: typeof PublicBrandIconComponent
-    Icon: typeof Icon
-    MarkdownEditor: typeof PublicMarkdownEditorComponent
-    MarkdownViewer: typeof PublicMarkdownViewerComponent
-    MessageComposer: typeof MessageComposer
-    SearchField: typeof SearchField
-    SidebarSearchBar: typeof SidebarSearchBar
-    NavTree: typeof NavTree
-    NavTreeGroup: typeof NavTreeGroup
-    NavTreeItem: typeof NavTreeItem
-    Select: typeof Select
-    SchemaForm: typeof SchemaFormComponent
-    SelectionRail: typeof PublicSelectionRail
-    ReasoningSlider: typeof PublicReasoningSlider
-    SessionExecutionPolicyControl: typeof SessionExecutionPolicyControl
-    Stack: typeof Stack
-    StatusBadge: (props: StatusBadgeProps) => React.ReactElement
-    Text: typeof Text
-  }>
+  readonly ui: Readonly<
+    {
+      Dialog: typeof Dialog
+      DialogProvider: typeof DialogProvider
+      defineDialog: typeof defineDialog
+      useDialog: typeof useDialog
+      ActionGroup: typeof ActionGroup
+      AttachmentPlaceholder: typeof AttachmentPlaceholder
+      AgentAvatar: typeof AgentAvatar
+      Button: typeof Button
+      IconButton: typeof IconButton
+      Input: typeof Input
+      Switch: typeof Switch
+      Textarea: typeof Textarea
+      Card: typeof Card
+      Disclosure: (props: DisclosureProps) => React.ReactElement
+      EmptyState: typeof EmptyState
+      LoadingState: typeof LoadingState
+      FieldList: (props: FieldListProps) => React.ReactElement
+      FilterToolbar: typeof FilterToolbar
+      Heading: typeof Heading
+      IdentityVisual: typeof IdentityVisual
+      HorizontalSplitPane: typeof HorizontalSplitPane
+      WorkspaceColumns: typeof WorkspaceColumns
+      SplitWorkbench: typeof SplitWorkbenchComponent
+      HoverCard: typeof HoverCard
+      Popover: typeof Popover
+      SearchableMenu: typeof PublicSearchableMenu
+      PanZoomCanvas: typeof PanZoomCanvasComponent
+      ResourceViewer: typeof ResourceViewer
+      ResourceViewerProvider: typeof ResourceViewerProvider
+      useResourceViewer: typeof useResourceViewer
+      BrandIcon: typeof PublicBrandIconComponent
+      Icon: typeof Icon
+      MarkdownEditor: typeof PublicMarkdownEditorComponent
+      MarkdownViewer: typeof PublicMarkdownViewerComponent
+      MessageComposer: typeof MessageComposerComponent
+      SearchField: typeof SearchField
+      SidebarSearchBar: typeof SidebarSearchBar
+      NavTree: typeof NavTree
+      NavTreeGroup: typeof NavTreeGroup
+      NavTreeItem: typeof NavTreeItem
+      Select: typeof Select
+      SchemaForm: typeof SchemaFormComponent
+      SelectionRail: typeof PublicSelectionRail
+      ReasoningSlider: typeof PublicReasoningSlider
+      SessionExecutionPolicyControl: typeof SessionExecutionPolicyControl
+      Stack: typeof Stack
+      StatusBadge: (props: StatusBadgeProps) => React.ReactElement
+      Text: typeof Text
+    } & SharedReactShortcutUi
+  >
   readonly defineReactVisual: typeof defineReactVisual
   readonly defineReactPage: <Messages extends CordisXMessageDefinition<Messages> = CordisXMessageSchema>(
     component: CordisXReactPageComponent<Messages>,
@@ -871,7 +875,7 @@ export function installSharedReactRuntime(
       IdentityVisual,
       HorizontalSplitPane,
       WorkspaceColumns,
-      SplitWorkbench,
+      SplitWorkbench: LazySplitWorkbench,
       HoverCard,
       Popover,
       SearchableMenu: PublicSearchableMenu,
@@ -883,7 +887,7 @@ export function installSharedReactRuntime(
       Icon,
       MarkdownEditor: LazyPublicMarkdownEditor,
       MarkdownViewer: LazyPublicMarkdownViewer,
-      MessageComposer,
+      MessageComposer: LazyMessageComposer,
       SearchField,
       SidebarSearchBar,
       NavTree,
@@ -897,6 +901,7 @@ export function installSharedReactRuntime(
       Stack,
       StatusBadge,
       Text,
+      ...SHARED_REACT_SHORTCUT_UI,
     }),
     defineReactVisual,
     defineReactPage,

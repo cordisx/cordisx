@@ -16,6 +16,7 @@ function initialHistory(storage?: Storage, standaloneStorage?: Storage): readonl
     if (
       restored.kind === 'primary'
       || restored.kind === 'appearance'
+      || restored.kind === 'shortcuts'
       || restored.kind === 'chat-execution'
       || restored.kind === 'pane-observability'
       || restored.kind === 'accounts'

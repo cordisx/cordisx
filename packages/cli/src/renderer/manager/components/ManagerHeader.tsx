@@ -119,6 +119,11 @@ function title(
       ? '界面与导航'
       : 'Interface & Navigation'
   }
+  if (route.kind === 'shortcuts') {
+    return productLocale(locale) === 'zh-CN'
+      ? '快捷键'
+      : 'Shortcuts'
+  }
   if (route.kind === 'model-usage') {
     return managerCopy(locale, 'manager.nav.model-usage')
   }
@@ -343,6 +348,7 @@ function ManagerBreadcrumbs({ route, navigate, heading, model, snapshot }: {
     || route.kind === 'web-access'
     || route.kind === 'share-links'
     || route.kind === 'appearance'
+    || route.kind === 'shortcuts'
     || route.kind === 'model-usage'
     || route.kind === 'mesh'
     || route.kind === 'mesh-topology'
@@ -591,6 +597,8 @@ export function ManagerHeader({
     ? <HostIcon token="host:link" surfaceToken="host:link" />
     : router.route.kind === 'appearance'
     ? <HostIcon token="content.palette" surfaceToken="host:palette" />
+    : router.route.kind === 'shortcuts'
+    ? <HostIcon token="host:keyboard" surfaceToken="host:keyboard" />
     : router.route.kind === 'model-usage'
     ? <HostIcon token="host:analytics" surfaceToken="host:analytics" />
     : router.route.kind === 'mesh'

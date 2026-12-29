@@ -17,6 +17,7 @@ import managerAccountsCss from './manager-accounts.css?inline'
 import managerApiKeysCss from './manager-api-keys.css?inline'
 import managerRbacCss from './manager-rbac.css?inline'
 import managerAppearanceCss from './manager-appearance.css?inline'
+import managerShortcutsCss from './manager-shortcuts.css?inline'
 import managerModelUsageCss from './manager-model-usage.css?inline'
 import managerModelUsageToolbarCss from './manager-model-usage-toolbar.css?inline'
 import managerModelUsageActivityCss from './manager-model-usage-activity.css?inline'
@@ -97,6 +98,7 @@ export const REACT_MANAGER_CORE_STYLES = typeof __CORDISX_STANDALONE_EXTERNAL_ST
     managerApiKeysCss,
     managerRbacCss,
     managerAppearanceCss,
+    managerShortcutsCss,
     managerModelUsageCss,
     managerModelUsageToolbarCss,
     managerModelUsageActivityCss,

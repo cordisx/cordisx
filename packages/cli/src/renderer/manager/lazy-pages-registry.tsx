@@ -113,6 +113,10 @@ export const MANAGER_LAZY_PAGES = Object.freeze({
     pageFile: 'AppearancePage.tsx',
     loader: async () => (await import('./pages/AppearancePage.js')).AppearancePage,
   }),
+  ShortcutsPage: defineLazyManagerPage({
+    pageFile: 'ShortcutsPage.tsx',
+    loader: async () => (await import('./pages/ShortcutsPage.js')).ShortcutsPage,
+  }),
   AuthProvidersPage: defineLazyManagerPage({
     pageFile: 'AuthProvidersPage.tsx',
     loader: async () => (await import('./pages/AuthProvidersPage.js')).AuthProvidersPage,
