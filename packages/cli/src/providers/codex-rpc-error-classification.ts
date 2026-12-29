@@ -142,6 +142,14 @@ export function isLegacyExcludeTurnsRejection(error: unknown): boolean {
     && /excludeTurns|unknown field/iu.test(rpcError.message)
 }
 
+export function isUnmaterializedThreadReadError(error: unknown, threadId: string): boolean {
+  const rpcError = error instanceof SessionExecutionNotDispatched && error.cause !== undefined ? error.cause : error
+  return rpcError instanceof JsonLineRpcError && rpcError.rpcCode === -32600
+    && (rpcError.message
+        === `thread/read failed: thread ${threadId} is not materialized yet; includeTurns is unavailable before first user message`
+      || (rpcError.message.includes(threadId) && /\bnot materialized yet\b/iu.test(rpcError.message)))
+}
+
 /**
  * When `thread/resume` fails with a pre-dispatch error (e.g. a 0-turn thread
  * that has not been materialized to disk yet), probe `thread/read` metadata:
