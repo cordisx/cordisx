@@ -44,7 +44,8 @@ interface PaginationCursorState {
   readonly snapshotId: string
   readonly liveExtras: readonly CordisXSessionSummary[]
   readonly indexedItems: readonly LocalIndexedSession[]
-  readonly offset: number
+  readonly liveOffset: number
+  readonly indexedOffset: number
   readonly expiresAt: number
 }
 
@@ -208,6 +209,57 @@ function buildFirstLevelCatalogMeta(input: {
 function compareIndexedSessions(a: LocalIndexedSession, b: LocalIndexedSession): number {
   if (b.sortTimestampMs !== a.sortTimestampMs) return b.sortTimestampMs - a.sortTimestampMs
   return `${a.providerId}\0${a.remoteSessionId}`.localeCompare(`${b.providerId}\0${b.remoteSessionId}`)
+}
+
+function summarySortTimestampMs(summary: CordisXSessionSummary): number {
+  const raw = summary.updatedAt ?? summary.createdAt
+  if (!raw) return 0
+  const parsed = Date.parse(raw)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+function compareLiveSummaries(a: CordisXSessionSummary, b: CordisXSessionSummary): number {
+  const diff = summarySortTimestampMs(b) - summarySortTimestampMs(a)
+  if (diff !== 0) return diff
+  return `${a.ref.providerId}\0${a.ref.remoteSessionId}`.localeCompare(`${b.ref.providerId}\0${b.ref.remoteSessionId}`)
+}
+
+function takeMergedRegularPage(
+  liveExtras: readonly CordisXSessionSummary[],
+  indexedItems: readonly LocalIndexedSession[],
+  startLiveOffset: number,
+  startIndexedOffset: number,
+  limit: number,
+): {
+  readonly items: CordisXSessionSummary[]
+  readonly liveOffset: number
+  readonly indexedOffset: number
+  readonly hasMore: boolean
+} {
+  const items: CordisXSessionSummary[] = []
+  let li = startLiveOffset
+  let ii = startIndexedOffset
+  while (items.length < limit && (li < liveExtras.length || ii < indexedItems.length)) {
+    if (ii >= indexedItems.length) items.push(liveExtras[li++]!)
+    else if (li >= liveExtras.length) items.push(toSessionSummary(indexedItems[ii++]!))
+    else {
+      const live = liveExtras[li]!
+      const indexed = indexedItems[ii]!
+      const tsDiff = summarySortTimestampMs(live) - indexed.sortTimestampMs
+      const pickLive = tsDiff > 0
+        || (tsDiff === 0
+          && `${live.ref.providerId}\0${live.ref.remoteSessionId}`.localeCompare(
+              `${indexed.providerId}\0${indexed.remoteSessionId}`,
+            ) <= 0)
+      items.push(pickLive ? liveExtras[li++]! : toSessionSummary(indexedItems[ii++]!))
+    }
+  }
+  return {
+    items,
+    liveOffset: li,
+    indexedOffset: ii,
+    hasMore: li < liveExtras.length || ii < indexedItems.length,
+  }
 }
 
 function comparePinnedSessions(a: LocalIndexedSession, b: LocalIndexedSession): number {
@@ -509,21 +561,22 @@ export class LocalMultiRuntimeHistoryCatalog {
           error: { code: 'invalid-request', message: 'Task cursor is invalid, expired, or belongs to another query' },
         }
       }
-      const totalAvailable = state.liveExtras.length + state.indexedItems.length
-      const slice: CordisXSessionSummary[] = []
-      let idx = state.offset
-      while (slice.length < limit && idx < totalAvailable) {
-        if (idx < state.liveExtras.length) {
-          slice.push(state.liveExtras[idx]!)
-        } else {
-          slice.push(toSessionSummary(state.indexedItems[idx - state.liveExtras.length]!))
-        }
-        idx += 1
-      }
+      const page = takeMergedRegularPage(
+        state.liveExtras,
+        state.indexedItems,
+        state.liveOffset,
+        state.indexedOffset,
+        limit,
+      )
       let nextCursor: string | undefined
-      if (idx < totalAvailable) {
+      if (page.hasMore) {
         nextCursor = randomUUID()
-        this.cursors.set(nextCursor, { ...state, offset: idx, expiresAt: now + 10 * 60_000 })
+        this.cursors.set(nextCursor, {
+          ...state,
+          liveOffset: page.liveOffset,
+          indexedOffset: page.indexedOffset,
+          expiresAt: now + 10 * 60_000,
+        })
       }
       return {
         ok: true,
@@ -533,7 +586,7 @@ export class LocalMultiRuntimeHistoryCatalog {
           query: queryWithoutCursor,
           snapshotId: state.snapshotId,
           ...(nextCursor ? { nextCursor } : {}),
-          sessions: slice,
+          sessions: page.items,
         },
       }
     }
@@ -638,20 +691,17 @@ export class LocalMultiRuntimeHistoryCatalog {
       if (ao !== bo) return ao - bo
       return (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')
     })
+    liveExtras.sort(compareLiveSummaries)
     const pinnedSummaries = [...projectedByKey.values(), ...livePinnedExtras]
     const page1RegularCount = Math.max(limit, 1)
     const totalRegularCount = liveExtras.length + regularMatches.length
-    const firstPageRegular: CordisXSessionSummary[] = []
-    for (let i = 0; i < page1RegularCount && i < totalRegularCount; i += 1) {
-      if (i < liveExtras.length) firstPageRegular.push(liveExtras[i]!)
-      else firstPageRegular.push(toSessionSummary(regularMatches[i - liveExtras.length]!))
-    }
-    const firstPageSessions = [...pinnedSummaries, ...firstPageRegular]
+    const firstPage = takeMergedRegularPage(liveExtras, regularMatches, 0, 0, page1RegularCount)
+    const firstPageSessions = [...pinnedSummaries, ...firstPage.items]
     const totalCount = pinnedSummaries.length + totalRegularCount
 
     const snapshotId = randomUUID()
     let nextCursor: string | undefined
-    if (totalRegularCount > page1RegularCount) {
+    if (firstPage.hasMore) {
       nextCursor = randomUUID()
       this.cursors.set(nextCursor, {
         fingerprint: this.lastCombinedFingerprint,
@@ -659,7 +709,8 @@ export class LocalMultiRuntimeHistoryCatalog {
         snapshotId,
         liveExtras,
         indexedItems: regularMatches,
-        offset: page1RegularCount,
+        liveOffset: firstPage.liveOffset,
+        indexedOffset: firstPage.indexedOffset,
         expiresAt: now + 10 * 60_000,
       })
       if (this.cursors.size > 32) {

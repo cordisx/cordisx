@@ -906,4 +906,76 @@ describe('LocalMultiRuntimeHistoryCatalog & streaming raw transcript reader', ()
     expect(found?.title).toBe('[TSK-050 阶段回报] 全部验证通过')
     expect(found?.preview).toBe('[TSK-050 阶段回报] 全部验证通过')
   })
+
+  it('merge-sorts liveExtras (e.g. older Mesh sessions) and local indexed sessions by descending timestamp across pages', async () => {
+    const tmp = await makeTempDir('cordisx-catalog-merge-sort-')
+    const sessionDir = path.join(tmp, 'sessions', '2026', '12', '29')
+    await mkdir(sessionDir, { recursive: true })
+    const rolloutPath = path.join(sessionDir, 'rollout-local-new.jsonl')
+    await writeFile(
+      rolloutPath,
+      [
+        JSON.stringify({
+          type: 'session_meta',
+          payload: { session_id: 'local-dec', cwd: '/tmp', model_provider: 'aiden' },
+        }),
+        JSON.stringify({
+          type: 'event_msg',
+          payload: {
+            type: 'item_completed',
+            item: { type: 'UserMessage', content: [{ type: 'text', text: 'Fresh local chat' }] },
+          },
+        }),
+      ].join('\n') + '\n',
+    )
+    const decTime = new Date('2026-12-29T19:00:00.000Z')
+    await utimes(rolloutPath, decTime, decTime)
+
+    const makeLive = (id: string, iso: string) => ({
+      contract: 'cordisx.platform-session/v1' as const,
+      schemaVersion: 1 as const,
+      ref: { providerId: 'mesh:peer:openai', remoteSessionId: id },
+      hostId: 'mesh:peer',
+      runtime: 'codex' as const,
+      runtimeId: 'codex',
+      model: { providerId: 'mesh:peer:openai', modelId: 'gpt-6' },
+      cwd: '/tmp',
+      title: id,
+      state: 'active' as const,
+      createdAt: iso,
+      updatedAt: iso,
+    })
+
+    const extraLive = [
+      makeLive('mesh-oct-1', '2026-10-20T01:00:00.000Z'),
+      makeLive('mesh-oct-2', '2026-10-21T01:00:00.000Z'),
+      makeLive('mesh-oct-3', '2026-10-22T01:00:00.000Z'),
+      makeLive('mesh-oct-4', '2026-10-23T01:00:00.000Z'),
+      makeLive('mesh-oct-5', '2026-10-24T01:00:00.000Z'),
+      makeLive('mesh-dec-newest', '2026-12-30T01:00:00.000Z'),
+    ]
+
+    const catalog = new LocalMultiRuntimeHistoryCatalog({
+      codexHome: tmp,
+      antigravityHome: path.join(tmp, 'empty-agy'),
+      claudeHome: path.join(tmp, 'empty-claude'),
+      aidenHome: path.join(tmp, 'empty-aiden'),
+    })
+    const page1 = await catalog.list({ limit: 2 }, extraLive)
+    expect(page1.ok).toBe(true)
+    if (!page1.ok) return
+    expect(page1.value.sessions.map(s => s.ref.remoteSessionId)).toEqual(['mesh-dec-newest', 'local-dec'])
+    expect(page1.value.nextCursor).toBeTruthy()
+
+    const page2 = await catalog.list({ limit: 2, cursor: page1.value.nextCursor }, extraLive)
+    expect(page2.ok).toBe(true)
+    if (!page2.ok) return
+    expect(page2.value.sessions.map(s => s.ref.remoteSessionId)).toEqual(['mesh-oct-5', 'mesh-oct-4'])
+    expect(page2.value.nextCursor).toBeTruthy()
+
+    const page3 = await catalog.list({ limit: 2, cursor: page2.value.nextCursor }, extraLive)
+    expect(page3.ok).toBe(true)
+    if (!page3.ok) return
+    expect(page3.value.sessions.map(s => s.ref.remoteSessionId)).toEqual(['mesh-oct-3', 'mesh-oct-2'])
+  })
 })
