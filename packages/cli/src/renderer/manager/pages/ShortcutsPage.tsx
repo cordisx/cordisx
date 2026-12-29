@@ -1,4 +1,5 @@
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Button } from 'tdesign-react/es/button/index.js'
 import {
   detectShortcutPlatform,
   findShortcutSceneConflicts,
@@ -11,7 +12,6 @@ import type { SchemaFormCustomControlContextV1, SchemaFormFieldBadgeV1, SchemaFo
 import { HostThemeProjection } from '../../host-theme.js'
 import { EmptyState } from '../../host-ui/EmptyState.js'
 import { HostIcon } from '../../host-ui/HostIcon.js'
-import { IconButton } from '../../host-ui/IconButton.js'
 import { SchemaForm } from '../../host-ui/SchemaForm.js'
 import { SearchToolbar } from '../../host-ui/SearchToolbar.js'
 import { useHostShortcutRegistry } from '../../host-ui/shortcut-registry-sync.js'
@@ -71,31 +71,28 @@ export function ShortcutsPage({
       searchPlaceholder: '搜索快捷键、场景、插件或按键…',
       searchLabel: '搜索快捷键',
       clearSearch: '清除搜索',
-      resetAll: '全部恢复默认',
-      resetItem: '恢复默认',
-      badgeCustomized: '已自定义',
-      badgeConflict: '按键冲突',
+      resetAll: '恢复全部默认',
+      modifiedLabel: '已修改',
       badgeLocked: '平台已锁定',
       emptyTitle: '暂无已注册的快捷键',
       emptyDesc: '安装并启用支持快捷键场景的插件后，可在此统一查看和自定义各场景的快捷键绑定。',
       noMatchTitle: '未找到匹配的快捷键',
       noMatchDesc: '尝试更换关键词，或清空搜索条件查看所有场景。',
-      conflictPrefix: '同场景冲突：',
+      conflictMessage: (names: readonly string[]) => `按键冲突：同场景与「${names.join('、')}」重复`,
     }
     : {
       searchPlaceholder: 'Search shortcuts, scenes, plugins, or keys…',
       searchLabel: 'Search shortcuts',
       clearSearch: 'Clear search',
-      resetAll: 'Reset all to defaults',
-      resetItem: 'Reset to default',
-      badgeCustomized: 'Customized',
-      badgeConflict: 'Conflict',
+      resetAll: 'Reset all defaults',
+      modifiedLabel: 'Modified',
       badgeLocked: 'Locked by platform',
       emptyTitle: 'No shortcuts registered yet',
       emptyDesc: 'Shortcuts registered by installed plugins and scenarios will appear here for customization.',
       noMatchTitle: 'No matching shortcuts',
       noMatchDesc: 'Try a different keyword or clear the search filter to view all scenes.',
-      conflictPrefix: 'Conflicts in scene with: ',
+      conflictMessage: (names: readonly string[]) =>
+        `Shortcut conflict: also used by ${names.join(', ')} in this scene`,
     }
 
   const installedPluginIds = useMemo(() => {
@@ -205,21 +202,31 @@ export function ShortcutsPage({
       {projectedItems.length > 0
         ? (
           <SearchToolbar
+            className="cxsc-toolbar"
+            variant="outlined"
+            size="compact"
             value={query}
             onChange={setQuery}
             placeholder={copy.searchPlaceholder}
             aria-label={copy.searchLabel}
             clearLabel={copy.clearSearch}
-            actions={
-              <IconButton
-                tag="button"
-                icon="reset-configuration"
-                label={copy.resetAll}
-                disabled={!hasAnyOverrides || overridesLocked}
-                data-shortcuts-reset-all="true"
-                onClick={resetAllOverrides}
-              />
-            }
+            trailing={hasAnyOverrides
+              ? (
+                <Button
+                  tag="button"
+                  type="button"
+                  size="small"
+                  variant="outline"
+                  className="cxsc-reset-all-btn"
+                  icon={<HostIcon token="reset-configuration" size={14} />}
+                  disabled={overridesLocked}
+                  data-shortcuts-reset-all="true"
+                  onClick={resetAllOverrides}
+                >
+                  {copy.resetAll}
+                </Button>
+              )
+              : undefined}
           />
         )
         : null}
@@ -255,29 +262,33 @@ export function ShortcutsPage({
               const formValue: Record<string, unknown> = {}
               const fieldBadges: Record<string, readonly SchemaFormFieldBadgeV1[]> = {}
               const fieldLabelActions: Record<string, ReactNode> = {}
+              const fieldErrors: Record<string, string> = {}
+              const renderGroupHeaderActions: Record<string, ReactNode> = {}
               const renderFieldControls: Record<string, (context: SchemaFormCustomControlContextV1) => ReactNode> = {}
 
               for (const item of group.items) {
                 const { definition } = item
                 const conflictIds = conflictsById[definition.id]
                 const conflictLabels = conflictIds?.map(id => labelById.get(id) ?? id)
+                const groupId = `${group.pluginId}::${definition.scene.id}`
                 const sceneGroup = {
-                  id: `${group.pluginId}::${definition.scene.id}`,
+                  id: groupId,
                   title: item.sceneLabel,
-                  ...(item.sceneDescription !== undefined ? { description: item.sceneDescription } : {}),
                 }
 
-                const descWithConflict = conflictLabels && conflictLabels.length > 0
-                  ? item.description
-                    ? `${item.description} · ${copy.conflictPrefix}${conflictLabels.join(zh ? '、' : ', ')}`
-                    : `${copy.conflictPrefix}${conflictLabels.join(zh ? '、' : ', ')}`
-                  : item.description
+                if (renderGroupHeaderActions[groupId] === undefined) {
+                  renderGroupHeaderActions[groupId] = (
+                    <span className="cxsc-scene-source" title={item.sceneDescription}>
+                      {group.pluginLabel}
+                    </span>
+                  )
+                }
 
                 fields.push({
                   key: item.fieldKey,
                   type: 'custom',
                   label: item.label,
-                  ...(descWithConflict !== undefined ? { description: descWithConflict } : {}),
+                  ...(item.description !== undefined ? { description: item.description } : {}),
                   defaultValue: item.defaultBinding,
                   disabled: overridesLocked,
                   group: sceneGroup,
@@ -285,27 +296,18 @@ export function ShortcutsPage({
 
                 formValue[item.fieldKey] = item.effectiveBinding
 
-                const badges: SchemaFormFieldBadgeV1[] = []
                 if (conflictLabels && conflictLabels.length > 0) {
-                  badges.push({ label: copy.badgeConflict, tone: 'warning' })
+                  fieldErrors[item.fieldKey] = copy.conflictMessage(conflictLabels)
                 }
-                if (overridesLocked) {
-                  badges.push({ label: copy.badgeLocked, tone: 'warning' })
-                } else if (item.customized) {
-                  badges.push({ label: copy.badgeCustomized, tone: 'accent' })
-                }
-                if (badges.length > 0) fieldBadges[item.fieldKey] = badges
 
-                if (item.customized && !overridesLocked) {
+                if (overridesLocked) {
+                  fieldBadges[item.fieldKey] = [{ label: copy.badgeLocked, tone: 'warning' }]
+                } else if (item.customized) {
                   fieldLabelActions[item.fieldKey] = (
-                    <IconButton
-                      tag="button"
-                      size="small"
-                      icon="reset-configuration"
-                      label={copy.resetItem}
-                      data-shortcut-reset={definition.id}
-                      onClick={() => resetOverride(definition.id)}
-                    />
+                    <span className="cxsc-modified-indicator" data-shortcut-modified={definition.id}>
+                      <span className="cxsc-modified-dot" aria-hidden="true" />
+                      <span>{copy.modifiedLabel}</span>
+                    </span>
                   )
                 }
 
@@ -319,29 +321,21 @@ export function ShortcutsPage({
                     {...(definition.allowedPresets !== undefined ? { allowedPresets: definition.allowedPresets } : {})}
                     {...(definition.restrictToPresets === true ? { restrictToPresets: true } : {})}
                     {...(definition.allowEmpty === true ? { allowEmpty: true } : {})}
+                    customized={item.customized}
                     disabled={disabled}
                     {...(conflictLabels !== undefined ? { conflictLabels } : {})}
                     onChange={next => setOverride(definition.id, next, { platform })}
+                    onReset={() => resetOverride(definition.id)}
                   />
                 )
               }
 
               return (
-                <section
+                <div
                   key={group.pluginId}
                   className="cxsc-plugin-group"
                   data-shortcut-plugin-group={group.pluginId}
                 >
-                  <header className="cxsc-plugin-header">
-                    <span className="cxsc-plugin-icon" aria-hidden="true">
-                      <HostIcon
-                        token={group.pluginId === 'host' ? 'host:keyboard' : 'plugins'}
-                        {...(group.pluginId === 'host' ? { surfaceToken: 'host:keyboard' } : {})}
-                        size={14}
-                      />
-                    </span>
-                    <span className="cxsc-plugin-title">{group.pluginLabel}</span>
-                  </header>
                   <SchemaForm
                     identity={`manager-shortcuts-${group.pluginId}`}
                     fields={fields}
@@ -350,10 +344,12 @@ export function ShortcutsPage({
                     hideFooter
                     {...(Object.keys(fieldBadges).length > 0 ? { fieldBadges } : {})}
                     {...(Object.keys(fieldLabelActions).length > 0 ? { fieldLabelActions } : {})}
+                    {...(Object.keys(fieldErrors).length > 0 ? { fieldErrors } : {})}
+                    renderGroupHeaderActions={renderGroupHeaderActions}
                     renderFieldControls={renderFieldControls}
                     onChange={() => {}}
                   />
-                </section>
+                </div>
               )
             })}
           </div>
