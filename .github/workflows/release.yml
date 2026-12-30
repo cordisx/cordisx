@@ -189,7 +189,7 @@ jobs:
             <(build_entry browser-cdp packages/plugin-browser-cdp cordisx-plugin-browser-cdp) \
             <(build_entry desktop-cua packages/plugin-desktop-cua cordisx-plugin-desktop-cua) \
             <(build_entry mobile-adb packages/plugin-mobile-adb cordisx-plugin-mobile-adb))
-          dispatch_body=$(jq -n \
+          dispatch_body=$(jq -cn \
             --arg repo "$REPO" \
             --arg tag "$RELEASE_TAG" \
             --argjson plugins "$plugins_json" \
