@@ -97,6 +97,7 @@ export async function startHeadlessService(input: {
   readonly managedRuntime?: Parameters<typeof createServiceCodexPlatform>[0]['managedRuntime']
   readonly profileOwnerVerified?: boolean
   readonly serviceOwnerBundledChannel?: boolean
+  readonly controlPlane?: () => import('../control-plane/service.js').ControlPlaneService | undefined
   readonly report: (code: string) => void
 }) {
   const cleanup: (() => Promise<void>)[] = []
@@ -339,6 +340,7 @@ export async function startHeadlessService(input: {
           }, sessionId))?.id === sessionId,
         native: () => undefined,
         tools: () => undefined,
+        ...(input.controlPlane ? { controlPlane: input.controlPlane } : {}),
         closed: () => closing !== undefined,
       })
       agentSessions = sessions
@@ -880,6 +882,7 @@ export async function startHeadlessService(input: {
       ...managedExternal,
       native: () => native,
       tools: activeChannelTools,
+      ...(input.controlPlane ? { controlPlane: input.controlPlane } : {}),
       closed: () => closing !== undefined,
     })
     agentSessions = sessions

@@ -74,6 +74,7 @@ export function createHeadlessSessionAndCodex(input: {
   readonly managed?: ((id: string) => boolean) | undefined
   readonly connect?: import('./channel-user-memory-model.js').ChannelMemoryModelConnection | undefined
   readonly preparing?: (metadata: unknown) => boolean
+  readonly controlPlane?: () => import('../control-plane/service.js').ControlPlaneService | undefined
   native(): ChannelNativeSessions | undefined
   tools(): ChannelConversationTools | undefined
   closed(): boolean
@@ -112,6 +113,7 @@ export function createHeadlessSessionAndCodex(input: {
       selectProvider: selection => codex('select', selection),
       ...(input.managed ? { managed: input.managed } : {}),
       ...(input.connect ? { connect: input.connect } : {}),
+      ...(input.controlPlane ? { controlPlane: input.controlPlane } : {}),
       native: input.native,
       tools: input.tools,
       closed: input.closed,
@@ -151,6 +153,7 @@ export function headlessAgentSessions(input: {
   readonly codexExecution?: import('./native-agent-models.js').NativeAgentModelsAuthority['execution']
   readonly codexConfiguration?: import('./native-agent-models.js').NativeAgentModelsAuthority['configuration']
   readonly selectProvider?: (input: Record<string, unknown>) => Promise<unknown>
+  readonly controlPlane?: () => import('../control-plane/service.js').ControlPlaneService | undefined
   native(): ChannelNativeSessions | undefined
   tools(): ChannelConversationTools | undefined
   closed(): boolean
@@ -242,6 +245,8 @@ export function headlessAgentSessions(input: {
         sessionTurnGuard,
         ...(input.codexExecution ? { execution: input.codexExecution } : {}),
         ...(input.codexConfiguration ? { configuration: input.codexConfiguration } : {}),
+        ...(input.controlPlane ? { controlPlane: input.controlPlane } : {}),
+        homeDir: input.home,
       },
       operation.slice('unified-session:'.length),
       value,

@@ -58,6 +58,7 @@ export interface MessageEnvelopeSenderV1 {
 export interface MessageEnvelopeOriginSessionV1 {
   readonly runtimeId?: string
   readonly providerId?: string
+  readonly nodeId?: string
   readonly sessionId: string
   readonly turnId?: string
   readonly label?: string
@@ -393,7 +394,8 @@ function parseSource(value: unknown): MessageEnvelopeHeaderV1['source'] | null {
     const parsed: Record<string, unknown> = { sessionId: os.sessionId }
     if (
       !optionalString(os, 'runtimeId', 120, parsed)
-      || !optionalString(os, 'providerId', 120, parsed)
+      || !optionalString(os, 'providerId', 512, parsed)
+      || !optionalString(os, 'nodeId', 256, parsed)
       || !optionalString(os, 'turnId', 256, parsed)
       || !optionalString(os, 'label', 256, parsed)
     ) return null

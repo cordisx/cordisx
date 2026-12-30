@@ -1,10 +1,15 @@
-const runtime = { enum: ['codex', 'claude-code', 'claude', 'agy', 'dsh'] }
+const runtime = { enum: ['codex', 'claude-code', 'claude', 'agy', 'dsh', 'aiden'] }
+const node = {
+  type: 'string',
+  maxLength: 128,
+  description: 'Optional Mesh node selector (nodeId, displayName, local, or all on session_list).',
+}
 const sessionId = { type: 'string', minLength: 1, maxLength: 512 }
 const operationId = { type: 'string', minLength: 1, maxLength: 128, pattern: '^[a-zA-Z0-9._:-]+$' }
 const params = {
   type: 'object',
   description:
-    'For Codex, parameters of the selected App Server method; threadId is supplied by sessionId. Other runtimes accept only the documented parameters for their supported actions.',
+    'For Codex, parameters of the selected App Server method; threadId is supplied by sessionId. Other runtimes, remote Mesh nodes, aiden, and paired SSH workspaces (params.sshWorkspaceId) accept documented Control Plane parameters.',
 }
 const tool = (name, description, properties, required = []) => ({
   name,
@@ -16,9 +21,10 @@ const tool = (name, description, properties, required = []) => ({
 export const sessionAgentTools = [
   tool(
     'session_list',
-    'List sessions. Codex supports native list filters and loaded view; Channel-scoped Codex and other runtimes list only sessions owned by this caller with cursor and limit.',
+    'List sessions. Codex supports native list filters and loaded view; Channel-scoped Codex and other runtimes list only sessions owned by this caller with cursor and limit. Optional node targets a Mesh peer (nodeId, displayName, local, or all) and runtime=aiden lists Aiden sessions via Control Plane.',
     {
       runtime,
+      node,
       view: { enum: ['all', 'loaded'] },
       params,
     },
@@ -26,9 +32,10 @@ export const sessionAgentTools = [
   ),
   tool(
     'session_read',
-    'Read a session, native turn/item pages, goal or CordisX saved settings/defaults. For turn-status, params.turnId optionally selects an exact earlier turn; omit it for the current turn. For native views params accepts the corresponding App Server parameters and pagination. Defaults never target a session.',
+    'Read a session, native turn/item pages, goal or CordisX saved settings/defaults. For turn-status, params.turnId optionally selects an exact earlier turn; omit it for the current turn. Supports optional node (Mesh peer) and runtime=aiden via Control Plane. Defaults never target a session.',
     {
       runtime,
+      node,
       sessionId,
       view: {
         enum: [
@@ -50,9 +57,10 @@ export const sessionAgentTools = [
   ),
   tool(
     'session_watch',
-    'Read or wait for bounded, launch-scoped native progress events for one session. Supply nextCursor from the prior result. History before observation, connection loss and buffer gaps are reported, not reconstructed.',
+    'Read or wait for bounded progress events for one session (supports optional Mesh node and runtime=aiden via Control Plane). Supply nextCursor from the prior result. History before observation, connection loss and buffer gaps are reported, not reconstructed.',
     {
       runtime,
+      node,
       sessionId,
       cursor: { type: 'string', maxLength: 128 },
       timeoutMs: { type: 'integer', minimum: 0, maximum: 25000 },
@@ -62,9 +70,10 @@ export const sessionAgentTools = [
   ),
   tool(
     'session_create',
-    'Create a session only on user request. Channel-scoped Codex and claude-code, agy or dsh use kind=task with params.prompt and an authorized projectId, providerId and model (inherited when compatible). Other Codex callers also support native creation. Claude accepts effort when advertised. A separate session is not an isolated workspace: choose an already isolated authorized project when required. Pass a unique operationId; never retry an uncertain effect with a new ID.',
+    'Create a session only on user request. Channel-scoped Codex and claude-code, agy or dsh use kind=task with params.prompt and an authorized projectId, providerId and model. Supports runtime=aiden, optional node (Mesh peer), and params.sshWorkspaceId (paired SSH Codex workspace) via Control Plane. Pass a unique operationId; never retry an uncertain effect with a new ID.',
     {
       runtime,
+      node,
       kind: { enum: ['task', 'native'] },
       operationId,
       params,
@@ -98,9 +107,10 @@ export const sessionAgentTools = [
   ),
   tool(
     'session_manage',
-    'Manage one session on the user request: resume, fork, rename, archive, unarchive, compact, revert history, or delete, when supported. Channel-scoped Codex cannot fork. params accepts the selected native method parameters. Revert does not undo files; delete is permanent. Use a unique operationId and inspect uncertain results before retrying.',
+    'Manage one session on the user request: resume, fork, rename, archive, unarchive, compact, revert history, or delete, when supported. Channel-scoped Codex cannot fork. Remote Mesh node and runtime=aiden support action=resume via Control Plane. Revert does not undo files; delete is permanent. Use a unique operationId and inspect uncertain results before retrying.',
     {
       runtime,
+      node,
       sessionId,
       operationId,
       action: { enum: ['resume', 'fork', 'rename', 'archive', 'unarchive', 'compact', 'revert', 'delete'] },
@@ -110,9 +120,10 @@ export const sessionAgentTools = [
   ),
   tool(
     'session_send',
-    'Send only on user request. Codex can start a turn or steer an exact running turn; Channel-scoped Codex accepts text input only. params.input accepts a non-empty string or an array of input items (e.g. [{ type: "text", text: "..." }]). Other runtimes currently accept mode=start and text input only. Delegated input is marked as agent-originated. Never retry an uncertain effect with a new operationId.',
+    'Send only on user request. Codex can start a turn or steer an exact running turn; Channel-scoped Codex accepts text input only. params.input accepts a non-empty string or an array of input items (e.g. [{ type: "text", text: "..." }]). Other runtimes accept mode=start and text input only. Supports optional Mesh node and runtime=aiden via Control Plane. Delegated input is marked as agent-originated. Never retry an uncertain effect with a new operationId.',
     {
       runtime,
+      node,
       sessionId,
       operationId,
       mode: { enum: ['start', 'steer'] },
@@ -123,9 +134,10 @@ export const sessionAgentTools = [
   ),
   tool(
     'session_interrupt',
-    'Request cancellation of one exact active turn and read back its result. It does not undo side effects. Inspect an uncertain result before retrying.',
+    'Request cancellation of one exact active turn and read back its result (supports optional Mesh node and runtime=aiden via Control Plane). It does not undo side effects. Inspect an uncertain result before retrying.',
     {
       runtime,
+      node,
       sessionId,
       turnId: sessionId,
       operationId,

@@ -68,6 +68,8 @@ export interface NativeAgentModelsAuthority {
     import('./channel-agent-codex-sessions.js').ChannelAgentCodexSessions | undefined
   >
   externalSessionToolsAvailable?: () => boolean
+  controlPlane?: () => import('../control-plane/service.js').ControlPlaneService | undefined
+  homeDir?: string
   sessionTurnGuard?(input: Record<string, unknown>, metadata?: unknown): Promise<unknown | undefined>
   /** Keep source-specific authority when a session start requests execution settings. */
   sessionExecutionGuard?(input: Record<string, unknown>, metadata?: unknown): Promise<unknown | undefined>
@@ -264,6 +266,7 @@ export function createNativeAgentModelsHandler(authority: NativeAgentModelsAutho
             claude: externalSessions,
             agy: externalSessions,
             dsh: externalSessions,
+            ...(authority.controlPlane ? { aiden: authority.controlPlane() !== undefined } : {}),
           },
           ...(externalSessions
             ? {
