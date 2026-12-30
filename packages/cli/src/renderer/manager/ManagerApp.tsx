@@ -23,7 +23,7 @@ import { ManagerHeader } from './components/ManagerHeader.js'
 import { isMeshManagerRoute, MeshRouteContent } from './components/MeshRouteContent.js'
 import { PlaygroundManagerTrigger } from './components/PlaygroundManagerTrigger.js'
 import { SessionReviewSurfaces } from './components/SessionReviewSurfaces.js'
-import { managerAddress } from './model/browser-route.js'
+import { browserContentSource, managerAddress } from './model/browser-route.js'
 import { useEmbeddedModelDetail } from './hooks/useEmbeddedModelDetail.js'
 import { useManagerRouter } from './hooks/useManagerRouter.js'
 import { useGuestReadOnlySession } from './hooks/useGuestReadOnlySession.js'
@@ -151,10 +151,7 @@ function Content(
       </div>
     )
   }
-  if (
-    current.kind === 'unavailable' || (current.kind === 'manager-content' && current.sourceKey !== undefined
-      && !managerAddress(current, snapshot))
-  ) {
+  if (current.kind === 'unavailable') {
     return (
       <div className="cxr-notice" role="status" data-manager-route-unavailable="true">
         {managerCopy(snapshot.localization.locale, 'manager.route.unavailable')}
@@ -164,6 +161,16 @@ function Content(
   if (current.kind === 'manager-content') {
     const item = snapshot.settingsNavigationItems?.find(candidate => candidate.id === current.id)
     if (item?.permissionReview !== undefined) {
+      if (
+        current.sourceKey !== undefined
+        && browserContentSource(snapshot, current.id) !== current.sourceKey
+      ) {
+        return (
+          <div className="cxr-notice" role="status" data-manager-route-unavailable="true">
+            {managerCopy(snapshot.localization.locale, 'manager.route.unavailable')}
+          </div>
+        )
+      }
       if (guestReadOnly) {
         const zh = productLocale(snapshot.localization.locale) === 'zh-CN'
         return (
@@ -177,6 +184,13 @@ function Content(
       return (
         <div className="cxr-notice" role="status" data-manager-permission-review-redirect="true">
           {managerCopy(snapshot.localization.locale, 'permission.review')}
+        </div>
+      )
+    }
+    if (current.sourceKey !== undefined && !managerAddress(current, snapshot)) {
+      return (
+        <div className="cxr-notice" role="status" data-manager-route-unavailable="true">
+          {managerCopy(snapshot.localization.locale, 'manager.route.unavailable')}
         </div>
       )
     }

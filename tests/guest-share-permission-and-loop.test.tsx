@@ -274,4 +274,106 @@ describe('guest-readonly share extension-point authorization & anti-loop guard',
       dom.window.close()
     }
   })
+
+  it.each([
+    {
+      name: 'renders permission review redirect when sourceKey matches in non-guest mode',
+      guest: false,
+      urlSourceKey: 'a'.repeat(64),
+      pluginSourceKey: 'a'.repeat(64),
+      expectedSelector: '[data-manager-permission-review-redirect="true"]',
+    },
+    {
+      name: 'renders guest unavailable notice when sourceKey matches in guest-readonly mode',
+      guest: true,
+      urlSourceKey: 'a'.repeat(64),
+      pluginSourceKey: 'a'.repeat(64),
+      expectedSelector: '[data-guest-share-unavailable="true"]',
+    },
+    {
+      name: 'rejects genuine sourceKey mismatch even when permissionReview is set',
+      guest: false,
+      urlSourceKey: 'b'.repeat(64),
+      pluginSourceKey: 'a'.repeat(64),
+      expectedSelector: '[data-manager-route-unavailable="true"]',
+    },
+    {
+      name: 'rejects unverified sourceKey when opaque plugin lacks navigationSourceKey',
+      guest: false,
+      urlSourceKey: 'b'.repeat(64),
+      pluginSourceKey: undefined,
+      expectedSelector: '[data-manager-route-unavailable="true"]',
+    },
+  ])('$name', async ({ guest, urlSourceKey, pluginSourceKey, expectedSelector }) => {
+    const dom = new JSDOM('<!doctype html><html lang="zh-CN"><body></body></html>', {
+      url: `http://10.37.51.228:33210/manager/app/conversations%3Aopen-web/web-chat?source=${urlSourceKey}`,
+    })
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 403 }))
+    Object.defineProperty(dom.window, 'fetch', { value: fetchMock, configurable: true })
+    if (guest) {
+      publishSessionPrincipal(dom.window as unknown as Window, GUEST_PRINCIPAL)
+    } else {
+      delete (dom.window as { __cordisxSessionPrincipalV1?: unknown }).__cordisxSessionPrincipalV1
+      delete (globalThis as { __cordisxSessionPrincipalV1?: unknown }).__cordisxSessionPrincipalV1
+    }
+    Object.assign(globalThis, {
+      window: dom.window,
+      document: dom.window.document,
+      HTMLElement: dom.window.HTMLElement,
+      Element: dom.window.Element,
+      Node: dom.window.Node,
+      MutationObserver: dom.window.MutationObserver,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    })
+
+    const model = managerModel(managerSnapshot({
+      localization: {
+        locale: 'zh-CN',
+        direction: 'ltr',
+        version: 1,
+      },
+      plugins: [{
+        id: 'conversations',
+        source: `https://renderer.cordisx.invalid/plugin/${'c'.repeat(64)}`,
+        ...(pluginSourceKey === undefined ? {} : { navigationSourceKey: pluginSourceKey }),
+        name: 'Conversations',
+        inject: [],
+        config: {},
+        configuration: { schemaVersion: 1, fields: [], values: {}, revision: 1 } as never,
+        status: 'active',
+      }],
+      settingsNavigationItems: [{
+        id: 'conversations:open-web',
+        owner: 'conversations',
+        group: 'before-settings',
+        navigationGroup: 'collaboration',
+        order: 1,
+        title: '对话',
+        description: '对话',
+        pageTitle: '对话',
+        pageDescription: '对话',
+        icon: 'host:chat',
+        disabled: false,
+        route: { id: 'web-chat' },
+        permissionReview: {
+          capability: 'ui.extension-points.render',
+          fingerprint: 'fp-conversations-content',
+        },
+      }],
+    }))
+
+    let dispose: (() => void) | undefined
+    try {
+      await act(async () => {
+        dispose = installStandaloneManager(dom.window.document, model)
+      })
+      expect(dom.window.document.querySelector(expectedSelector)).not.toBeNull()
+      if (expectedSelector !== '[data-manager-route-unavailable="true"]') {
+        expect(dom.window.document.querySelector('[data-manager-route-unavailable="true"]')).toBeNull()
+      }
+    } finally {
+      await act(async () => dispose?.())
+      dom.window.close()
+    }
+  })
 })
