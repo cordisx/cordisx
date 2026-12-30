@@ -6,7 +6,7 @@ export const DEFAULT_MAX_SERIALIZED_BYTES = 340 * 1024
 export const MAX_TRANSCRIPT_TOOL_ARGS_CHARS = 12 * 1024
 export const MAX_TRANSCRIPT_TOOL_OUTPUT_CHARS = 8 * 1024
 const MAX_SINGLE_ITEM_CHARS = 48 * 1024
-const MAX_ITEMS_PER_TURN = 64
+export const MAX_ITEMS_PER_TURN = 192
 const TRUNCATION_NOTICE = '\n\n… [单条消息较长，已截断展示]'
 
 export type Activity = NonNullable<CordisXTaskContentItem['activity']>
@@ -95,8 +95,56 @@ export function parseBeforeCursorIndex(cursor: string | undefined): number | und
   return Number.isSafeInteger(value) && value >= 0 ? value : undefined
 }
 
+/**
+ * Selects up to `maxItems` items from a turn while preserving chronological order and
+ * ensuring leading/recent user prompts, final assistant replies, and the most recent
+ * intermediate tool/reasoning progress are never silently dropped.
+ */
+export function selectTurnItemsWithinLimit(
+  items: readonly CordisXTaskContentItem[],
+  maxItems: number,
+): readonly CordisXTaskContentItem[] {
+  if (maxItems <= 0) return []
+  if (items.length <= maxItems) return items
+
+  const selected = new Set<number>()
+  const userIndices: number[] = []
+  const assistantIndices: number[] = []
+  const otherIndices: number[] = []
+
+  for (let i = 0; i < items.length; i += 1) {
+    const kind = items[i]!.kind
+    if (kind === 'user-message') userIndices.push(i)
+    else if (kind === 'assistant-message') assistantIndices.push(i)
+    else otherIndices.push(i)
+  }
+
+  // Reserve user messages (all when <= half budget, otherwise first + newest).
+  const maxUserSlots = Math.max(1, Math.floor(maxItems / 2))
+  if (userIndices.length <= maxUserSlots) {
+    for (const idx of userIndices) selected.add(idx)
+  } else {
+    selected.add(userIndices[0]!)
+    for (let i = userIndices.length - 1; i >= 1 && selected.size < maxUserSlots; i -= 1) {
+      selected.add(userIndices[i]!)
+    }
+  }
+
+  // Reserve trailing assistant replies (newest / final reply first).
+  for (let i = assistantIndices.length - 1; i >= 0 && selected.size < maxItems; i -= 1) {
+    selected.add(assistantIndices[i]!)
+  }
+
+  // Fill remaining slots with the most recent (tail) tool/reasoning/unknown items.
+  for (let i = otherIndices.length - 1; i >= 0 && selected.size < maxItems; i -= 1) {
+    selected.add(otherIndices[i]!)
+  }
+
+  return [...selected].sort((a, b) => a - b).map(idx => items[idx]!)
+}
+
 export function sanitizeTurn(turn: CordisXTurnProjection): CordisXTurnProjection {
-  const cappedItems = turn.items.slice(0, MAX_ITEMS_PER_TURN).map(item => ({
+  const cappedItems = selectTurnItemsWithinLimit(turn.items, MAX_ITEMS_PER_TURN).map(item => ({
     ...item,
     ...(item.text !== undefined ? { text: clampItemText(item.text) } : {}),
   }))
@@ -131,7 +179,7 @@ export function fitAnchoredTurnsToBudget(
     }
     if (selected.length === 0 && entryBytes > maxBytes) {
       // Even a single massive turn must fit inside the Host 512 KB RPC envelope.
-      const aggressiveItems = sanitized.items.slice(0, 16).map(item => ({
+      const aggressiveItems = selectTurnItemsWithinLimit(sanitized.items, 16).map(item => ({
         ...item,
         ...(item.text !== undefined ? { text: clampItemText(item.text, 12 * 1024) } : {}),
       }))
