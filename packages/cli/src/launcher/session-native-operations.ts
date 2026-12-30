@@ -1,3 +1,4 @@
+import { isLegacyExcludeTurnsRejection } from '../providers/codex-rpc-error-classification.js'
 import { imageAdmission } from './session-image-admission.js'
 import { delegatedSendStage } from './delegated-send-diagnostics.js'
 import { isReservedNativeConfigKey, validateCodexSessionSendParams } from './native-delegated-tool-call.js'
@@ -496,10 +497,22 @@ export class SessionNativeOperations {
       }
       if (!await beforeEffect()) return beforeDispatch({ status: 'rejected', reason: 'session-authority-changed' })
       attempted = true
-      const value = await this.native.nativeRequest(method, {
+      const baseParams: Data = {
         ...params,
         ...(target === undefined ? {} : { threadId: target }),
-      }, overrides)
+      }
+      const withExcludeTurns = (method === 'thread/resume' || method === 'thread/fork')
+        && params.excludeTurns === undefined
+      const requestNative = (requestParams: Data) => this.native.nativeRequest(method, requestParams, overrides)
+      const value = await (withExcludeTurns
+        ? requestNative({ ...baseParams, excludeTurns: true }).catch(async error => {
+          if (isLegacyExcludeTurnsRejection(error)) {
+            const { excludeTurns: _omitted, ...fallbackParams } = baseParams
+            return await requestNative(fallbackParams)
+          }
+          throw error
+        })
+        : requestNative(baseParams))
       if (object(value)?.cordisxMethodUnavailable === true) {
         return { status: 'unavailable', reason: 'native-method-unsupported' }
       }

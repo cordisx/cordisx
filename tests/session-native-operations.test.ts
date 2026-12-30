@@ -8,6 +8,7 @@ import { SessionEventLog } from '../packages/cli/src/launcher/session-event-log.
 import { SessionNativeOperations } from '../packages/cli/src/launcher/session-native-operations.js'
 import { createNativeAgentModelsHandler } from '../packages/cli/src/launcher/native-agent-models.js'
 import { SessionOperationStore } from '../packages/cli/src/launcher/session-operation-store.js'
+import { JsonLineRpcError } from '../packages/cli/src/providers/json-line-rpc.js'
 
 function fixture() {
   let listener: (value: Record<string, unknown>) => void = () => {}
@@ -240,6 +241,10 @@ describe('unified native session operations', () => {
         turnId: 'new-turn',
       })
       expect(f.nativeRequest.mock.calls.filter(([method]) => method === 'thread/resume')).toHaveLength(1)
+      expect(f.nativeRequest.mock.calls.find(([method]) => method === 'thread/resume')?.[1]).toEqual({
+        threadId: 'target',
+        excludeTurns: true,
+      })
       expect(f.nativeRequest.mock.calls.filter(([method]) => method === 'turn/start')).toHaveLength(1)
       expect(f.controller.completeThreadResume).toHaveBeenCalledWith({
         threadId: 'target',
@@ -741,6 +746,198 @@ describe('unified native session operations', () => {
       expect(outcome).toMatchObject({ status: 'reconciliation-required', reason: expectedReason })
     }
     f.nativeRequest.mockImplementation(baseImpl)
+    f.events.close()
+  })
+
+  it('defaults excludeTurns to true for manage resume and fork while preserving explicit values', async () => {
+    const f = fixture()
+    const baseImpl = f.nativeRequest.getMockImplementation()!
+    f.nativeRequest.mockImplementation(async (method, params, overrides) => {
+      if (method === 'thread/resume') {
+        return {
+          thread: { id: params.threadId, status: { type: 'idle' } },
+          modelProvider: 'configured',
+          model: 'model',
+        }
+      }
+      return await baseImpl(method, params, overrides)
+    })
+
+    expect(
+      await f.suite.manage(
+        { runtime: 'codex', action: 'resume', sessionId: 'target', operationId: 'resume-default' },
+        'source',
+        async () => true,
+      ),
+    ).toMatchObject({ status: 'accepted' })
+    expect(
+      await f.suite.manage(
+        { runtime: 'codex', action: 'fork', sessionId: 'target', operationId: 'fork-default' },
+        'source',
+        async () => true,
+      ),
+    ).toMatchObject({ status: 'accepted' })
+    expect(
+      await f.suite.manage(
+        {
+          runtime: 'codex',
+          action: 'resume',
+          sessionId: 'target',
+          operationId: 'resume-explicit-false',
+          params: { excludeTurns: false },
+        },
+        'source',
+        async () => true,
+      ),
+    ).toMatchObject({ status: 'accepted' })
+    expect(
+      await f.suite.manage(
+        {
+          runtime: 'codex',
+          action: 'fork',
+          sessionId: 'target',
+          operationId: 'fork-explicit-false',
+          params: { excludeTurns: false },
+        },
+        'source',
+        async () => true,
+      ),
+    ).toMatchObject({ status: 'accepted' })
+    expect(
+      await f.suite.manage(
+        {
+          runtime: 'codex',
+          action: 'rename',
+          sessionId: 'target',
+          operationId: 'rename-no-exclude',
+          params: { name: 'renamed' },
+        },
+        'source',
+        async () => true,
+      ),
+    ).toMatchObject({ status: 'accepted' })
+
+    const resumeCalls = f.nativeRequest.mock.calls.filter(([method]) => method === 'thread/resume')
+    const forkCalls = f.nativeRequest.mock.calls.filter(([method]) => method === 'thread/fork')
+    const renameCall = f.nativeRequest.mock.calls.find(([method]) => method === 'thread/name/set')
+    expect(resumeCalls.map(call => call[1])).toEqual([
+      { threadId: 'target', excludeTurns: true },
+      { threadId: 'target', excludeTurns: false },
+    ])
+    expect(forkCalls.map(call => call[1])).toEqual([
+      { threadId: 'target', excludeTurns: true },
+      { threadId: 'target', excludeTurns: false },
+    ])
+    expect(renameCall?.[1]).toEqual({ threadId: 'target', name: 'renamed' })
+    f.events.close()
+  })
+
+  it('retries once without excludeTurns on legacy rejection and does not retry unrelated errors', async () => {
+    const f = fixture()
+    const baseImpl = f.nativeRequest.getMockImplementation()!
+    const overridesExpected = { 'model_providers.configured': 'private' }
+    let resumeAttempts = 0
+    let forkAttempts = 0
+    f.nativeRequest.mockImplementation(async (method, params, overrides) => {
+      if (method === 'thread/resume') {
+        resumeAttempts += 1
+        if (resumeAttempts === 1) {
+          throw new JsonLineRpcError('unknown field `excludeTurns`, expected one of `threadId`', -32602)
+        }
+        return {
+          thread: { id: params.threadId, status: { type: 'idle' } },
+          modelProvider: 'configured',
+          model: 'model',
+        }
+      }
+      if (method === 'thread/fork') {
+        forkAttempts += 1
+        if (forkAttempts === 1) {
+          throw new JsonLineRpcError('invalid params: excludeTurns is not supported', -32602)
+        }
+        return { thread: { id: 'created' }, modelProvider: 'configured', model: 'model' }
+      }
+      return await baseImpl(method, params, overrides)
+    })
+
+    expect(
+      await f.suite.manage(
+        {
+          runtime: 'codex',
+          action: 'resume',
+          sessionId: 'target',
+          operationId: 'resume-legacy-retry',
+          params: { excludeTurns: undefined },
+        },
+        'source',
+        async () => true,
+      ),
+    ).toMatchObject({ status: 'accepted' })
+    expect(
+      await f.suite.manage(
+        { runtime: 'codex', action: 'fork', sessionId: 'target', operationId: 'fork-legacy-retry' },
+        'source',
+        async () => true,
+      ),
+    ).toMatchObject({ status: 'accepted' })
+
+    const resumeCalls = f.nativeRequest.mock.calls.filter(([method]) => method === 'thread/resume')
+    const forkCalls = f.nativeRequest.mock.calls.filter(([method]) => method === 'thread/fork')
+    expect(resumeCalls).toHaveLength(2)
+    expect(resumeCalls[0]?.[1]).toEqual({ threadId: 'target', excludeTurns: true })
+    expect(resumeCalls[0]?.[2]).toEqual(overridesExpected)
+    expect(resumeCalls[1]?.[1]).toEqual({ threadId: 'target' })
+    expect('excludeTurns' in (resumeCalls[1]?.[1] ?? {})).toBe(false)
+    expect(resumeCalls[1]?.[2]).toEqual(overridesExpected)
+
+    expect(forkCalls).toHaveLength(2)
+    expect(forkCalls[0]?.[1]).toEqual({ threadId: 'target', excludeTurns: true })
+    expect(forkCalls[0]?.[2]).toEqual(overridesExpected)
+    expect(forkCalls[1]?.[1]).toEqual({ threadId: 'target' })
+    expect('excludeTurns' in (forkCalls[1]?.[1] ?? {})).toBe(false)
+    expect(forkCalls[1]?.[2]).toEqual(overridesExpected)
+
+    // Non-legacy rejection must not retry
+    f.nativeRequest.mockImplementation(async (method, params, overrides) => {
+      if (method === 'thread/resume') {
+        throw new JsonLineRpcError('thread not found', -32600)
+      }
+      return await baseImpl(method, params, overrides)
+    })
+    const callsBefore = f.nativeRequest.mock.calls.filter(([method]) => method === 'thread/resume').length
+    expect(
+      await f.suite.manage(
+        { runtime: 'codex', action: 'resume', sessionId: 'target', operationId: 'resume-non-legacy' },
+        'source',
+        async () => true,
+      ),
+    ).toMatchObject({ status: 'reconciliation-required', reason: 'native-session-operation-unavailable' })
+    expect(f.nativeRequest.mock.calls.filter(([method]) => method === 'thread/resume')).toHaveLength(callsBefore + 1)
+
+    // Explicit excludeTurns: true must not retry even on legacy rejection
+    f.nativeRequest.mockImplementation(async (method, params, overrides) => {
+      if (method === 'thread/resume') {
+        throw new JsonLineRpcError('unknown field `excludeTurns`', -32602)
+      }
+      return await baseImpl(method, params, overrides)
+    })
+    const callsBeforeExplicit = f.nativeRequest.mock.calls.filter(([method]) => method === 'thread/resume').length
+    expect(
+      await f.suite.manage(
+        {
+          runtime: 'codex',
+          action: 'resume',
+          sessionId: 'target',
+          operationId: 'resume-explicit-true-no-retry',
+          params: { excludeTurns: true },
+        },
+        'source',
+        async () => true,
+      ),
+    ).toMatchObject({ status: 'reconciliation-required', reason: 'native-session-operation-unavailable' })
+    expect(f.nativeRequest.mock.calls.filter(([method]) => method === 'thread/resume')).toHaveLength(
+      callsBeforeExplicit + 1,
+    )
     f.events.close()
   })
 })
