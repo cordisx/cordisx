@@ -20,6 +20,11 @@ import {
 } from './identity-store.js'
 import { effectivePeerDescriptor, MeshPeerRegistry } from './peer-registry.js'
 import { MeshPhase2Coordinator } from './phase2-coordinator.js'
+import {
+  createNodeSystemUpdateManagers,
+  type MeshFleetUpdateCoordinator,
+  type MeshSystemUpdateManager,
+} from './system-update.js'
 import { MeshTopologyService } from './topology-service.js'
 import {
   canMeshEdgeControl,
@@ -62,6 +67,9 @@ import {
   type MeshZoneRuntime,
   prepareSafeZoneMeshJoin,
   resolveNodeCapabilitiesWithRuntimes,
+  resolveZonePeerEndpointOverrides,
+  resolveZonePeerLinkPolicy,
+  resolveZoneRuntimeForEndpointUpdate,
   triggerZoneGossipReprobe,
   type VerifiedInboundMeshRequest,
 } from './node-service-fleet.js'
@@ -83,6 +91,8 @@ export class MeshNodeService {
   readonly phase2: MeshPhase2Coordinator
   readonly topology: MeshTopologyService
   readonly capabilities: MeshCapabilityManager
+  readonly systemUpdate: MeshSystemUpdateManager
+  readonly fleetUpdate: MeshFleetUpdateCoordinator
   private readonly gossip: MeshGossipEngine
   private readonly now: () => number
   private readonly replayCache = new MeshNonceReplayCache(MESH_REPLAY_WINDOW_MS * 2)
@@ -122,9 +132,19 @@ export class MeshNodeService {
       ...(options.resolveUpstreamAuth ? { resolveUpstreamAuth: options.resolveUpstreamAuth } : {}),
     })
     this.topology = new MeshTopologyService(options.homeDir)
-    this.capabilities = createNodeCapabilityManager(options, {
-      getParentNodeId: () => this.getSelfNodeIdSync(),
+    const updateManagers = createNodeSystemUpdateManagers({
+      homeDir: options.homeDir,
+      ...(options.cordisxVersion ? { cordisxVersion: options.cordisxVersion } : {}),
+      now: this.now,
+      getIdentity: () => ({
+        nodeId: this.identity?.nodeId ?? 'uninitialized',
+        displayName: this.identity?.displayName ?? 'local',
+        platform: `${process.platform}-${process.arch}`,
+      }),
     })
+    this.systemUpdate = updateManagers.systemUpdate
+    this.fleetUpdate = updateManagers.fleetUpdate
+    this.capabilities = createNodeCapabilityManager(options, { getParentNodeId: () => this.getSelfNodeIdSync() })
     this.fleetCoordinator = new MeshPeerFleetCoordinator({
       peerRegistry: this.peerRegistry,
       httpClient: this.httpClient,
@@ -390,14 +410,7 @@ export class MeshNodeService {
   }
 
   async getPeerLinkPolicy(nodeId: string, zoneId?: MeshZoneId): Promise<MeshPeerLinkPolicy | undefined> {
-    if (zoneId) {
-      return await this.zoneRuntimes.get(zoneId)?.registry.getLinkPolicy(nodeId)
-    }
-    for (const rt of this.zoneRuntimes.values()) {
-      const policy = await rt.registry.getLinkPolicy(nodeId)
-      if (policy) return policy
-    }
-    return undefined
+    return await resolveZonePeerLinkPolicy(this.zoneRuntimes, nodeId, zoneId)
   }
 
   async setPeerLinkPolicy(nodeId: string, policy: MeshPeerLinkPolicy): Promise<MeshPeerLinkPolicy> {
@@ -417,14 +430,7 @@ export class MeshNodeService {
     nodeId: string,
     zoneId?: MeshZoneId,
   ): Promise<readonly MeshEndpoint[] | undefined> {
-    if (zoneId) {
-      return await this.zoneRuntimes.get(zoneId)?.registry.getEndpointOverrides(nodeId)
-    }
-    for (const rt of this.zoneRuntimes.values()) {
-      const overrides = await rt.registry.getEndpointOverrides(nodeId)
-      if (overrides) return overrides
-    }
-    return undefined
+    return await resolveZonePeerEndpointOverrides(this.zoneRuntimes, nodeId, zoneId)
   }
 
   async setPeerEndpointOverrides(
@@ -432,20 +438,7 @@ export class MeshNodeService {
     endpoints: readonly MeshEndpoint[] | undefined,
     zoneId?: MeshZoneId,
   ): Promise<readonly MeshEndpoint[] | undefined> {
-    let targetRt: MeshZoneRuntime | undefined
-    if (zoneId) {
-      targetRt = this.zoneRuntimes.get(zoneId)
-      if (!targetRt) {
-        throw new Error(`Node is not joined to zone "${zoneId}"`)
-      }
-    } else {
-      for (const rt of this.zoneRuntimes.values()) {
-        if (await rt.registry.getPeer(nodeId)) {
-          targetRt = rt
-          break
-        }
-      }
-    }
+    const targetRt = await resolveZoneRuntimeForEndpointUpdate(this.zoneRuntimes, nodeId, zoneId)
     const registry = targetRt?.registry ?? this.peerRegistry
     const gossip = targetRt?.gossip ?? this.gossip
     const updated = await registry.setEndpointOverrides(nodeId, endpoints)

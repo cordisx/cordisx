@@ -610,10 +610,181 @@
   cursor: pointer;
 }
 
+/* Batch parallel update controls (MeshClusterPage) */
+.cxm-batch-toggle-btn {
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-action-radius, 8px);
+  padding: 0 10px;
+  background: var(--cx-surface-raised, var(--cx-surface));
+  color: var(--cx-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.cxm-batch-toggle-btn:hover {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-primary, #3d4755) 46%,
+    var(--cx-border)
+  );
+}
+
+.cxm-batch-toggle-btn[aria-pressed="true"] {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-primary, #3d4755) 55%,
+    var(--cx-border)
+  );
+  background: color-mix(in srgb, var(--cx-primary, #3d4755) 12%, transparent);
+  color: var(--cx-primary, #3d4755);
+}
+
+.cxm-batch-bar {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  border: 1px solid var(--cx-border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  background: var(--cx-surface-raised, var(--cx-surface));
+}
+
+.cxm-batch-bar-left,
+.cxm-batch-bar-right {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.cxm-batch-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--cx-border);
+}
+
+.cxm-batch-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--cx-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.cxm-batch-meta {
+  color: var(--cx-muted);
+  font-size: 12px;
+}
+
+.cxm-batch-link-btn {
+  border: 0;
+  padding: 2px 4px;
+  background: transparent;
+  color: var(--cx-primary, var(--cx-text));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cxm-batch-link-btn:disabled {
+  color: var(--cx-muted);
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.cxm-batch-primary-btn,
+.cxm-batch-secondary-btn {
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  border-radius: var(--cx-action-radius, 8px);
+  padding: 0 12px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cxm-batch-primary-btn {
+  border: 1px solid transparent;
+  background: var(--cx-primary, #3d4755);
+  color: var(--cx-on-primary, #fff);
+}
+
+.cxm-batch-primary-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.cxm-batch-secondary-btn {
+  border: 1px solid var(--cx-border);
+  background: transparent;
+  color: var(--cx-text);
+}
+
+.cxm-node-row--selectable {
+  cursor: pointer;
+}
+
+.cxm-node-row--selected {
+  border-color: color-mix(
+    in srgb,
+    var(--cx-primary, #3d4755) 55%,
+    var(--cx-border)
+  );
+  background: color-mix(
+    in srgb,
+    var(--cx-primary, #3d4755) 6%,
+    var(--cx-surface-raised, var(--cx-surface))
+  );
+}
+
+.cxm-node-row--disabled {
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
+.cxm-node-checkbox {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+}
+
+.cxm-node-checkbox input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--cx-primary, #3d4755);
+}
+
+.cxm-update-progress-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cxm-card,
   .cxm-cap-row,
-  .cxm-node-row {
+  .cxm-node-row,
+  .cxm-batch-toggle-btn {
     transition: none;
   }
 }

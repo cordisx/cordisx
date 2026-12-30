@@ -30,6 +30,8 @@ export const MESH_COMMAND_HELP = `Usage:
   cordisx mesh capabilities [nodeId] [--zone <zoneId>] [--via <nodeId>] [--endpoint <url>] [--profile <id>] [--json]
   cordisx mesh invoke <nodeId> <capabilityId> <action> [--params <json>] [--zone <zoneId>] [--via <nodeId>] [--timeout <ms>] [--endpoint <url>] [--profile <id>] [--json]
   cordisx mesh discover-ssh [--profile <id>] [--json]
+  cordisx mesh update --status [--profile <id>] [--json]
+  cordisx mesh update --nodes <csv|all> [--host [version]] [--plugins <csv|all>] [--no-restart] [--watch] [--profile <id>] [--json]
   cordisx mesh revoke <nodeId> [--zone <zoneId>] [--reason <text>] [--profile <id>] [--json]
 
 Symmetric Peer-to-Peer Mesh management (@cordisx/protocol/mesh/v1).`
