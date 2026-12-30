@@ -18,8 +18,9 @@ import {
 } from './capabilities.js'
 import { createMobileAdbCapabilityAdapter, type MobileAdbAdapterOptions } from './adb-capability-adapter.js'
 import { createDesktopCuaCapabilityAdapter, type DesktopCuaAdapterOptions } from './cua-capability-adapter.js'
-import type { MeshGossipEngine } from './gossip-engine.js'
-import type { FetchLike, MeshPeerHttpClient } from './http-client.js'
+import { MeshGossipEngine, type MeshGossipEngineOptions } from './gossip-engine.js'
+import type { FetchLike, MeshPeerHttpClient, MeshPeerHttpClientOptions } from './http-client.js'
+import { MeshNetworkChangeMonitor, type NetworkInterfacesReader } from './network-monitor.js'
 import type { MeshLocalChannelBridge } from './channel-proxy-types.js'
 import type { MeshLocalTaskBridge } from './http-routes.js'
 import { inferLocalProviderRuntimeId } from './http-routes-support.js'
@@ -111,6 +112,12 @@ export interface MeshNodeServiceOptions {
   readonly now?: () => number
   readonly fetch?: FetchLike
   readonly autoInitIfPresent?: boolean
+  readonly disableNetworkMonitor?: boolean
+  readonly networkMonitorIntervalMs?: number
+  readonly getNetworkInterfaces?: NetworkInterfacesReader
+  readonly endpointStaggerMs?: number
+  readonly priorityUpgradeIntervalMs?: number
+  readonly preferredEndpointTtlMs?: number
   readonly resolveUpstreamAuth?: MeshModelProxyUpstreamAuthResolver
   readonly cuaAdapterOptions?: DesktopCuaAdapterOptions
   readonly disableBuiltinCuaAdapter?: boolean
@@ -119,6 +126,86 @@ export interface MeshNodeServiceOptions {
   readonly includeGlobalCapabilities?: boolean
   readonly capabilityHandlers?: readonly MeshCapabilityHandler[]
   readonly deviceEndpoints?: readonly MeshDeviceEndpointRegistration[]
+}
+
+export function buildMeshHttpClientOptions(options: MeshNodeServiceOptions): MeshPeerHttpClientOptions {
+  return {
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+    ...(options.now ? { now: options.now } : {}),
+    ...(options.endpointStaggerMs !== undefined ? { staggerMs: options.endpointStaggerMs } : {}),
+    ...(options.priorityUpgradeIntervalMs !== undefined
+      ? { priorityUpgradeIntervalMs: options.priorityUpgradeIntervalMs }
+      : {}),
+    ...(options.preferredEndpointTtlMs !== undefined ? { preferredEndpointTtlMs: options.preferredEndpointTtlMs } : {}),
+  }
+}
+
+export function createMeshNetworkMonitor(
+  options: MeshNodeServiceOptions,
+  onNetworkChanged: () => void,
+): MeshNetworkChangeMonitor {
+  return new MeshNetworkChangeMonitor({
+    ...(options.networkMonitorIntervalMs !== undefined ? { intervalMs: options.networkMonitorIntervalMs } : {}),
+    ...(options.getNetworkInterfaces ? { getNetworkInterfaces: options.getNetworkInterfaces } : {}),
+    onNetworkChanged,
+  })
+}
+
+export async function triggerZoneGossipReprobe(
+  zoneRuntimes: Iterable<MeshZoneRuntime>,
+): Promise<void> {
+  const runtimes = [...zoneRuntimes]
+  for (const rt of runtimes) rt.gossip.clearAllBackoffs()
+  await Promise.allSettled(runtimes.map(rt => rt.gossip.tick()))
+}
+
+export async function collectMeshZoneSummaries(
+  loaded: LoadedMeshIdentity,
+  zoneRuntimes: ReadonlyMap<MeshZoneId, MeshZoneRuntime>,
+): Promise<readonly MeshZoneSummary[]> {
+  const summaries: MeshZoneSummary[] = []
+  for (const zoneId of loaded.zoneIds) {
+    const rt = zoneRuntimes.get(zoneId)
+    if (!rt) continue
+    const membership = loaded.zones[zoneId]
+    summaries.push(
+      await rt.registry.getZoneSummary({
+        ...(membership?.displayName ? { displayName: membership.displayName } : {}),
+        fallbackMeshId: rt.meshId,
+      }),
+    )
+  }
+  return summaries
+}
+
+export function createZoneGossipEngine(input: {
+  readonly options: MeshNodeServiceOptions
+  readonly zoneId?: MeshZoneId
+  readonly now: () => number
+  readonly getSelfDescriptor: () => Promise<MeshNodeDescriptor>
+  readonly auth: () => MeshAuth | undefined
+  readonly registry: MeshPeerRegistry
+  readonly httpClient: MeshPeerHttpClient
+  readonly onPeerRevoked: NonNullable<MeshGossipEngineOptions['onPeerRevoked']>
+  readonly onTopologyChanged: NonNullable<MeshGossipEngineOptions['onTopologyChanged']>
+}): MeshGossipEngine {
+  return new MeshGossipEngine({
+    ...(input.zoneId ? { zoneId: input.zoneId } : {}),
+    ...(input.options.heartbeatIntervalMs !== undefined
+      ? { heartbeatIntervalMs: input.options.heartbeatIntervalMs }
+      : {}),
+    ...(input.options.maxMissedHeartbeats !== undefined
+      ? { maxMissedHeartbeats: input.options.maxMissedHeartbeats }
+      : {}),
+    ...(input.options.requestTimeoutMs !== undefined ? { requestTimeoutMs: input.options.requestTimeoutMs } : {}),
+    now: input.now,
+    getSelfDescriptor: input.getSelfDescriptor,
+    auth: input.auth,
+    registry: input.registry,
+    httpClient: input.httpClient,
+    onPeerRevoked: input.onPeerRevoked,
+    onTopologyChanged: input.onTopologyChanged,
+  })
 }
 
 export function createNodeCapabilityManager(

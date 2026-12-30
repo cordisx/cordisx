@@ -104,6 +104,10 @@ export class MeshGossipEngine {
     this.backoffs.delete(nodeId)
   }
 
+  clearAllBackoffs(): void {
+    this.backoffs.clear()
+  }
+
   private scheduleNext(): void {
     if (this.stopped || this.timer !== undefined) return
     this.timer = setTimeout(() => {
