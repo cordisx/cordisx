@@ -7,7 +7,7 @@ import type { MeshPeerProviderConnection } from '../providers/mesh-peer-provider
 import { MeshAuth, type MeshAuthFailure, MeshNonceReplayCache } from './auth.js'
 import type { MeshCapabilityManager } from './capabilities.js'
 import { MeshHlcClock } from './crypto.js'
-import { MeshGossipEngine } from './gossip-engine.js'
+import type { MeshGossipEngine } from './gossip-engine.js'
 import { type MeshHttpResponse, MeshPeerHttpClient } from './http-client.js'
 import type { MeshLocalChannelBridge } from './channel-proxy-types.js'
 import type { MeshLocalTaskBridge } from './http-routes.js'
@@ -46,9 +46,14 @@ import {
   type MeshZoneSummary,
   type PeerRevocationRecord,
 } from './protocol-v1.js'
+import type { MeshNetworkChangeMonitor } from './network-monitor.js'
 import {
+  buildMeshHttpClientOptions,
   buildMeshStatusResponse,
+  collectMeshZoneSummaries,
+  createMeshNetworkMonitor,
   createNodeCapabilityManager,
+  createZoneGossipEngine,
   mergeInviterReachableEndpoints,
   MeshInboundSseTracker,
   type MeshNodeServiceOptions,
@@ -57,6 +62,7 @@ import {
   type MeshZoneRuntime,
   prepareSafeZoneMeshJoin,
   resolveNodeCapabilitiesWithRuntimes,
+  triggerZoneGossipReprobe,
   type VerifiedInboundMeshRequest,
 } from './node-service-fleet.js'
 
@@ -87,6 +93,8 @@ export class MeshNodeService {
   private hlcClock: MeshHlcClock | undefined
   private readonly fleetCoordinator: MeshPeerFleetCoordinator
   private readonly inboundSse = new MeshInboundSseTracker()
+  private readonly networkMonitor: MeshNetworkChangeMonitor
+  private networkChangeReprobeInFlight = false
   private started = false
   private closed = false
 
@@ -95,8 +103,9 @@ export class MeshNodeService {
     this.identityStore = new MeshIdentityStore(options.homeDir)
     this.peerRegistry = new MeshPeerRegistry(options.homeDir)
     this.accountStore = options.accountStore ?? new ManagerAccountStore(options.homeDir)
-    this.httpClient = new MeshPeerHttpClient(() => this.auth, {
-      ...(options.fetch ? { fetch: options.fetch } : {}),
+    this.httpClient = new MeshPeerHttpClient(() => this.auth, buildMeshHttpClientOptions(options))
+    this.networkMonitor = createMeshNetworkMonitor(options, () => {
+      void this.notifyNetworkChange()
     })
     this.phase2 = new MeshPhase2Coordinator({
       homeDir: options.homeDir,
@@ -133,10 +142,8 @@ export class MeshNodeService {
         ? { discoveryMaxBackoffMs: options.peerDiscoveryMaxBackoffMs }
         : {}),
     })
-    this.gossip = new MeshGossipEngine({
-      ...(options.heartbeatIntervalMs !== undefined ? { heartbeatIntervalMs: options.heartbeatIntervalMs } : {}),
-      ...(options.maxMissedHeartbeats !== undefined ? { maxMissedHeartbeats: options.maxMissedHeartbeats } : {}),
-      ...(options.requestTimeoutMs !== undefined ? { requestTimeoutMs: options.requestTimeoutMs } : {}),
+    this.gossip = createZoneGossipEngine({
+      options,
       now: this.now,
       getSelfDescriptor: () => this.getSelfDescriptor(),
       auth: () => this.auth,
@@ -230,15 +237,9 @@ export class MeshNodeService {
     })
     const gossip = isLegacyDefault
       ? this.gossip
-      : new MeshGossipEngine({
+      : createZoneGossipEngine({
+        options: this.options,
         zoneId,
-        ...(this.options.heartbeatIntervalMs !== undefined
-          ? { heartbeatIntervalMs: this.options.heartbeatIntervalMs }
-          : {}),
-        ...(this.options.maxMissedHeartbeats !== undefined
-          ? { maxMissedHeartbeats: this.options.maxMissedHeartbeats }
-          : {}),
-        ...(this.options.requestTimeoutMs !== undefined ? { requestTimeoutMs: this.options.requestTimeoutMs } : {}),
         now: this.now,
         getSelfDescriptor: () => this.getSelfDescriptor(undefined, zoneId),
         auth: () => auth,
@@ -310,6 +311,7 @@ export class MeshNodeService {
   async start(): Promise<void> {
     if (this.closed) throw new Error('MeshNodeService is closed')
     this.started = true
+    if (!this.options.disableNetworkMonitor) this.networkMonitor.start()
     if (this.options.autoInitIfPresent !== false) {
       const existing = await this.identityStore.load()
       if (existing) {
@@ -373,19 +375,7 @@ export class MeshNodeService {
       this.bindLoadedIdentity(loaded)
       await this.openAllZoneRegistries()
     }
-    const summaries: MeshZoneSummary[] = []
-    for (const zoneId of loaded.zoneIds) {
-      const rt = this.zoneRuntimes.get(zoneId)
-      if (!rt) continue
-      const membership = loaded.zones[zoneId]
-      summaries.push(
-        await rt.registry.getZoneSummary({
-          ...(membership?.displayName ? { displayName: membership.displayName } : {}),
-          fallbackMeshId: rt.meshId,
-        }),
-      )
-    }
-    return summaries
+    return await collectMeshZoneSummaries(loaded, this.zoneRuntimes)
   }
 
   async getStatus(zoneId?: MeshZoneId): Promise<MeshStatusResponse> {
@@ -460,6 +450,7 @@ export class MeshNodeService {
     const gossip = targetRt?.gossip ?? this.gossip
     const updated = await registry.setEndpointOverrides(nodeId, endpoints)
     gossip.clearBackoff(nodeId)
+    this.httpClient.invalidatePreferredEndpoints(nodeId)
     await this.syncFleetProviders()
     return updated.endpointOverrides
   }
@@ -980,9 +971,21 @@ export class MeshNodeService {
     return await queryMeshPeerWorkspaceGitMeta(this, input)
   }
 
+  async notifyNetworkChange(): Promise<void> {
+    this.httpClient.invalidatePreferredEndpoints()
+    if (!this.started || this.closed || this.networkChangeReprobeInFlight) return
+    this.networkChangeReprobeInFlight = true
+    try {
+      await triggerZoneGossipReprobe(this.zoneRuntimes.values())
+    } finally {
+      this.networkChangeReprobeInFlight = false
+    }
+  }
+
   async close(): Promise<void> {
     if (this.closed) return
     this.closed = true
+    this.networkMonitor.stop()
     this.gossip.stop()
     for (const rt of this.zoneRuntimes.values()) {
       rt.gossip.stop()
