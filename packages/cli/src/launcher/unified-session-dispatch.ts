@@ -1,5 +1,6 @@
 import { attachedMessageCurrent, type NativeMessageScopeCheck } from './attached-codex-messages.js'
 import { callerThreadId, callerTurnId } from './agent-bridge-context.js'
+import { tryDispatchControlPlaneSession } from './control-plane-session-bridge.js'
 import type { NativeAgentModelsAuthority } from './native-agent-models.js'
 import { dispatchChannelAgentCodexSession } from './channel-agent-codex-dispatch.js'
 
@@ -22,6 +23,8 @@ export async function dispatchUnifiedSession(
     | 'execution'
     | 'configuration'
     | 'createTask'
+    | 'controlPlane'
+    | 'homeDir'
   >,
   operation: string,
   input: unknown,
@@ -31,12 +34,15 @@ export async function dispatchUnifiedSession(
   attachedScope?: NativeMessageScopeCheck,
 ): Promise<unknown> {
   const suite = authority.sessionTools
-  const args = object(input)
+  let args = object(input)
   let source = callerThreadId(metadata)
   const meta = object(metadata)
   if (!args) {
     return { status: 'rejected', reason: 'session-source-unavailable' }
   }
+  const controlPlaneRouted = await tryDispatchControlPlaneSession(authority, operation, args, metadata, beforeEffect)
+  if (controlPlaneRouted?.kind === 'handled') return controlPlaneRouted.result
+  if (controlPlaneRouted?.kind === 'fallthrough') args = controlPlaneRouted.args
   if (args.runtime !== 'codex') {
     const once = authority.externalSessionOnce ?? suite
     if (!once) return { status: 'unavailable', reason: 'session-operations-unavailable' }
