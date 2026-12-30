@@ -395,6 +395,10 @@ export interface MeshTaskSummary {
   readonly modelId?: string
   readonly cwd?: string
   readonly status?: 'idle' | 'running' | 'completed' | 'failed' | 'unavailable'
+  readonly runState?: 'idle' | 'running' | 'awaiting-approval' | 'interrupted' | 'error'
+  readonly activeTurn?: boolean
+  readonly lastTurnState?: 'in-progress' | 'completed' | 'interrupted' | 'failed' | 'unknown'
+  readonly pendingApproval?: boolean
   readonly updatedAt: string
   readonly zoneId?: MeshZoneId
   readonly exportScopes?: readonly string[]

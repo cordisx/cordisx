@@ -3,6 +3,7 @@ import type {
   CordisXContextSourceItem,
   CordisXNativeGroupSummary,
   CordisXNativeProjectSummary,
+  CordisXSessionRunState,
   CordisXSessionSummary,
   CordisXTurnProjection,
 } from '../platform-contracts.js'
@@ -32,6 +33,12 @@ export interface LocalIndexedSession {
   readonly title?: string
   readonly preview?: string
   readonly state: 'active' | 'archived'
+  readonly runState?: CordisXSessionRunState
+  readonly activeTurn?: boolean
+  readonly lastTurnState?: CordisXTurnProjection['state']
+  readonly pendingApproval?: boolean
+  /** Internal expiry timestamp (ms) for time-windowed probes so stale `running` auto-expires. */
+  readonly statusExpiresAtMs?: number
   readonly pinned: boolean
   readonly pinnedOrder?: number
   readonly archived: boolean
@@ -131,6 +138,10 @@ export function toSessionSummary(
     ...(entry.title ? { title: entry.title } : {}),
     ...(entry.preview ? { preview: entry.preview } : {}),
     state: entry.state,
+    ...(entry.runState ? { runState: entry.runState } : {}),
+    ...(entry.activeTurn !== undefined ? { activeTurn: entry.activeTurn } : {}),
+    ...(entry.lastTurnState ? { lastTurnState: entry.lastTurnState } : {}),
+    ...(entry.pendingApproval !== undefined ? { pendingApproval: entry.pendingApproval } : {}),
     pinned: entry.pinned,
     ...(entry.pinnedOrder !== undefined ? { pinnedOrder: entry.pinnedOrder } : {}),
     archived: entry.archived,
