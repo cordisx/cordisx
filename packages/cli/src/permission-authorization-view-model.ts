@@ -179,6 +179,7 @@ const UI_FALLBACKS = Object.freeze(
     'dialog.module-generation': 'Plugin generation',
     'dialog.request-source': 'Request source',
     'dialog.plugin-source': 'Source',
+    'dialog.plugin-source.installed-local': 'Installed on this Host',
     'dialog.plugin-trust': 'Trust',
     'dialog.cancel': 'Cancel',
     'dialog.confirm': 'Confirm',
@@ -191,6 +192,19 @@ const UI_FALLBACKS = Object.freeze(
 
 function ui(key: keyof typeof UI_FALLBACKS): CordisXLocalizedText {
   return Object.freeze({ namespace: CORDISX_PERMISSION_NAMESPACE, key, fallback: UI_FALLBACKS[key] })
+}
+
+const OPAQUE_SERVICE_PLUGIN_SOURCE_PREFIX = 'https://renderer.cordisx.invalid/plugin/'
+
+function formatDisplayPluginSource(
+  source: string,
+  resolve: (message: CordisXLocalizedText) => string,
+): string {
+  if (!source.startsWith(OPAQUE_SERVICE_PLUGIN_SOURCE_PREFIX)) return source
+  const rest = source.slice(OPAQUE_SERVICE_PLUGIN_SOURCE_PREFIX.length)
+  const separatorIndex = rest.indexOf(' · ')
+  const label = resolve(ui('dialog.plugin-source.installed-local'))
+  return separatorIndex === -1 ? label : `${label}${rest.slice(separatorIndex)}`
 }
 
 const CAPABILITY_CATALOG = new CapabilityRiskCatalog()
@@ -349,7 +363,7 @@ export class PermissionAuthorizationViewModel {
       heading: resolve(ui(title)),
       plugin: Object.freeze({
         name: input.plugin.name,
-        source: input.plugin.source,
+        source: formatDisplayPluginSource(input.plugin.source, resolve),
         sourceLabel: resolve(ui('dialog.plugin-source')),
         trust: resolve(ui(`dialog.trust.${input.plugin.trust}`)),
         trustLabel: resolve(ui('dialog.plugin-trust')),

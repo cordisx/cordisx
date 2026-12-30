@@ -189,4 +189,63 @@ describe('permission authorization information architecture', () => {
     }
     expect(new CapabilityRiskCatalog().snapshot()).toHaveLength(HOST_CAPABILITY_RISK_ENTRIES.length)
   })
+
+  it('hides opaque Service Mode plugin aliases in the user-facing source while preserving identity and external URLs', () => {
+    const alias = `https://renderer.cordisx.invalid/plugin/${'a'.repeat(64)}`
+    const aliasWithIntegrity = `${alias} · sha256:${'b'.repeat(64)}`
+    const servicePlan = buildPermissionAuthorizationPlanV2({
+      planId: 'service-plan-1',
+      operation: 'install',
+      profileId: 'work',
+      identity: { source: alias, pluginId: 'demo' },
+      binding: {
+        operationId: 'install:demo:service',
+        runtimeGeneration: 'runtime-1',
+        moduleGeneration: 'demo-1',
+        requestId: 'request-service',
+      },
+      declarations: [declaration('models.read', true, {})],
+      policies: [],
+      contextFor: () => ({
+        operation: 'install',
+        providerKind: 'current-connection',
+        providerTrust: 'native',
+        availability: 'supported',
+      }),
+    })
+    const viewModel = new PermissionAuthorizationViewModel(servicePlan)
+    const input = (source: string, locale: 'en' | 'zh-CN', requestSource = source) => ({
+      ...projectionInput(locale),
+      plugin: { ...projectionInput(locale).plugin, source },
+      requestSource,
+    })
+
+    const enProjection = viewModel.project(input(alias, 'en'))
+    const zhProjection = viewModel.project(input(alias, 'zh-CN'))
+    expect(enProjection.plugin.source).toBe('Installed on this Host')
+    expect(zhProjection.plugin.source).toBe('本机已安装插件')
+    expect(enProjection.items[0]!.technical.requestSource).toBe(alias)
+
+    const fallbackProjection = viewModel.project({
+      ...input(alias, 'en'),
+      resolve: message => message.fallback ?? message.key,
+    })
+    expect(fallbackProjection.plugin.source).toBe('Installed on this Host')
+
+    expect(viewModel.project(input(aliasWithIntegrity, 'en', alias)).plugin.source)
+      .toBe(`Installed on this Host · sha256:${'b'.repeat(64)}`)
+    expect(viewModel.project(input(aliasWithIntegrity, 'zh-CN', alias)).plugin.source)
+      .toBe(`本机已安装插件 · sha256:${'b'.repeat(64)}`)
+
+    const externalUrl = 'https://example.com/plugins/demo.js'
+    expect(viewModel.project(input(externalUrl, 'en')).plugin.source).toBe(externalUrl)
+    const wrappedUrl = `https://example.com/?ref=${encodeURIComponent(alias)}`
+    expect(viewModel.project(input(wrappedUrl, 'en')).plugin.source).toBe(wrappedUrl)
+
+    const confirmed = viewModel.confirm()
+    expect(confirmed).toMatchObject({
+      status: 'confirmed',
+      decision: { identity: { source: alias, pluginId: 'demo' } },
+    })
+  })
 })

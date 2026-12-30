@@ -624,4 +624,33 @@ describe('Host-owned permission authorization dialog', () => {
     expect(parsed.warnings).toHaveLength(0)
     expect(inspected).toBe(true)
   })
+
+  it('renders a clean localized source label for opaque Service Mode plugin aliases while keeping technical requestSource intact', async () => {
+    const alias = `https://renderer.cordisx.invalid/plugin/${'f'.repeat(64)}`
+    const instance = dom('light')
+    const dialog = new BrowserPermissionAuthorizationDialog(instance.window.document)
+    const locale = localizedRequest('zh-CN')
+    const pending = dialog.show(viewModel(), {
+      ...locale.request,
+      project: () => {
+        const base = locale.request.project()
+        return { ...base, plugin: { ...base.plugin, source: alias }, requestSource: alias }
+      },
+    })
+    await mounted()
+    const panel = instance.window.document.querySelector<HTMLElement>('[role="dialog"]')!
+    expect(panel.querySelector('.cxp-plugin-meta')?.textContent).toContain('本机已安装插件')
+    expect(panel.querySelector('.cxp-plugin-meta')?.textContent).not.toContain('renderer.cordisx.invalid')
+    expect(panel.querySelector('.cxp-technical')?.textContent).toContain(alias)
+
+    locale.setLocale('en')
+    expect(panel.querySelector('.cxp-plugin-meta')?.textContent).toContain('Installed on this Host')
+    expect(panel.querySelector('.cxp-plugin-meta')?.textContent).not.toContain('renderer.cordisx.invalid')
+    expect(panel.querySelector('.cxp-technical')?.textContent).toContain(alias)
+
+    panel.querySelector<HTMLButtonElement>('[data-permission-action="cancel"]')?.click()
+    await expect(pending).resolves.toEqual({ status: 'cancelled' })
+    dialog.dispose()
+    instance.window.close()
+  })
 })
