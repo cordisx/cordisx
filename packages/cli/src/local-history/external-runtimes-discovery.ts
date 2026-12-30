@@ -7,6 +7,15 @@ import type { CordisXNativeGroupSummary, CordisXNativeProjectSummary } from '../
 import { readHeadJsonLines, scanJsonLinesBackward } from './jsonl-tail-scanner.js'
 import { cleanAntigravityUserContent } from './transcript-parsers.js'
 import {
+  applySessionLiveStatus,
+  type CachedTailProbeEntry,
+  hasExpiredActiveTurn,
+  mapAntigravityDbStatus,
+  probeAidenSessionStatus,
+  probeClaudeJsonlTailStatus,
+  UNCONNECTED_ACTIVE_MTIME_WINDOW_MS,
+} from './unconnected-status-probe.js'
+import {
   buildSearchBlob,
   cleanSingleLinePreview,
   type LocalIndexedSession,
@@ -140,6 +149,9 @@ export class ExternalRuntimesDiscovery {
   private aidenFingerprint = ''
   private aidenBatch: RuntimeDiscoveryBatch = { sessions: [], groups: [], projects: [] }
   private readonly aidenDirCache = new Map<string, { readonly sig: string; readonly session: LocalIndexedSession }>()
+  private readonly claudeStatusCache = new Map<string, CachedTailProbeEntry>()
+  private readonly aidenStatusCache = new Map<string, CachedTailProbeEntry>()
+  private readonly now: () => number
 
   constructor(
     private readonly roots: {
@@ -147,8 +159,11 @@ export class ExternalRuntimesDiscovery {
       readonly claudeHome?: string
       readonly aidenHome?: string
       readonly defaultCwd?: string
+      readonly now?: () => number
     },
-  ) {}
+  ) {
+    this.now = roots.now ?? Date.now
+  }
 
   private get fallbackCwd(): string {
     const candidate = this.roots.defaultCwd
@@ -159,16 +174,53 @@ export class ExternalRuntimesDiscovery {
     const agyHome = this.roots.antigravityHome
     const claudeProjects = this.roots.claudeHome ? path.join(this.roots.claudeHome, 'projects') : undefined
     const aidenHome = this.roots.aidenHome
-    const [agyDb, agyWal, agyAnnot, agyBrain, claudeRoot, aidenLog, aidenTasks] = await Promise.all([
-      agyHome ? statSig(path.join(agyHome, 'conversation_summaries.db')) : Promise.resolve('none'),
-      agyHome ? statSig(path.join(agyHome, 'conversation_summaries.db-wal')) : Promise.resolve('none'),
-      agyHome ? statSig(path.join(agyHome, 'annotations')) : Promise.resolve('none'),
-      agyHome ? statSig(path.join(agyHome, 'brain')) : Promise.resolve('none'),
-      claudeProjects ? statSig(claudeProjects) : Promise.resolve('none'),
-      aidenHome ? statSig(path.join(aidenHome, 'log')) : Promise.resolve('none'),
-      aidenHome ? statSig(path.join(aidenHome, 'tasks')) : Promise.resolve('none'),
-    ])
-    return `ext|${agyDb}|${agyWal}|${agyAnnot}|${agyBrain}|${claudeRoot}|${aidenLog}|${aidenTasks}`
+    const [agyDb, agyWal, agyAnnot, agyBrain, claudeRoot, aidenLog, aidenTasks, claudeHotSig, aidenHotSig] =
+      await Promise
+        .all([
+          agyHome ? statSig(path.join(agyHome, 'conversation_summaries.db')) : Promise.resolve('none'),
+          agyHome ? statSig(path.join(agyHome, 'conversation_summaries.db-wal')) : Promise.resolve('none'),
+          agyHome ? statSig(path.join(agyHome, 'annotations')) : Promise.resolve('none'),
+          agyHome ? statSig(path.join(agyHome, 'brain')) : Promise.resolve('none'),
+          claudeProjects ? statSig(claudeProjects) : Promise.resolve('none'),
+          aidenHome ? statSig(path.join(aidenHome, 'log')) : Promise.resolve('none'),
+          aidenHome ? statSig(path.join(aidenHome, 'tasks')) : Promise.resolve('none'),
+          this.hotClaudeFilesSig(),
+          this.hotAidenDirsSig(),
+        ])
+    return `ext|${agyDb}|${agyWal}|${agyAnnot}|${agyBrain}|${claudeRoot}|${aidenLog}|${aidenTasks}|${claudeHotSig}|${aidenHotSig}`
+  }
+
+  private async hotClaudeFilesSig(): Promise<string> {
+    if (this.claudeBatch.sessions.length === 0) return ''
+    const hot = [...this.claudeBatch.sessions]
+      .sort((a, b) => b.sortTimestampMs - a.sortTimestampMs)
+      .slice(0, 20)
+      .map(s => s.transcriptPath)
+      .filter((p): p is string => typeof p === 'string' && p.length > 0)
+    if (hot.length === 0) return ''
+    const sigs = await Promise.all(hot.map(p => statSig(p)))
+    return sigs.join(',')
+  }
+
+  private async hotAidenDirsSig(): Promise<string> {
+    const aidenHome = this.roots.aidenHome
+    if (!aidenHome || this.aidenBatch.sessions.length === 0) return ''
+    const hot = [...this.aidenBatch.sessions]
+      .sort((a, b) => b.sortTimestampMs - a.sortTimestampMs)
+      .slice(0, 20)
+    const sigs = await Promise.all(
+      hot.map(async s => {
+        const taskDir = path.join(aidenHome, 'tasks', s.remoteSessionId)
+        try {
+          const names = (await readdir(taskDir)).filter(f => /^task-\d+\.json$/u.test(f)).sort().slice(-20)
+          const fileSigs = await Promise.all(names.map(n => statSig(path.join(taskDir, n))))
+          return `${s.remoteSessionId}:${fileSigs.join(';')}`
+        } catch {
+          return `${s.remoteSessionId}:none`
+        }
+      }),
+    )
+    return sigs.join(',')
   }
 
   async discoverAll(): Promise<RuntimeDiscoveryBatch> {
@@ -197,8 +249,9 @@ export class ExternalRuntimesDiscovery {
       statSig(annotDir),
       statSig(brainDir),
     ])
+    const nowMs = this.now()
     const fp = `agy|${dbSig}|${walSig}|${annotSig}|${brainSig}`
-    if (fp === this.agyFingerprint) return this.agyBatch
+    if (fp === this.agyFingerprint && !hasExpiredActiveTurn(this.agyBatch.sessions, nowMs)) return this.agyBatch
 
     const annotations = new Map<string, AgyAnnotation>()
     try {
@@ -253,8 +306,23 @@ export class ExternalRuntimesDiscovery {
           // FTS table optional.
         }
 
+        const agyCols = new Set(
+          (db.prepare('PRAGMA table_info(conversation_summaries)').all() as { name?: string }[]).map(c => c.name ?? ''),
+        )
+        const agySelectCols = [
+          'conversation_id',
+          'title',
+          'preview',
+          'last_modified_time',
+          'workspace_uris',
+          'project_id',
+          'parent_conversation_id',
+          'nesting_depth',
+          'group_id',
+          ...['status', 'not_fully_idle', 'killed'].filter(c => agyCols.has(c)),
+        ]
         const rows = db.prepare(
-          'SELECT conversation_id, title, preview, last_modified_time, workspace_uris, project_id, parent_conversation_id, nesting_depth, group_id FROM conversation_summaries',
+          `SELECT ${agySelectCols.join(', ')} FROM conversation_summaries`,
         ).all() as Record<string, unknown>[]
 
         for (const r of rows) {
@@ -298,8 +366,12 @@ export class ExternalRuntimesDiscovery {
           const topLevel = parentId === '' && depth === 0
           const updated = parseDateSafe(r.last_modified_time)
           const transcriptPath = path.join(brainDir, id, '.system_generated', 'logs', 'transcript.jsonl')
+          const hasStatusCols = agyCols.has('status') || agyCols.has('not_fully_idle') || agyCols.has('killed')
+          const liveStatus = hasStatusCols
+            ? mapAntigravityDbStatus(r.status, r.not_fully_idle, r.killed)
+            : undefined
 
-          sessions.push({
+          sessions.push(applySessionLiveStatus({
             runtime: 'agy',
             runtimeLabel: 'Antigravity',
             providerId: AGY_LOCAL_PROVIDER_ID,
@@ -332,7 +404,7 @@ export class ExternalRuntimesDiscovery {
               projectName,
               groupName,
             ]),
-          })
+          }, liveStatus))
         }
       } catch {
         // Fall through to brain directory scan.
@@ -421,11 +493,15 @@ export class ExternalRuntimesDiscovery {
       return { sessions: [], groups: [], projects: [] }
     }
 
-    const dirSigs = await Promise.all(
-      projectDirs.map(async d => `${d.name}:${await statSig(path.join(projectsRoot, d.name))}`),
-    )
-    const fp = `claude|${dirSigs.join(',')}`
-    if (fp === this.claudeFingerprint) return this.claudeBatch
+    const nowMs = this.now()
+    const [dirSigs, hotClaudeSig] = await Promise.all([
+      Promise.all(projectDirs.map(async d => `${d.name}:${await statSig(path.join(projectsRoot, d.name))}`)),
+      this.hotClaudeFilesSig(),
+    ])
+    const fp = `claude|${dirSigs.join(',')}|${hotClaudeSig}`
+    if (fp === this.claudeFingerprint && !hasExpiredActiveTurn(this.claudeBatch.sessions, nowMs)) {
+      return this.claudeBatch
+    }
 
     const sessions: LocalIndexedSession[] = []
     const projectsMap = new Map<string, CordisXNativeProjectSummary>()
@@ -444,12 +520,28 @@ export class ExternalRuntimesDiscovery {
         const sig = await statSig(full)
         const cached = this.claudeFileCache.get(full)
         if (cached && cached.sig === sig) {
-          sessions.push(cached.session)
-          if (cached.session.projectId && cached.session.projectName && !projectsMap.has(cached.session.projectId)) {
-            projectsMap.set(cached.session.projectId, {
-              id: cached.session.projectId,
-              name: cached.session.projectName,
-              rootPath: cached.session.cwd,
+          const needsProbe = hasExpiredActiveTurn([cached.session], nowMs)
+            || (cached.session.sortTimestampMs > 0
+              && nowMs - cached.session.sortTimestampMs <= UNCONNECTED_ACTIVE_MTIME_WINDOW_MS)
+          let refreshed = cached.session
+          if (needsProbe) {
+            const probed = await probeClaudeJsonlTailStatus(full, {
+              nowMs,
+              activeWindowMs: UNCONNECTED_ACTIVE_MTIME_WINDOW_MS,
+              cache: this.claudeStatusCache,
+            })
+            const liveStatus = probed ?? (cached.session.activeTurn === true
+              ? { runState: 'idle' as const, activeTurn: false, pendingApproval: false }
+              : undefined)
+            refreshed = applySessionLiveStatus(cached.session, liveStatus)
+          }
+          this.claudeFileCache.set(full, { sig, session: refreshed })
+          sessions.push(refreshed)
+          if (refreshed.projectId && refreshed.projectName && !projectsMap.has(refreshed.projectId)) {
+            projectsMap.set(refreshed.projectId, {
+              id: refreshed.projectId,
+              name: refreshed.projectName,
+              rootPath: refreshed.cwd,
             })
           }
           continue
@@ -510,7 +602,15 @@ export class ExternalRuntimesDiscovery {
             projectsMap.set(projectId, { id: projectId, name: base, rootPath: cwd })
           }
 
-          const built: LocalIndexedSession = {
+          const liveStatus = nowMs - st.mtimeMs <= UNCONNECTED_ACTIVE_MTIME_WINDOW_MS
+            ? await probeClaudeJsonlTailStatus(full, {
+              nowMs,
+              activeWindowMs: UNCONNECTED_ACTIVE_MTIME_WINDOW_MS,
+              cache: this.claudeStatusCache,
+              fileStat: { size: st.size, mtimeMs: st.mtimeMs },
+            })
+            : undefined
+          const built: LocalIndexedSession = applySessionLiveStatus({
             runtime: 'claude-code',
             runtimeLabel: 'Claude Code',
             providerId: CLAUDE_LOCAL_PROVIDER_ID,
@@ -542,7 +642,7 @@ export class ExternalRuntimesDiscovery {
               cwd,
               base,
             ]),
-          }
+          }, liveStatus)
           this.claudeFileCache.set(full, { sig, session: built })
           sessions.push(built)
         } catch {
@@ -562,9 +662,16 @@ export class ExternalRuntimesDiscovery {
 
     const logRoot = path.join(home, 'log')
     const tasksRoot = path.join(home, 'tasks')
-    const [logSig, tasksSig] = await Promise.all([statSig(logRoot), statSig(tasksRoot)])
-    const fp = `aiden|${logSig}|${tasksSig}`
-    if (fp === this.aidenFingerprint) return this.aidenBatch
+    const nowMs = this.now()
+    const [logSig, tasksSig, hotAidenSig] = await Promise.all([
+      statSig(logRoot),
+      statSig(tasksRoot),
+      this.hotAidenDirsSig(),
+    ])
+    const fp = `aiden|${logSig}|${tasksSig}|${hotAidenSig}`
+    if (fp === this.aidenFingerprint && !hasExpiredActiveTurn(this.aidenBatch.sessions, nowMs)) {
+      return this.aidenBatch
+    }
 
     const candidateDirs = new Map<string, string>()
     for (const root of [tasksRoot, logRoot]) {
@@ -590,15 +697,29 @@ export class ExternalRuntimesDiscovery {
         : existsSync(taskDir)
         ? taskDir
         : logDir
-      const sig = `${await statSig(path.join(logDir, 'prompts.json'))}|${await statSig(taskDir)}`
+      const probedStatus = existsSync(taskDir)
+        ? await probeAidenSessionStatus(taskDir, {
+          nowMs,
+          activeWindowMs: UNCONNECTED_ACTIVE_MTIME_WINDOW_MS,
+          cache: this.aidenStatusCache,
+        })
+        : undefined
       const cached = this.aidenDirCache.get(sessionId)
-      if (cached && cached.sig === sig) {
-        sessions.push(cached.session)
-        if (cached.session.projectId && cached.session.projectName && !projectsMap.has(cached.session.projectId)) {
-          projectsMap.set(cached.session.projectId, {
-            id: cached.session.projectId,
-            name: cached.session.projectName,
-            rootPath: cached.session.cwd,
+      const liveStatus = probedStatus ?? (cached?.session.activeTurn === true
+        ? { runState: 'idle' as const, activeTurn: false, pendingApproval: false }
+        : undefined)
+      const sig = `${await statSig(path.join(logDir, 'prompts.json'))}|${await statSig(taskDir)}|${
+        liveStatus?.runState ?? ''
+      }|${liveStatus?.statusExpiresAtMs ?? ''}`
+      if (cached && cached.sig === sig && !hasExpiredActiveTurn([cached.session], nowMs)) {
+        const refreshed = applySessionLiveStatus(cached.session, liveStatus)
+        this.aidenDirCache.set(sessionId, { sig, session: refreshed })
+        sessions.push(refreshed)
+        if (refreshed.projectId && refreshed.projectName && !projectsMap.has(refreshed.projectId)) {
+          projectsMap.set(refreshed.projectId, {
+            id: refreshed.projectId,
+            name: refreshed.projectName,
+            rootPath: refreshed.cwd,
           })
         }
         continue
@@ -679,7 +800,7 @@ export class ExternalRuntimesDiscovery {
       if (projectId && base && !projectsMap.has(projectId)) {
         projectsMap.set(projectId, { id: projectId, name: base, rootPath: cwd })
       }
-      const built: LocalIndexedSession = {
+      const built: LocalIndexedSession = applySessionLiveStatus({
         runtime: 'aiden',
         runtimeLabel: 'Aiden',
         providerId: AIDEN_LOCAL_PROVIDER_ID,
@@ -699,7 +820,7 @@ export class ExternalRuntimesDiscovery {
         transcriptFormat: 'aiden-dir',
         topLevel: true,
         searchBlob: buildSearchBlob([sessionId, AIDEN_LOCAL_PROVIDER_ID, 'aiden', modelId, title, preview, cwd, base]),
-      }
+      }, liveStatus)
       this.aidenDirCache.set(sessionId, { sig, session: built })
       sessions.push(built)
     }

@@ -45,6 +45,7 @@ import type {
   ProviderLifecycleSignal,
 } from './contracts.js'
 import {
+  extractRemoteLiveStatusFields,
   formatMeshModelsCacheKey,
   formatMeshSessionsCacheKey,
   type MeshPeerListWireResponse,
@@ -325,6 +326,7 @@ export class MeshPeerProviderConnection implements ProviderConnection {
       },
       cwd: typeof raw.cwd === 'string' ? raw.cwd : '',
       state: raw.state === 'archived' || raw.state === 'deleted' || raw.state === 'unknown' ? raw.state : 'active',
+      ...extractRemoteLiveStatusFields(raw),
       ...(typeof raw.title === 'string' ? { title: raw.title } : {}),
       ...(typeof raw.preview === 'string' ? { preview: raw.preview } : {}),
       ...(raw.pinned === true ? { pinned: true } : {}),

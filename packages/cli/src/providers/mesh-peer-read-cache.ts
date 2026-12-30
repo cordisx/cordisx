@@ -2,8 +2,56 @@ import type {
   CordisXModelDescriptor,
   CordisXNativeGroupSummary,
   CordisXNativeProjectSummary,
+  CordisXSessionRunState,
   CordisXSessionSummary,
+  CordisXTurnProjection,
 } from '../contracts.js'
+
+const VALID_RUN_STATES = new Set<CordisXSessionRunState>([
+  'idle',
+  'running',
+  'awaiting-approval',
+  'interrupted',
+  'error',
+])
+const VALID_TURN_STATES = new Set<CordisXTurnProjection['state']>([
+  'in-progress',
+  'completed',
+  'interrupted',
+  'failed',
+  'unknown',
+])
+
+export function extractRemoteLiveStatusFields(
+  raw: Partial<CordisXSessionSummary> & { readonly status?: string },
+): Pick<CordisXSessionSummary, 'runState' | 'activeTurn' | 'lastTurnState' | 'pendingApproval'> {
+  const runState = typeof raw.runState === 'string' && VALID_RUN_STATES.has(raw.runState)
+    ? raw.runState
+    : raw.status === 'running'
+    ? 'running'
+    : raw.status === 'failed'
+    ? 'error'
+    : undefined
+  const activeTurn = typeof raw.activeTurn === 'boolean'
+    ? raw.activeTurn
+    : runState === 'running' || runState === 'awaiting-approval'
+    ? true
+    : undefined
+  const lastTurnState = typeof raw.lastTurnState === 'string' && VALID_TURN_STATES.has(raw.lastTurnState)
+    ? raw.lastTurnState
+    : undefined
+  const pendingApproval = typeof raw.pendingApproval === 'boolean'
+    ? raw.pendingApproval
+    : runState === 'awaiting-approval'
+    ? true
+    : undefined
+  return {
+    ...(runState !== undefined ? { runState } : {}),
+    ...(activeTurn !== undefined ? { activeTurn } : {}),
+    ...(lastTurnState !== undefined ? { lastTurnState } : {}),
+    ...(pendingApproval !== undefined ? { pendingApproval } : {}),
+  }
+}
 import type { MeshHttpResponse } from '../mesh/http-client.js'
 import type { MeshTaskListResponse, MeshTaskSummary } from '../mesh/protocol-v1.js'
 import type { MeshTasksModelsWireResponse } from './mesh-peer-provider.js'
@@ -61,9 +109,15 @@ function sessionsFingerprint(items: readonly (CordisXSessionSummary | MeshTaskSu
     const updatedAt = asSummary.updatedAt ?? asTask.updatedAt ?? ''
     const title = asSummary.title ?? asTask.title ?? ''
     const state = asSummary.state ?? asTask.status ?? ''
+    const runState = asSummary.runState ?? asTask.runState ?? ''
+    const activeTurn = (asSummary.activeTurn ?? asTask.activeTurn) === true ? '1' : '0'
+    const lastTurnState = asSummary.lastTurnState ?? asTask.lastTurnState ?? ''
+    const pendingApproval = (asSummary.pendingApproval ?? asTask.pendingApproval) === true ? '1' : '0'
     const pinned = asSummary.pinned === true ? '1' : '0'
     const pinnedOrder = typeof asSummary.pinnedOrder === 'number' ? String(asSummary.pinnedOrder) : ''
-    parts.push(`${providerId}\0${remoteSessionId}\0${updatedAt}\0${title}\0${state}\0${pinned}\0${pinnedOrder}`)
+    parts.push(
+      `${providerId}\0${remoteSessionId}\0${updatedAt}\0${title}\0${state}\0${runState}\0${activeTurn}\0${lastTurnState}\0${pendingApproval}\0${pinned}\0${pinnedOrder}`,
+    )
   }
   parts.sort()
   return parts.join('\n')

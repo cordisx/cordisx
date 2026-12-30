@@ -277,6 +277,8 @@ export interface CordisXChannelTaskProjection {
   readonly activeChildCount?: number
 }
 
+export type CordisXSessionRunState = 'idle' | 'running' | 'awaiting-approval' | 'interrupted' | 'error'
+
 export interface CordisXSessionSummary {
   /** Journal-owner continuation edges for this session, when present and authorized. */
   readonly continuationEvents?: import('./platform-continuation.js').CordisXPlatformContinuationEventsV1
@@ -301,6 +303,11 @@ export interface CordisXSessionSummary {
   readonly title?: string
   readonly preview?: string
   readonly state: CordisXSessionState
+  /** Live execution state detected without connecting/resuming the session when known. */
+  readonly runState?: CordisXSessionRunState
+  readonly activeTurn?: boolean
+  readonly lastTurnState?: CordisXTurnProjection['state']
+  readonly pendingApproval?: boolean
   readonly pinned?: boolean
   readonly pinnedOrder?: number
   readonly archived?: boolean

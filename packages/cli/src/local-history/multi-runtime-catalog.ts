@@ -15,6 +15,7 @@ import type {
   CordisXTasksListInput,
 } from '../platform-contracts.js'
 import { normalizedPath } from '../renderer/platform/platform-permission-types.js'
+import { isPinnedSectionLabel, mergeCompleteGroupsAndProjects } from './catalog-meta.js'
 import { CodexLocalDiscovery, resolveExistingCodexRolloutPath } from './codex-discovery.js'
 import {
   AGY_LOCAL_PROVIDER_ID,
@@ -26,6 +27,7 @@ import { readCodexRolloutContextSources } from './transcript-codex-context-sourc
 import { readTranscriptTail } from './transcript-parsers.js'
 import { readTranscriptTimelineIndex } from './timeline-index.js'
 import { type LocalHistoryDiscoveryOptions, type LocalIndexedSession, toSessionSummary } from './types.js'
+import { hasExpiredActiveTurn, mergeSummaryLiveStatus, promoteRunningLastTurn } from './unconnected-status-probe.js'
 
 const PERSISTED_CACHE_FILE = 'local-session-index-v2.json'
 const DEFAULT_PAGE_LIMIT = 30
@@ -47,68 +49,6 @@ interface PaginationCursorState {
   readonly liveOffset: number
   readonly indexedOffset: number
   readonly expiresAt: number
-}
-
-function isPinnedSectionLabel(name: string | undefined): boolean {
-  if (!name) return false
-  const lower = name.trim().toLocaleLowerCase()
-  return lower === 'pinned' || lower === '置顶' || lower === 'starred'
-}
-
-function mergeCompleteGroupsAndProjects(
-  sessions: readonly LocalIndexedSession[],
-  rawGroups: readonly CordisXNativeGroupSummary[],
-  rawProjects: readonly CordisXNativeProjectSummary[],
-): {
-  readonly groups: readonly CordisXNativeGroupSummary[]
-  readonly projects: readonly CordisXNativeProjectSummary[]
-} {
-  const seenGroupNames = new Set<string>()
-  const groups: CordisXNativeGroupSummary[] = []
-  for (const grp of rawGroups) {
-    if (isPinnedSectionLabel(grp.name)) continue
-    const lower = grp.name.trim().toLocaleLowerCase()
-    if (!lower || seenGroupNames.has(lower)) continue
-    seenGroupNames.add(lower)
-    groups.push(grp)
-  }
-
-  const seenProjectNames = new Set<string>()
-  const projects: CordisXNativeProjectSummary[] = []
-  for (const proj of rawProjects) {
-    const lower = proj.name.trim().toLocaleLowerCase()
-    if (!lower || seenProjectNames.has(lower)) continue
-    seenProjectNames.add(lower)
-    projects.push(proj)
-  }
-
-  for (const session of sessions) {
-    if (!session.topLevel || session.archived) continue
-    if (session.groupName && !isPinnedSectionLabel(session.groupName)) {
-      const lower = session.groupName.trim().toLocaleLowerCase()
-      if (lower && !seenGroupNames.has(lower)) {
-        seenGroupNames.add(lower)
-        groups.push({
-          id: session.groupId ?? `group:${lower}`,
-          name: session.groupName.trim(),
-          runtime: session.runtime,
-        })
-      }
-    }
-    if (session.projectName) {
-      const lower = session.projectName.trim().toLocaleLowerCase()
-      if (lower && !seenProjectNames.has(lower)) {
-        seenProjectNames.add(lower)
-        projects.push({
-          id: session.projectId ?? `cwd:${session.cwd}`,
-          name: session.projectName.trim(),
-          ...(session.cwd && session.cwd !== '/' ? { rootPath: session.cwd } : {}),
-        })
-      }
-    }
-  }
-
-  return { groups, projects }
 }
 
 function buildFirstLevelCatalogMeta(input: {
@@ -351,13 +291,14 @@ export class LocalMultiRuntimeHistoryCatalog {
   constructor(private readonly options: LocalHistoryDiscoveryOptions) {
     this.now = options.now ?? Date.now
     if (options.codexHome) {
-      this.codex = new CodexLocalDiscovery(options.codexHome)
+      this.codex = new CodexLocalDiscovery(options.codexHome, { now: this.now })
     }
     this.external = new ExternalRuntimesDiscovery({
       ...(options.antigravityHome ? { antigravityHome: options.antigravityHome } : {}),
       ...(options.claudeHome ? { claudeHome: options.claudeHome } : {}),
       ...(options.aidenHome ? { aidenHome: options.aidenHome } : {}),
       ...(options.codexHome ? { defaultCwd: path.dirname(options.codexHome) } : {}),
+      now: this.now,
     })
     if (options.prewarm !== false) {
       void this.ensureFresh().catch(() => undefined)
@@ -395,6 +336,7 @@ export class LocalMultiRuntimeHistoryCatalog {
         || !Array.isArray(parsed.sessions)
         || !Array.isArray(parsed.groups)
         || !Array.isArray(parsed.projects)
+        || hasExpiredActiveTurn(parsed.sessions, this.now())
       ) {
         return false
       }
@@ -438,7 +380,13 @@ export class LocalMultiRuntimeHistoryCatalog {
         this.external.fingerprint(),
       ])
       const combinedFp = `${codexFp}||${extFp}`
-      if (combinedFp === this.lastCombinedFingerprint && this.sessions.length > 0) return
+      if (
+        combinedFp === this.lastCombinedFingerprint
+        && this.sessions.length > 0
+        && !hasExpiredActiveTurn(this.sessions, this.now())
+      ) {
+        return
+      }
 
       if (!this.diskHydrated && await this.tryHydrateFromPersistedCache(combinedFp)) {
         return
@@ -769,10 +717,19 @@ export class LocalMultiRuntimeHistoryCatalog {
       }
     }
     const mergedTitle = exact.title ?? summary.title
+    const baseSummary = toSessionSummary(exact, summary.ref.providerId)
+    const {
+      runState: _brs,
+      activeTurn: _bat,
+      lastTurnState: _blt,
+      pendingApproval: _bpa,
+      ...baseWithoutStatus
+    } = baseSummary
     const { title: _oldTitle, ...summaryWithoutTitle } = summary
     return {
-      ...toSessionSummary(exact, summary.ref.providerId),
+      ...baseWithoutStatus,
       ...summaryWithoutTitle,
+      ...mergeSummaryLiveStatus(summary, baseSummary),
       ...(mergedTitle !== undefined ? { title: mergedTitle } : {}),
       runtime: exact.runtime,
       runtimeId: exact.runtime,
@@ -818,9 +775,14 @@ export class LocalMultiRuntimeHistoryCatalog {
     }
 
     let entry = options?.skipEnsureFresh ? lookupEntry() : undefined
+    const shouldRefreshForStatus = options?.skipEnsureFresh === true
+      && input.beforeCursor === undefined
+      && entry !== undefined
     if (
       !options?.skipEnsureFresh
       || !entry
+      || shouldRefreshForStatus
+      || hasExpiredActiveTurn([entry], this.now())
       || (entry.transcriptPath && !resolveTranscriptPath(entry.transcriptFormat, entry.transcriptPath))
     ) {
       await this.ensureFresh()
@@ -922,6 +884,12 @@ export class LocalMultiRuntimeHistoryCatalog {
       ? tail.detectedCwd
       : baseSummary.cwd
 
+    const resolvedTurns = promoteRunningLastTurn(tail.turns, {
+      ...(baseSummary.runState ? { runState: baseSummary.runState } : {}),
+      ...(baseSummary.activeTurn !== undefined ? { activeTurn: baseSummary.activeTurn } : {}),
+      isLatestPage: input.beforeCursor === undefined,
+    })
+
     return {
       ok: true,
       value: {
@@ -929,7 +897,7 @@ export class LocalMultiRuntimeHistoryCatalog {
         cwd: resolvedCwd,
         model: { providerId, modelId: resolvedModelId },
         ...(baseSummary.title ? {} : tail.detectedTitle ? { title: tail.detectedTitle } : {}),
-        turns: tail.turns,
+        turns: resolvedTurns,
         hasOlderTurns: tail.hasOlderTurns,
         ...(tail.nextBeforeCursor ? { nextBeforeCursor: tail.nextBeforeCursor } : {}),
         ...(timelineIndex

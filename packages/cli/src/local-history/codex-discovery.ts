@@ -5,6 +5,15 @@ import { DatabaseSync } from 'node:sqlite'
 import type { CordisXNativeGroupSummary, CordisXNativeProjectSummary } from '../platform-contracts.js'
 import { readHeadJsonLines } from './jsonl-tail-scanner.js'
 import {
+  applySessionLiveStatus,
+  type CachedTailProbeEntry,
+  hasExpiredActiveTurn,
+  probeCodexRolloutTailStatus,
+  selectCodexHotSetCandidates,
+  stripSessionLiveStatus,
+  UNCONNECTED_ACTIVE_MTIME_WINDOW_MS,
+} from './unconnected-status-probe.js'
+import {
   buildSearchBlob,
   cleanSingleLinePreview,
   type LocalIndexedSession,
@@ -224,17 +233,47 @@ async function walkRolloutFiles(dir: string, maxDepth = 4): Promise<string[]> {
 
 export class CodexLocalDiscovery {
   private lastFingerprint = ''
+  private lastHotSetSig = ''
   private cachedBatch: RuntimeDiscoveryBatch = { sessions: [], groups: [], projects: [] }
   private globalStateSig = ''
   private globalState: CodexGlobalStateParsed = emptyGlobalState()
+  private readonly statusProbeCache = new Map<string, CachedTailProbeEntry>()
+  private readonly now: () => number
   private readonly fallbackFileCache = new Map<
     string,
     { readonly sig: string; readonly session: LocalIndexedSession }
   >()
 
-  constructor(private readonly codexHome: string) {}
+  constructor(
+    private readonly codexHome: string,
+    options?: { readonly now?: () => number },
+  ) {
+    this.now = options?.now ?? Date.now
+  }
+
+  private async hotRolloutSignature(): Promise<string> {
+    if (this.cachedBatch.sessions.length === 0) return ''
+    const hot = selectCodexHotSetCandidates(this.cachedBatch.sessions, this.now())
+    if (hot.length === 0) return ''
+    const sigs = await Promise.all(
+      hot.map(async s => `${s.remoteSessionId}:${await statSignature(s.transcriptPath!)}`),
+    )
+    return sigs.join(',')
+  }
 
   async fingerprint(): Promise<string> {
+    const sqlitePath = await findLatestCodexStateSqlite(this.codexHome)
+    const [dbSig, walSig, gsSig, sessionsSig, hotSig] = await Promise.all([
+      sqlitePath ? statSignature(sqlitePath) : Promise.resolve('none'),
+      sqlitePath ? statSignature(`${sqlitePath}-wal`) : Promise.resolve('none'),
+      statSignature(path.join(this.codexHome, '.codex-global-state.json')),
+      statSignature(path.join(this.codexHome, 'sessions')),
+      this.hotRolloutSignature(),
+    ])
+    return `codex|${sqlitePath ?? 'none'}|${dbSig}|${walSig}|${gsSig}|${sessionsSig}|${hotSig}`
+  }
+
+  private async baseFingerprint(): Promise<string> {
     const sqlitePath = await findLatestCodexStateSqlite(this.codexHome)
     const [dbSig, walSig, gsSig, sessionsSig] = await Promise.all([
       sqlitePath ? statSignature(sqlitePath) : Promise.resolve('none'),
@@ -245,9 +284,50 @@ export class CodexLocalDiscovery {
     return `codex|${sqlitePath ?? 'none'}|${dbSig}|${walSig}|${gsSig}|${sessionsSig}`
   }
 
+  private async applyHotRolloutStatuses(
+    sessions: readonly LocalIndexedSession[],
+    nowMs: number,
+  ): Promise<LocalIndexedSession[]> {
+    const hot = selectCodexHotSetCandidates(sessions, nowMs)
+    const hotPaths = new Map<string, LocalIndexedSession>()
+    for (const candidate of hot) hotPaths.set(candidate.transcriptPath!, candidate)
+    const probeResults = new Map<string, Awaited<ReturnType<typeof probeCodexRolloutTailStatus>>>()
+    await Promise.all(
+      [...hotPaths.entries()].map(async ([filePath]) => {
+        const res = await probeCodexRolloutTailStatus(filePath, {
+          nowMs,
+          activeWindowMs: UNCONNECTED_ACTIVE_MTIME_WINDOW_MS,
+          cache: this.statusProbeCache,
+        })
+        probeResults.set(filePath, res)
+      }),
+    )
+    return sessions.map(session => {
+      const pathKey = session.transcriptPath
+      if (pathKey && probeResults.has(pathKey)) {
+        return applySessionLiveStatus(session, probeResults.get(pathKey))
+      }
+      return stripSessionLiveStatus(session)
+    })
+  }
+
   async discover(): Promise<RuntimeDiscoveryBatch> {
-    const fp = await this.fingerprint()
-    if (fp === this.lastFingerprint) return this.cachedBatch
+    const nowMs = this.now()
+    const fp = await this.baseFingerprint()
+    const hotSig = await this.hotRolloutSignature()
+    if (
+      fp === this.lastFingerprint
+      && hotSig === this.lastHotSetSig
+      && !hasExpiredActiveTurn(this.cachedBatch.sessions, nowMs)
+    ) {
+      return this.cachedBatch
+    }
+    if (fp === this.lastFingerprint && this.cachedBatch.sessions.length > 0) {
+      const refreshed = await this.applyHotRolloutStatuses(this.cachedBatch.sessions, nowMs)
+      this.lastHotSetSig = await this.hotRolloutSignature()
+      this.cachedBatch = { ...this.cachedBatch, sessions: refreshed }
+      return this.cachedBatch
+    }
 
     const gsPath = path.join(this.codexHome, '.codex-global-state.json')
     const gsSig = await statSignature(gsPath)
@@ -663,8 +743,10 @@ export class CodexLocalDiscovery {
         position: p.position,
       }))
 
+    const probedSessions = await this.applyHotRolloutStatuses(sessions, nowMs)
     this.lastFingerprint = fp
-    this.cachedBatch = { sessions, groups, projects: uniqueProjects }
+    this.cachedBatch = { sessions: probedSessions, groups, projects: uniqueProjects }
+    this.lastHotSetSig = await this.hotRolloutSignature()
     return this.cachedBatch
   }
 

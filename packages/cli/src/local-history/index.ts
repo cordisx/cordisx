@@ -46,6 +46,23 @@ export type {
   TailReadResult,
 } from './types.js'
 export {
+  applySessionLiveStatus,
+  type CachedTailProbeEntry,
+  CODEX_HOT_SET_LIMIT,
+  CODEX_HOT_SET_WINDOW_MS,
+  hasExpiredActiveTurn,
+  mapAntigravityDbStatus,
+  probeAidenSessionStatus,
+  probeClaudeJsonlTailStatus,
+  probeCodexRolloutTailStatus,
+  promoteRunningLastTurn,
+  selectCodexHotSetCandidates,
+  stripSessionLiveStatus,
+  type TailProbeOptions,
+  UNCONNECTED_ACTIVE_MTIME_WINDOW_MS,
+  type UnconnectedStatusProbeResult,
+} from './unconnected-status-probe.js'
+export {
   scanAidenSessionUsage,
   scanAntigravityTranscriptUsage,
   scanClaudeTranscriptUsage,

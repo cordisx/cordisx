@@ -542,6 +542,12 @@ export async function handleMeshPeerHttpRoutes(input: {
         ...(s.groupName ? { groupName: s.groupName } : {}),
       })
       const owningZone = itemZones.find(z => isValidMeshZoneId(z)) as MeshZoneId | undefined
+      const mappedStatus: MeshTaskSummary['status'] =
+        s.runState === 'running' || s.runState === 'awaiting-approval' || s.activeTurn === true
+          ? 'running'
+          : s.runState === 'error'
+          ? 'failed'
+          : 'idle'
       return {
         providerId: s.ref.providerId,
         remoteSessionId: s.ref.remoteSessionId,
@@ -550,7 +556,11 @@ export async function handleMeshPeerHttpRoutes(input: {
         ...(s.runtimeId ? { runtimeId: s.runtimeId as MeshRuntimeId } : {}),
         ...(s.model?.modelId ? { modelId: s.model.modelId } : {}),
         ...(s.cwd ? { cwd: s.cwd } : {}),
-        status: 'idle',
+        status: mappedStatus,
+        ...(s.runState ? { runState: s.runState } : {}),
+        ...(s.activeTurn !== undefined ? { activeTurn: s.activeTurn } : {}),
+        ...(s.lastTurnState ? { lastTurnState: s.lastTurnState } : {}),
+        ...(s.pendingApproval !== undefined ? { pendingApproval: s.pendingApproval } : {}),
         updatedAt: s.updatedAt ?? new Date().toISOString(),
         ...(owningZone ? { zoneId: owningZone } : {}),
         ...(itemZones.length > 0 ? { exportScopes: itemZones } : {}),
