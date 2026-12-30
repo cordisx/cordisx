@@ -52,6 +52,26 @@ export function isMeshPrefixedId(value: unknown): value is string {
   return typeof value === 'string' && value.startsWith('mesh:')
 }
 
+export function isAidenProviderId(value: unknown): value is string {
+  return typeof value === 'string' && (value === 'aiden' || value === 'acp-aiden' || value === 'aiden-local')
+}
+
+export function isSshProviderId(value: unknown): value is string {
+  return typeof value === 'string' && value.startsWith('ssh-')
+}
+
+export function isControlPlaneProviderId(value: unknown): value is string {
+  return isMeshPrefixedId(value) || isAidenProviderId(value) || isSshProviderId(value)
+}
+
+export function collectProviderRefs(params: Data | undefined): readonly unknown[] {
+  if (!params) return []
+  const refs: unknown[] = []
+  if (params.providerId !== undefined) refs.push(params.providerId)
+  if (Array.isArray(params.providerIds)) refs.push(...params.providerIds)
+  return refs
+}
+
 export function isControlPlanePrefixedId(value: unknown): value is string {
   return isMeshPrefixedId(value) || isAidenTaskId(value) || isSshTaskId(value)
 }
@@ -63,7 +83,9 @@ export function isControlPlaneSessionCandidate(operation: string, args: Data): b
   if (args.runtime === 'aiden') return true
   if (operation === 'create' && params?.sshWorkspaceId !== undefined) return true
   if (isControlPlanePrefixedId(args.sessionId)) return true
-  if (isControlPlanePrefixedId(params?.providerId)) return true
+  if (collectProviderRefs(params).some(ref => isControlPlaneProviderId(ref) || isControlPlanePrefixedId(ref))) {
+    return true
+  }
   return false
 }
 
@@ -267,8 +289,8 @@ export async function resolveOriginSession(input: {
 
   const cleanSessionId = sanitizeEnvelopeHeaderText(localSessionId, 256) ?? 'unknown'
   const cleanRuntimeId = sanitizeEnvelopeHeaderText(originRuntimeId, 120)
-  const cleanProviderId = sanitizeEnvelopeHeaderText(effectiveProviderId, 256)
-  const cleanNodeId = sanitizeEnvelopeHeaderText(originNodeId, 128)
+  const cleanProviderId = sanitizeEnvelopeHeaderText(effectiveProviderId, 512)
+  const cleanNodeId = sanitizeEnvelopeHeaderText(originNodeId, 256)
   const cleanTurnId = sanitizeEnvelopeHeaderText(input.turnId, 256)
 
   return {

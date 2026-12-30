@@ -425,6 +425,47 @@ describe('Unified Session MCP <-> ControlPlaneService bridge', () => {
         await f.sessions.call('unified-session:list', { runtime: 'aiden' }, channelMeta),
       ).toMatchObject({ status: 'rejected', reason: 'channel-control-plane-unauthorized' })
 
+      // Bare providerId and providerIds array forms also fail closed for Channel callers
+      expect(
+        await f.sessions.call(
+          'unified-session:list',
+          { runtime: 'codex', params: { providerId: f.sshWorkspaceId } },
+          channelMeta,
+        ),
+      ).toMatchObject({ status: 'rejected', reason: 'channel-ssh-workspace-unauthorized' })
+
+      expect(
+        await f.sessions.call(
+          'unified-session:list',
+          { runtime: 'codex', params: { providerIds: [f.meshCodexProviderId] } },
+          channelMeta,
+        ),
+      ).toMatchObject({ status: 'rejected', reason: 'channel-remote-node-unauthorized' })
+
+      expect(
+        await f.sessions.call(
+          'unified-session:list',
+          { runtime: 'codex', params: { providerIds: ['openai', f.sshWorkspaceId] } },
+          channelMeta,
+        ),
+      ).toMatchObject({ status: 'rejected', reason: 'channel-ssh-workspace-unauthorized' })
+
+      expect(
+        await f.sessions.call(
+          'unified-session:list',
+          { runtime: 'codex', params: { providerId: 'acp-aiden' } },
+          channelMeta,
+        ),
+      ).toMatchObject({ status: 'rejected', reason: 'channel-control-plane-unauthorized' })
+
+      expect(
+        await f.sessions.call(
+          'unified-session:list',
+          { runtime: 'codex', params: { providerIds: ['aiden-local'] } },
+          channelMeta,
+        ),
+      ).toMatchObject({ status: 'rejected', reason: 'channel-control-plane-unauthorized' })
+
       const all = await f.cpService.listTasks()
       expect(all.ok && all.tasks.filter(t => t.providerId !== 'openai')).toEqual([])
 
@@ -485,6 +526,47 @@ describe('Unified Session MCP <-> ControlPlaneService bridge', () => {
 
       const noSource = await f.sessions.call('unified-session:list', { runtime: 'aiden' }, {})
       expect(noSource).toMatchObject({ status: 'rejected', reason: 'session-source-unavailable' })
+    } finally {
+      await f.close()
+    }
+  })
+
+  it('never leaks remote Mesh tasks on node="local" when zero local runtime targets exist', async () => {
+    const f = await makeFixture({ listTargets: async () => ({ targets: [] }) })
+    const callerMeta = { 'openai/threadId': 'local-caller-thread', 'openai/turnId': 'caller-turn-5' }
+    try {
+      const meshAidenProvider = formatMeshProviderId(f.peerNodeId, 'acp-aiden')
+      f.records.set(`${meshAidenProvider}::remote-aiden-1`, {
+        summary: {
+          contract: 'cordisx.platform-session-summary/v1',
+          schemaVersion: 1,
+          ref: { providerId: meshAidenProvider, remoteSessionId: 'remote-aiden-1' },
+          runtimeId: 'aiden',
+          model: { providerId: meshAidenProvider, modelId: 'aiden-pro' },
+          cwd: '/srv/gpu',
+          title: 'Remote Aiden Task',
+          state: 'active',
+          updatedAt: '2026-12-30T11:00:00.000Z',
+        },
+        turns: [],
+        submittedMessages: [],
+        steeredMessages: [],
+        resumedCount: 0,
+      })
+
+      const localAiden = await f.sessions.call(
+        'unified-session:list',
+        { runtime: 'aiden', node: 'local' },
+        callerMeta,
+      ) as { status: string; tasks: unknown[]; data: unknown[] }
+      expect(localAiden).toMatchObject({ status: 'observed', runtime: 'aiden', node: 'local', tasks: [], data: [] })
+
+      const mismatched = await f.sessions.call(
+        'unified-session:list',
+        { runtime: 'aiden', node: 'local', params: { providerIds: [meshAidenProvider] } },
+        callerMeta,
+      )
+      expect(mismatched).toMatchObject({ status: 'rejected', reason: 'node-target-mismatch' })
     } finally {
       await f.close()
     }

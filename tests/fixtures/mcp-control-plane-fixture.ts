@@ -5,6 +5,7 @@ import { vi } from 'vitest'
 import {
   type ControlPlaneAidenRuntime,
   type ControlPlanePlatformSource,
+  type ControlPlaneRuntimeTargetV1,
   ControlPlaneService,
   type ControlPlaneTaskDetailV1,
   type ControlPlaneTaskSummaryV1,
@@ -225,6 +226,7 @@ export async function setupUnifiedControlPlaneFixture(
   options?: {
     executionGuard?: (op: string, args: Record<string, unknown>, meta?: unknown) => Promise<unknown>
     bindControlPlaneInitially?: boolean
+    listTargets?: () => Promise<{ readonly targets: readonly ControlPlaneRuntimeTargetV1[] }>
   },
 ) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'cx-mcp-cp-'))
@@ -409,6 +411,9 @@ export async function setupUnifiedControlPlaneFixture(
   }
 
   const fakeAiden = createFakeAidenRuntime()
+  if (options?.listTargets) {
+    ;(fakeAiden.runtime as unknown as { listTargets: typeof options.listTargets }).listTargets = options.listTargets
+  }
   const cpService = new ControlPlaneService({
     stateDirectory: path.join(home, 'cp-state'),
     configPath: path.join(home, 'config.json'),

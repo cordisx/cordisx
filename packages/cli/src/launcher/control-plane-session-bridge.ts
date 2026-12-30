@@ -12,14 +12,18 @@ import { parseMeshProviderId } from '../mesh/protocol-v1.js'
 import { callerThreadId, callerTurnId } from './agent-bridge-context.js'
 import {
   asObject,
+  collectProviderRefs,
   type Data,
   extractSendText,
+  isAidenProviderId,
   isAidenTaskId,
   isBodyText,
   isControlPlanePrefixedId,
+  isControlPlaneProviderId,
   isControlPlaneSessionCandidate,
   isMeshPrefixedId,
   isSafeText,
+  isSshProviderId,
   isSshTaskId,
   mapControlPlaneError,
   matchPeerTargets,
@@ -166,9 +170,13 @@ async function handleList(ctx: DispatchContext): Promise<Result> {
       }
     }
     providerIds.push(...matchedIds)
-  } else if (nodeSelection?.mode === 'local' && providerIds.length === 0) {
-    const runtimes = await controlPlane.listRuntimes()
-    if (runtimes.ok) {
+  } else if (nodeSelection?.mode === 'local') {
+    if (providerIds.some(id => parseMeshProviderId(id) !== null)) {
+      return { status: 'rejected', reason: 'node-target-mismatch' }
+    }
+    if (providerIds.length === 0) {
+      const runtimes = await controlPlane.listRuntimes()
+      if (!runtimes.ok) return mapControlPlaneError(runtimes)
       const localIds = [
         ...new Set(
           runtimes.targets
@@ -176,6 +184,15 @@ async function handleList(ctx: DispatchContext): Promise<Result> {
             .map(target => target.providerId),
         ),
       ]
+      if (localIds.length === 0) {
+        return await ctx.postGuard(true, {
+          status: 'observed',
+          runtime: runtimeId,
+          ...(nodeStr ? { node: nodeStr } : {}),
+          tasks: [],
+          data: [],
+        })
+      }
       providerIds.push(...localIds)
     }
   }
@@ -612,6 +629,7 @@ export async function tryDispatchControlPlaneSession(
 
   const nodeStr = typeof args.node === 'string' ? args.node.trim() : undefined
   const isLocalLiteralNode = nodeStr === 'local' || nodeStr === 'self'
+  const providerRefs = collectProviderRefs(safeParams)
 
   // CRITICAL SECURITY BOUNDARY: Channel-scoped callers fail closed on remote Mesh peers,
   // paired SSH workspaces, and owner-scoped Control Plane runtimes (`aiden`).
@@ -619,7 +637,7 @@ export async function tryDispatchControlPlaneSession(
     if (
       (args.node !== undefined && !isLocalLiteralNode)
       || isMeshPrefixedId(args.sessionId)
-      || isMeshPrefixedId(safeParams.providerId)
+      || providerRefs.some(isMeshPrefixedId)
     ) {
       return {
         kind: 'handled',
@@ -633,7 +651,7 @@ export async function tryDispatchControlPlaneSession(
     if (
       (operation === 'create' && safeParams.sshWorkspaceId !== undefined)
       || isSshTaskId(args.sessionId)
-      || isSshTaskId(safeParams.providerId)
+      || providerRefs.some(ref => isSshTaskId(ref) || isSshProviderId(ref))
     ) {
       return {
         kind: 'handled',
@@ -644,7 +662,11 @@ export async function tryDispatchControlPlaneSession(
         },
       }
     }
-    if (args.runtime === 'aiden' || isAidenTaskId(args.sessionId) || isAidenTaskId(safeParams.providerId)) {
+    if (
+      args.runtime === 'aiden'
+      || isAidenTaskId(args.sessionId)
+      || providerRefs.some(ref => isAidenTaskId(ref) || isAidenProviderId(ref))
+    ) {
       return {
         kind: 'handled',
         result: {
@@ -677,7 +699,7 @@ export async function tryDispatchControlPlaneSession(
   const requiresControlPlane = args.runtime === 'aiden'
     || (operation === 'create' && safeParams.sshWorkspaceId !== undefined)
     || isControlPlanePrefixedId(args.sessionId)
-    || isControlPlanePrefixedId(safeParams.providerId)
+    || providerRefs.some(ref => isControlPlaneProviderId(ref) || isControlPlanePrefixedId(ref))
     || nodeSelection?.mode === 'peers'
     || nodeSelection?.mode === 'all'
 

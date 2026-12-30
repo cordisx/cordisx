@@ -394,8 +394,8 @@ function parseSource(value: unknown): MessageEnvelopeHeaderV1['source'] | null {
     const parsed: Record<string, unknown> = { sessionId: os.sessionId }
     if (
       !optionalString(os, 'runtimeId', 120, parsed)
-      || !optionalString(os, 'providerId', 256, parsed)
-      || !optionalString(os, 'nodeId', 128, parsed)
+      || !optionalString(os, 'providerId', 512, parsed)
+      || !optionalString(os, 'nodeId', 256, parsed)
       || !optionalString(os, 'turnId', 256, parsed)
       || !optionalString(os, 'label', 256, parsed)
     ) return null
