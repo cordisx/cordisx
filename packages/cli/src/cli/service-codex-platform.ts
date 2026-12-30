@@ -231,15 +231,14 @@ export function createServiceCodexPlatform(input: {
     listModels: input.backend.models,
     ...(input.localRuntimeConfigPath ? { localRuntimeConfigPath: input.localRuntimeConfigPath } : {}),
   })
-  const { liveControlActions: liveControlActionsFor, liveConnectionState: liveConnectionStateFor } =
-    createCodexLocalHistoryHooks({
-      isClosed: () => closed,
-      getFleet: () => fleet,
-      sessionActions: () => input.backend.sessionActions,
-      isPairedWorkspace: id => paired.available.some(ws => ws.id === id),
-      hasBackendInstance: () => !input.backend.instance || Boolean(input.backend.instance()),
-      readThreadMetadata: threadId => input.backend.nativeRequest('thread/read', { threadId, includeTurns: false }),
-    })
+  const historyHooks = createCodexLocalHistoryHooks({
+    isClosed: () => closed,
+    getFleet: () => fleet,
+    sessionActions: () => input.backend.sessionActions,
+    isPairedWorkspace: id => paired.available.some(ws => ws.id === id),
+    hasBackendInstance: () => !input.backend.instance || Boolean(input.backend.instance()),
+    readThreadMetadata: threadId => input.backend.nativeRequest('thread/read', { threadId, includeTurns: false }),
+  })
   const connection = async (config: CodexProviderConfig): Promise<CodexAppServerRpc> => {
     const instance = input.backend.instance?.()
     const current = () => !input.backend.instance || instance !== undefined && input.backend.instance() === instance
@@ -641,8 +640,8 @@ export function createServiceCodexPlatform(input: {
       base,
       localHistory,
       () => fleet !== undefined,
-      liveControlActionsFor,
-      liveConnectionStateFor,
+      historyHooks.liveControlActions,
+      historyHooks.liveConnectionState,
     )
     const baseCreate = input.webContinuation?.trackWebCreations(historyWrapped, () => input.backend.instance?.())
       ?? historyWrapped.createTask.bind(historyWrapped)
@@ -819,7 +818,7 @@ export function createServiceCodexPlatform(input: {
             .map(s => s.providerId) ?? [],
         warmFleetInBackground: () => void (!fleet && !closed && ensure().catch(() => undefined)),
         fallbackList,
-        liveControlActions: liveControlActionsFor,
+        liveControlActions: historyHooks.liveControlActions,
         projections: input.externalTasks?.()?.coordinatorTaskProjections?.(),
       }),
     readTask: async value => {
@@ -833,8 +832,8 @@ export function createServiceCodexPlatform(input: {
           request: value,
           fleetWarm: fleet !== undefined,
           liveRead: async req => await readFleetTaskWithMeshAlias(await ensure(), req),
-          liveControlActions: liveControlActionsFor,
-          liveConnectionState: liveConnectionStateFor,
+          liveControlActions: historyHooks.liveControlActions,
+          liveConnectionState: historyHooks.liveConnectionState,
         })
       return enrichReadWithChannelTask(res, projections)
     },
