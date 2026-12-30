@@ -39,6 +39,7 @@ import {
 export { MESH_COMMAND_HELP }
 import { executeMeshSyncSubcommand } from './mesh-sync-command.js'
 import { executeMeshTopologySubcommand } from './mesh-topology-command.js'
+import { executeMeshUpdateSubcommand } from './mesh-update-command.js'
 import type { CordisXCliRuntime } from './run-runtime.js'
 import { rootFromConfigPath } from './run-support.js'
 import { readSupervisorState } from './supervisor-state.js'
@@ -181,6 +182,32 @@ export async function executeMeshCommand(
     return { output: MESH_COMMAND_HELP }
   }
 
+  if (subcommand === 'update') {
+    const profileIdx = argv.indexOf('--profile')
+    const pId = profileIdx >= 0 && argv[profileIdx + 1] ? argv[profileIdx + 1]! : 'default'
+    const homeDir = options.homeDir
+      ?? rootFromConfigPath(resolveHomeConfigPath({ env, ...(options.homedir ? { homedir: options.homedir } : {}) }))
+    const ep = await resolveDefaultEndpointUrls(homeDir, pId, env)
+    const origin = options.managerOrigin ?? ep.managerLocalOrigin
+    const advertise = ep.advertiseUrl
+    return await executeMeshUpdateSubcommand({
+      rawArgs: argv.slice(1),
+      tryDaemonRequest: input => tryDaemonMeshRequest({ managerOrigin: origin, ...input, fetchImpl }),
+      createLocalService: () =>
+        new MeshNodeService({
+          homeDir,
+          fetch: fetchImpl,
+          autoInitIfPresent: false,
+          getEndpoints: () => [{
+            transport: advertise.startsWith('https://') ? 'https' : 'lan-http',
+            url: advertise.replace(/\/+$/u, ''),
+            priority: 10,
+          }],
+        }),
+      createError: (message, code) => new CordisXMeshCommandError(message, code ? { code } : {}),
+    })
+  }
+
   const validSubcommands = new Set([
     'init',
     'invite',
@@ -199,7 +226,7 @@ export async function executeMeshCommand(
   ])
   if (!validSubcommands.has(subcommand)) {
     throw new CordisXMeshCommandError(
-      `Unknown mesh subcommand: "${subcommand}" (expected init, invite, join, peers, status, zones, policy, endpoint, sync, topology, capabilities, invoke, discover-ssh, or revoke)`,
+      `Unknown mesh subcommand: "${subcommand}" (expected init, invite, join, peers, status, zones, policy, endpoint, sync, topology, capabilities, invoke, discover-ssh, update, or revoke)`,
       { code: 'invalid-request' },
     )
   }

@@ -929,3 +929,45 @@ export async function buildMeshStatusResponse(input: {
     ...(Object.keys(endpointOverrides).length > 0 ? { peerEndpointOverrides: endpointOverrides } : {}),
   }
 }
+
+export async function resolveZonePeerLinkPolicy(
+  zoneRuntimes: ReadonlyMap<MeshZoneId, MeshZoneRuntime>,
+  nodeId: string,
+  zoneId?: MeshZoneId,
+): Promise<MeshPeerLinkPolicy | undefined> {
+  if (zoneId) return await zoneRuntimes.get(zoneId)?.registry.getLinkPolicy(nodeId)
+  for (const rt of zoneRuntimes.values()) {
+    const policy = await rt.registry.getLinkPolicy(nodeId)
+    if (policy) return policy
+  }
+  return undefined
+}
+
+export async function resolveZonePeerEndpointOverrides(
+  zoneRuntimes: ReadonlyMap<MeshZoneId, MeshZoneRuntime>,
+  nodeId: string,
+  zoneId?: MeshZoneId,
+): Promise<readonly MeshEndpoint[] | undefined> {
+  if (zoneId) return await zoneRuntimes.get(zoneId)?.registry.getEndpointOverrides(nodeId)
+  for (const rt of zoneRuntimes.values()) {
+    const overrides = await rt.registry.getEndpointOverrides(nodeId)
+    if (overrides) return overrides
+  }
+  return undefined
+}
+
+export async function resolveZoneRuntimeForEndpointUpdate(
+  zoneRuntimes: ReadonlyMap<MeshZoneId, MeshZoneRuntime>,
+  nodeId: string,
+  zoneId?: MeshZoneId,
+): Promise<MeshZoneRuntime | undefined> {
+  if (zoneId) {
+    const targetRt = zoneRuntimes.get(zoneId)
+    if (!targetRt) throw new Error(`Node is not joined to zone "${zoneId}"`)
+    return targetRt
+  }
+  for (const rt of zoneRuntimes.values()) {
+    if (await rt.registry.getPeer(nodeId)) return rt
+  }
+  return undefined
+}

@@ -6,6 +6,7 @@ import type { MeshTasksModelsWireResponse } from '../providers/mesh-peer-provide
 import { MAX_CHANNEL_MEDIA_HTTP_BODY_BYTES } from './channel-chat-types.js'
 import { handleMeshCapabilityPeerRoutes } from './http-routes-capabilities.js'
 import { handleMeshChannelPeerRoutes } from './http-routes-channels.js'
+import { handleMeshSystemUpdatePeerRoutes } from './http-routes-system-update.js'
 import { handleMeshUsagePeerRoutes } from './http-routes-usage.js'
 import { handleMeshWorkspacePeerRoutes } from './http-routes-workspaces.js'
 import {
@@ -218,6 +219,18 @@ export async function handleMeshPeerHttpRoutes(input: {
 
   if (
     await handleMeshWorkspacePeerRoutes({
+      request,
+      response,
+      url,
+      method,
+      parsedBody: parsedBodyForZone,
+      verified,
+      service,
+    })
+  ) return true
+
+  if (
+    await handleMeshSystemUpdatePeerRoutes({
       request,
       response,
       url,

@@ -19,6 +19,7 @@ import { decodePrincipalAssertionHeader } from './auth.js'
 import { handleMeshCapabilityLocalManagerRoutes } from './http-routes-capabilities.js'
 import { handleMeshChannelLocalManagerRoutes } from './http-routes-channels.js'
 import { handleMeshModelServicesLocalManagerRoutes } from './http-routes-model-services.js'
+import { handleMeshSystemUpdateLocalManagerRoutes } from './http-routes-system-update.js'
 import { handleMeshPhase2LocalManagerRoutes } from './http-routes-phase2.js'
 import {
   handleMeshDiscoveryLocalManagerRoutes,
@@ -532,6 +533,20 @@ export async function handleMeshLocalManagerApiRoutes(input: {
 
   if (
     await handleMeshModelServicesLocalManagerRoutes({
+      method,
+      pathname,
+      ...(body ? { body } : {}),
+      principal,
+      ...(input.canManageMesh !== undefined ? { canManageMesh: input.canManageMesh } : {}),
+      response,
+      service,
+    })
+  ) {
+    return true
+  }
+
+  if (
+    await handleMeshSystemUpdateLocalManagerRoutes({
       method,
       pathname,
       ...(body ? { body } : {}),
