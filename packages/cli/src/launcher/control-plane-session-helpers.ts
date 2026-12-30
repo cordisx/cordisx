@@ -1,4 +1,3 @@
-import { resolveMeshNodeSelection } from '../cli/task-command.js'
 import {
   type ControlPlaneErrorEnvelopeV1,
   type ControlPlaneRuntimeIdV1,
@@ -10,7 +9,13 @@ import {
 import { inferRuntimeId } from '../control-plane/service-projections.js'
 import type { ControlPlaneService } from '../control-plane/service.js'
 import { MeshIdentityStore } from '../mesh/identity-store.js'
-import { formatMeshProviderId, parseMeshProviderId } from '../mesh/protocol-v1.js'
+import { MeshPeerRegistry } from '../mesh/peer-registry.js'
+import {
+  formatMeshProviderId,
+  MESH_DEFAULT_ZONE_ID,
+  type MeshNodeDescriptor,
+  parseMeshProviderId,
+} from '../mesh/protocol-v1.js'
 import {
   formatMessageEnvelope,
   type MessageEnvelopeOriginSessionV1,
@@ -160,6 +165,39 @@ export function extractSendText(input: unknown): string | undefined {
   return isBodyText(joined) ? joined : undefined
 }
 
+async function resolveMeshNodeSelectionLocal(homeDir: string, selector: string): Promise<NodeSelection> {
+  const identityStore = new MeshIdentityStore(homeDir)
+  const self = await identityStore.load()
+  if (self && (self.nodeId === selector || self.displayName.toLowerCase() === selector.toLowerCase())) {
+    return { mode: 'local' }
+  }
+  const zoneIds = self?.zoneIds?.length
+    ? [...new Set([MESH_DEFAULT_ZONE_ID, ...self.zoneIds])]
+    : [MESH_DEFAULT_ZONE_ID]
+  const peerMap = new Map<string, MeshNodeDescriptor>()
+  for (const zoneId of zoneIds) {
+    const peerRegistry = zoneId === MESH_DEFAULT_ZONE_ID
+      ? new MeshPeerRegistry(homeDir)
+      : new MeshPeerRegistry(homeDir, { zoneId })
+    const zonePeers = await peerRegistry.listPeers()
+    for (const peer of zonePeers) {
+      if (peer.nodeId === self?.nodeId) continue
+      if (!peerMap.has(peer.nodeId)) peerMap.set(peer.nodeId, peer)
+    }
+  }
+  const matched = [...peerMap.values()].filter(
+    peer =>
+      peer.nodeId === selector
+      || peer.displayName.toLowerCase() === selector.toLowerCase()
+      || peer.groups.includes(selector.toLowerCase()),
+  )
+  if (matched.length === 0) {
+    if (/^node_[0-9a-f]{24}$/u.test(selector)) return { mode: 'peers', nodeIds: [selector] }
+    throw new Error(`Unknown Mesh peer node or group "${selector}"`)
+  }
+  return { mode: 'peers', nodeIds: matched.map(peer => peer.nodeId) }
+}
+
 export async function resolveNodeArgument(
   nodeRaw: unknown,
   homeDir: string | undefined,
@@ -184,7 +222,7 @@ export async function resolveNodeArgument(
     }
   }
   try {
-    const selection = await resolveMeshNodeSelection(homeDir, selector)
+    const selection = await resolveMeshNodeSelectionLocal(homeDir, selector)
     return { ok: true, selection }
   } catch (error) {
     return {
