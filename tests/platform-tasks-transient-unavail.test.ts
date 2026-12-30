@@ -311,4 +311,134 @@ describe('service-local-history-router: large-transcript supportedControlActions
       localHistory.close()
     }
   })
+
+  it('enriches local Codex list summaries with liveControlActions without overwriting existing actions or offline providers', async () => {
+    const root = await makeTempDir('cx-list-control-actions-')
+    const codexHome = path.join(root, '.codex')
+    const cacheDir = path.join(root, 'cache')
+    const liveSessionId = '01a23af7-859e-74b0-a5f1-48f2a0ffb9b1'
+    const offlineSessionId = '01a23af7-859e-74b0-a5f1-48f2a0ffb9b2'
+    const sessionsDir = path.join(codexHome, 'sessions/2026/12/03')
+    await mkdir(sessionsDir, { recursive: true })
+    await writeFile(
+      path.join(sessionsDir, `rollout-2026-12-03T16-13-49-${liveSessionId}.jsonl`),
+      [
+        JSON.stringify({
+          timestamp: '2026-12-03T08:13:49.000Z',
+          type: 'session_meta',
+          payload: { id: liveSessionId, cwd: root, model_provider: 'aiden' },
+        }),
+        JSON.stringify({ type: 'event_msg', payload: { type: 'task_started', turn_id: 't1' } }),
+        JSON.stringify({
+          type: 'event_msg',
+          payload: { type: 'task_complete', turn_id: 't1', last_agent_message: 'ok' },
+        }),
+      ].join('\n') + '\n',
+    )
+    await writeFile(
+      path.join(sessionsDir, `rollout-2026-12-03T16-13-50-${offlineSessionId}.jsonl`),
+      [
+        JSON.stringify({
+          timestamp: '2026-12-03T08:13:50.000Z',
+          type: 'session_meta',
+          payload: { id: offlineSessionId, cwd: root, model_provider: 'offline-provider' },
+        }),
+        JSON.stringify({ type: 'event_msg', payload: { type: 'task_started', turn_id: 't1' } }),
+        JSON.stringify({
+          type: 'event_msg',
+          payload: { type: 'task_complete', turn_id: 't1', last_agent_message: 'ok' },
+        }),
+      ].join('\n') + '\n',
+    )
+
+    const localHistory = new LocalMultiRuntimeHistoryCatalog({
+      codexHome,
+      cacheDir,
+      agyHome: path.join(root, '.agy-missing'),
+      claudeHome: path.join(root, '.claude-missing'),
+      aidenHome: path.join(root, '.aiden-missing'),
+    })
+    const liveActions = ['rename-v1', 'fork', 'archive', 'delete'] as const
+    const platform = createServiceCodexPlatform({
+      backend: {
+        models: async () => ({
+          providers: [{ providerId: 'aiden', models: [{ id: 'gpt-6.1-terra', label: 'GPT 6.1 Terra' }] }],
+        }),
+        nativeRequest: vi.fn(async () => ({ data: [], nextCursor: null })) as never,
+        sessionActions: liveActions,
+      },
+      stateDirectory: root,
+      generation: 'owner',
+      localHistory,
+    })
+
+    try {
+      expect((await platform.listModels({})).ok).toBe(true)
+      const list = await platform.listTasks({ limit: 20 })
+      expect(list.ok).toBe(true)
+      if (list.ok) {
+        const liveRow = list.value.sessions.find(s => s.ref.remoteSessionId === liveSessionId)
+        const offlineRow = list.value.sessions.find(s => s.ref.remoteSessionId === offlineSessionId)
+        expect(liveRow?.supportedControlActions).toEqual([...liveActions])
+        expect(offlineRow?.supportedControlActions).toBeUndefined()
+      }
+    } finally {
+      await platform.close()
+      localHistory.close()
+    }
+  })
+
+  it('listServicePlatformTasks preserves pre-existing supportedControlActions and skips when liveControlActions returns undefined', async () => {
+    const { listServicePlatformTasks } = await import('../packages/cli/src/cli/service-local-history-router.js')
+    const baseSummary = {
+      contract: 'cordisx.platform-session/v1' as const,
+      schemaVersion: 1 as const,
+      hostId: 'local',
+      runtimeId: 'codex',
+      model: { providerId: 'openai', modelId: 'gpt-5-codex' },
+      cwd: '/tmp',
+      state: 'active' as const,
+    }
+    const existing = {
+      ...baseSummary,
+      ref: { providerId: 'openai', remoteSessionId: 's-existing' },
+      supportedControlActions: ['archive'] as const,
+    }
+    const missing = { ...baseSummary, ref: { providerId: 'openai', remoteSessionId: 's-missing' } }
+    const offline = { ...baseSummary, ref: { providerId: 'offline', remoteSessionId: 's-offline' } }
+
+    const res = await listServicePlatformTasks({
+      localHistory: undefined,
+      query: {},
+      externalSummaries: () => [],
+      activeMeshProviderIds: () => [],
+      warmFleetInBackground: () => {},
+      liveControlActions: s => (s.ref.providerId === 'openai' ? ['rename-v1', 'fork', 'archive', 'delete'] : undefined),
+      fallbackList: async () => ({
+        ok: true,
+        value: {
+          contract: 'cordisx.platform-session-page/v1',
+          schemaVersion: 1,
+          query: {},
+          snapshotId: 'snap-1',
+          sessions: [existing, missing, offline],
+          totalCount: 3,
+        },
+      }),
+    })
+    expect(res.ok).toBe(true)
+    if (res.ok) {
+      expect(res.value.sessions.find(s => s.ref.remoteSessionId === 's-existing')?.supportedControlActions).toEqual([
+        'archive',
+      ])
+      expect(res.value.sessions.find(s => s.ref.remoteSessionId === 's-missing')?.supportedControlActions).toEqual([
+        'rename-v1',
+        'fork',
+        'archive',
+        'delete',
+      ])
+      expect(res.value.sessions.find(s => s.ref.remoteSessionId === 's-offline')?.supportedControlActions)
+        .toBeUndefined()
+    }
+  })
 })

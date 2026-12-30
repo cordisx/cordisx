@@ -819,6 +819,7 @@ export function createServiceCodexPlatform(input: {
             .map(s => s.providerId) ?? [],
         warmFleetInBackground: () => void (!fleet && !closed && ensure().catch(() => undefined)),
         fallbackList,
+        liveControlActions: liveControlActionsFor,
         projections: input.externalTasks?.()?.coordinatorTaskProjections?.(),
       }),
     readTask: async value => {

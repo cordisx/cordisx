@@ -544,6 +544,33 @@ export function enrichReadWithChannelTask(
   }
 }
 
+function enrichPageWithLiveControlActions(
+  page: CordisXPlatformResult<CordisXSessionPage>,
+  liveControlActions?: (session: CordisXSessionSummary) => readonly PlatformSessionAction[] | undefined,
+): CordisXPlatformResult<CordisXSessionPage> {
+  if (!page.ok || !liveControlActions) return page
+  let changed = false
+  const sessions = page.value.sessions.map(session => {
+    if (session.supportedControlActions?.length) return session
+    const actions = liveControlActions(session)
+    if (!actions?.length) return session
+    changed = true
+    return {
+      ...session,
+      supportedControlActions: [...actions],
+    }
+  })
+  return changed
+    ? {
+      ok: true,
+      value: {
+        ...page.value,
+        sessions,
+      },
+    }
+    : page
+}
+
 export async function listServicePlatformTasks(input: {
   readonly localHistory: LocalMultiRuntimeHistoryCatalog | undefined
   readonly query: CordisXTasksListInput
@@ -553,6 +580,7 @@ export async function listServicePlatformTasks(input: {
   readonly activeMeshProviderIds: () => readonly string[]
   readonly warmFleetInBackground: () => void
   readonly fallbackList: (query: CordisXTasksListInput) => Promise<CordisXPlatformResult<CordisXSessionPage>>
+  readonly liveControlActions?: (session: CordisXSessionSummary) => readonly PlatformSessionAction[] | undefined
   readonly projections?: ReadonlyMap<string, CordisXChannelTaskProjection> | undefined
 }): Promise<CordisXPlatformResult<CordisXSessionPage>> {
   const persistedAcp = input.localAcpStateRoot
@@ -587,5 +615,8 @@ export async function listServicePlatformTasks(input: {
       fallbackList: input.fallbackList,
     })
     : await input.fallbackList(input.query)
-  return enrichPageWithChannelTasks(page, input.projections)
+  return enrichPageWithChannelTasks(
+    enrichPageWithLiveControlActions(page, input.liveControlActions),
+    input.projections,
+  )
 }
