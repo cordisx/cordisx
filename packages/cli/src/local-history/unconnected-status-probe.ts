@@ -199,9 +199,9 @@ async function readBoundedTailRecords(
 }
 
 function resolveCodexRawKind(recordsNewestFirst: readonly Record<string, unknown>[]): RawTailKind {
-  let sawActiveItem = false
   for (const record of recordsNewestFirst) {
     const type = typeof record.type === 'string' ? record.type : ''
+    if (type === 'error') return 'error'
     const payload = asObj(record.payload)
     if (type === 'event_msg' && payload) {
       const pt = typeof payload.type === 'string' ? payload.type : ''
@@ -210,23 +210,9 @@ function resolveCodexRawKind(recordsNewestFirst: readonly Record<string, unknown
       if (pt === 'error' || pt === 'turn_failed' || pt === 'stream_error') return 'error'
       if (pt === 'approval_required' || pt === 'request_user_input') return 'awaiting-approval-raw'
       if (pt === 'task_started') return 'running-raw'
-      if (
-        pt === 'item_started'
-        || pt === 'item_completed'
-        || pt === 'agent_message'
-        || pt === 'agent_reasoning'
-        || pt === 'token_count'
-      ) {
-        sawActiveItem = true
-      }
-    } else if (type === 'response_item') {
-      sawActiveItem = true
-    } else if (type === 'turn_context' || type === 'error') {
-      if (type === 'error') return 'error'
-      sawActiveItem = true
     }
   }
-  return sawActiveItem ? 'running-raw' : 'unknown'
+  return 'unknown'
 }
 
 function materializeCodexKind(

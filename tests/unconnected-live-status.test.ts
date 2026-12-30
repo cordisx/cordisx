@@ -353,6 +353,18 @@ describe('Unconnected live execution status detection', () => {
       await writeFile(compressed, 'zstd-bytes')
       await setFileMtime(compressed, nowMs - 10_000)
       expect(await probeCodexRolloutTailStatus(compressed, { nowMs, cache })).toBeUndefined()
+
+      // Legacy/simplified rollouts with user_message/agent_message and no task_started must NOT falsely report running.
+      const legacyNoLifecycle = path.join(dir, 'legacy.jsonl')
+      await writeFile(
+        legacyNoLifecycle,
+        [
+          JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: 'Hi' } }),
+          JSON.stringify({ type: 'event_msg', payload: { type: 'agent_message', message: 'Hello' } }),
+        ].join('\n') + '\n',
+      )
+      await setFileMtime(legacyNoLifecycle, nowMs - 5_000)
+      expect(await probeCodexRolloutTailStatus(legacyNoLifecycle, { nowMs, cache })).toBeUndefined()
     })
 
     it('enforces bounded hot set (<= 20 non-archived plain JSONL updated within 10 min) and ignores zombie SQLite inProgress rows', async () => {
