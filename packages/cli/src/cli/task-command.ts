@@ -6,6 +6,7 @@ import {
   type ControlPlaneErrorEnvelopeV1,
   type ControlPlaneReasoningEffortV1,
   type ControlPlaneRuntimeIdV1,
+  type ControlPlaneRuntimesListResultV1,
   type ControlPlaneTaskDetailV1,
   type ControlPlaneTaskLookupV1,
   type ControlPlaneTaskSummaryV1,
@@ -33,7 +34,7 @@ export const TASK_COMMAND_HELP = `Usage:
   cordisx task interrupt (<task-id|session-id> | --task <id> | --session <id>) [--node <nodeId|name>] [--turn <turn-id>] [--operation <id>] [--provider <id>] [--runtime <id>] [--json]
   cordisx task resume (<task-id|session-id> | --task <id> | --session <id>) [--node <nodeId|name>] [--operation <id>] [--provider <id>] [--runtime <id>] [--json]
   cordisx task events [<task-id|session-id> | --task <id> | --session <id>] [--node <nodeId|name>] [--after <seq>] [--count <n>] [--json]
-  cordisx task runtimes [--json]
+  cordisx task runtimes [--node <all|local|nodeId|name>] [--json]
 
 Unified Agent Control Plane CLI across Codex, Claude Code, AGY, DSH, and Aiden runtimes.
 All subcommands accept --app <id>, --profile <id>, --node <nodeId|displayName>, and --json.`
@@ -206,6 +207,58 @@ export async function resolveMeshNodeSelection(
     })
   }
   return { mode: 'peers', nodeIds: matched.map(p => p.nodeId) }
+}
+
+function filterRuntimesListForNode(
+  result: ControlPlaneRuntimesListResultV1,
+  options: {
+    readonly nodeSelection:
+      | { readonly mode: 'local' }
+      | { readonly mode: 'peers'; readonly nodeIds: readonly string[] }
+    readonly matchedProviders: readonly string[]
+    readonly nodeLabel: string
+    readonly runtimeId?: ControlPlaneRuntimeIdV1 | undefined
+  },
+): ControlPlaneRuntimesListResultV1 {
+  const matchedSet = new Set(options.matchedProviders)
+  const filteredTargets = result.targets.filter(target => {
+    if (!matchedSet.has(target.providerId)) return false
+    if (options.runtimeId && target.runtimeId !== options.runtimeId) return false
+    const parsed = parseMeshProviderId(target.providerId)
+    if (options.nodeSelection.mode === 'local') {
+      return parsed === null
+    }
+    return parsed !== null && options.nodeSelection.nodeIds.includes(parsed.nodeId)
+  })
+  const activeRuntimeIds = new Set(filteredTargets.map(target => target.runtimeId))
+  const filteredRuntimes = result.runtimes.map(item => {
+    if (activeRuntimeIds.has(item.runtimeId)) {
+      return {
+        runtimeId: item.runtimeId,
+        label: item.label,
+        state: 'ready' as const,
+        capabilities: item.capabilities,
+      }
+    }
+    const diagnostic = options.nodeSelection.mode === 'local'
+      ? (item.state === 'unavailable' && item.diagnostic
+        ? item.diagnostic
+        : `No active local ${item.label} target`)
+      : `No active ${item.label} target on Mesh node "${options.nodeLabel}"`
+    return {
+      runtimeId: item.runtimeId,
+      label: item.label,
+      state: 'unavailable' as const,
+      capabilities: item.capabilities,
+      diagnostic,
+    }
+  })
+  return {
+    ...result,
+    runtimes: filteredRuntimes,
+    targets: filteredTargets,
+    sshWorkspaces: options.nodeSelection.mode === 'peers' ? [] : result.sshWorkspaces,
+  }
 }
 
 function printTaskDetail(detail: ControlPlaneTaskDetailV1, stdout: (line: string) => void): void {
@@ -476,14 +529,23 @@ export async function runTaskCommand(
       token: discovered.token,
     })
 
+    let resolvedNodeSelection: Awaited<ReturnType<typeof resolveMeshNodeSelection>> | undefined
+    let prefetchedRuntimes: ControlPlaneRuntimesListResultV1 | undefined
+    let nodeMatchedProviders: readonly string[] | undefined
+
     if (nodeFlag !== undefined && providerIds.length === 0) {
       const nodeSelection = await resolveMeshNodeSelection(scope.homeDir, nodeFlag)
+      resolvedNodeSelection = nodeSelection
       if (nodeSelection.mode !== 'all') {
         const runtimesRes = await client.runtimes.list()
         if (!runtimesRes.ok) rejectEnvelope(runtimesRes, json, stdout)
+        prefetchedRuntimes = runtimesRes
         const allTargetProviders = [...new Set(runtimesRes.targets.map(t => t.providerId))]
         const matchedProviders = nodeSelection.mode === 'local'
-          ? allTargetProviders.filter(id => parseMeshProviderId(id) === null)
+          ? allTargetProviders.filter(id =>
+            parseMeshProviderId(id) === null
+            && (!runtimeId || runtimesRes.targets.some(t => t.providerId === id && t.runtimeId === runtimeId))
+          )
           : allTargetProviders.filter(id => {
             const parsed = parseMeshProviderId(id)
             return parsed !== null
@@ -501,7 +563,8 @@ export async function runTaskCommand(
             stdout,
           )
         }
-        if (subcommand === 'list') {
+        nodeMatchedProviders = matchedProviders
+        if (subcommand === 'list' || subcommand === 'runtimes') {
           providerIds.push(...matchedProviders)
         } else if (matchedProviders[0]) {
           providerIds.push(matchedProviders[0])
@@ -511,8 +574,16 @@ export async function runTaskCommand(
     const effectiveSingleProviderId = providerIds[0] ?? singleProviderId
 
     if (subcommand === 'runtimes') {
-      const result = await client.runtimes.list()
-      if (!result.ok) rejectEnvelope(result, json, stdout)
+      const rawResult = prefetchedRuntimes ?? await client.runtimes.list()
+      if (!rawResult.ok) rejectEnvelope(rawResult, json, stdout)
+      const result = resolvedNodeSelection && resolvedNodeSelection.mode !== 'all'
+        ? filterRuntimesListForNode(rawResult, {
+          nodeSelection: resolvedNodeSelection,
+          matchedProviders: nodeMatchedProviders ?? [],
+          nodeLabel: nodeFlag ?? '',
+          runtimeId,
+        })
+        : rawResult
       if (json) {
         stdout(JSON.stringify(result, null, 2))
         return

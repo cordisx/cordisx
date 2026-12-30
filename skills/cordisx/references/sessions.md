@@ -1,11 +1,13 @@
 # Unified session operations
 
 For local profile-owner operations from a terminal or external coding agent
-(creating tasks across `codex`, `claude-code`, `agy`, `dsh`, and `aiden`, sending
-messages to idle chats, steering active Codex turns, pairing SSH workspaces, or
-calling loopback `/control-plane/v1` without fabricating `--source-session`),
-prefer [the Unified Control Plane guide](control-plane.md) (`cordisx task` and
-`cordisx codex chats send|steer|turn-status`).
+(creating tasks across `codex`, `claude-code`, `agy`, `dsh`, and `aiden` locally
+or on Mesh peer devices via `--node`, sending messages to idle chats, steering
+active Codex turns, pairing SSH workspaces, or calling loopback
+`/control-plane/v1` without fabricating `--source-session`), prefer
+[the Unified Control Plane guide](control-plane.md) (`cordisx task` and
+`cordisx codex chats send|steer|turn-status`). Never improvise ad-hoc raw SSH
+commands to spawn remote agents when Mesh Control Plane is available.
 
 To inspect recent user actions or recordings from CordisX sidebar panes on demand,
 run `cordisx pane-activity summary` (or `tail` / `list` / `recordings`, auto-scoped
@@ -47,15 +49,20 @@ management mailbox. A Channel ACP source uses on-request approval. These
 settings do not guarantee read isolation, and same-user processes are not
 isolated by session ownership.
 
-Codex supports its native operations. Eligible `claude-code`, `agy` and `dsh`
-sessions created by these tools support `session_list`, `session_read`,
-`session_watch`, `session_create` with `kind: task`, `session_send` with
-`mode: start` and text input, `session_interrupt`, `session_requests`, and
-`session_update` for a compatible provider and model. Claude sessions also
-support `session_update` with `action: settings` and `params.effort` when the
-actual session advertises and confirms it. Other actions can return
-unavailable. External `session_read` history contains bounded user and final
-assistant text, not every native item; honor `historyComplete: false`.
+Codex supports its native operations. Unified MCP `session_create`,
+`session_list`, `session_read`, `session_send`, and `session_interrupt` route
+through the shared `ControlPlaneService` core and also accept optional `node`
+(for authorized cross-device Mesh targeting) and `runtime: "aiden"`, while
+Channel callers remain fail-closed on unauthorized remote targets. Eligible
+`claude-code`, `agy`, `dsh`, and `aiden` sessions created by these tools support
+`session_list`, `session_read`, `session_watch`, `session_create` with
+`kind: task`, `session_send` with `mode: start` and text input,
+`session_interrupt`, `session_requests`, and `session_update` for a compatible
+provider and model. Claude sessions also support `session_update` with
+`action: settings` and `params.effort` when the actual session advertises and
+confirms it. Other actions can return unavailable. External `session_read`
+history contains bounded user and final assistant text, not every native item;
+honor `historyComplete: false`.
 
 For an external task, specify `params.prompt`; optionally specify `projectId`,
 `providerId` and `model`. Claude also accepts an `effort` candidate; the

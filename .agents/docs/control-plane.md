@@ -55,23 +55,23 @@ Security invariants on the loopback listener:
 
 Every operation returns a versioned `control-plane/v1` envelope (`ok: true`) or `cordisx.control-plane.error/v1` (`ok: false`, structured `error.code`, `error.message`, `error.retryable`, and optional `error.operationId`).
 
-| Domain      | RPC method         | HTTP route                                       | CLI equivalent                                                |
-| ----------- | ------------------ | ------------------------------------------------ | ------------------------------------------------------------- |
-| `runtimes`  | `runtimes.list`    | `GET /control-plane/v1/runtimes`                 | `cordisx task runtimes [--json]`                              |
-| `tasks`     | `tasks.list`       | `GET /control-plane/v1/tasks`                    | `cordisx task list [filters] [--json]`                        |
-| `tasks`     | `tasks.get`        | `GET /control-plane/v1/tasks/:taskId`            | `cordisx task get <id> [--json]`                              |
-| `tasks`     | `tasks.create`     | `POST /control-plane/v1/tasks`                   | `cordisx task create [--runtime <id>] [--message <t>]`        |
-| `tasks`     | `tasks.send`       | `POST /control-plane/v1/tasks/:taskId/send`      | `cordisx task send <id> --message <t>` / `codex chats send`   |
-| `tasks`     | `tasks.steer`      | `POST /control-plane/v1/tasks/:taskId/steer`     | `cordisx task steer <id> [--turn <id>]` / `codex chats steer` |
-| `tasks`     | `tasks.interrupt`  | `POST /control-plane/v1/tasks/:taskId/interrupt` | `cordisx task interrupt <id> [--turn <id>] [--json]`          |
-| `tasks`     | `tasks.resume`     | `POST /control-plane/v1/tasks/:taskId/resume`    | `cordisx task resume <id> [--json]`                           |
-| `tasks`     | _(SSE stream)_     | `GET /control-plane/v1/tasks/:taskId/events`     | `cordisx task events [<id>] [--after <seq>] [--json]`         |
-| `providers` | `providers.list`   | `GET /control-plane/v1/providers`                | `POST /control-plane/v1/rpc` (`providers.list`)               |
-| `providers` | `providers.save`   | `POST /control-plane/v1/providers`               | `POST /control-plane/v1/rpc` (`providers.save`)               |
-| `providers` | `providers.verify` | `POST /control-plane/v1/providers/verify`        | `POST /control-plane/v1/rpc` (`providers.verify`)             |
-| `plugins`   | `plugins.list`     | `GET /control-plane/v1/plugins`                  | `POST /control-plane/v1/rpc` (`plugins.list`)                 |
-| `plugins`   | `plugins.enable`   | `POST /control-plane/v1/plugins/:id/enable`      | `POST /control-plane/v1/rpc` (`plugins.enable`)               |
-| `plugins`   | `plugins.disable`  | `POST /control-plane/v1/plugins/:id/disable`     | `POST /control-plane/v1/rpc` (`plugins.disable`)              |
+| Domain      | RPC method         | HTTP route                                       | CLI equivalent                                                                        |
+| ----------- | ------------------ | ------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `runtimes`  | `runtimes.list`    | `GET /control-plane/v1/runtimes`                 | `cordisx task runtimes [--node <all\|local\|nodeId\|name>] [--json]`                  |
+| `tasks`     | `tasks.list`       | `GET /control-plane/v1/tasks`                    | `cordisx task list [--node <all\|local\|nodeId\|name>] [filters] [--json]`            |
+| `tasks`     | `tasks.get`        | `GET /control-plane/v1/tasks/:taskId`            | `cordisx task get <id> [--node <nodeId\|name>] [--json]`                              |
+| `tasks`     | `tasks.create`     | `POST /control-plane/v1/tasks`                   | `cordisx task create [--node <nodeId\|name>] [--runtime <id>] [--message <t>]`        |
+| `tasks`     | `tasks.send`       | `POST /control-plane/v1/tasks/:taskId/send`      | `cordisx task send <id> [--node <nodeId\|name>] --message <t>` / `codex chats send`   |
+| `tasks`     | `tasks.steer`      | `POST /control-plane/v1/tasks/:taskId/steer`     | `cordisx task steer <id> [--node <nodeId\|name>] [--turn <id>]` / `codex chats steer` |
+| `tasks`     | `tasks.interrupt`  | `POST /control-plane/v1/tasks/:taskId/interrupt` | `cordisx task interrupt <id> [--node <nodeId\|name>] [--turn <id>] [--json]`          |
+| `tasks`     | `tasks.resume`     | `POST /control-plane/v1/tasks/:taskId/resume`    | `cordisx task resume <id> [--node <nodeId\|name>] [--json]`                           |
+| `tasks`     | _(SSE stream)_     | `GET /control-plane/v1/tasks/:taskId/events`     | `cordisx task events [<id>] [--node <nodeId\|name>] [--after <seq>] [--json]`         |
+| `providers` | `providers.list`   | `GET /control-plane/v1/providers`                | `POST /control-plane/v1/rpc` (`providers.list`)                                       |
+| `providers` | `providers.save`   | `POST /control-plane/v1/providers`               | `POST /control-plane/v1/rpc` (`providers.save`)                                       |
+| `providers` | `providers.verify` | `POST /control-plane/v1/providers/verify`        | `POST /control-plane/v1/rpc` (`providers.verify`)                                     |
+| `plugins`   | `plugins.list`     | `GET /control-plane/v1/plugins`                  | `POST /control-plane/v1/rpc` (`plugins.list`)                                         |
+| `plugins`   | `plugins.enable`   | `POST /control-plane/v1/plugins/:id/enable`      | `POST /control-plane/v1/rpc` (`plugins.enable`)                                       |
+| `plugins`   | `plugins.disable`  | `POST /control-plane/v1/plugins/:id/disable`     | `POST /control-plane/v1/rpc` (`plugins.disable`)                                      |
 
 ### Idempotency, idle send, and active-turn steering
 
@@ -85,23 +85,56 @@ Every operation returns a versioned `control-plane/v1` envelope (`ok: true`) or 
 ### CLI quickstart (`cordisx task` and `cordisx codex chats`)
 
 ```bash
-cordisx task runtimes --json
-cordisx task create --runtime codex --model gpt-5.4 --effort high --fast true --cwd /path/to/repo --message "Inspect service-owner" --operation op_1 --json
+cordisx task runtimes [--node <all|local|nodeId|name>] --json
+cordisx task create [--node <nodeId|name>] --runtime codex --model gpt-5.4 --effort high --fast true --cwd /path/to/repo --message "Inspect service-owner" --operation op_1 --json
 cordisx task create --runtime agy --cwd /path/to/repo --message "Audit UI layout" --json
 cordisx task create --runtime aiden --cwd /path/to/repo --message "Summarize changes" --json
-cordisx task list [--runtime <id>] [--cwd <path>] [--search <text>] --json
-cordisx task get <task-id|session-id> --json
-cordisx task send <task-id|session-id> --message "Run focused tests" --operation op_2 --json
-cordisx task steer <task-id|session-id> [--turn <turn-id>] --message "Keep files <= 1000 lines" --operation op_3 --json
-cordisx task interrupt <task-id|session-id> [--turn <turn-id>] --json
-cordisx task resume <task-id|session-id> --json
-cordisx task events [<task-id|session-id>] [--after <seq>] [--count <n>] --json
+cordisx task list [--node <all|local|nodeId|name>] [--runtime <id>] [--cwd <path>] [--search <text>] --json
+cordisx task get <task-id|session-id> [--node <nodeId|name>] --json
+cordisx task send <task-id|session-id> [--node <nodeId|name>] --message "Run focused tests" --operation op_2 --json
+cordisx task steer <task-id|session-id> [--node <nodeId|name>] [--turn <turn-id>] --message "Keep files <= 1000 lines" --operation op_3 --json
+cordisx task interrupt <task-id|session-id> [--node <nodeId|name>] [--turn <turn-id>] --json
+cordisx task resume <task-id|session-id> [--node <nodeId|name>] --json
+cordisx task events [<task-id|session-id>] [--node <nodeId|name>] [--after <seq>] [--count <n>] --json
 
 # Codex-specific CLI aliases
 cordisx codex chats turn-status --session <session-id> [--turn <turn-id>] --json
 cordisx codex chats send --session <session-id> --message "Follow-up prompt" --operation op_4 --json
 cordisx codex chats steer --session <session-id> [--turn <turn-id>] --message "Revised instruction" --operation op_5 --json
 ```
+
+## Cross-device Mesh task deployment
+
+When operating across paired CordisX Mesh devices or servers, use the Control Plane `--node` selector (or unified MCP `session_*` tools backed by `ControlPlaneService`) rather than improvising ad-hoc raw SSH commands to spawn remote agents:
+
+1. **Discover online Mesh peers**:
+   ```bash
+   cordisx mesh peers --json
+   # or list advertised Mesh devices and capabilities:
+   cordisx device list --json
+   ```
+2. **Inspect remote runtimes, models, and project paths**:
+   ```bash
+   cordisx task runtimes --node <name> --json
+   # If remote --cwd is omitted, inspect recent remote tasks to reuse an existing workspace path (or ask the user):
+   cordisx task list --node <name> --limit 10 --json
+   ```
+   `cordisx task runtimes --node <local|nodeId|name>` filters `targets` to the selected node's providers, clears local `sshWorkspaces` when targeting a remote Mesh peer, and updates `runtimes` readiness to reflect what that node actually offers (`--node all` returns the full fleet catalog).
+3. **Create a remote task**:
+   ```bash
+   cordisx task create --node <name> --runtime <rt> --cwd <path> \
+     --message "Run remote checks" --operation op_mesh_1 --json
+   ```
+   In-session unified MCP tools (`session_create`, `session_list`, `session_read`, `session_send`, `session_interrupt`) also run over `ControlPlaneService` and accept optional `node` and `runtime: "aiden"`; Channel-originated callers fail closed on unauthorized remote `node` or `sshWorkspaceId` targets.
+4. **Track, stream, send, steer, or interrupt**:
+   ```bash
+   # Pass the full mesh:<nodeId>:<provider>::<sessionId> taskId or a bare sessionId with --node <name>
+   cordisx task get <taskId> --json
+   cordisx task events <taskId> --json
+   cordisx task steer <taskId> --message "Focus on failing cases" --operation op_mesh_steer_1 --json
+   cordisx task send <taskId> --message "Report summary" --operation op_mesh_send_1 --json
+   cordisx task interrupt <taskId> --json
+   ```
 
 ## Paired remote SSH workspaces (`cordisx ssh-workspace`)
 

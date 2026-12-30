@@ -6,14 +6,14 @@ Check `cordisx task --help` and `cordisx ssh-workspace --help` first to confirm 
 
 ## 1. Symmetrical task & runtime CLI (`cordisx task` and `cordisx codex chats`)
 
-All `cordisx task` subcommands accept `--app <id>`, `--profile <id>`, and `--json`. Local profile owners authenticate automatically via the profile's `0600` loopback Control Plane token and never need to fabricate `--source-session`, `CODEX_THREAD_ID`, or a renderer `observationId`.
+All `cordisx task` subcommands accept `--app <id>`, `--profile <id>`, `--node <all|local|nodeId|name>`, and `--json`. Local profile owners authenticate automatically via the profile's `0600` loopback Control Plane token and never need to fabricate `--source-session`, `CODEX_THREAD_ID`, or a renderer `observationId`.
 
 ```bash
 # Discover live runtimes (codex, claude-code, agy, dsh, aiden), models, efforts, and paired SSH workspaces
-cordisx task runtimes --json
+cordisx task runtimes [--node <all|local|nodeId|name>] --json
 
-# Create a task on any supported runtime (local cwd or paired SSH workspace)
-cordisx task create --runtime codex --model gpt-5.4 --effort high --fast true \
+# Create a task on any supported runtime (local cwd, remote Mesh peer, or paired SSH workspace)
+cordisx task create [--node <nodeId|name>] --runtime codex --model gpt-5.4 --effort high --fast true \
   --cwd /abs/path/to/repo --title "Refactor auth" --message "Inspect service-owner" \
   --operation op_unique_1 --json
 
@@ -21,24 +21,56 @@ cordisx task create --runtime agy --cwd /abs/path/to/repo --message "Audit UI la
 cordisx task create --runtime aiden --cwd /abs/path/to/repo --message "Summarize changes" --json
 cordisx task create --ssh-workspace <workspace-id> --message "Check remote build" --json
 
-# List and inspect tasks (accepts <providerId::sessionId> or bare <sessionId>)
-cordisx task list [--runtime <id>] [--provider <id>] [--cwd <path>] [--search <text>] [--limit <n>] --json
-cordisx task get <task-id|session-id> --json
+# List and inspect tasks (accepts <providerId::sessionId>, mesh:<nodeId>:<provider>::<sessionId>, or bare <sessionId>)
+cordisx task list [--node <all|local|nodeId|name>] [--runtime <id>] [--provider <id>] [--cwd <path>] [--search <text>] [--limit <n>] --json
+cordisx task get <task-id|session-id> [--node <nodeId|name>] --json
 
 # Send a follow-up prompt to an existing idle chat (auto-resumes unloaded Codex threads)
-cordisx task send <task-id|session-id> --message "Run focused tests" --operation op_send_1 --json
+cordisx task send <task-id|session-id> [--node <nodeId|name>] --message "Run focused tests" --operation op_send_1 --json
 cordisx codex chats send --session <session-id> --message "Run focused tests" --operation op_send_1 --json
 
 # Steer an active in-progress Codex turn (exact --turn <id> or current active turn; never starts a new turn)
 cordisx codex chats turn-status --session <session-id> [--turn <turn-id>] --json
-cordisx task steer <task-id|session-id> [--turn <turn-id>] --message "Keep files <= 1000 lines" --operation op_steer_1 --json
+cordisx task steer <task-id|session-id> [--node <nodeId|name>] [--turn <turn-id>] --message "Keep files <= 1000 lines" --operation op_steer_1 --json
 cordisx codex chats steer --session <session-id> [--turn <turn-id>] --message "Keep files <= 1000 lines" --operation op_steer_1 --json
 
 # Interrupt an active turn, resume an unloaded session, or stream live SSE events
-cordisx task interrupt <task-id|session-id> [--turn <turn-id>] --json
-cordisx task resume <task-id|session-id> --json
-cordisx task events [<task-id|session-id>] [--after <sequence>] [--count <n>] --json
+cordisx task interrupt <task-id|session-id> [--node <nodeId|name>] [--turn <turn-id>] --json
+cordisx task resume <task-id|session-id> [--node <nodeId|name>] --json
+cordisx task events [<task-id|session-id>] [--node <nodeId|name>] [--after <sequence>] [--count <n>] --json
 ```
+
+### Cross-device Mesh task workflow
+
+When deploying or managing tasks on another paired Mesh device or server, always use the Mesh Control Plane workflow instead of improvising ad-hoc raw SSH commands to spawn remote agents:
+
+1. **Discover online peers**:
+   ```bash
+   cordisx mesh peers --json
+   # or inspect advertised Mesh devices and capabilities:
+   cordisx device list --json
+   ```
+2. **Inspect remote runtimes, models, and project path**:
+   ```bash
+   cordisx task runtimes --node <name> --json
+   # If remote --cwd was not specified, inspect recent remote tasks to reuse an existing project path (or ask the user):
+   cordisx task list --node <name> --limit 10 --json
+   ```
+3. **Create the remote task**:
+   ```bash
+   cordisx task create --node <name> --runtime <rt> --cwd <path> \
+     --message "Run integration suite" --operation op_mesh_1 --json
+   ```
+   Inside an agent session using the Host MCP bridge, unified MCP tools (`session_create`, `session_list`, `session_read`, `session_send`, `session_interrupt`) also route through the same `ControlPlaneService` core and accept optional `node` and `runtime: "aiden"`.
+4. **Track, stream, send, steer, or interrupt**:
+   ```bash
+   # Accepts full mesh:<nodeId>:<provider>::<sessionId> taskId or bare <sessionId> with --node <name>
+   cordisx task get <taskId> --json
+   cordisx task events <taskId> --json
+   cordisx task steer <taskId> --message "Focus on failing specs" --operation op_mesh_steer_1 --json
+   cordisx task send <taskId> --message "Summarize results" --operation op_mesh_send_1 --json
+   cordisx task interrupt <taskId> --json
+   ```
 
 ### Idempotency and safety invariants
 
