@@ -49,11 +49,12 @@ import type {
   ProviderConnectionStatus,
   ProviderLifecycleSignal,
 } from './contracts.js'
+import { isUnmaterializedThreadReadError } from './codex-rpc-error-classification.js'
 import {
-  isLegacyExcludeTurnsRejection,
-  isUnmaterializedThreadReadError,
-  recoverZeroTurnResumeFailure,
-} from './codex-rpc-error-classification.js'
+  executeThreadControl,
+  resumeCodexThreadForSubmit,
+  submitTurnWithAutoResume,
+} from './local-codex-submit-resume.js'
 
 const AGENT_LOOP_SEMANTIC_INTENT_INSTRUCTIONS = [
   'CordisX may start a Host-authenticated member-self-introduction turn with no user input.',
@@ -405,6 +406,18 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
     }
   }
 
+  private threadControlCtx() {
+    return {
+      rpc: this.rpc,
+      mcpPolicies: this.mcpPolicies,
+      executionPolicy: this.executionPolicy,
+      speed: this.speed,
+      modelIndex: this.modelIndex,
+      sourceProviderId: this.sourceProviderId(),
+      publicModelId: (model: string) => this.publicModelId(model),
+    }
+  }
+
   private async verifyToolPolicy(session: CordisXPlatformSessionRef) {
     const policy = await this.mcpPolicies.read(session.remoteSessionId, this.rpc, this.sourceProviderId())
     if (policy && !await this.mcpPolicies.enforced(this.rpc, session.remoteSessionId, policy)) {
@@ -546,44 +559,17 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
         if (!settings) return failure('adapter-read-only', 'The session tool policy is unavailable')
         config = settings.config
       }
-      const policyRevision = this.executionPolicy.revision()
-      const priorSpeed = this.speed.revision()
-      const withExcludeTurns = method === 'thread/resume' || method === 'thread/fork'
-      const baseParams = { threadId: input.session.remoteSessionId, ...(config ? { config } : {}) }
-      const requestControl = (params: Record<string, unknown>) =>
-        this.rpc.request<{ thread?: unknown; model?: unknown; modelProvider?: unknown; serviceTier?: unknown }>(
-          method,
-          params,
-          undefined,
-          beforeEffect,
-        )
-      const response = await requestControl(withExcludeTurns ? { ...baseParams, excludeTurns: true } : baseParams)
-        .catch(async error => {
-          if (withExcludeTurns && isLegacyExcludeTurnsRejection(error)) return await requestControl(baseParams)
-          const recovered = input.action === 'continue' && !policy
-            ? await recoverZeroTurnResumeFailure(this.rpc, input.session.remoteSessionId, error)
-            : undefined
-          if (recovered) return recovered
-          throw error
-        })
-      const thread = response.thread as AppServerThread
-      const id = string(thread?.id)
-      if (id === undefined) throw new Error('invalid thread control response')
-      if (input.action === 'continue' || input.action === 'fork') {
-        this.executionPolicy.response(response, policyRevision)
-      }
-      if (policy && (id !== input.session.remoteSessionId || !await this.mcpPolicies.enforced(this.rpc, id, policy))) {
-        return failure('adapter-read-only', 'The resumed session tool restrictions could not be confirmed')
-      }
-      if (
-        (this.rpc.providerBoundModelCatalog || this.rpc.nativeFastModels) && this.rpc.subscribeNotifications
-        && thread.modelProvider === this.sourceProviderId()
-      ) {
-        this.speed.remember(id, response, priorSpeed)
-      }
-      const model = string(response.model)
-      if (model !== undefined) await this.modelIndex.set(id, this.publicModelId(model))
-      const summary = await this.summary(thread)
+      const controlled = await executeThreadControl(this.threadControlCtx(), {
+        method,
+        threadId: input.session.remoteSessionId,
+        policy,
+        ...(config ? { config } : {}),
+        recordExecutionPolicy: input.action === 'continue' || input.action === 'fork',
+        recoverZeroTurn: input.action === 'continue' && !policy,
+        ...(beforeEffect ? { beforeEffect } : {}),
+      })
+      if (controlled.kind === 'failed') return controlled.result
+      const summary = await this.summary(controlled.thread)
       if (summary === undefined) throw new Error('invalid thread control response')
       return {
         ok: true as const,
@@ -608,16 +594,19 @@ export class LocalCodexProviderAdapter implements ProviderConnection {
       }
       const prepared = await prepareCodexTurnInput(this, input, this.config.modelMappings)
       if (!prepared.ok) return prepared
-      const response = await this.rpc.request<{ turn?: unknown }>(
-        'turn/start',
-        {
-          threadId: input.session.remoteSessionId,
-          ...prepared.value,
-          clientUserMessageId: input.operationId ?? inputId,
-        },
-        undefined,
-        beforeEffect,
-      )
+      const turnParams = {
+        threadId: input.session.remoteSessionId,
+        ...prepared.value,
+        clientUserMessageId: input.operationId ?? inputId,
+      }
+      const outcome = await submitTurnWithAutoResume({
+        startTurn: () => this.rpc.request<{ turn?: unknown }>('turn/start', turnParams, undefined, beforeEffect),
+        resume: () =>
+          resumeCodexThreadForSubmit(this.threadControlCtx(), input.session.remoteSessionId, policy, beforeEffect),
+        ...(beforeEffect ? { beforeEffect } : {}),
+      })
+      if (outcome.kind === 'failed') return outcome.result
+      const response = outcome.response
       const turn = object(response.turn)
       const turnId = string(turn?.id)
       if (turnId === undefined) throw new Error('invalid turn start response')
