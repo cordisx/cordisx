@@ -81,3 +81,40 @@ it('does not publish a feed after its configured source is removed during the fe
   finish()
   await expect(read).resolves.toEqual({ requestId: 'one', ok: false, error: 'Marketplace feed is unavailable.' })
 })
+
+it('serves trusted sources from the verified authority snapshot without a second fetch', async () => {
+  const controller = new AbortController()
+  const context: ManagerRendererChannelContext = {
+    rendererId: 'renderer',
+    profileId: 'work',
+    ownerGeneration: 'owner',
+    signal: controller.signal,
+    admitted: true,
+  }
+  const url = 'https://example.test/marketplace.json'
+  let verifiedText = '{"plugins":["v1"]}'
+  const refresh = vi.fn(async () => undefined)
+  const fetchFeed = vi.fn(async (target: string) => ({ url: target, status: 200, text: '{"plugins":["stale-edge"]}' }))
+  const channel = createManagerRendererMarketplaceChannel({
+    profileId: 'work',
+    generation: 'owner',
+    service: {
+      query: async () => ({ sources: [{ url, enabled: true, trusted: true }] }),
+    } as unknown as Pick<PluginManagementService, 'query'>,
+    trustedAuthority: {
+      refresh,
+      enabledFeedTexts: () => [{ root: url, generatedAt: '2026-12-31T00:00:00Z', feedText: verifiedText }],
+    },
+    isCurrent: () => true,
+    fetchFeed,
+  })
+  const read = channel.prepare(JSON.stringify({ requestId: 'trusted-1', url }), context)
+  await expect(read.dispatch()).resolves.toEqual({
+    requestId: 'trusted-1',
+    ok: true,
+    status: 200,
+    text: '{"plugins":["v1"]}',
+  })
+  expect(refresh).toHaveBeenCalledOnce()
+  expect(fetchFeed).not.toHaveBeenCalled()
+})

@@ -559,6 +559,7 @@ export async function runDevelopment(
       homeDir: cordisxHomeDir,
       appId: managementAppId,
       profileId: managementProfileId,
+      ...(certifiedPermissionAuthority === undefined ? {} : { certifiedAuthority: certifiedPermissionAuthority }),
     })
     const pluginManagementToken = randomBytes(32).toString('hex')
     const nativeAppVersion = environment.CORDISX_EXPERIMENTAL_MANAGER_WORKSPACE === '1'

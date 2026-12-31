@@ -10,6 +10,15 @@ import type {
 } from './contracts.js'
 import { loadPluginManagementConfig, type PluginManagementPersistenceOptions } from './persistence.js'
 
+export interface TrustedMarketplaceAuthority {
+  refresh(): Promise<unknown>
+  enabledFeedTexts(): readonly Readonly<{ root: string; generatedAt: string; feedText: string }>[]
+}
+
+export interface PluginManagementCatalogOptions extends PluginManagementPersistenceOptions {
+  readonly trustedAuthority?: TrustedMarketplaceAuthority
+}
+
 export interface PluginManagementCatalog {
   refresh(sourceUrl?: string): Promise<PluginManagementCatalogSnapshot>
   query(query?: PluginManagementCatalogQuery): Promise<readonly PluginManagementCatalogSummary[]>
@@ -63,8 +72,9 @@ function matchesCatalogQuery(plugin: PluginManagementCatalogDetail, query: Plugi
 }
 
 export function createPluginManagementCatalog(
-  options: PluginManagementPersistenceOptions,
+  options: PluginManagementCatalogOptions,
 ): PluginManagementCatalog {
+  const { trustedAuthority } = options
   let details: readonly PluginManagementCatalogDetail[] = []
   let fullyLoaded = false
   let fullRefreshInFlight: Promise<PluginManagementCatalogSnapshot> | undefined
@@ -81,6 +91,13 @@ export function createPluginManagementCatalog(
       throw new Error('Marketplace source does not exist.')
     }
     const hidden = new Set(management.hiddenCatalogEntries.map(hiddenKey))
+    const trustedFeedTexts = new Map<string, string>()
+    if (trustedAuthority !== undefined && selectedSources.some(source => source.enabled && source.trusted)) {
+      await trustedAuthority.refresh().catch(() => undefined)
+      for (const entry of trustedAuthority.enabledFeedTexts()) {
+        trustedFeedTexts.set(entry.root, entry.feedText)
+      }
+    }
     const sourceResults = await Promise.all(selectedSources.map(async source => {
       if (!source.enabled) {
         return {
@@ -89,11 +106,15 @@ export function createPluginManagementCatalog(
         }
       }
       try {
-        const response = await fetchMarketplaceFeed(source.url, AbortSignal.timeout(5_000))
-        if (response.status < 200 || response.status >= 300) {
-          throw new Error(`Marketplace feed returned HTTP ${response.status}`)
-        }
-        const feed = parseMarketplaceFeed(JSON.parse(response.text) as unknown, {
+        const verifiedText = source.trusted ? trustedFeedTexts.get(source.url) : undefined
+        const responseText = verifiedText ?? await (async () => {
+          const response = await fetchMarketplaceFeed(source.url, AbortSignal.timeout(5_000))
+          if (response.status < 200 || response.status >= 300) {
+            throw new Error(`Marketplace feed returned HTTP ${response.status}`)
+          }
+          return response.text
+        })()
+        const feed = parseMarketplaceFeed(JSON.parse(responseText) as unknown, {
           feedUrl: source.url,
           trustedRoots: [],
         })

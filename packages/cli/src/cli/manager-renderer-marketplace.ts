@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fetchMarketplaceFeed, normalizeMarketplaceRequestUrl } from '../launcher/marketplace.js'
+import type { TrustedMarketplaceAuthority } from '../management/catalog.js'
 import type { PluginManagementService } from '../management/service.js'
 import type { ManagerRendererChannel, ManagerRendererChannelContext } from './manager-renderer-sessions.js'
 
@@ -89,6 +90,7 @@ export function createManagerRendererMarketplaceChannel(input: {
   readonly service: Pick<PluginManagementService, 'query'>
   readonly isCurrent: (context: ManagerRendererChannelContext) => boolean
   readonly fetchFeed?: typeof fetchMarketplaceFeed
+  readonly trustedAuthority?: TrustedMarketplaceAuthority
   readonly now?: () => number
   readonly revalidateAfterMs?: number
   readonly fetchTimeoutMs?: number
@@ -120,9 +122,15 @@ export function createManagerRendererMarketplaceChannel(input: {
       return false
     }
   }
-  const authorized = async (url: string): Promise<boolean> => {
+  const trustedFeedText = (url: string): string | undefined => {
+    const entry = input.trustedAuthority?.enabledFeedTexts().find(item => item.root === url)
+    return entry !== undefined && Buffer.byteLength(entry.feedText) <= MAX_FEED_BYTES ? entry.feedText : undefined
+  }
+  const authorizedSource = async (
+    url: string,
+  ): Promise<{ readonly enabled: boolean; readonly trusted?: boolean } | undefined> => {
     const snapshot = await input.service.query()
-    return snapshot.sources.some(source => {
+    return snapshot.sources.find(source => {
       try {
         return source.enabled && normalizeMarketplaceRequestUrl(source.url).href === url
       } catch {
@@ -137,16 +145,24 @@ export function createManagerRendererMarketplaceChannel(input: {
     cache.set(url, { text, updatedAt: now() })
     await writeDiskFeedCache(input.homeDir, input.profileId, cache)
   }
-  const revalidateInBackground = (url: string): void => {
+  const revalidateInBackground = (url: string, trusted: boolean): void => {
     if (!useCache || revalidating.has(url)) return
     revalidating.add(url)
     void (async () => {
       try {
+        if (trusted && input.trustedAuthority !== undefined) {
+          await input.trustedAuthority.refresh().catch(() => undefined)
+          const verified = trustedFeedText(url)
+          if (verified !== undefined && await authorizedSource(url) !== undefined) {
+            await storeCachedFeed(url, verified)
+            return
+          }
+        }
         const result = await fetcher(url, AbortSignal.timeout(fetchTimeoutMs))
         if (
           result.status >= 200 && result.status < 300
           && typeof result.text === 'string' && Buffer.byteLength(result.text) <= MAX_FEED_BYTES
-          && await authorized(url)
+          && await authorizedSource(url) !== undefined
         ) {
           await storeCachedFeed(url, result.text)
         }
@@ -186,24 +202,38 @@ export function createManagerRendererMarketplaceChannel(input: {
           }
           active.set(context.signal, (active.get(context.signal) ?? 0) + 1)
           try {
-            if (!await authorized(url) || !current(context)) throw new Error('MARKETPLACE_UNAVAILABLE')
+            const source = await authorizedSource(url)
+            if (source === undefined || !current(context)) throw new Error('MARKETPLACE_UNAVAILABLE')
+            const trusted = source.trusted === true && input.trustedAuthority !== undefined
             const cache = await ensureCache()
             const cached = cache?.get(url)
+            const currentVerified = trusted ? trustedFeedText(url) : undefined
             if (cached !== undefined) {
-              if (!current(context) || !await authorized(url) || !current(context)) {
+              if (!current(context) || await authorizedSource(url) === undefined || !current(context)) {
                 throw new Error('MARKETPLACE_UNAVAILABLE')
               }
               if (now() - cached.updatedAt >= revalidateAfterMs) {
-                revalidateInBackground(url)
+                revalidateInBackground(url, trusted)
               }
-              return { requestId, ok: true, status: 200, text: cached.text }
+              return { requestId, ok: true, status: 200, text: currentVerified ?? cached.text }
+            }
+            if (trusted && input.trustedAuthority !== undefined) {
+              await input.trustedAuthority.refresh().catch(() => undefined)
+              const refreshedVerified = trustedFeedText(url)
+              if (refreshedVerified !== undefined) {
+                if (!current(context) || await authorizedSource(url) === undefined || !current(context)) {
+                  throw new Error('MARKETPLACE_UNAVAILABLE')
+                }
+                if (useCache) await storeCachedFeed(url, refreshedVerified)
+                return { requestId, ok: true, status: 200, text: refreshedVerified }
+              }
             }
             const signal = useCache
               ? AbortSignal.any([context.signal, AbortSignal.timeout(fetchTimeoutMs)])
               : context.signal
             const result = await fetcher(url, signal)
             if (
-              !current(context) || !await authorized(url) || !current(context)
+              !current(context) || await authorizedSource(url) === undefined || !current(context)
               || !Number.isInteger(result.status) || result.status < 100 || result.status > 599
               || typeof result.text !== 'string' || Buffer.byteLength(result.text) > MAX_FEED_BYTES
             ) throw new Error('MARKETPLACE_UNAVAILABLE')

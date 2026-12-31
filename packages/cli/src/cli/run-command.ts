@@ -299,7 +299,7 @@ async function runPreparedCordisXCli(prepared: PreparedRunCommand, runtime: Cord
         ) => {
           try {
             // Marketplace validates sha256 at its Launcher boundary; the public type is wider.
-            return (await activeCertifiedPermissionAuthority.lookupCurrent(artifact)).projection as
+            return (await activeCertifiedPermissionAuthority.lookupOrRefreshOfficial(artifact)).projection as
               | CordisXCertifiedPermissionProjectionV1
               | undefined
           } catch (error) {
@@ -730,6 +730,7 @@ async function runPreparedCordisXCli(prepared: PreparedRunCommand, runtime: Cord
         runtimeGeneration: lifecycleGeneration,
         token: pluginManagementToken,
         coordinator: pluginLifecycleCoordinator,
+        ...(certifiedPermissionAuthority === undefined ? {} : { certifiedAuthority: certifiedPermissionAuthority }),
         ...(desktopManager === undefined ? {} : desktopManager.managementOptions),
         rendererConfiguration: operation =>
           desktopManager === undefined

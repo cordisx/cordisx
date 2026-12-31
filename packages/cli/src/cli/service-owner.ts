@@ -131,7 +131,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
       let releaseRuntimeOwner: (() => Promise<void>) | undefined
       let certified: OfficialPluginProvenanceAuthority | undefined
       const certifiedPermissionForArtifact: NonNullable<CoordinatorOptions['certifiedPermissionForArtifact']> =
-        async artifact => (await certified?.lookupCurrent(artifact).catch(() => undefined))?.projection
+        async artifact => (await certified?.lookupOrRefreshOfficial(artifact).catch(() => undefined))?.projection
       let rendererLifecycle: ServiceRendererLifecycle | undefined
       let rendererParticipants: ServiceRendererParticipants | undefined
       let nativeAdapters: OwnerAdapterSessions | undefined
@@ -774,6 +774,7 @@ export async function runServiceOwner(runtime: CordisXCliRuntime): Promise<void>
           ...(managerConsoleOrigins === undefined ? {} : { managerConsoleOrigins }),
           token: randomUUID(),
           coordinator,
+          ...(certified === undefined ? {} : { certifiedAuthority: certified }),
           ...(nativeAdapters === undefined ? {} : { ownerAdapterSessions: nativeAdapters }),
           rendererParticipant: rendererParticipants.participant,
           rendererParticipants,

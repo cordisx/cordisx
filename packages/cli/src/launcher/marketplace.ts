@@ -40,6 +40,7 @@ async function requestOnce(url: URL, signal?: AbortSignal): Promise<RequestResul
       headers: {
         accept: 'application/json',
         'accept-encoding': 'identity',
+        'cache-control': 'no-cache',
         'user-agent': 'CordisX-Marketplace/0.1',
       },
     }, (response) => {

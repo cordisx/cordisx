@@ -28,7 +28,9 @@ describe('launcher marketplace network boundary', () => {
   })
 
   it('fetches a localhost HTTP feed and follows relative redirects', async () => {
+    const receivedHeaders: Array<string | string[] | undefined> = []
     const server = createServer((request, response) => {
+      receivedHeaders.push(request.headers['cache-control'])
       if (request.url === '/redirect') {
         response.writeHead(302, { location: '/marketplace.json' })
         response.end()
@@ -50,5 +52,6 @@ describe('launcher marketplace network boundary', () => {
       status: 200,
       text: '{"plugins":["local"]}',
     })
+    expect(receivedHeaders).toEqual(['no-cache', 'no-cache'])
   })
 })
