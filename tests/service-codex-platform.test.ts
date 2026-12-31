@@ -516,6 +516,9 @@ it('classifies deterministic pre-dispatch RPC errors instead of masking them as 
     if (method === 'turn/start' && mode === 'not-found') {
       throw new JsonLineRpcError('turn/start failed: thread not found: task-1', -32600)
     }
+    if (method === 'thread/resume' && mode === 'not-found') {
+      throw new JsonLineRpcError('thread/resume failed: thread not found: task-1', -32600)
+    }
     if (method === 'thread/resume' && mode === 'locked') {
       throw new JsonLineRpcError(
         'thread/resume failed: failed to acquire thread-writer-lock: held by another process',
