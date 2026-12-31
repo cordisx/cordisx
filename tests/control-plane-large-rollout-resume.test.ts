@@ -343,4 +343,41 @@ describe('large-rollout resume & deterministic pre-dispatch error handling', () 
       localHistory.close()
     }
   })
+
+  it('allows live connectionState probe longer than 600ms (up to 1500ms) on large rollouts', async () => {
+    const root = await makeTempDir('cx-router-connection-state-slow-')
+    const codexHome = path.join(root, 'codex-home')
+    const sessionId = '01a25c94-0000-7000-8000-000000000002'
+    await writeLargeCodexRollout(codexHome, sessionId, root)
+
+    const localHistory = new LocalMultiRuntimeHistoryCatalog({
+      codexHome,
+      claudeProjectsDir: path.join(root, 'claude-empty'),
+      agySessionsDir: path.join(root, 'agy-empty'),
+      aidenSessionsDir: path.join(root, 'aiden-empty'),
+    })
+    const liveConnectionState = vi.fn(async () => {
+      await new Promise(resolve => setTimeout(resolve, 800))
+      return 'resume-required' as const
+    })
+    try {
+      const result = await readTaskWithLocalHistoryFallback({
+        localHistory,
+        request: { session: { providerId: 'aiden', remoteSessionId: sessionId } },
+        fleetWarm: true,
+        liveRead: vi.fn(),
+        liveConnectionState,
+      })
+      expect(result).toMatchObject({
+        ok: true,
+        value: {
+          historySource: 'raw-transcript',
+          connectionState: 'resume-required',
+        },
+      })
+      expect(liveConnectionState).toHaveBeenCalledOnce()
+    } finally {
+      localHistory.close()
+    }
+  })
 })

@@ -25,7 +25,7 @@ import { resolveMeshReadProviderId } from './service-runtime-model-catalog.js'
 
 const LARGE_TRANSCRIPT_THRESHOLD_BYTES = 512 * 1024
 const SAFE_RPC_PROJECTION_BYTES = 360 * 1024
-const LIVE_CONNECTION_PROBE_TIMEOUT_MS = 600
+const LIVE_CONNECTION_PROBE_TIMEOUT_MS = 1_500
 const MESH_LIST_FIRST_PAINT_BUDGET_MS = 1_500
 
 export type LiveConnectionState = 'ready' | 'resume-required'

@@ -1,3 +1,5 @@
+import type { Stats } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import type { CordisXTaskContentItem, CordisXTokenUsage, CordisXTurnProjection } from '../platform-contracts.js'
 import { extractMcpAppToolHint } from '../platform-mcp-apps.js'
 import { appendToolCallOutput, formatToolCallText } from '../providers/tool-call-projection.js'
@@ -476,10 +478,50 @@ export async function readClaudeTranscriptTail(
   }
 }
 
-export async function readTranscriptTail(
+const MAX_TAIL_CACHE_ENTRIES = 32
+
+interface TailFileFingerprint {
+  readonly size: number
+  readonly mtimeMs: number
+  readonly ctimeMs: number
+  readonly ino: number
+}
+
+interface TailCacheEntry {
+  readonly fingerprint: TailFileFingerprint
+  readonly result: TailReadResult
+}
+
+const tailReadCache = new Map<string, TailCacheEntry>()
+let tailReadCacheStats = { hits: 0, misses: 0 }
+
+function fingerprintFromStats(stats: Stats): TailFileFingerprint {
+  return {
+    size: stats.size,
+    mtimeMs: stats.mtimeMs,
+    ctimeMs: stats.ctimeMs,
+    ino: stats.ino,
+  }
+}
+
+function fingerprintsMatch(a: TailFileFingerprint, b: TailFileFingerprint): boolean {
+  return a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs && a.ino === b.ino
+}
+
+function buildTailCacheKey(
   format: LocalTranscriptFormat,
   transcriptPath: string,
-  options: TailReadOptions = {},
+  options: TailReadOptions,
+): string {
+  return `${format}\0${transcriptPath}\0${options.limit ?? ''}\0${options.beforeCursor ?? ''}\0${
+    options.maxSerializedBytes ?? ''
+  }`
+}
+
+async function readTranscriptTailUncached(
+  format: LocalTranscriptFormat,
+  transcriptPath: string,
+  options: TailReadOptions,
 ): Promise<TailReadResult> {
   switch (format) {
     case 'codex-rollout':
@@ -491,4 +533,67 @@ export async function readTranscriptTail(
     case 'aiden-dir':
       return await readAidenSessionTail(transcriptPath, options)
   }
+}
+
+export function clearTailReadCacheForTests(): void {
+  tailReadCache.clear()
+  tailReadCacheStats = { hits: 0, misses: 0 }
+}
+
+export function resetTailReadCacheStatsForTests(): void {
+  tailReadCacheStats = { hits: 0, misses: 0 }
+}
+
+export function getTailReadCacheStatsForTests(): {
+  readonly hits: number
+  readonly misses: number
+  readonly size: number
+} {
+  return { ...tailReadCacheStats, size: tailReadCache.size }
+}
+
+export async function readTranscriptTail(
+  format: LocalTranscriptFormat,
+  transcriptPath: string,
+  options: TailReadOptions = {},
+): Promise<TailReadResult> {
+  if (format === 'aiden-dir') {
+    return await readAidenSessionTail(transcriptPath, options)
+  }
+
+  let preFingerprint: TailFileFingerprint | undefined
+  try {
+    preFingerprint = fingerprintFromStats(await stat(transcriptPath))
+  } catch {
+    return await readTranscriptTailUncached(format, transcriptPath, options)
+  }
+
+  const key = buildTailCacheKey(format, transcriptPath, options)
+  const cached = tailReadCache.get(key)
+  if (cached && fingerprintsMatch(cached.fingerprint, preFingerprint)) {
+    tailReadCache.delete(key)
+    tailReadCache.set(key, cached)
+    tailReadCacheStats.hits += 1
+    return structuredClone(cached.result)
+  }
+
+  tailReadCacheStats.misses += 1
+  const result = await readTranscriptTailUncached(format, transcriptPath, options)
+
+  try {
+    const postFingerprint = fingerprintFromStats(await stat(transcriptPath))
+    if (fingerprintsMatch(preFingerprint, postFingerprint)) {
+      tailReadCache.delete(key)
+      tailReadCache.set(key, { fingerprint: postFingerprint, result: structuredClone(result) })
+      while (tailReadCache.size > MAX_TAIL_CACHE_ENTRIES) {
+        const oldestKey = tailReadCache.keys().next().value
+        if (oldestKey === undefined) break
+        tailReadCache.delete(oldestKey)
+      }
+    }
+  } catch {
+    // Skip caching if post-read stat fails.
+  }
+
+  return result
 }

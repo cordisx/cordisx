@@ -412,4 +412,137 @@ describe('Local Codex provider adapter', () => {
       await rm(codexHome, { recursive: true, force: true })
     }
   })
+
+  it('auto-resumes once on pre-dispatch notLoaded error in submitTurn with identical clientUserMessageId', async () => {
+    const codexHome = await mkdtemp(path.join(os.tmpdir(), 'cordisx-local-submit-resume-'))
+    const threadId = 'unloaded-thread'
+    const calls: { method: string; params: Record<string, unknown> }[] = []
+    let turnStartBehavior:
+      | 'not-found-once'
+      | 'not-loaded-camel-once'
+      | 'not-found-always'
+      | 'timeout'
+      | 'invalid-params'
+      | 'legacy-exclude-turns' = 'not-found-once'
+    let turnStartAttempts = 0
+    let resumeAttempts = 0
+    const local: LocalCodexProviderConfig = {
+      id: 'codex-local',
+      kind: 'local-codex',
+      displayName: 'Local Codex',
+      sourceProviderId: 'openai',
+      codexExecutable: 'codex',
+      codexHome,
+      enabled: true,
+      timeoutMs: 1_000,
+    }
+    const localRpc: CodexAppServerRpc = {
+      generation: 'submit-resume-gen',
+      async request<Result>(method: string, params: unknown): Promise<Result> {
+        const record = params as Record<string, unknown>
+        calls.push({ method, params: record })
+        if (method === 'turn/start') {
+          turnStartAttempts += 1
+          if (turnStartBehavior === 'timeout') {
+            throw new JsonLineRpcError('request timed out', -32000)
+          }
+          if (turnStartBehavior === 'invalid-params') {
+            throw new JsonLineRpcError('invalid params', -32602)
+          }
+          if (
+            turnStartBehavior === 'not-found-always'
+            || (turnStartBehavior === 'not-found-once' && turnStartAttempts === 1)
+            || (turnStartBehavior === 'legacy-exclude-turns' && turnStartAttempts === 1)
+          ) {
+            throw new JsonLineRpcError(`turn/start failed: thread not found: ${threadId}`, -32600)
+          }
+          if (turnStartBehavior === 'not-loaded-camel-once' && turnStartAttempts === 1) {
+            throw new JsonLineRpcError(`turn/start failed: thread ${threadId} is notLoaded`, -32600)
+          }
+          return { turn: { id: 'turn-resumed' } } as Result
+        }
+        if (method === 'thread/resume') {
+          resumeAttempts += 1
+          if (turnStartBehavior === 'legacy-exclude-turns' && record.excludeTurns === true) {
+            throw new JsonLineRpcError('thread/resume failed: unknown field `excludeTurns`', -32602)
+          }
+          return {
+            thread: { id: threadId, modelProvider: 'openai', cwd: '/workspace', status: { type: 'idle' } },
+          } as Result
+        }
+        throw new Error(`unexpected method ${method}`)
+      },
+      async close() {},
+    }
+    const adapter = new LocalCodexProviderAdapter(local, localRpc)
+    const session = { providerId: 'codex-local', remoteSessionId: threadId }
+    try {
+      // 1. Auto-resumes with excludeTurns:true and retries once with identical clientUserMessageId.
+      const ok = await adapter.submitTurn({ session, message: 'hello', operationId: 'op-1' })
+      expect(ok).toMatchObject({ ok: true, value: { turnId: 'turn-resumed' } })
+      expect(calls.map(c => c.method)).toEqual(['turn/start', 'thread/resume', 'turn/start'])
+      expect(calls[1]?.params).toEqual({ threadId, excludeTurns: true })
+      expect(calls[0]?.params.clientUserMessageId).toBe('op-1')
+      expect(calls[2]?.params.clientUserMessageId).toBe('op-1')
+
+      // 2. Handles camelCase notLoaded error message too.
+      turnStartBehavior = 'not-loaded-camel-once'
+      turnStartAttempts = 0
+      resumeAttempts = 0
+      calls.length = 0
+      const camel = await adapter.submitTurn({ session, message: 'hello again' })
+      expect(camel).toMatchObject({ ok: true, value: { turnId: 'turn-resumed' } })
+      expect(calls.map(c => c.method)).toEqual(['turn/start', 'thread/resume', 'turn/start'])
+      expect(calls[2]?.params.clientUserMessageId).toBe(calls[0]?.params.clientUserMessageId)
+
+      // 3. Reuses legacy excludeTurns fallback on -32602.
+      turnStartBehavior = 'legacy-exclude-turns'
+      turnStartAttempts = 0
+      resumeAttempts = 0
+      calls.length = 0
+      const legacy = await adapter.submitTurn({ session, message: 'legacy', operationId: 'op-legacy' })
+      expect(legacy).toMatchObject({ ok: true, value: { turnId: 'turn-resumed' } })
+      expect(calls.map(c => c.method)).toEqual(['turn/start', 'thread/resume', 'thread/resume', 'turn/start'])
+      expect(calls[1]?.params).toEqual({ threadId, excludeTurns: true })
+      expect(calls[2]?.params).toEqual({ threadId })
+
+      // 4. Respects beforeEffect === false: does not resume or retry.
+      turnStartBehavior = 'not-found-once'
+      turnStartAttempts = 0
+      resumeAttempts = 0
+      calls.length = 0
+      const refused = await adapter.submitTurn(
+        { session, message: 'blocked', operationId: 'op-refused' },
+        () => false,
+      )
+      expect(refused).toMatchObject({ ok: false, error: { code: 'task-not-found' } })
+      expect(resumeAttempts).toBe(0)
+      expect(turnStartAttempts).toBe(1)
+
+      // 5. Fails cleanly if second turn/start fails (never loops more than once).
+      turnStartBehavior = 'not-found-always'
+      turnStartAttempts = 0
+      resumeAttempts = 0
+      calls.length = 0
+      const secondFail = await adapter.submitTurn({ session, message: 'still missing', operationId: 'op-twice' })
+      expect(secondFail).toMatchObject({ ok: false, error: { code: 'task-not-found' } })
+      expect(resumeAttempts).toBe(1)
+      expect(turnStartAttempts).toBe(2)
+
+      // 6. Never retries timeout or unrelated RPC errors.
+      for (const mode of ['timeout', 'invalid-params'] as const) {
+        turnStartBehavior = mode
+        turnStartAttempts = 0
+        resumeAttempts = 0
+        calls.length = 0
+        const err = await adapter.submitTurn({ session, message: 'no retry', operationId: `op-${mode}` })
+        expect(err.ok).toBe(false)
+        expect(resumeAttempts).toBe(0)
+        expect(turnStartAttempts).toBe(1)
+      }
+    } finally {
+      await adapter.close()
+      await rm(codexHome, { recursive: true, force: true })
+    }
+  })
 })
