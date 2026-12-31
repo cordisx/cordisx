@@ -7,7 +7,7 @@ import type { RendererConfigOperation, RendererConfigResult } from '../launcher/
 import type { ManagerServiceAuthOperation } from '../launcher/manager-service-auth.js'
 import type { ManagerChannelCredentialOperation } from '../launcher/manager-channel-credentials.js'
 import { applyManagementPermissionReview } from '../launcher/permission-review-management.js'
-import { openPluginManagementService } from '../management/service.js'
+import { type CertifiedPluginManagementAuthority, openPluginManagementService } from '../management/service.js'
 import {
   type PluginManagementBridgeHandler,
   type PluginManagementRpcServer,
@@ -85,6 +85,7 @@ export async function openProductionPluginManagementComposition(input: {
   readonly managerConsoleOrigins?: readonly string[]
   readonly token: string
   readonly coordinator: PluginLifecycleCoordinator
+  readonly certifiedAuthority?: CertifiedPluginManagementAuthority
   readonly modelExport?: (request: ModelExportRequest) => Promise<CliModelExportResult>
   readonly terminalProvider?: (request: TerminalProviderRequest) => Promise<TerminalProviderResult>
   /** Owner-only reservation of affected clients during a managed-service logout. */
@@ -236,6 +237,7 @@ export async function openProductionPluginManagementComposition(input: {
       runtimeGeneration: input.runtimeGeneration,
       ...(input.mode === undefined ? {} : { mode: input.mode }),
     },
+    ...(input.certifiedAuthority === undefined ? {} : { certifiedAuthority: input.certifiedAuthority }),
   })
   const operations = input.mode === 'service'
     ? new ServicePluginOperations({
@@ -260,6 +262,7 @@ export async function openProductionPluginManagementComposition(input: {
       profileId: input.profileId,
       generation: input.runtimeGeneration,
       service,
+      ...(input.certifiedAuthority === undefined ? {} : { trustedAuthority: input.certifiedAuthority }),
       isCurrent: context => !closed && input.rendererParticipants!.peer(context.rendererId) !== undefined,
     })
   let rendererSessions!: ManagerRendererSessions

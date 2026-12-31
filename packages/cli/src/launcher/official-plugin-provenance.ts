@@ -1,6 +1,6 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { constants, type Stats, unwatchFile, watchFile } from 'node:fs'
-import { chmod, lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { type Stats, unwatchFile, watchFile } from 'node:fs'
+import { lstat, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { loadHomeConfig, resolveHomeConfigMarketplaceSources } from '../config/home-config.js'
 import {
@@ -16,6 +16,7 @@ import {
   type LauncherMarketplaceCertifiedAuthorityOptions,
 } from './marketplace-certified-authority.js'
 import { PluginActivationStore } from './plugin-activation.js'
+import { ensurePrivateDirectory, readPrivateJsonFile, writePrivateJsonFile } from './official-plugin-provenance-io.js'
 import { loadStagedPluginPackage } from './plugin-package.js'
 import {
   DirectPublisherGrantAuthority,
@@ -35,7 +36,6 @@ const PLUGIN_ID = /^[a-z0-9][a-z0-9._-]{0,95}$/u
 const SEMVER =
   /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u
 const DIGEST = /^sha256:[a-f0-9]{64}$/u
-const MAX_JSON_BYTES = 16 * 1024 * 1024
 const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1_000
 const WATCH_INTERVAL_MS = 250
 
@@ -166,66 +166,6 @@ export function createOfficialProvenancePermissionProjection(input: {
     fingerprint: sha256(JSON.stringify(payload)),
     revision: input.reviewedAt,
   })
-}
-
-async function ensurePrivateDirectory(directory: string): Promise<void> {
-  await mkdir(directory, { recursive: true, mode: 0o700 })
-  const metadata = await lstat(directory)
-  if (metadata.isSymbolicLink() || !metadata.isDirectory()) {
-    throw new Error(`Official plugin provenance directory must be a real directory: ${directory}`)
-  }
-  if (process.platform !== 'win32') await chmod(directory, 0o700)
-}
-
-async function readPrivateJsonFile(filePath: string): Promise<unknown | undefined> {
-  let metadata
-  try {
-    metadata = await lstat(filePath)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-    throw error
-  }
-  if (metadata.isSymbolicLink() || !metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
-    throw new Error(`Official plugin provenance state is invalid: ${filePath}`)
-  }
-  const noFollow = typeof constants.O_NOFOLLOW === 'number' ? constants.O_NOFOLLOW : 0
-  const handle = await open(filePath, constants.O_RDONLY | noFollow)
-  try {
-    const opened = await handle.stat()
-    if (!opened.isFile() || opened.dev !== metadata.dev || opened.ino !== metadata.ino) {
-      throw new Error('Official plugin provenance file changed while opening')
-    }
-    return JSON.parse(await handle.readFile('utf8')) as unknown
-  } finally {
-    await handle.close()
-  }
-}
-
-async function writePrivateJsonFile(filePath: string, value: unknown): Promise<void> {
-  const directory = path.dirname(filePath)
-  await ensurePrivateDirectory(directory)
-  const temporary = path.join(directory, `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.tmp`)
-  const handle = await open(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600)
-  let published = false
-  try {
-    await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, 'utf8')
-    await handle.sync()
-    await handle.close()
-    try {
-      const target = await lstat(filePath)
-      if (target.isSymbolicLink() || !target.isFile()) {
-        throw new Error('Refusing to replace non-regular official provenance state file')
-      }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    }
-    await rename(temporary, filePath)
-    published = true
-    if (process.platform !== 'win32') await chmod(filePath, 0o600)
-  } finally {
-    await handle.close().catch(() => undefined)
-    if (!published) await unlink(temporary).catch(() => undefined)
-  }
 }
 
 function receiptStorePath(homeDir: string, profileId: string): string {
@@ -579,6 +519,8 @@ export class OfficialPluginProvenanceAuthority implements CertifiedPermissionSna
   private state: PersistedAuthorityStateV1
   private projections: readonly CordisXCertifiedPermissionProjectionV1[] = Object.freeze([])
   private lastWatermark: string | undefined
+  private lastOfficialMissRefreshAt: number | undefined
+  private officialMissRefreshInFlight: Promise<void> | undefined
   private lastHadPublisherGrantIssuers = false
   private operationTail: Promise<void> = Promise.resolve()
   private disposed = false
@@ -707,6 +649,11 @@ export class OfficialPluginProvenanceAuthority implements CertifiedPermissionSna
     return { revision: snapshot.revision, ...(projection === undefined ? {} : { projection }) }
   }
 
+  /** Verified enabled feed texts retained in private Host state, without triggering remote fetches. */
+  enabledFeedTexts(): readonly Readonly<{ root: string; generatedAt: string; feedText: string }>[] {
+    return this.marketplace.enabledFeedTexts()
+  }
+
   /** Fast non-blocking lookup refreshing local receipts/activation without waiting on remote HTTPS feeds. */
   async lookupCurrent(value: unknown): Promise<OfficialPluginProvenanceLookup> {
     const identity = parseExactLookupIdentity(value)
@@ -714,6 +661,34 @@ export class OfficialPluginProvenanceAuthority implements CertifiedPermissionSna
     const key = artifactKey(identity.source, identity.pluginId, identity.version, identity.integrity)
     const projection = snapshot.projections.find(item => projectionKey(item) === key)
     return { revision: snapshot.revision, ...(projection === undefined ? {} : { projection }) }
+  }
+
+  /** Fast lookup that refreshes official sources once per cooldown window on a local miss. */
+  async lookupOrRefreshOfficial(
+    value: unknown,
+    options?: { readonly cooldownMs?: number },
+  ): Promise<OfficialPluginProvenanceLookup> {
+    const identity = parseExactLookupIdentity(value)
+    const initial = await this.lookupCurrent(value)
+    if (initial.projection !== undefined || !isOfficialCordisXCanonicalSource(identity.source)) return initial
+    if (this.officialMissRefreshInFlight !== undefined) {
+      await this.officialMissRefreshInFlight
+      return await this.lookupCurrent(value)
+    }
+    const cooldownMs = options?.cooldownMs ?? 30_000
+    const now = this.now()
+    if (this.lastOfficialMissRefreshAt !== undefined && now - this.lastOfficialMissRefreshAt < cooldownMs) {
+      return initial
+    }
+    this.lastOfficialMissRefreshAt = now
+    const pending = this.refresh().then(() => undefined, () => undefined)
+    this.officialMissRefreshInFlight = pending
+    try {
+      await pending
+    } finally {
+      if (this.officialMissRefreshInFlight === pending) this.officialMissRefreshInFlight = undefined
+    }
+    return await this.lookupCurrent(value)
   }
 
   async dispose(): Promise<void> {

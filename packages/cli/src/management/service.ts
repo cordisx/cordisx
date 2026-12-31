@@ -15,6 +15,7 @@ import { kernelOperationLockSupported } from '../launcher/kernel-operation-lock.
 import { PluginActivationStore } from '../launcher/plugin-activation.js'
 import { PluginLifecycleCoordinator } from '../launcher/plugin-lifecycle.js'
 import {
+  isOfficialCordisXCanonicalSource,
   OfficialPluginProvenanceAuthority,
   recordOfficialOwnerArchiveReceipt,
 } from '../launcher/official-plugin-provenance.js'
@@ -33,7 +34,7 @@ import { pluginDependentClosure } from '../launcher/plugin-activation.js'
 import { loadStagedPluginPackage } from '../launcher/plugin-package.js'
 import { PluginPackageReadbackProof } from '../launcher/plugin-package-readback-proof.js'
 import { inspectMarketplaceArtifactPackage } from '../launcher/marketplace-artifact.js'
-import { createPluginManagementCatalog } from './catalog.js'
+import { createPluginManagementCatalog, type TrustedMarketplaceAuthority } from './catalog.js'
 import {
   type PluginManagementCatalogDetail,
   type PluginManagementCatalogLookup,
@@ -65,10 +66,15 @@ export interface ActivePluginManagementLifecycle {
   readonly runtimeGeneration: string
 }
 
+export interface CertifiedPluginManagementAuthority extends TrustedMarketplaceAuthority {
+  lookupCurrent(value: unknown): Promise<{ readonly projection?: unknown }>
+}
+
 export interface OpenPluginManagementServiceOptions extends PluginManagementPersistenceOptions {
   readonly homeDir?: string
   readonly lifecycle?: ActivePluginManagementLifecycle
   readonly offlineArchive?: OfflineArchiveSelection
+  readonly certifiedAuthority?: CertifiedPluginManagementAuthority
   readonly watch?: boolean
 }
 
@@ -268,7 +274,7 @@ export async function openPluginManagementService(
       runtime: new InactivePluginLifecycleRuntime(),
       ...(inactiveProvenance === undefined ? {} : {
         certifiedPermissionForArtifact: async artifact =>
-          (await inactiveProvenance!.lookupCurrent(artifact).catch(() => undefined))?.projection as
+          (await inactiveProvenance!.lookupOrRefreshOfficial(artifact).catch(() => undefined))?.projection as
             | CordisXCertifiedPermissionProjectionV1
             | undefined,
       }),
@@ -285,7 +291,21 @@ export async function openPluginManagementService(
   let observedManagementRevision = initialManagement.revision
   let observedActivationRevision = existing.revision
   let observationInFlight = false
-  const catalog = createPluginManagementCatalog(options)
+  const trustedAuthority: TrustedMarketplaceAuthority | undefined = options.certifiedAuthority
+    ?? (options.lifecycle !== undefined ? undefined : {
+      refresh: async () => {
+        if (inactiveProvenance === undefined) {
+          await coordinator()
+          return
+        }
+        await inactiveProvenance.refresh()
+      },
+      enabledFeedTexts: () => inactiveProvenance?.enabledFeedTexts() ?? [],
+    })
+  const catalog = createPluginManagementCatalog({
+    ...options,
+    ...(trustedAuthority === undefined ? {} : { trustedAuthority }),
+  })
   const executionPlans = new Map<string, {
     readonly request: PluginManagementPlanIntent
     readonly activationRevision: number
@@ -688,6 +708,25 @@ export async function openPluginManagementService(
             code: 'catalog-selection-changed',
             message: 'The Marketplace selection changed. Refresh and retry.',
           },
+        }
+      }
+      const integrity = selectedPlugin.artifact?.integrity
+      if (
+        integrity !== undefined && /^sha256:[a-f0-9]{64}$/u.test(integrity)
+        && isOfficialCordisXCanonicalSource(selectedPlugin.canonicalSource)
+      ) {
+        if (options.certifiedAuthority === undefined && options.lifecycle === undefined) await coordinator()
+        const authority = options.certifiedAuthority ?? inactiveProvenance
+        if (authority !== undefined) {
+          const hit = await authority.lookupCurrent({
+            source: selectedPlugin.canonicalSource,
+            pluginId: selectedPlugin.identity.pluginId,
+            version: selectedPlugin.version,
+            integrity,
+          }).catch(() => undefined)
+          if (hit !== undefined && hit.projection === undefined) {
+            await authority.refresh().catch(() => undefined)
+          }
         }
       }
     }
