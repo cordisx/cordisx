@@ -12,6 +12,7 @@ import {
   parseIsoTimestamp,
   type QuotaEntry,
   type QuotaEntryDetails,
+  type QuotaRuntimeId,
   type QuotaWindow,
   type RuntimeProfileDataMode,
   sanitizeQuotaError,
@@ -702,7 +703,14 @@ export async function probeDshQuota(ctx: RuntimeProbeContext): Promise<QuotaEntr
   }
 }
 
-export async function probeAllRuntimeQuotas(ctx: RuntimeProbeContext): Promise<readonly QuotaEntry[]> {
+export async function probeRuntimeQuotaById(
+  ctx: RuntimeProbeContext,
+  runtime: QuotaRuntimeId,
+): Promise<readonly QuotaEntry[]> {
+  if (runtime === 'claude-code') return [await probeClaudeCodeQuota(ctx)]
+  if (runtime === 'agy') return [await probeAgyQuota(ctx)]
+  if (runtime === 'dsh') return [await probeDshQuota(ctx)]
+
   const codexApp = ctx.config?.apps.codex
   const codexProfiles: Array<{ id: string; displayName: string; dataMode: RuntimeProfileDataMode }> = []
   if (codexApp && Object.keys(codexApp.profiles).length > 0) {
@@ -738,11 +746,15 @@ export async function probeAllRuntimeQuotas(ctx: RuntimeProbeContext): Promise<r
     }
   })
 
-  const tasks: Array<Promise<QuotaEntry>> = [
-    ...codexTasks,
-    probeClaudeCodeQuota(ctx),
-    probeAgyQuota(ctx),
-    probeDshQuota(ctx),
-  ]
-  return await Promise.all(tasks)
+  return await Promise.all(codexTasks)
+}
+
+export async function probeAllRuntimeQuotas(ctx: RuntimeProbeContext): Promise<readonly QuotaEntry[]> {
+  const groups = await Promise.all([
+    probeRuntimeQuotaById(ctx, 'codex'),
+    probeRuntimeQuotaById(ctx, 'claude-code'),
+    probeRuntimeQuotaById(ctx, 'agy'),
+    probeRuntimeQuotaById(ctx, 'dsh'),
+  ])
+  return groups.flat()
 }

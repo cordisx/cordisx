@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { type LocalMultiRuntimeHistoryCatalog, UsageOverviewService } from '../local-history/index.js'
 import { QuotaService } from '../quota/service.js'
 import { RuntimeProfileError, RuntimeProfilesService } from '../quota/runtime-profiles-service.js'
+import type { QuotaRuntimeId } from '../quota/types.js'
 import { isAdminPrincipal, isGuestPrincipal, type ManagerPrincipal } from './manager-auth-principal.js'
 import { managerWebBody as readBody, managerWebJson as json } from './manager-web-http.js'
 
@@ -77,11 +78,20 @@ const RUNTIME_PROFILE_PATH_RE = /^\/api\/runtime-profiles\/([^/]+)\/([^/]+)$/
 const RUNTIME_PROFILE_DEFAULT_RE = /^\/api\/runtime-profiles\/([^/]+)\/([^/]+)\/default$/
 const RUNTIME_PROFILE_LOGIN_RE = /^\/api\/runtime-profiles\/([^/]+)\/([^/]+)\/login$/
 
+const ALLOWED_QUOTA_RUNTIMES: ReadonlySet<string> = new Set(['codex', 'claude-code', 'agy', 'dsh'])
+
 function parseRefreshParam(url: URL): boolean | null {
   const raw = url.searchParams.get('refresh')
   if (raw === null || raw === '' || raw === '0' || raw === 'false') return false
   if (raw === '1' || raw === 'true') return true
   return null
+}
+
+function parseRuntimeParam(url: URL): QuotaRuntimeId | null | undefined {
+  if (!url.searchParams.has('runtime')) return undefined
+  const raw = url.searchParams.get('runtime')?.trim() ?? ''
+  if (!ALLOWED_QUOTA_RUNTIMES.has(raw)) return null
+  return raw as QuotaRuntimeId
 }
 
 function safeDecodeSegment(value: string): string | undefined {
@@ -212,16 +222,18 @@ export async function handleManagerWebQuotaRoutes(params: {
         ? false
         : null
       const refresh = parseRefreshParam(url)
-      if (includeQuotas === null || refresh === null) {
+      const runtime = parseRuntimeParam(url)
+      if (includeQuotas === null || refresh === null || runtime === null) {
         json(response, 400, { error: 'INVALID_REQUEST' })
         return true
       }
-      if (includeQuotas && refresh) {
+      if (includeQuotas && refresh && !runtime) {
         await quotaService.getSnapshot({ forceRefresh: true })
       }
       const result = await runtimeProfilesService.listProfilesWithMeta({
         includeQuotas,
         allowStale: !refresh,
+        ...(includeQuotas && refresh && runtime ? { runtime, forceRefresh: true } : {}),
       })
       if (!activeSession()) {
         revoked()

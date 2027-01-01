@@ -533,4 +533,154 @@ describe('RuntimeSubscriptionDetailPage compact rows & responsive layout', () =>
     expect(css).not.toContain('!important')
     expect(css.split('\n').length).toBeLessThan(1000)
   })
+
+  it('auto-revalidates stale quota on mount, focus, syncs parent updates, and exposes retry only on error', async () => {
+    const fixture = reactManagerFixture()
+    try {
+      const staleProfile: RuntimeProfileSummary = {
+        runtime: 'codex',
+        id: 'default',
+        displayName: 'Default',
+        dataMode: 'shared',
+        isDefault: true,
+        authStatus: 'authenticated',
+        accountLabel: 'dev@example.com',
+        planLabel: 'promax',
+        quota: {
+          id: 'runtime:codex:default',
+          kind: 'runtime-subscription',
+          runtime: 'codex',
+          profileId: 'default',
+          displayName: 'Codex (Default)',
+          accountLabel: 'dev@example.com',
+          planLabel: 'promax',
+          status: 'ok',
+          fetchedAt: '2026-12-31T13:27:59.000Z',
+          source: 'live-api',
+          windows: [{
+            id: 'primary-7d',
+            label: '7d',
+            usedPercent: 43,
+            remainingPercent: 57,
+            windowSeconds: 604_800,
+          }],
+        },
+      }
+      const freshProfile: RuntimeProfileSummary = {
+        ...staleProfile,
+        quota: {
+          ...staleProfile.quota!,
+          fetchedAt: new Date().toISOString(),
+          windows: [{
+            id: 'primary-7d',
+            label: '7d',
+            usedPercent: 0,
+            remainingPercent: 100,
+            windowSeconds: 604_800,
+          }],
+        },
+      }
+      let mode: 'stale-then-fresh' | 'error' | 'recover' = 'stale-then-fresh'
+      const fetchSpy = vi.fn(async (url: string) => {
+        if (url.includes('/api/quotas/history')) {
+          return new Response(JSON.stringify({ entryId: 'runtime:codex:default', points: [] }), { status: 200 })
+        }
+        if (mode === 'error') {
+          return new Response(JSON.stringify({ error: 'UNAUTHORIZED' }), { status: 401 })
+        }
+        if (url === '/api/runtime-profiles') {
+          return new Response(JSON.stringify({ profiles: [staleProfile], cached: true, stale: true }), { status: 200 })
+        }
+        if (url === '/api/runtime-profiles?runtime=codex&refresh=1') {
+          return new Response(JSON.stringify({ profiles: [freshProfile], cached: false, stale: false }), {
+            status: 200,
+          })
+        }
+        return new Response(JSON.stringify({ profiles: [freshProfile] }), { status: 200 })
+      })
+      Object.defineProperty(fixture.dom.window, 'fetch', { value: fetchSpy, configurable: true })
+
+      await fixture.render(
+        <RuntimeSubscriptionDetailPage
+          profile={staleProfile}
+          groupedProfiles={[staleProfile]}
+          locale="zh-CN"
+          showHeaderBar={false}
+          onBack={vi.fn()}
+          onDeleted={vi.fn()}
+          onMutated={vi.fn()}
+        />,
+      )
+
+      await vi.waitFor(() => {
+        expect(fetchSpy).toHaveBeenCalledWith('/api/runtime-profiles?runtime=codex&refresh=1', {
+          credentials: 'same-origin',
+        })
+        expect(fixture.document.body.textContent).toContain('剩余 100%')
+      })
+      expect(fixture.document.querySelector('[data-quota-retry="true"]')).toBeNull()
+
+      fetchSpy.mockClear()
+      await act(async () => {
+        fixture.dom.window.dispatchEvent(new fixture.dom.window.Event('focus'))
+      })
+      await vi.waitFor(() => {
+        expect(fetchSpy).toHaveBeenCalledWith('/api/runtime-profiles', { credentials: 'same-origin' })
+        expect(fetchSpy).toHaveBeenCalledWith('/api/runtime-profiles?runtime=codex&refresh=1', {
+          credentials: 'same-origin',
+        })
+      })
+
+      mode = 'error'
+      await act(async () => {
+        fixture.dom.window.dispatchEvent(new fixture.dom.window.Event('focus'))
+      })
+      await vi.waitFor(() => {
+        expect(fixture.document.querySelector('[data-quota-refresh-error="true"]')).not.toBeNull()
+        expect(fixture.document.querySelector('[data-quota-retry="true"]')).not.toBeNull()
+      })
+      mode = 'recover'
+      fetchSpy.mockClear()
+      await act(async () => {
+        fixture.document.querySelector<HTMLButtonElement>('[data-quota-retry="true"]')!.click()
+      })
+      await vi.waitFor(() => {
+        expect(fetchSpy).toHaveBeenCalledWith('/api/runtime-profiles?runtime=codex&refresh=1', {
+          credentials: 'same-origin',
+        })
+        expect(fixture.document.querySelector('[data-quota-refresh-error="true"]')).toBeNull()
+      })
+
+      const newerProfile: RuntimeProfileSummary = {
+        ...freshProfile,
+        quota: {
+          ...freshProfile.quota!,
+          fetchedAt: new Date(Date.now() + 60_000).toISOString(),
+          windows: [{
+            id: 'primary-7d',
+            label: '7d',
+            usedPercent: 12,
+            remainingPercent: 88,
+            windowSeconds: 604_800,
+          }],
+        },
+      }
+      await fixture.render(
+        <RuntimeSubscriptionDetailPage
+          profile={newerProfile}
+          groupedProfiles={[newerProfile]}
+          locale="zh-CN"
+          showHeaderBar={false}
+          onBack={vi.fn()}
+          onDeleted={vi.fn()}
+          onMutated={vi.fn()}
+        />,
+      )
+      await vi.waitFor(() => {
+        expect(fixture.document.body.textContent).toContain('剩余 88%')
+      })
+    } finally {
+      await fixture.dispose()
+    }
+  })
 })

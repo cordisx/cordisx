@@ -21,11 +21,12 @@ import {
 } from './provider-quota-probes.js'
 import {
   probeAllRuntimeQuotas,
+  probeRuntimeQuotaById,
   type QuotaExecCommandFn,
   type QuotaFetchFn,
   resolveCodexProfileHome,
 } from './runtime-quota-probes.js'
-import type { QuotaEntry, QuotaHistoryPoint, QuotaSnapshot } from './types.js'
+import type { QuotaEntry, QuotaHistoryPoint, QuotaRuntimeId, QuotaSnapshot } from './types.js'
 
 const DEFAULT_CACHE_TTL_MS = 60_000
 const HISTORY_MAX_POINTS = QUOTA_HISTORY_MAX_POINTS
@@ -190,6 +191,7 @@ export class QuotaService {
   #snapshotLoadedFromDisk = false
   #snapshotWriteChain: Promise<void> = Promise.resolve()
   #snapshotInflight: Promise<QuotaSnapshot> | undefined
+  #runtimeInflight = new Map<QuotaRuntimeId, Promise<QuotaSnapshot>>()
   #providerCaches = new Map<string, CacheSlot<QuotaEntry>>()
   #providerInflight = new Map<string, Promise<QuotaEntry>>()
   #aliasToCanonical = new Map<string, string>()
@@ -300,7 +302,7 @@ export class QuotaService {
         return { ...this.#snapshotCache.value, cached: true, stale: true }
       }
     }
-    if (!force && this.#snapshotInflight) {
+    if (this.#snapshotInflight) {
       return await this.#snapshotInflight
     }
     const task = this.#computeSnapshot().finally(() => {
@@ -308,6 +310,90 @@ export class QuotaService {
     })
     this.#snapshotInflight = task
     return await task
+  }
+
+  async refreshRuntimeQuota(runtime: QuotaRuntimeId): Promise<QuotaSnapshot> {
+    const existing = this.#runtimeInflight.get(runtime)
+    if (existing) return await existing
+    const task = this.#computeRuntimeRefresh(runtime).finally(() => {
+      if (this.#runtimeInflight.get(runtime) === task) {
+        this.#runtimeInflight.delete(runtime)
+      }
+    })
+    this.#runtimeInflight.set(runtime, task)
+    return await task
+  }
+
+  async #computeRuntimeRefresh(runtime: QuotaRuntimeId): Promise<QuotaSnapshot> {
+    const config = await this.loadConfigSafe()
+    const rawEntries = await probeRuntimeQuotaById({
+      homeDir: this.#homeDir,
+      ...(this.#userHomeDir ? { userHomeDir: this.#userHomeDir } : {}),
+      config,
+      env: this.#env,
+      fetchFn: this.#fetchFn,
+      now: this.#now,
+      ...(this.#readKeychain ? { readKeychain: this.#readKeychain } : {}),
+      ...(this.#execCommand ? { execCommand: this.#execCommand } : {}),
+    }, runtime)
+    const { entries: refreshedEntries, aliasToCanonical } = deduplicateRuntimeEntries(rawEntries, {
+      homeDir: this.#homeDir,
+      userHomeDir: this.#userHomeDir ?? os.homedir(),
+      config,
+      env: this.#env,
+    })
+
+    const prefix = `runtime:${runtime}:`
+    for (const key of [...this.#aliasToCanonical.keys()]) {
+      if (key.startsWith(prefix)) this.#aliasToCanonical.delete(key)
+    }
+    for (const [alias, canonical] of aliasToCanonical.entries()) {
+      this.#aliasToCanonical.set(alias, canonical)
+    }
+
+    if (!this.#snapshotCache && !this.#snapshotLoadedFromDisk) {
+      this.#snapshotLoadedFromDisk = true
+      const disk = await this.#loadPersistedSnapshot()
+      if (disk && !this.#snapshotCache) {
+        this.#snapshotCache = { value: disk, expiresAt: 0 }
+      }
+    }
+
+    const baseEntries = this.#snapshotCache?.value.entries ?? []
+    const nextEntries: QuotaEntry[] = []
+    let inserted = false
+    for (const entry of baseEntries) {
+      if (entry.kind === 'runtime-subscription' && entry.runtime === runtime) {
+        if (!inserted) {
+          nextEntries.push(...refreshedEntries)
+          inserted = true
+        }
+        continue
+      }
+      nextEntries.push(entry)
+    }
+    if (!inserted) {
+      nextEntries.unshift(...refreshedEntries)
+    }
+
+    const nowMs = this.#now().getTime()
+    const fetchedAt = this.#now().toISOString()
+    const mergedSnapshot: QuotaSnapshot = {
+      entries: nextEntries,
+      fetchedAt,
+      cached: false,
+    }
+    const existingExpiresAt = this.#snapshotCache?.expiresAt ?? 0
+    this.#snapshotLoadedFromDisk = true
+    this.#snapshotCache = {
+      value: mergedSnapshot,
+      expiresAt: existingExpiresAt > nowMs ? existingExpiresAt : 0,
+    }
+    await Promise.all([
+      this.#recordHistory(refreshedEntries),
+      this.#persistSnapshot(mergedSnapshot),
+    ])
+    return mergedSnapshot
   }
 
   async getProviderQuota(

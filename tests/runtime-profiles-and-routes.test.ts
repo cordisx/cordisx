@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import type { ChildProcess } from 'node:child_process'
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { IncomingMessage, ServerResponse } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -376,5 +376,158 @@ describe('manager-web quota HTTP routes & RBAC', () => {
     expect(stale.entries.length).toBe(initial.entries.length)
     releaseRefresh()
     await secondService.getSnapshot()
+  })
+
+  it('refreshes only the requested runtime via ?runtime=codex&refresh=1 and coalesces concurrent full refreshes', async () => {
+    const homeDir = await makeHomeDir()
+    const codexDir = path.join(homeDir, '.codex')
+    await mkdir(codexDir, { recursive: true })
+    await writeFile(
+      path.join(codexDir, 'auth.json'),
+      JSON.stringify({ tokens: { access_token: 'tok-test', account_id: 'acc-1' } }),
+    )
+
+    const execCommand = vi.fn(async () => ({
+      stdout: JSON.stringify({
+        status: 'SUCCESS',
+        command: {
+          data: { groups: [{ name: 'Gemini Models', buckets: [{ window: 'weekly', remaining_fraction: 0.8 }] }] },
+        },
+      }),
+      stderr: '',
+    }))
+    let codexCalls = 0
+    let codexUsedPercent = 20
+    const fetchFn = vi.fn(async (input: string | URL) => {
+      const url = String(input)
+      if (url.includes('chatgpt.com/backend-api/wham/usage')) {
+        codexCalls += 1
+        return new Response(
+          JSON.stringify({
+            email: 'dev@example.com',
+            plan_type: 'promax',
+            rate_limit: {
+              primary_window: {
+                used_percent: codexUsedPercent,
+                limit_window_seconds: 604_800,
+                reset_at: Math.floor(Date.parse('2027-01-08T00:00:00Z') / 1000),
+              },
+            },
+          }),
+          { status: 200 },
+        )
+      }
+      return new Response('{}', { status: 200 })
+    })
+
+    let nowMs = Date.parse('2027-01-01T08:00:00Z')
+    const quotaService = new QuotaService({
+      homeDir,
+      userHomeDir: homeDir,
+      env: {},
+      fetchFn,
+      execCommand,
+      readKeychain: async () => undefined,
+      now: () => new Date(nowMs),
+    })
+    const quotaServices = createManagerWebQuotaServices({
+      homeDir,
+      env: {},
+      quotaService,
+      runtimeProfilesService: new RuntimeProfilesService({
+        homeDir,
+        userHomeDir: homeDir,
+        env: {},
+        quotaService,
+      }),
+    })!
+
+    // Initial full snapshot populates both Codex and AGY.
+    await quotaService.getSnapshot({ forceRefresh: true })
+    expect(codexCalls).toBe(1)
+    expect(execCommand).toHaveBeenCalledTimes(1)
+
+    // Invalid ?runtime= returns 400.
+    const badRuntime = await invokeRoute({
+      method: 'GET',
+      urlPath: '/api/runtime-profiles?runtime=bogus&refresh=1',
+      principal: LOCAL_OWNER_PRINCIPAL,
+      quotaServices,
+    })
+    expect(badRuntime.status).toBe(400)
+
+    // Targeted refresh probes ONLY codex and preserves AGY entry on disk.
+    codexUsedPercent = 0
+    nowMs += 60_000
+    const targeted = await invokeRoute({
+      method: 'GET',
+      urlPath: '/api/runtime-profiles?runtime=codex&refresh=1',
+      principal: LOCAL_OWNER_PRINCIPAL,
+      quotaServices,
+    })
+    expect(targeted.status).toBe(200)
+    expect(codexCalls).toBe(2)
+    expect(execCommand).toHaveBeenCalledTimes(1)
+    const profiles = (targeted.json as {
+      profiles: Array<
+        { runtime: string; id: string; quota?: { windows: Array<{ usedPercent: number; remainingPercent: number }> } }
+      >
+    }).profiles
+    const codexProfile = profiles.find(p => p.runtime === 'codex' && p.id === 'default')
+    expect(codexProfile?.quota?.windows[0]).toMatchObject({ usedPercent: 0, remainingPercent: 100 })
+    const agyProfile = profiles.find(p => p.runtime === 'agy' && p.id === 'default')
+    expect(agyProfile?.quota?.windows[0]).toMatchObject({ remainingPercent: 80 })
+
+    const persisted = JSON.parse(await readFile(path.join(homeDir, 'cache', 'quota-snapshot.json'), 'utf8')) as {
+      snapshot: { entries: Array<{ id: string; windows: Array<{ remainingPercent: number }> }> }
+    }
+    expect(persisted.snapshot.entries.find(e => e.id === 'runtime:codex:default')?.windows[0]?.remainingPercent).toBe(
+      100,
+    )
+    expect(persisted.snapshot.entries.find(e => e.id === 'runtime:agy:default')?.windows[0]?.remainingPercent).toBe(80)
+
+    // Coalesce allowStale background refresh with concurrent forceRefresh.
+    quotaService.invalidate()
+    await writeFile(
+      path.join(homeDir, 'cache', 'quota-snapshot.json'),
+      JSON.stringify({
+        version: 1,
+        snapshot: {
+          entries: persisted.snapshot.entries,
+          fetchedAt: '2026-12-31T00:00:00Z',
+          cached: false,
+        },
+      }),
+    )
+    let releaseFull!: () => void
+    const gate = new Promise<void>(resolve => {
+      releaseFull = resolve
+    })
+    const gatedService = new QuotaService({
+      homeDir,
+      userHomeDir: homeDir,
+      env: {},
+      fetchFn: vi.fn(async (input: string | URL) => {
+        if (String(input).includes('chatgpt.com/backend-api/wham/usage')) {
+          codexCalls += 1
+          await gate
+        }
+        return new Response(
+          JSON.stringify({ rate_limit: { primary_window: { used_percent: 5, limit_window_seconds: 604_800 } } }),
+          { status: 200 },
+        )
+      }),
+      execCommand,
+      readKeychain: async () => undefined,
+      now: () => new Date(nowMs + 120_000),
+    })
+    const staleResp = await gatedService.getSnapshot({ allowStale: true })
+    expect(staleResp.stale).toBe(true)
+    const forcePromise = gatedService.getSnapshot({ forceRefresh: true })
+    releaseFull()
+    await forcePromise
+    expect(codexCalls).toBe(3)
+
+    quotaServices.close()
   })
 })
