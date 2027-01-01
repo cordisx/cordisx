@@ -1,13 +1,10 @@
-import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, readlink, rename, symlink, writeFile } from 'node:fs/promises'
-import os from 'node:os'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { promisify } from 'node:util'
-import { spawn } from 'node:child_process'
 import { resolveDefaultCordisxVersion } from './identity-store.js'
 import type { MeshNodeService } from './node-service.js'
 import { isValidMeshNodeId, MESH_SCHEMA_VERSION } from './protocol-v1.js'
+import { createDefaultMeshSystemUpdateExecutor } from './system-update-executor.js'
 import {
   isNewerSemver,
   MESH_SYSTEM_UPDATE_CONTRACT,
@@ -20,169 +17,17 @@ import {
   type MeshSystemUpdateExecutor,
   type MeshSystemUpdateJob,
   type MeshSystemUpdateRequest,
-  SEMVER_RE,
 } from './system-update-types.js'
 
+export { createDefaultMeshSystemUpdateExecutor } from './system-update-executor.js'
 export * from './system-update-types.js'
-
-const execFileAsync = promisify(execFile)
 
 const MAX_RETAINED_JOBS = 20
 const MAX_RETAINED_BATCHES = 20
 const LATEST_VERSION_CACHE_MS = 60_000
-const PEER_TIMEOUT_MS = 6_000
+const PLUGINS_CACHE_TTL_MS = 30_000
+const PEER_TIMEOUT_MS = 12_000
 const LAST_JOB_FILENAME = 'last-update-job.json'
-
-function parsePluginListOutput(stdout: string): readonly MeshInstalledPluginSummary[] {
-  const parsed = JSON.parse(stdout) as unknown
-  const list = Array.isArray(parsed)
-    ? parsed
-    : (parsed && typeof parsed === 'object'
-      ? ((parsed as Record<string, unknown>).plugins ?? (parsed as Record<string, unknown>).items ?? [])
-      : [])
-  if (!Array.isArray(list)) return []
-  const result: MeshInstalledPluginSummary[] = []
-  for (const item of list) {
-    if (!item || typeof item !== 'object') continue
-    const rec = item as Record<string, unknown>
-    const id = typeof rec.id === 'string' ? rec.id : (typeof rec.pluginId === 'string' ? rec.pluginId : '')
-    const version = typeof rec.version === 'string' ? rec.version : ''
-    if (!id || !version) continue
-    result.push({ id, version, enabled: rec.enabled !== false })
-  }
-  return result
-}
-
-async function resolveDefaultCliEntry(): Promise<string> {
-  const candidate = process.argv[1]
-  if (candidate && /cli\.(?:js|mjs|ts)$/u.test(candidate)) return candidate
-  return 'cordisx'
-}
-
-export function createDefaultMeshSystemUpdateExecutor(homeDir: string): MeshSystemUpdateExecutor {
-  const versionsRoot = path.join(os.homedir(), '.local', 'share', 'cordisx-versions')
-  const binLink = path.join(os.homedir(), '.local', 'bin', 'cordisx')
-
-  const runSelfCli = async (args: readonly string[], timeoutMs = 120_000): Promise<string> => {
-    const cliEntry = await resolveDefaultCliEntry()
-    const env = { ...process.env, CORDISX_HOME: homeDir }
-    if (cliEntry === 'cordisx') {
-      const { stdout } = await execFileAsync('cordisx', [...args], { env, timeout: timeoutMs })
-      return stdout
-    }
-    const { stdout } = await execFileAsync(process.execPath, [cliEntry, ...args], { env, timeout: timeoutMs })
-    return stdout
-  }
-
-  return {
-    async resolveLatestHostVersion() {
-      try {
-        const res = await fetch('https://registry.npmjs.org/cordisx/latest', {
-          signal: AbortSignal.timeout(8_000),
-          headers: { accept: 'application/json' },
-        })
-        if (res.ok) {
-          const data = await res.json() as { version?: unknown }
-          if (typeof data.version === 'string' && SEMVER_RE.test(data.version)) {
-            return data.version
-          }
-        }
-      } catch {
-        // Fall through to `npm view`.
-      }
-      const { stdout } = await execFileAsync('npm', ['view', 'cordisx', 'version'], { timeout: 20_000 })
-      const version = stdout.trim()
-      if (!SEMVER_RE.test(version)) {
-        throw new Error(`Unexpected cordisx latest version output: ${version || '(empty)'}`)
-      }
-      return version
-    },
-
-    async listPlugins() {
-      try {
-        const stdout = await runSelfCli(['plugin', 'list', '--json'], 20_000)
-        return parsePluginListOutput(stdout)
-      } catch {
-        return []
-      }
-    },
-
-    async updatePlugin(pluginId: string) {
-      const stdout = await runSelfCli(['plugin', 'update', pluginId, '--yes', '--json'], 180_000)
-      try {
-        const data = JSON.parse(stdout) as Record<string, unknown>
-        const pkg = (data.lifecycle as Record<string, unknown> | undefined)?.package as
-          | Record<string, unknown>
-          | undefined
-        const req = data.request as Record<string, unknown> | undefined
-        const nextVersion = typeof pkg?.version === 'string'
-          ? pkg.version
-          : (typeof req?.version === 'string' ? req.version : undefined)
-        return nextVersion ? { nextVersion } : {}
-      } catch {
-        return {}
-      }
-    },
-
-    async installHostVersion(version: string) {
-      const targetDir = path.join(versionsRoot, version)
-      await mkdir(targetDir, { recursive: true })
-      await execFileAsync(
-        'npm',
-        ['install', '--no-audit', '--no-fund', '--prefix', targetDir, `cordisx@${version}`],
-        { timeout: 240_000 },
-      )
-      const binPath = path.join(targetDir, 'node_modules', '.bin', 'cordisx')
-      await lstat(binPath)
-      // Atomically swap ~/.local/bin/cordisx only if absent or already managed under cordisx-versions.
-      let canSwap = false
-      try {
-        const existingTarget = await readlink(binLink)
-        if (existingTarget.includes('cordisx-versions')) canSwap = true
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'ENOENT') canSwap = true
-      }
-      if (canSwap) {
-        await mkdir(path.dirname(binLink), { recursive: true })
-        const tmpLink = `${binLink}.tmp-${randomUUID().slice(0, 8)}`
-        await symlink(binPath, tmpLink)
-        await rename(tmpLink, binLink)
-      }
-      return { binPath }
-    },
-
-    async scheduleServiceRestart(binPath?: string) {
-      const env = { ...process.env, CORDISX_HOME: homeDir }
-      let command: string
-      let args: string[]
-      if (binPath) {
-        command = binPath
-        args = ['restart', '--mode', 'service']
-      } else {
-        const cliEntry = await resolveDefaultCliEntry()
-        if (cliEntry === 'cordisx') {
-          command = 'cordisx'
-          args = ['restart', '--mode', 'service']
-        } else {
-          command = process.execPath
-          args = [cliEntry, 'restart', '--mode', 'service']
-        }
-      }
-      const child = spawn(
-        process.execPath,
-        [
-          '-e',
-          'setTimeout(() => { const { spawn } = require("node:child_process"); const [cmd, ...rest] = process.argv.slice(1); const p = spawn(cmd, rest, { stdio: "ignore", detached: true, env: process.env }); p.unref(); }, 600);',
-          command,
-          ...args,
-        ],
-        { stdio: 'ignore', detached: true, env },
-      )
-      child.unref()
-      return true
-    },
-  }
-}
 
 export class MeshSystemUpdateManager {
   private readonly jobs = new Map<string, MeshSystemUpdateJob>()
@@ -192,6 +37,10 @@ export class MeshSystemUpdateManager {
   private readonly executor: MeshSystemUpdateExecutor
   private readonly now: () => number
   private cachedLatestVersion: { readonly version: string; readonly fetchedAtMs: number } | null = null
+  private cachedPlugins:
+    | { readonly plugins: readonly MeshInstalledPluginSummary[]; readonly fetchedAtMs: number }
+    | null = null
+  private pluginsInflight: Promise<readonly MeshInstalledPluginSummary[]> | null = null
 
   constructor(
     private readonly options: {
@@ -256,10 +105,29 @@ export class MeshSystemUpdateManager {
     }
   }
 
+  async getPluginsCached(forceRefresh = false): Promise<readonly MeshInstalledPluginSummary[]> {
+    const now = this.now()
+    if (!forceRefresh && this.cachedPlugins && now - this.cachedPlugins.fetchedAtMs < PLUGINS_CACHE_TTL_MS) {
+      return this.cachedPlugins.plugins
+    }
+    if (this.pluginsInflight) return await this.pluginsInflight
+    const inflight = this.executor.listPlugins()
+      .then(plugins => {
+        this.cachedPlugins = { plugins, fetchedAtMs: this.now() }
+        return plugins
+      })
+      .catch(() => this.cachedPlugins?.plugins ?? [])
+      .finally(() => {
+        if (this.pluginsInflight === inflight) this.pluginsInflight = null
+      })
+    this.pluginsInflight = inflight
+    return await inflight
+  }
+
   async getStatus(): Promise<MeshNodeUpdateStatus> {
     const id = this.options.getIdentity()
     const [plugins, lastJob] = await Promise.all([
-      this.executor.listPlugins().catch(() => [] as readonly MeshInstalledPluginSummary[]),
+      this.getPluginsCached(),
       this.loadLastJobIfNeeded(),
     ])
     const activeJob = this.activeJobId ? (this.jobs.get(this.activeJobId) ?? null) : null
@@ -387,6 +255,7 @@ export class MeshSystemUpdateManager {
           }
           patch({ plugins: [...pluginOutcomes] })
         }
+        this.cachedPlugins = null
       }
 
       let restartScheduled = false
@@ -419,6 +288,7 @@ export class MeshSystemUpdateManager {
       this.saveJob(failedJob)
       await this.persistLastJob(failedJob)
     } finally {
+      this.cachedPlugins = null
       if (this.activeJobId === jobId) this.activeJobId = null
     }
   }
@@ -471,12 +341,21 @@ export class MeshFleetUpdateCoordinator {
           }
         }
         try {
-          const res = await service.httpClient.requestPeerJson<MeshNodeUpdateStatus>({
+          let res = await service.httpClient.requestPeerJson<MeshNodeUpdateStatus>({
             peer,
             method: 'GET',
             pathAndQuery: '/mesh/v1/system/update-status',
             timeoutMs: PEER_TIMEOUT_MS,
           })
+          // Perform one bounded retry on transient 503 (e.g. relay tunnel jitter or endpoint failover).
+          if (!res.ok && res.status === 503) {
+            res = await service.httpClient.requestPeerJson<MeshNodeUpdateStatus>({
+              peer,
+              method: 'GET',
+              pathAndQuery: '/mesh/v1/system/update-status',
+              timeoutMs: PEER_TIMEOUT_MS,
+            })
+          }
           if (res.status === 404 || res.status === 405 || res.status === 501) {
             return {
               nodeId: peer.nodeId,
