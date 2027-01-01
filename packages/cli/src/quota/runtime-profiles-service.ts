@@ -167,14 +167,24 @@ export class RuntimeProfilesService {
   }
 
   async listProfiles(
-    options: { readonly includeQuotas?: boolean; readonly allowStale?: boolean } = {},
+    options: {
+      readonly includeQuotas?: boolean
+      readonly allowStale?: boolean
+      readonly runtime?: QuotaRuntimeId | undefined
+      readonly forceRefresh?: boolean | undefined
+    } = {},
   ): Promise<readonly RuntimeProfileSummary[]> {
     const result = await this.listProfilesWithMeta(options)
     return result.profiles
   }
 
   async listProfilesWithMeta(
-    options: { readonly includeQuotas?: boolean; readonly allowStale?: boolean } = {},
+    options: {
+      readonly includeQuotas?: boolean
+      readonly allowStale?: boolean
+      readonly runtime?: QuotaRuntimeId | undefined
+      readonly forceRefresh?: boolean | undefined
+    } = {},
   ): Promise<
     { readonly profiles: readonly RuntimeProfileSummary[]; readonly cached: boolean; readonly stale: boolean }
   > {
@@ -195,9 +205,11 @@ export class RuntimeProfilesService {
     let cached = false
     let stale = false
     if (options.includeQuotas !== false && this.#quotaService) {
-      const snapshot = await this.#quotaService.getSnapshot({
-        ...(options.allowStale !== undefined ? { allowStale: options.allowStale } : {}),
-      })
+      const snapshot = options.runtime && options.forceRefresh
+        ? await this.#quotaService.refreshRuntimeQuota(options.runtime)
+        : await this.#quotaService.getSnapshot({
+          ...(options.allowStale !== undefined ? { allowStale: options.allowStale } : {}),
+        })
       cached = snapshot.cached
       stale = snapshot.stale === true
       for (const entry of snapshot.entries) {

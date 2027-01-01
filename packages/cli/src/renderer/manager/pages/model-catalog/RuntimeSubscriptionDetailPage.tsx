@@ -1,11 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type {
-  QuotaEntry,
-  QuotaHistoryPoint,
-  QuotaWindow,
-  RuntimeProfileLoginJob,
-  RuntimeProfileSummary,
-} from '../../../../quota/types.js'
+import { Button } from 'tdesign-react/es/button/index.js'
+import type { QuotaEntry, QuotaWindow, RuntimeProfileLoginJob, RuntimeProfileSummary } from '../../../../quota/types.js'
 import { inferModelBrand, type ModelBrandChoice } from '../../../../model-selector-branding.js'
 import type { HostModelProvider } from '../../../model-providers.js'
 import { EmptyState } from '../../../host-ui/EmptyState.js'
@@ -35,6 +30,7 @@ import {
 import { useManagerPermissions } from '../../model/rbac-client.js'
 import { ModelServiceDevicesTab } from './ModelServiceDevicesTab.js'
 import { useMeshModelServices } from './useMeshModelServices.js'
+import { useRuntimeSubscriptionSync } from './useRuntimeSubscriptionSync.js'
 
 function WindowProjectionCard({
   win,
@@ -234,96 +230,33 @@ export function RuntimeSubscriptionDetailPage({
   const policy = useManagerPermissions(pageRef.current?.ownerDocument.defaultView)
   const canManage = policy.can('host.models.manage')
 
-  const [profile, setProfile] = useState<RuntimeProfileSummary>(initialProfile)
-  const [groupProfiles, setGroupProfiles] = useState<readonly RuntimeProfileSummary[]>(
-    initialGroupedProfiles ?? [initialProfile],
-  )
-  const [history, setHistory] = useState<readonly QuotaHistoryPoint[]>([])
-  const [refreshing, setRefreshing] = useState(false)
+  const {
+    profile,
+    groupProfiles,
+    setGroupProfiles,
+    history,
+    refreshing,
+    error,
+    setError,
+    refreshProfile,
+  } = useRuntimeSubscriptionSync({
+    initialProfile,
+    initialGroupedProfiles,
+    pageRef,
+    zh,
+  })
   const [busyKey, setBusyKey] = useState<string | undefined>(undefined)
-  const [error, setError] = useState<string | undefined>(undefined)
   const [loginJobs, setLoginJobs] = useState<Readonly<Record<string, RuntimeProfileLoginJob>>>({})
   const [activeTab, setActiveTab] = useState<'usage' | 'models' | 'profiles' | 'devices'>('usage')
   const meshServices = useMeshModelServices({ view: typeof window !== 'undefined' ? window : null })
   const deviceSummary = meshServices.getServiceSummary(profile.runtime)
   const [modelQuery, setModelQuery] = useState('')
 
-  const initialGroupKey = (initialGroupedProfiles ?? [initialProfile]).map(p => `${p.runtime}:${p.id}`).join(',')
-  useEffect(() => {
-    setProfile(initialProfile)
-    setGroupProfiles(
-      initialGroupedProfiles && initialGroupedProfiles.length > 0
-        ? initialGroupedProfiles
-        : [initialProfile],
-    )
-  }, [initialProfile.runtime, initialProfile.id, initialGroupKey])
-
-  const entryId = profile.quota?.id ?? `runtime:${profile.runtime}:${profile.id}`
   const quota: QuotaEntry | undefined = profile.quota
   const getFetch = () => {
     const view = pageRef.current?.ownerDocument.defaultView ?? (typeof window !== 'undefined' ? window : null)
     return view?.fetch ?? (typeof fetch === 'function' ? fetch : undefined)
   }
-
-  const loadHistory = useCallback(async () => {
-    const fetchFn = getFetch()
-    if (!fetchFn) return
-    try {
-      const res = await fetchFn(`/api/quotas/history?entryId=${encodeURIComponent(entryId)}`, {
-        credentials: 'same-origin',
-      })
-      if (!res.ok) return
-      const payload = await res.json() as { readonly points?: readonly QuotaHistoryPoint[] }
-      if (Array.isArray(payload.points)) setHistory(payload.points)
-    } catch {
-      // Ignore history fetch errors.
-    }
-  }, [entryId])
-
-  const refreshProfile = useCallback(async (forceRefresh = true) => {
-    const fetchFn = getFetch()
-    if (!fetchFn) return
-    setRefreshing(true)
-    setError(undefined)
-    try {
-      if (forceRefresh) {
-        await fetchFn('/api/quotas?refresh=1', { credentials: 'same-origin' }).catch(() => undefined)
-      }
-      const res = await fetchFn('/api/runtime-profiles', { credentials: 'same-origin' })
-      if (res.ok) {
-        const data = await res.json() as { readonly profiles?: readonly RuntimeProfileSummary[] }
-        if (Array.isArray(data.profiles)) {
-          const matched = data.profiles.find(p => p.runtime === profile.runtime && p.id === profile.id)
-          if (matched) setProfile(matched)
-          setGroupProfiles(current =>
-            current.map(item => data.profiles!.find(p => p.runtime === item.runtime && p.id === item.id) ?? item)
-          )
-        }
-      }
-      await loadHistory()
-    } catch {
-      setError(zh ? '刷新失败，请稍后重试' : 'Refresh failed')
-    } finally {
-      setRefreshing(false)
-    }
-  }, [loadHistory, profile.id, profile.runtime, zh])
-
-  useEffect(() => {
-    void loadHistory()
-    const win = getFetch() ? (typeof window !== 'undefined' ? window : null) : null
-    const doc = win?.document ?? (typeof document !== 'undefined' ? document : null)
-    if (!win || !doc) return
-    const onFocus = () => void refreshProfile(false)
-    const onVisibility = () => {
-      if (doc.visibilityState === 'visible') void refreshProfile(false)
-    }
-    win.addEventListener('focus', onFocus)
-    doc.addEventListener('visibilitychange', onVisibility)
-    return () => {
-      win.removeEventListener('focus', onFocus)
-      doc.removeEventListener('visibilitychange', onVisibility)
-    }
-  }, [loadHistory, refreshProfile])
 
   useEffect(() => {
     const active = Object.values(loginJobs).filter(
@@ -520,7 +453,6 @@ export function RuntimeSubscriptionDetailPage({
       primaryJob?.state,
       profile.displayName,
       quota?.dashboardUrl,
-      refreshing,
       zh,
     ],
   )
@@ -778,7 +710,22 @@ export function RuntimeSubscriptionDetailPage({
           </div>
         </div>
 
-        {error ? <p className="cxms-profile-error" role="alert">{error}</p> : null}
+        {error
+          ? (
+            <div className="cxms-profile-error" role="alert" data-quota-refresh-error="true">
+              <span>{error}</span>{' '}
+              <Button
+                size="small"
+                variant="outline"
+                loading={refreshing}
+                data-quota-retry="true"
+                onClick={() => void refreshProfile(true)}
+              >
+                {zh ? '重试' : 'Retry'}
+              </Button>
+            </div>
+          )
+          : null}
         {note && effectiveStatus !== 'unauthenticated' ? <p className="cxr-quota-note">{note}</p> : null}
 
         {Object.values(loginJobs)

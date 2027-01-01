@@ -249,6 +249,19 @@ export function ModelServicesPage({
   )
   const editingSubPage = !transfer.exporting && shared.editing !== undefined
   const detailRuntimeSubPage = !transfer.exporting && !editingSubPage && selectedRuntimeProfile !== undefined
+  const liveSelectedRuntimeProfile = useMemo(() => {
+    if (!selectedRuntimeProfile) return undefined
+    return runtimeState.displayProfiles.find(
+      p => p.runtime === selectedRuntimeProfile.runtime && p.id === selectedRuntimeProfile.id,
+    ) ?? selectedRuntimeProfile
+  }, [runtimeState.displayProfiles, selectedRuntimeProfile])
+  const liveSelectedGroupedProfiles = useMemo(() => {
+    if (!liveSelectedRuntimeProfile) return []
+    const matchedGroup = aggregatedRuntimeGroups.find(g =>
+      g.profiles.some(p => p.runtime === liveSelectedRuntimeProfile.runtime && p.id === liveSelectedRuntimeProfile.id)
+    )
+    return matchedGroup?.profiles ?? selectedGroupedProfiles
+  }, [aggregatedRuntimeGroups, liveSelectedRuntimeProfile, selectedGroupedProfiles])
   const secondaryPage: ModelServicesSecondaryPage | undefined = modelServicesSecondaryPage(transfer, locale)
     ?? (editingSubPage
       ? {
@@ -263,7 +276,7 @@ export function ModelServicesPage({
       : detailRuntimeSubPage
       ? {
         id: 'runtime-subscription-detail',
-        title: formatRuntimeCardTitle(selectedRuntimeProfile!),
+        title: formatRuntimeCardTitle(liveSelectedRuntimeProfile!),
         back: closeRuntimeProfile,
         ...(detailHeaderActions ? { actions: detailHeaderActions } : {}),
       }
@@ -933,12 +946,12 @@ export function ModelServicesPage({
             showHeaderBar={onSecondaryPageChange === undefined}
           />
         )
-        : secondaryPage.id === 'runtime-subscription-detail' && selectedRuntimeProfile
+        : secondaryPage.id === 'runtime-subscription-detail' && liveSelectedRuntimeProfile
         ? (
           <RuntimeSubscriptionDetailPage
-            profile={selectedRuntimeProfile}
-            groupedProfiles={selectedGroupedProfiles}
-            {...resolveRuntimeSubscriptionModels(selectedRuntimeProfile.runtime, state.providers)}
+            profile={liveSelectedRuntimeProfile}
+            groupedProfiles={liveSelectedGroupedProfiles}
+            {...resolveRuntimeSubscriptionModels(liveSelectedRuntimeProfile.runtime, state.providers)}
             locale={locale}
             showHeaderBar={onSecondaryPageChange === undefined}
             onHeaderActionsChange={onSecondaryPageChange ? setDetailHeaderActions : undefined}
